@@ -142,12 +142,19 @@ describe("xyz.block.buzz-vizz", () => {
     expect(inject).toEqual(["react", "pages", "panels", "relay", "host", "conversation", "navigation"]);
   });
 
-  it("registers Buzz Vizz page and side panel, uses snapshotRead, and switches between Presence, Typing, and Coronagraph", () => {
+  it("registers Buzz Vizz page on left app rail and contextual-only side panel, uses snapshotRead, and switches between Presence, Typing, and Coronagraph", () => {
     setupDomMocks();
-    const pages: { id: string; title: string; component: React.ComponentType }[] = [];
+    const pages: {
+      id: string;
+      title: string;
+      primary?: boolean;
+      placement?: string;
+      component: React.ComponentType;
+    }[] = [];
     const panels: {
       id: string;
       title: string;
+      launcher?: unknown;
       channelPlacement?: string;
       channelLauncher?: React.ComponentType;
       channelMenu?: { label: string };
@@ -165,7 +172,7 @@ describe("xyz.block.buzz-vizz", () => {
         if (stop) cleanups.push(stop);
       },
       pages: {
-        register: (p: { id: string; title: string; component: React.ComponentType }) => {
+        register: (p: (typeof pages)[number]) => {
           pages.push(p);
         },
       },
@@ -177,15 +184,22 @@ describe("xyz.block.buzz-vizz", () => {
     } as never);
 
     expect(pages).toHaveLength(1);
-    expect(pages[0].title).toBe("Buzz Vizz");
+    expect(pages[0]).toMatchObject({
+      id: "main",
+      title: "Buzz Vizz",
+      primary: true,
+      placement: "topbar",
+    });
     expect(panels).toHaveLength(1);
     expect(panels[0]).toMatchObject({
       id: "vizz",
       title: "Buzz Vizz",
       channelPlacement: "side",
-      channelMenu: { label: "Buzz Vizz" },
     });
-    expect(panels[0].matches("buzz-vizz:panel")).toBe(true);
+    expect(panels[0].launcher).toBeUndefined();
+    expect(panels[0].channelLauncher).toBeUndefined();
+    expect(panels[0].channelMenu).toBeUndefined();
+    expect(panels[0].matches("buzz-vizz:trace:abc123")).toBe(true);
     expect(panels[0].matches("other")).toBe(false);
     expect(document.querySelector("style[data-buzz-vizz]")).not.toBeNull();
 

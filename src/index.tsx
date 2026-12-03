@@ -1,4 +1,4 @@
-import type { ChannelLauncherProps, Context } from "@buzz/author";
+import type { Context } from "@buzz/author";
 import { bindReact, React } from "./react";
 import { configureObserver } from "./observer";
 import { mountStyles } from "./styles";
@@ -7,12 +7,10 @@ import { parseTraceInput } from "./art-connectome-model";
 
 export const inject = ["react", "pages", "panels", "relay", "host", "conversation", "navigation"];
 
-const PANEL_TARGET = "buzz-vizz:panel";
-
 const VIZZ_ICON =
   "data:image/svg+xml," +
   encodeURIComponent(
-    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="9" opacity="0.45"/><circle cx="12" cy="12" r="4.8" opacity="0.85"/><circle cx="12" cy="12" r="1.8" fill="currentColor" stroke="none"/></svg>',
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><style>svg{color:#525252}@media (prefers-color-scheme:dark){svg{color:#c7c7c7}}</style><circle cx="12" cy="12" r="9" opacity="0.45"/><circle cx="12" cy="12" r="4.8" opacity="0.85"/><circle cx="12" cy="12" r="1.8" fill="currentColor" stroke="none"/></svg>',
   );
 
 function VizzIcon() {
@@ -31,33 +29,6 @@ function VizzIcon() {
       <circle cx="8" cy="8" r="3.2" opacity="0.8" />
       <circle cx="8" cy="8" r="1.1" fill="currentColor" stroke="none" />
     </svg>
-  );
-}
-
-function BuzzVizzLauncher({ pressed, toggle, available }: ChannelLauncherProps) {
-  return (
-    <button
-      type="button"
-      data-buzz-ui=""
-      className="buzz-button"
-      data-variant={pressed ? "subtle" : "ghost"}
-      data-size="sm"
-      data-button-shape="control"
-      data-icon-variant="ghost"
-      data-icon-size="sm"
-      data-icon-shape="control"
-      data-channel-panel-toggle=""
-      tabIndex={0}
-      aria-label="Buzz Vizz"
-      aria-pressed={pressed}
-      title="Buzz Vizz"
-      onClick={(event) => {
-        event.currentTarget.focus();
-        if (available()) toggle(PANEL_TARGET);
-      }}
-    >
-      <VizzIcon />
-    </button>
   );
 }
 
@@ -124,22 +95,16 @@ export function apply(ctx: Context) {
     icon: VIZZ_ICON,
     layout: "workspace",
     primary: true,
+    placement: "topbar",
     component: BuzzVizzWorkspacePage,
   });
 
+  // Contextual-only side panel: no persistent toolbar/channel buttons. Opens only when
+  // tracing a specific message via the "Trace in Buzz Vizz" message action (or buzz-vizz: target).
   ctx.panels.register({
     id: "vizz",
     title: "Buzz Vizz",
-    launcher: {
-      icon: VIZZ_ICON,
-      target: PANEL_TARGET,
-    },
-    matches: (target) => target === PANEL_TARGET || target.startsWith("buzz-vizz:"),
-    channelLauncher: BuzzVizzLauncher,
-    channelMenu: {
-      label: "Buzz Vizz",
-      eligible: () => true,
-    },
+    matches: (target) => target.startsWith("buzz-vizz:"),
     channelPlacement: "side",
     keepOpen: true,
     component: BuzzVizzPanel,

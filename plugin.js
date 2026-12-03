@@ -19027,8 +19027,7 @@ var inject = [
 	"conversation",
 	"navigation"
 ];
-var PANEL_TARGET = "buzz-vizz:panel";
-var VIZZ_ICON = "data:image/svg+xml," + encodeURIComponent("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\"><circle cx=\"12\" cy=\"12\" r=\"9\" opacity=\"0.45\"/><circle cx=\"12\" cy=\"12\" r=\"4.8\" opacity=\"0.85\"/><circle cx=\"12\" cy=\"12\" r=\"1.8\" fill=\"currentColor\" stroke=\"none\"/></svg>");
+var VIZZ_ICON = "data:image/svg+xml," + encodeURIComponent("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\"><style>svg{color:#525252}@media (prefers-color-scheme:dark){svg{color:#c7c7c7}}</style><circle cx=\"12\" cy=\"12\" r=\"9\" opacity=\"0.45\"/><circle cx=\"12\" cy=\"12\" r=\"4.8\" opacity=\"0.85\"/><circle cx=\"12\" cy=\"12\" r=\"1.8\" fill=\"currentColor\" stroke=\"none\"/></svg>");
 function VizzIcon() {
 	return /* @__PURE__ */ React.createElement("svg", {
 		width: "16",
@@ -19056,28 +19055,6 @@ function VizzIcon() {
 		fill: "currentColor",
 		stroke: "none"
 	}));
-}
-function BuzzVizzLauncher({ pressed, toggle, available }) {
-	return /* @__PURE__ */ React.createElement("button", {
-		type: "button",
-		"data-buzz-ui": "",
-		className: "buzz-button",
-		"data-variant": pressed ? "subtle" : "ghost",
-		"data-size": "sm",
-		"data-button-shape": "control",
-		"data-icon-variant": "ghost",
-		"data-icon-size": "sm",
-		"data-icon-shape": "control",
-		"data-channel-panel-toggle": "",
-		tabIndex: 0,
-		"aria-label": "Buzz Vizz",
-		"aria-pressed": pressed,
-		title: "Buzz Vizz",
-		onClick: (event) => {
-			event.currentTarget.focus();
-			if (available()) toggle(PANEL_TARGET);
-		}
-	}, /* @__PURE__ */ React.createElement(VizzIcon, null));
 }
 function BuzzVizzWorkspacePage() {
 	return /* @__PURE__ */ React.createElement(BuzzVizzPage, null);
@@ -19123,21 +19100,13 @@ function apply(ctx) {
 		icon: VIZZ_ICON,
 		layout: "workspace",
 		primary: true,
+		placement: "topbar",
 		component: BuzzVizzWorkspacePage
 	});
 	ctx.panels.register({
 		id: "vizz",
 		title: "Buzz Vizz",
-		launcher: {
-			icon: VIZZ_ICON,
-			target: PANEL_TARGET
-		},
-		matches: (target) => target === PANEL_TARGET || target.startsWith("buzz-vizz:"),
-		channelLauncher: BuzzVizzLauncher,
-		channelMenu: {
-			label: "Buzz Vizz",
-			eligible: () => true
-		},
+		matches: (target) => target.startsWith("buzz-vizz:"),
 		channelPlacement: "side",
 		keepOpen: true,
 		component: BuzzVizzPanel
