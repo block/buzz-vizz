@@ -1,36 +1,42 @@
-# buzz-vizz README
+# Buzz Vizz
 
-Congrats, project leads! You got a new project to grow!
+Read-only live and historical relay visualizations for [Buzz](https://github.com/block/buzz-app).
 
-This stub is meant to help you form a strong community around your work. It's yours to adapt, and may 
-diverge from this initial structure. Just keep the files seeded in this repo, and the rest is yours to evolve! 
+Visualizations live in a single gallery registry (`src/gallery/registry.tsx`) backed by a shared demand-driven relay observer. To add a new view, see [docs/ADDING_A_VIZ.md](./docs/ADDING_A_VIZ.md).
 
-## Introduction
+## Install in Buzz
 
-Orient users to the project here. This is a good place to start with an assumption
-that the user knows very little - so start with the Big Picture and show how this
-project fits into it.
+**From Git:** Open **Settings → Plugins → Manage plugins → Add → Git repository**, enter this repo's HTTPS URL (`main`), and enable **Buzz Vizz**.
 
-Then maybe a dive into what this project does.
+**From a local checkout:**
 
-Diagrams and other visuals are helpful here. Perhaps code snippets showing usage.
+```sh
+pnpm install
+pnpm build
+```
 
-Project leads should complete, alongside this `README`:
+Then open **Settings → Plugins → Manage plugins → Add → Browse** and select the repo root.
 
-* [CODEOWNERS](./CODEOWNERS) - set project lead(s)
-* [CONTRIBUTING.md](./CONTRIBUTING.md) - Fill out how to: install prereqs, build, test, run, access CI, chat, discuss, file issues
-* [Bug-report.md](.github/ISSUE_TEMPLATE/bug-report.md) - Fill out `Assignees` add codeowners @names
-* [config.yml](.github/ISSUE_TEMPLATE/config.yml) - remove "(/add your discord channel..)" and replace the url with your Discord channel if applicable
+## Privacy & security
 
-The other files in this template repo may be used as-is:
+Buzz Vizz is strictly read-only — it never publishes messages or modifies channel state, and sends no data to third-party hosts.
 
-* [GOVERNANCE.md](./GOVERNANCE.md)
-* [LICENSE](./LICENSE)
+- **Standby by default:** Nothing runs in the background until you start observing or open a view, and observation stops 60 seconds after you leave.
+- **Optional direct stream:** Works out of the box through Buzz's built-in `ctx.relay` reader. Optionally, **Connect direct stream** runs a zero-dependency local worker (`src/firehose-worker.cjs`, SHA-256 pinned in `manifest.json`) to stream all entitled relay events directly.
+- **Private payloads stay redacted:** Encrypted and private-scoped event contents are stripped in the worker before reaching the UI.
+- **Local cleanup:** Disconnect the direct stream anytime from the **Observing** menu, or wipe all local caches with **Clear cache**.
 
-## Project Resources
+## Development
 
-| Resource                                   | Description                                                                    |
-| ------------------------------------------ | ------------------------------------------------------------------------------ |
-| [CODEOWNERS](./CODEOWNERS)                 | Outlines the project lead(s)                                                   |
-| [GOVERNANCE.md](./GOVERNANCE.md)           | Project governance                                                             |
-| [LICENSE](./LICENSE)                       | Apache License, Version 2.0                                                    |
+Requires Node 24+ and pnpm.
+
+```sh
+pnpm install --frozen-lockfile
+pnpm check    # typecheck, test, and build plugin.js
+```
+
+`plugin.js` is committed next to `manifest.json` so Buzz can install directly from Git.
+
+## License
+
+[Apache-2.0](./LICENSE) · [Governance](./GOVERNANCE.md) · [Code owners](./CODEOWNERS)

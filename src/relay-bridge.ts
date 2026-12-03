@@ -1,0 +1,685 @@
+// Bridge between Buzz's ctx.relay service, the optional local WebSocket firehose,
+// and Buzz Vizz visualizations. Strictly read-only.
+import type { Host, RelayData, RelaySnapshot } from "@buzz/author";
+import { React } from "./react";
+import {
+  clearFirehoseCache,
+  firehoseQuery,
+  getFirehoseState,
+  isFirehoseLive,
+  pairFirehose,
+  setFirehoseRelay,
+  startFirehose,
+  subscribeFirehoseState,
+  unpairFirehose,
+  useFirehoseState,
+  type FirehoseState,
+  type FirehoseStatus,
+} from "./firehose-client";
+
+export {
+  clearFirehoseCache,
+  getFirehoseState,
+  isFirehoseLive,
+  pairFirehose,
+  subscribeFirehoseState,
+  unpairFirehose,
+  useFirehoseState,
+  type FirehoseState,
+  type FirehoseStatus,
+};
+
+export type NostrEvent = {
+  id: string;
+  pubkey: string;
+  created_at: number;
+  kind: number;
+  tags: readonly (readonly string[])[];
+  content: string;
+  /** Original content byte length when the worker strips encrypted/private payloads. */
+  contentLength?: number;
+  sig?: string;
+};
+
+export type ReadFilter = {
+  ids?: readonly string[];
+  authors?: readonly string[];
+  kinds?: readonly number[];
+  since?: number;
+  until?: number;
+  limit?: number;
+  "#h"?: readonly string[];
+  "#e"?: readonly string[];
+  "#p"?: readonly string[];
+  "#d"?: readonly string[];
+};
+
+export type BridgeState = {
+  status: "live" | "connecting" | "offline" | "error";
+  pubkey: string | null;
+};
+
+export const tag = (e: NostrEvent, name: string) => e.tags.find((t) => t[0] === name)?.[1];
+export const channelOf = (e: NostrEvent) => tag(e, "h");
+export const isAgentEvent = (e: NostrEvent) => e.tags.some((t) => t[0] === "auth");
+export const ownerOf = (e: NostrEvent) => tag(e, "auth") || null;
+
+type LiveCb = (events: readonly NostrEvent[]) => void;
+type StateCb = () => void;
+
+const liveListeners = new Set<LiveCb>();
+const stateListeners = new Set<StateCb>();
+
+type NavLike = {
+  open: (target: {
+    version: 1;
+    kind: "conversation";
+    scope: { communityOrigin: string; viewer: string };
+    channelId: string;
+    messageId?: string;
+    threadRootId?: string;
+  }) => Promise<{ status: string; reason?: string }>;
+};
+
+let relayRef: RelayData | null = null;
+let hostRef: Host | undefined = undefined;
+let navRef: NavLike | null = null;
+let currentState: BridgeState = { status: "offline", pubkey: null };
+let bridgeController: AbortController | null = null;
+let activeBridgeStop: (() => void) | null = null;
+
+// Bounded LRU of recently emitted event IDs so joined channels don't double-fire
+// when both ctx.relay.subscribeLive and the direct Firehose WebSocket are live.
+const DEDUP_CAP = 16_384;
+const seenEventIds = new Set<string>();
+const seenEventOrder: string[] = [];
+
+export function resetLiveDedup(): void {
+  seenEventIds.clear();
+  seenEventOrder.length = 0;
+}
+
+function mapStatus(snap: RelaySnapshot): BridgeState["status"] {
+  if (snap.status === "ready") return "live";
+  if (snap.status === "connecting") return "connecting";
+  if (snap.status === "error") return "error";
+  return "offline";
+}
+
+function updateState(snap: RelaySnapshot | null) {
+  const next: BridgeState = snap
+    ? { status: mapStatus(snap), pubkey: snap.viewer ?? snap.session.viewer ?? null }
+    : { status: "offline", pubkey: null };
+  if (next.status === currentState.status && next.pubkey === currentState.pubkey) return;
+  currentState = next;
+  stateListeners.forEach((cb) => cb());
+}
+
+export function emitLiveEvents(events: readonly NostrEvent[]) {
+  if (!events.length) return;
+  const fresh: NostrEvent[] = [];
+  for (const e of events) {
+    // Allow periodic presence refreshes (kind 20001) through so TTLs stay current.
+    if (e.kind !== 20001 && e.id) {
+      if (seenEventIds.has(e.id)) continue;
+      seenEventIds.add(e.id);
+      seenEventOrder.push(e.id);
+      if (seenEventOrder.length > DEDUP_CAP) {
+        const oldest = seenEventOrder.shift();
+        if (oldest) seenEventIds.delete(oldest);
+      }
+    }
+    fresh.push(e);
+  }
+  if (!fresh.length) return;
+  liveListeners.forEach((cb) => {
+    try {
+      cb(fresh);
+    } catch {
+      // Isolate per-listener errors.
+    }
+  });
+}
+
+/**
+ * Bind Buzz host services without starting any background streams or processes.
+ * Observation starts only when activateRelayBridge() is called (e.g. user clicks
+ * "Start observing" or opens a visualization).
+ */
+export function configureRelayBridge(relay: RelayData, host?: Host, navigation?: NavLike): () => void {
+  relayRef = relay;
+  hostRef = host;
+  navRef = navigation ?? null;
+  updateState(relay.snapshot());
+  const stopRelayStateOnly = relay.subscribe(() => {
+    updateState(relay.snapshot());
+  });
+  return () => {
+    deactivateRelayBridge();
+    stopRelayStateOnly();
+    if (relayRef === relay) {
+      relayRef = null;
+      hostRef = undefined;
+      navRef = null;
+    }
+    resetLiveDedup();
+    updateState(null);
+  };
+}
+
+export function isRelayBridgeActive(): boolean {
+  return activeBridgeStop !== null;
+}
+
+export function activateRelayBridge(): boolean {
+  if (activeBridgeStop) return true;
+  if (!relayRef) return false;
+  activeBridgeStop = startActiveBridge(relayRef, hostRef);
+  return true;
+}
+
+export function deactivateRelayBridge(): void {
+  const stop = activeBridgeStop;
+  activeBridgeStop = null;
+  stop?.();
+}
+
+function startActiveBridge(relay: RelayData, host?: Host): () => void {
+  const controller = new AbortController();
+  bridgeController = controller;
+
+  let boundSession: RelaySnapshot["session"] | null = null;
+  let stopLive: (() => void) | null = null;
+
+  const sync = () => {
+    const snap = relay.snapshot();
+    updateState(snap);
+    setFirehoseRelay(extractRelayUrl(snap));
+    if (snap.session !== boundSession) {
+      stopLive?.();
+      stopLive = null;
+      boundSession = snap.session;
+      if (boundSession?.subscribeLive) {
+        stopLive = boundSession.subscribeLive((batch) => {
+          if (batch.events.length) emitLiveEvents(batch.events as readonly NostrEvent[]);
+        });
+      }
+    }
+  };
+
+  sync();
+  const stopRelay = relay.subscribe(sync);
+  const stopFirehose = startFirehose(host, emitLiveEvents, getCurrentRelayUrl);
+
+  return () => {
+    controller.abort();
+    if (bridgeController === controller) bridgeController = null;
+    stopFirehose();
+    stopLive?.();
+    stopLive = null;
+    stopRelay();
+  };
+}
+
+export function startRelayBridge(relay: RelayData, host?: Host, navigation?: NavLike): () => void {
+  const unbind = configureRelayBridge(relay, host, navigation);
+  activateRelayBridge();
+  return () => {
+    unbind();
+  };
+}
+
+function parseCommunityScope(scope: string | undefined): { communityOrigin: string; viewer: string } | null {
+  if (!scope) return null;
+  const at = scope.lastIndexOf(":");
+  if (at <= 0) return null;
+  return { communityOrigin: scope.slice(0, at), viewer: scope.slice(at + 1) };
+}
+
+function normalizeRelayUrl(origin: string | undefined): string | null {
+  const trimmed = origin?.trim();
+  if (!trimmed) return null;
+  const ws = trimmed.replace(/^http(s?):\/\//i, "ws$1://").replace(/\/+$/, "");
+  return /^wss?:\/\//i.test(ws) ? ws : null;
+}
+
+function extractRelayUrl(snap: RelaySnapshot | null): string | null {
+  if (!snap) return null;
+  return normalizeRelayUrl(snap.origin ?? parseCommunityScope(snap.scope)?.communityOrigin);
+}
+
+export function getCurrentRelayUrl(): string | null {
+  return relayRef ? extractRelayUrl(relayRef.snapshot()) : null;
+}
+
+export function canNavigate(): boolean {
+  if (!navRef || !relayRef) return false;
+  const snap = relayRef.snapshot() as { scope?: string };
+  return Boolean(parseCommunityScope(snap.scope));
+}
+
+export async function navigateToConversation(
+  channelId: string,
+  opts?: { messageId?: string; threadRootId?: string },
+): Promise<boolean> {
+  if (!navRef || !relayRef || !channelId) return false;
+  const snap = relayRef.snapshot() as { scope?: string };
+  const scope = parseCommunityScope(snap.scope);
+  if (!scope) return false;
+  try {
+    const res = await navRef.open({
+      version: 1,
+      kind: "conversation",
+      scope,
+      channelId,
+      ...(opts?.messageId ? { messageId: opts.messageId } : {}),
+      ...(opts?.messageId && opts?.threadRootId && opts.threadRootId !== opts.messageId
+        ? { threadRootId: opts.threadRootId }
+        : {}),
+    });
+    return res?.status === "opened";
+  } catch {
+    return false;
+  }
+}
+
+export function subscribeLive(cb: LiveCb): () => void {
+  liveListeners.add(cb);
+  return () => {
+    liveListeners.delete(cb);
+  };
+}
+
+export function subscribeRelayState(cb: StateCb): () => void {
+  stateListeners.add(cb);
+  return () => {
+    stateListeners.delete(cb);
+  };
+}
+
+export function getRelayState(): BridgeState {
+  return currentState;
+}
+
+export function useRelayState(): BridgeState {
+  const [state, setState] = React.useState<BridgeState>(() => getRelayState());
+  React.useEffect(() => {
+    setState(getRelayState());
+    return subscribeRelayState(() => setState(getRelayState()));
+  }, []);
+  return state;
+}
+
+const HEX64 = /^[0-9a-f]{64}$/;
+let lastQueryError: string | null = null;
+
+export function getLastQueryError(): string | null {
+  return lastQueryError;
+}
+
+export function knownProfileKeys(): string[] {
+  const map = relayRef?.snapshot().session.profiles.snapshot();
+  if (!map) return [];
+  const out: string[] = [];
+  for (const k of map.keys()) {
+    if (HEX64.test(k)) out.push(k);
+  }
+  return out;
+}
+
+export type ProfileSummary = {
+  pubkey: string;
+  name: string;
+  username?: string;
+  picture?: string;
+  isAgent: boolean;
+  owner?: string;
+};
+
+export type ChannelInfo = {
+  id: string;
+  name: string;
+  channelType?: string;
+  lastActivityAt?: number;
+};
+
+export type ChannelMeta = {
+  id: string;
+  name: string;
+  channelType?: "stream" | "forum" | "dm" | "solo" | "system";
+  visibility?: "public" | "private";
+  description?: string;
+  memberCount?: number;
+  archived?: boolean;
+  huddle?: boolean;
+  ttlSeconds?: number;
+  labels?: readonly string[];
+};
+
+export type TypingEntry = {
+  channelId: string;
+  threadRootId?: string;
+  pubkey: string;
+};
+
+export function peekProfile(pubkey: string): { bot?: boolean; owner?: string } | undefined {
+  const session = relayRef?.snapshot().session;
+  if (!session) return undefined;
+  const owner = session.profiles.owner?.(pubkey);
+  const profile = session.profiles.snapshot().get(pubkey) as
+    | { bot?: boolean; isAgent?: boolean; ownerPubkey?: string }
+    | undefined;
+  if (owner) return { bot: true, owner };
+  if (profile) {
+    const inferredOwner = profile.ownerPubkey;
+    const bot = Boolean(profile.bot || profile.isAgent || inferredOwner);
+    return inferredOwner ? { bot, owner: inferredOwner } : { bot };
+  }
+  return undefined;
+}
+
+export function getProfileSummary(pubkey: string): ProfileSummary {
+  const session = relayRef?.snapshot().session;
+  const short = pubkey.slice(0, 8);
+  if (!session) return { pubkey, name: short, isAgent: false };
+  const owner = session.profiles.owner?.(pubkey);
+  const profile = session.profiles.snapshot().get(pubkey) as
+    | {
+        name?: string;
+        username?: string;
+        picture?: string;
+        bot?: boolean;
+        isAgent?: boolean;
+        ownerPubkey?: string;
+        nameIsFallback?: boolean;
+      }
+    | undefined;
+  const resolvedOwner = owner || profile?.ownerPubkey;
+  const isAgent = Boolean(resolvedOwner || profile?.isAgent || profile?.bot);
+  const rawName = profile?.name?.trim() || profile?.username?.trim();
+  const name = rawName && (!profile?.nameIsFallback || rawName.length <= 16) ? rawName : short;
+  const rawPic = profile?.picture?.trim();
+  const picture = rawPic && /^https?:\/\//i.test(rawPic) ? rawPic : undefined;
+  return {
+    pubkey,
+    name,
+    username: profile?.username,
+    picture,
+    isAgent,
+    owner: resolvedOwner,
+  };
+}
+
+export function ensureProfiles(pubkeys: readonly string[]): void {
+  const session = relayRef?.snapshot().session;
+  if (!session?.profiles?.ensure) return;
+  const map = session.profiles.snapshot();
+  const missing = [...new Set(pubkeys)].filter((k) => HEX64.test(k) && !map.has(k));
+  if (!missing.length) return;
+  void session.profiles.ensure(missing).catch(() => {});
+}
+
+export function subscribeProfiles(cb: () => void): () => void {
+  const session = relayRef?.snapshot().session;
+  if (!session?.profiles?.subscribe) return () => {};
+  return session.profiles.subscribe(cb);
+}
+
+export function listChannels(): ChannelInfo[] {
+  const session = relayRef?.snapshot().session;
+  const channelsApi = session?.channels;
+  if (!channelsApi?.list) return [];
+  const list = channelsApi.list();
+  if (list.status === "idle") {
+    try {
+      channelsApi.ensureList?.();
+    } catch {
+      // ignore
+    }
+  }
+  return [...list.channels]
+    .filter((c) => !c.archived && !c.hidden)
+    .sort((a, b) => (b.lastActivityAt ?? 0) - (a.lastActivityAt ?? 0))
+    .map((c) => ({
+      id: c.id,
+      name: c.name || c.id.slice(0, 8),
+      channelType: c.channelType,
+      lastActivityAt: c.lastActivityAt,
+    }));
+}
+
+export function getChannelName(channelId: string): string | undefined {
+  const session = relayRef?.snapshot().session;
+  const channelsApi = session?.channels;
+  if (!channelsApi) return undefined;
+  const direct = channelsApi.get?.(channelId);
+  if (direct?.name) return direct.name;
+  const found = channelsApi.list?.().channels.find((c) => c.id === channelId);
+  return found?.name;
+}
+
+export function getChannelMeta(channelId: string): ChannelMeta | undefined {
+  const session = relayRef?.snapshot().session;
+  const channelsApi = session?.channels;
+  if (!channelsApi) return undefined;
+  const raw = (channelsApi.get?.(channelId) ??
+    channelsApi.list?.().channels.find((c) => c.id === channelId)) as
+    | {
+        id: string;
+        name?: string;
+        channelType?: "stream" | "forum" | "dm" | "solo" | "system";
+        visibility?: "public" | "private";
+        private?: boolean;
+        description?: string;
+        members?: readonly string[];
+        participants?: readonly string[];
+        archived?: boolean;
+        huddle?: boolean;
+        ttlSeconds?: number;
+        labels?: readonly string[];
+      }
+    | undefined;
+  if (!raw) return undefined;
+  const memberCount = raw.members?.length ?? raw.participants?.length;
+  const visibility = raw.visibility ?? (raw.private ? "private" : undefined);
+  return {
+    id: raw.id,
+    name: raw.name || raw.id.slice(0, 8),
+    channelType: raw.channelType,
+    visibility,
+    description: raw.description,
+    memberCount,
+    archived: raw.archived,
+    huddle: raw.huddle,
+    ttlSeconds: raw.ttlSeconds,
+    labels: raw.labels,
+  };
+}
+
+export function subscribeChannels(cb: () => void): () => void {
+  const session = relayRef?.snapshot().session;
+  if (!session?.channels?.subscribeList) return () => {};
+  return session.channels.subscribeList(cb);
+}
+
+export function getTypingSnapshot(): readonly TypingEntry[] {
+  const session = relayRef?.snapshot().session;
+  if (!session?.typing?.snapshot) return [];
+  return session.typing.snapshot();
+}
+
+export function subscribeTyping(cb: () => void): () => void {
+  const session = relayRef?.snapshot().session;
+  if (!session?.typing?.subscribe) return () => {};
+  return session.typing.subscribe(cb);
+}
+
+export const MAX_READ_LIMIT = 500;
+export const FIREHOSE_READ_LIMIT = 1000;
+
+export async function queryEvents(
+  filter: ReadFilter,
+  opts?: { timeoutMs?: number; signal?: AbortSignal; max?: number },
+): Promise<readonly NostrEvent[]> {
+  const signals: AbortSignal[] = [];
+  if (bridgeController) signals.push(bridgeController.signal);
+  if (opts?.signal) signals.push(opts.signal);
+  if (opts?.timeoutMs) signals.push(AbortSignal.timeout(opts.timeoutMs));
+  const signal = signals.length > 1 ? AbortSignal.any(signals) : signals[0];
+
+  // Prefer the direct Firehose WebSocket when live (1,000 events/page, no HTTP throttling),
+  // EXCEPT for kind 20001 presence lookups: only Buzz's HTTP bridge synthesizes kind 20001 from Redis.
+  if (isFirehoseLive() && !filter.kinds?.includes(20001)) {
+    try {
+      const fhLimit = Math.min(FIREHOSE_READ_LIMIT, Math.max(1, filter.limit ?? FIREHOSE_READ_LIMIT));
+      const fhMax = opts?.max !== undefined ? Math.max(fhLimit, opts.max) : fhLimit;
+      const events = await firehoseQuery(
+        { ...filter, limit: fhLimit },
+        { max: fhMax, timeoutMs: opts?.timeoutMs ?? 25_000, signal },
+      );
+      lastQueryError = null;
+      return events;
+    } catch (err) {
+      if (signal?.aborted) throw err;
+      // Fall through to ctx.relay if the firehose drops mid-query.
+    }
+  }
+
+  const snap = relayRef?.snapshot();
+  if (!snap || snap.status !== "ready") {
+    throw new Error("Relay is not ready");
+  }
+  const normalized = {
+    ...filter,
+    limit: Math.min(MAX_READ_LIMIT, Math.max(1, filter.limit ?? MAX_READ_LIMIT)),
+  };
+  const readOpts = signal ? { signal } : {};
+
+  if (snap.session.snapshotRead) {
+    try {
+      const events = await snap.session.snapshotRead([normalized as never], readOpts);
+      lastQueryError = null;
+      return events as readonly NostrEvent[];
+    } catch (err) {
+      if (signal?.aborted) throw err;
+      const msg = err instanceof Error ? err.message : String(err);
+      lastQueryError = msg;
+      console.warn("[buzz-vizz] snapshotRead failed:", msg, normalized);
+      if (!snap.session.readRemote) throw err;
+      try {
+        const events = await snap.session.readRemote([normalized as never], readOpts);
+        lastQueryError = null;
+        return events as readonly NostrEvent[];
+      } catch (err2) {
+        lastQueryError = err2 instanceof Error ? err2.message : String(err2);
+        throw err2;
+      }
+    }
+  }
+
+  if (!snap.session.readRemote) {
+    throw new Error("Relay reader is not available");
+  }
+  try {
+    const events = await snap.session.readRemote([normalized as never], readOpts);
+    lastQueryError = null;
+    return events as readonly NostrEvent[];
+  } catch (err) {
+    lastQueryError = err instanceof Error ? err.message : String(err);
+    throw err;
+  }
+}
+
+/**
+ * Page a finite query backwards with `until`. Uses the Firehose WebSocket directly when live
+ * (1,000 events/page in a single worker round-trip), otherwise pages ctx.relay at 500/page.
+ */
+export async function queryEventsPaged(
+  filter: ReadFilter,
+  opts?: { maxEvents?: number; timeoutMs?: number; signal?: AbortSignal },
+): Promise<NostrEvent[]> {
+  const maxEvents = opts?.maxEvents ?? 20_000;
+  if (isFirehoseLive()) {
+    try {
+      const events = await firehoseQuery(
+        { ...filter, limit: Math.min(FIREHOSE_READ_LIMIT, maxEvents) },
+        { max: maxEvents, timeoutMs: opts?.timeoutMs ?? 60_000, signal: opts?.signal },
+      );
+      return [...events];
+    } catch (err) {
+      if (opts?.signal?.aborted || bridgeController?.signal.aborted) throw err;
+      // Fall through to ctx.relay if the firehose drops.
+    }
+  }
+  const pageSize = Math.min(MAX_READ_LIMIT, Math.max(1, filter.limit ?? MAX_READ_LIMIT));
+  const out: NostrEvent[] = [];
+  const seen = new Set<string>();
+  let until = filter.until;
+
+  while (out.length < maxEvents) {
+    const req: ReadFilter = { ...filter, limit: Math.min(pageSize, maxEvents - out.length) };
+    if (until !== undefined) req.until = until;
+    const got = await queryEvents(req, opts);
+    if (!got.length) break;
+    let oldest = Infinity;
+    let fresh = 0;
+    for (const e of got) {
+      if (e.created_at < oldest) oldest = e.created_at;
+      if (seen.has(e.id)) continue;
+      seen.add(e.id);
+      out.push(e);
+      fresh++;
+    }
+    if (got.length < pageSize || fresh === 0 || !Number.isFinite(oldest)) break;
+    until = oldest;
+    if (filter.since !== undefined && until < filter.since) break;
+  }
+  return out;
+}
+
+/**
+ * Fetch presence heartbeats (kind 20001) in batches of 256 authors (Buzz's HTTP presence
+ * admission cap) and feed them into the live event stream so Presence shows who is online/away.
+ *
+ * Buzz's HTTP bridge synthesizes kind 20001 events signed by the relay keypair with the
+ * subject's pubkey in the `["p", pubkey]` tag; unwrap that tag so each person maps to
+ * their own dot instead of collapsing onto the relay's pubkey.
+ */
+const PRESENCE_BATCH = 256;
+const PRESENCE_CONCURRENCY = 4;
+export async function pollPresenceForAuthors(authors: readonly string[], signal?: AbortSignal): Promise<number> {
+  const unique = [...new Set(authors)].filter((k) => HEX64.test(k));
+  if (!unique.length) return 0;
+  const batches: string[][] = [];
+  for (let i = 0; i < unique.length; i += PRESENCE_BATCH) {
+    batches.push(unique.slice(i, i + PRESENCE_BATCH));
+  }
+  let cursor = 0;
+  let total = 0;
+  const worker = async () => {
+    while (cursor < batches.length) {
+      if (signal?.aborted || bridgeController?.signal.aborted) break;
+      const batch = batches[cursor++];
+      try {
+        const got = await queryEvents(
+          { kinds: [20001], authors: batch, limit: batch.length },
+          { timeoutMs: 15_000, signal },
+        );
+        if (got.length) {
+          const unwrapped = got.map((e) => {
+            const subject = tag(e, "p");
+            return subject && HEX64.test(subject) ? { ...e, pubkey: subject } : e;
+          });
+          total += unwrapped.length;
+          emitLiveEvents(unwrapped);
+        }
+      } catch {
+        // Best effort: skip failed batch and continue.
+      }
+    }
+  };
+  await Promise.all(
+    Array.from({ length: Math.min(PRESENCE_CONCURRENCY, batches.length) }, () => worker()),
+  );
+  return total;
+}

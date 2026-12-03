@@ -1,0 +1,22 @@
+{
+  "id": "xyz.block.buzz-vizz",
+  "name": "Buzz Vizz",
+  "apiVersion": 1,
+  "description": "Read-only live and historical relay visualizations for Buzz.",
+  "discovery": {
+    "category": "people-and-communities",
+    "tags": ["visualization", "nostr", "relay", "agents", "telemetry"]
+  },
+  "host": {
+    "processes": [
+      {
+        "id": "firehose",
+        "program": "node",
+        "args": [
+          "-e",
+          "const c=require('node:crypto'),rl=require('node:readline');const r=rl.createInterface({input:process.stdin,crlfDelay:Infinity});let started=false,cb=null;const emit=(o)=>process.stdout.write(JSON.stringify(o)+'\\n');r.on('line',(line)=>{if(!started){started=true;const src=Buffer.from(line,'base64').toString('utf8');if(c.createHash('sha256').update(src).digest('hex')!=='39e19c631354d42777e395ace186d26208aa7b92f9df9dd22c63a43d6899ced0')process.exit(2);const fn=new Function('require','process','console','Buffer','WebSocket','fetch','AbortSignal','setTimeout','clearTimeout','setInterval','clearInterval','onCommand','emit',src);fn(require,process,console,Buffer,WebSocket,fetch,AbortSignal,setTimeout,clearTimeout,setInterval,clearInterval,(f)=>{cb=f;},emit);return;}if(!cb||!line.trim())return;try{Promise.resolve(cb(JSON.parse(line))).catch(()=>{});}catch{}});r.on('close',()=>process.exit(0));"
+        ]
+      }
+    ]
+  }
+}

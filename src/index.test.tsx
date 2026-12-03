@@ -1,0 +1,1964 @@
+import * as React from "react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { apply, inject } from "./index";
+import workerSource from "./firehose-worker.cjs?raw";
+import manifestRaw from "../manifest.json?raw";
+import { pollPresenceForAuthors, subscribeLive, type NostrEvent } from "./relay-bridge";
+import {
+  extractReferencedEventIds,
+  pickHonestColumnSpread,
+  readStreamPalette,
+  resolveStreamEventTimeMs,
+  type StreamPunch,
+} from "./art-stream-types";
+import { collectTraceableLinks } from "./art-stream-renderers";
+import {
+  DAY_MS,
+  buildConnectomeGraph,
+  classifyGraphTraces,
+  computeMindFocus,
+  createRedactionMap,
+  describeContentShape,
+  describeEventTags,
+  extractBuzzLinks,
+  formatDayLabel,
+  latencyBarRatio,
+  localDayEndMs,
+  localDayStartMs,
+  orderChannelsStationary,
+  parseTraceInput,
+  shiftLocalDayMs,
+  traceCausalPathway,
+} from "./art-connectome-model";
+import {
+  computePlateLayout,
+  findNearestMark,
+  getPlateTheme,
+  renderBasePlate,
+  renderInteractiveOverlay,
+} from "./art-trace-plates";
+
+function makeRelayMock() {
+  const snapshotRead = vi.fn(async (_filters: readonly { kinds?: readonly number[] }[]) => [] as NostrEvent[]);
+  const readRemote = vi.fn(async (_filters: readonly { kinds?: readonly number[] }[]) => [] as NostrEvent[]);
+  const session = {
+    viewer: "a".repeat(64),
+    subscribeLive: vi.fn(() => () => {}),
+    snapshotRead,
+    readRemote,
+    profiles: {
+      snapshot: () => new Map(),
+      subscribe: () => () => {},
+      ensure: async () => {},
+      owner: () => undefined,
+    },
+  };
+  return {
+    snapshotRead,
+    readRemote,
+    relay: {
+      snapshot: () => ({ status: "ready" as const, generation: 1, session, viewer: session.viewer }),
+      subscribe: vi.fn(() => () => {}),
+      retry: vi.fn(),
+      disconnect: vi.fn(),
+      clearCache: vi.fn(async () => {}),
+    },
+  };
+}
+
+function makeCanvasCtxMock() {
+  return {
+    clearRect: vi.fn(),
+    fillRect: vi.fn(),
+    rect: vi.fn(),
+    clip: vi.fn(),
+    createImageData: (w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4), width: w, height: h }),
+    getImageData: (_x: number, _y: number, w: number, h: number) => ({
+      data: new Uint8ClampedArray(w * h * 4),
+      width: w,
+      height: h,
+    }),
+    putImageData: vi.fn(),
+    drawImage: vi.fn(),
+    beginPath: vi.fn(),
+    closePath: vi.fn(),
+    arc: vi.fn(),
+    moveTo: vi.fn(),
+    lineTo: vi.fn(),
+    quadraticCurveTo: vi.fn(),
+    bezierCurveTo: vi.fn(),
+    setLineDash: vi.fn(),
+    stroke: vi.fn(),
+    fill: vi.fn(),
+    save: vi.fn(),
+    restore: vi.fn(),
+    scale: vi.fn(),
+    translate: vi.fn(),
+    rotate: vi.fn(),
+    setTransform: vi.fn(),
+    fillText: vi.fn(),
+    strokeText: vi.fn(),
+    measureText: () => ({ width: 10 }),
+    createRadialGradient: () => ({ addColorStop: vi.fn() }),
+    createLinearGradient: () => ({ addColorStop: vi.fn() }),
+  };
+}
+
+function setupDomMocks() {
+  const ctx2d = makeCanvasCtxMock();
+  if (typeof globalThis.ResizeObserver === "undefined") {
+    globalThis.ResizeObserver = class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    } as unknown as typeof ResizeObserver;
+  }
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(ctx2d as unknown as CanvasRenderingContext2D);
+  if (!window.matchMedia) {
+    Object.defineProperty(window, "matchMedia", {
+      writable: true,
+      value: vi.fn().mockImplementation((query: string) => ({
+        matches: false,
+        media: query,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn(),
+      })),
+    });
+  }
+}
+
+describe("xyz.block.buzz-vizz", () => {
+  afterEach(() => {
+    cleanup();
+    try {
+      window.localStorage?.clear?.();
+    } catch {
+      // ignore in environments without storage
+    }
+  });
+
+  it("declares react, pages, panels, relay, host, conversation, and navigation in inject", () => {
+    expect(inject).toEqual(["react", "pages", "panels", "relay", "host", "conversation", "navigation"]);
+  });
+
+  it("registers Buzz Vizz page and side panel, uses snapshotRead, and switches between Presence, Typing, and Coronagraph", () => {
+    setupDomMocks();
+    const pages: { id: string; title: string; component: React.ComponentType }[] = [];
+    const panels: {
+      id: string;
+      title: string;
+      channelPlacement?: string;
+      channelLauncher?: React.ComponentType;
+      channelMenu?: { label: string };
+      matches: (target: string) => boolean;
+      component: React.ComponentType;
+    }[] = [];
+    const cleanups: (() => void)[] = [];
+    const { relay, snapshotRead, readRemote } = makeRelayMock();
+
+    apply({
+      react: React,
+      relay,
+      effect: (fn: () => () => void) => {
+        const stop = fn();
+        if (stop) cleanups.push(stop);
+      },
+      pages: {
+        register: (p: { id: string; title: string; component: React.ComponentType }) => {
+          pages.push(p);
+        },
+      },
+      panels: {
+        register: (p: (typeof panels)[number]) => {
+          panels.push(p);
+        },
+      },
+    } as never);
+
+    expect(pages).toHaveLength(1);
+    expect(pages[0].title).toBe("Buzz Vizz");
+    expect(panels).toHaveLength(1);
+    expect(panels[0]).toMatchObject({
+      id: "vizz",
+      title: "Buzz Vizz",
+      channelPlacement: "side",
+      channelMenu: { label: "Buzz Vizz" },
+    });
+    expect(panels[0].matches("buzz-vizz:panel")).toBe(true);
+    expect(panels[0].matches("other")).toBe(false);
+    expect(document.querySelector("style[data-buzz-vizz]")).not.toBeNull();
+
+    // Demand-driven: zero relay queries while Buzz Vizz has not been started
+    expect(snapshotRead).not.toHaveBeenCalled();
+    expect(readRemote).not.toHaveBeenCalled();
+
+    // Render side panel — opens on the Tufte Small Multiples Gallery landing page in standby
+    const Panel = panels[0].component;
+    render(React.createElement(Panel));
+
+    expect(screen.getByRole("button", { name: "Start observing" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Clear cache" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Presence/i })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Typing/i })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Coronagraph/i })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Trace/i })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Stream/i })).toBeTruthy();
+
+    // Clicking a watch-sized gallery tile initiates observation and opens that visualization
+    fireEvent.click(screen.getByRole("button", { name: /Presence/i }));
+
+    // Queries go through snapshotRead (not readRemote) for relay-wide visibility
+    expect(snapshotRead).toHaveBeenCalled();
+    expect(readRemote).not.toHaveBeenCalled();
+
+    // Presence in Ungrouped mode, with ← Gallery and inline viz switcher
+    expect(screen.getByRole("button", { name: /Gallery/i })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Presence" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Typing" })).toBeTruthy();
+    const ungroupedBtn = screen.getByRole("button", { name: "Ungrouped" });
+    const groupByChBtn = screen.getByRole("button", { name: "Group by channel" });
+    expect(ungroupedBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(groupByChBtn.getAttribute("aria-pressed")).toBe("false");
+    fireEvent.click(groupByChBtn);
+    expect(groupByChBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(ungroupedBtn.getAttribute("aria-pressed")).toBe("false");
+    fireEvent.click(ungroupedBtn);
+    expect(ungroupedBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByRole("button", { name: /Find me/i })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Play sequence/i })).toBeTruthy();
+
+    // Switch directly to Typing via inline switcher
+    fireEvent.click(screen.getByRole("button", { name: "Typing" }));
+    expect(screen.getByRole("button", { name: "Typing" }).getAttribute("aria-current")).toBe("page");
+    expect(screen.getByRole("img", { name: /Typing across the relay, as a field of keys/i })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Unmute typing sound/i })).toBeTruthy();
+    expect(screen.getByText(/typing\/s/i)).toBeTruthy();
+
+    // Switch directly to Coronagraph via inline switcher
+    fireEvent.click(screen.getByRole("button", { name: "Coronagraph" }));
+    expect(screen.getByRole("button", { name: "Coronagraph" }).getAttribute("aria-current")).toBe("page");
+    expect(screen.getByRole("img", { name: "Section through the relay" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Find me/i })).toBeNull();
+
+    // Return to Gallery home via ← Gallery
+    fireEvent.click(screen.getByRole("button", { name: /Gallery/i }));
+    expect(screen.getByRole("region", { name: "Relay observer status" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Pause" })).toBeTruthy();
+
+    // Teardown removes injected stylesheet
+    for (const stop of cleanups) stop();
+    expect(document.querySelector("style[data-buzz-vizz]")).toBeNull();
+  });
+
+  it("unwraps relay-synthesized kind 20001 p-tags onto subject pubkeys", async () => {
+    const relayPubkey = "0".repeat(64);
+    const alice = "1".repeat(64);
+    const bob = "2".repeat(64);
+    const { relay, snapshotRead } = makeRelayMock();
+    snapshotRead.mockImplementation(async (filters: readonly { kinds?: readonly number[] }[]) => {
+      if (filters[0]?.kinds?.includes(20001)) {
+        return [
+          { id: "e1", pubkey: relayPubkey, created_at: 1000, kind: 20001, tags: [["p", alice]], content: "online" },
+          { id: "e2", pubkey: relayPubkey, created_at: 1000, kind: 20001, tags: [["p", bob]], content: "away" },
+        ] as never;
+      }
+      return [];
+    });
+
+    const cleanups: (() => void)[] = [];
+    apply({
+      react: React,
+      relay,
+      effect: (fn: () => () => void) => {
+        const stop = fn();
+        if (stop) cleanups.push(stop);
+      },
+      pages: { register: vi.fn() },
+      panels: { register: vi.fn() },
+    } as never);
+
+    const seen: NostrEvent[] = [];
+    const off = subscribeLive((batch) => seen.push(...batch));
+    const count = await pollPresenceForAuthors([alice, bob]);
+    off();
+    for (const stop of cleanups) stop();
+
+    expect(count).toBe(2);
+    expect(seen.map((e) => [e.pubkey, e.content])).toEqual([
+      [alice, "online"],
+      [bob, "away"],
+    ]);
+  });
+
+  it("spawns firehose worker, shows Connect Firehose when unpaired, and streams live events once live", async () => {
+    setupDomMocks();
+    const pages: { id: string; title: string; component: React.ComponentType }[] = [];
+    const cleanups: (() => void)[] = [];
+    const { relay } = makeRelayMock();
+
+    let emitStdout: ((data: string) => void) | undefined;
+    const writes: string[] = [];
+    const kill = vi.fn(async () => {});
+    const spawn = vi.fn(async (_id: string, opts?: { onStdout?: (s: string) => void }) => {
+      emitStdout = opts?.onStdout;
+      return {
+        write: vi.fn(async (data: string) => {
+          writes.push(data);
+        }),
+        end: vi.fn(async () => {}),
+        kill,
+        exited: new Promise<number | null>(() => {}),
+      };
+    });
+
+    apply({
+      react: React,
+      relay,
+      host: { spawn, runCommand: vi.fn(), request: vi.fn() },
+      effect: (fn: () => () => void) => {
+        const stop = fn();
+        if (stop) cleanups.push(stop);
+      },
+      pages: {
+        register: (p: { id: string; title: string; component: React.ComponentType }) => {
+          pages.push(p);
+        },
+      },
+      panels: { register: vi.fn() },
+    } as never);
+
+    // Demand-driven: firehose worker does NOT spawn on apply(ctx) while Buzz Vizz is idle
+    expect(spawn).not.toHaveBeenCalled();
+
+    const Page = pages[0].component;
+    render(React.createElement(Page));
+
+    // Click "Start observing" on the landing page to initiate observation
+    fireEvent.click(screen.getByRole("button", { name: "Start observing" }));
+    expect(spawn).toHaveBeenCalledWith("firehose", expect.objectContaining({ onStdout: expect.any(Function) }));
+
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(writes.length).toBe(2);
+    expect(JSON.parse(writes[1])).toEqual({ cmd: "start" });
+
+    // Open Presence tile so in-viz banner & observer menu are visible
+    fireEvent.click(screen.getByRole("button", { name: /Presence/i }));
+
+    emitStdout?.(`${JSON.stringify({ type: "status", status: "unpaired", channels: 0, paired: false })}\n`);
+    expect(await screen.findByRole("button", { name: /Connect direct stream/i })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: /Connect direct stream/i }));
+    expect(writes.some((w) => w.includes('"cmd":"pair"'))).toBe(true);
+
+    const received: NostrEvent[] = [];
+    const off = subscribeLive((batch) => received.push(...batch));
+    emitStdout?.(`${JSON.stringify({ type: "status", status: "live", channels: 7245, paired: true })}\n`);
+    emitStdout?.(
+      `${JSON.stringify({
+        type: "events",
+        events: [
+          { id: "ev-live", pubkey: "3".repeat(64), created_at: 2000, kind: 20002, tags: [], content: "" },
+          { id: "ev-live", pubkey: "3".repeat(64), created_at: 2000, kind: 20002, tags: [], content: "" },
+        ],
+      })}\n`,
+    );
+    const observingBtn = await screen.findByRole("button", { name: /Observing · 7,245 ch/i });
+    expect(observingBtn).toBeTruthy();
+    // Bounded event.id dedup drops the duplicate live delivery
+    expect(received.map((e) => e.id)).toEqual(["ev-live"]);
+
+    // Clicking Observing opens the observation menu with Clear all caches, Pause observing, & Disconnect direct stream
+    fireEvent.click(observingBtn);
+    const clearItem = screen.getByRole("menuitem", { name: /Clear all caches/i });
+    expect(clearItem).toBeTruthy();
+    fireEvent.click(clearItem);
+    await Promise.resolve();
+    expect(writes.some((w) => w.includes('"cmd":"clearCache"'))).toBe(true);
+
+    fireEvent.click(screen.getByRole("button", { name: /Observing · 7,245 ch/i }));
+    fireEvent.click(screen.getByRole("menuitem", { name: /Disconnect direct stream/i }));
+    expect(writes.some((w) => w.includes('"cmd":"unpair"'))).toBe(true);
+
+    off();
+    for (const stop of cleanups) stop();
+    expect(kill).toHaveBeenCalled();
+  });
+
+  it("renders all three 24-hour gestural Trace plates (Score, Dial, Cascade), pins cross-channel traces, and opens messages in Buzz", async () => {
+    setupDomMocks();
+    const humanPk = "1".repeat(64);
+    const agentPk = "2".repeat(64);
+    const msg1 = "a".repeat(64);
+    const msg2 = "b".repeat(64);
+    const msg3 = "c".repeat(64);
+    const ch1 = "11111111-1111-4111-8111-111111111111";
+    const ch2 = "22222222-2222-4222-8222-222222222222";
+
+    const profilesMap = new Map([
+      [humanPk, { name: "alice", username: "alice" }],
+      [agentPk, { name: "Atlas", username: "atlas", isAgent: true as const, ownerPubkey: humanPk }],
+    ]);
+
+    const nowSec = Math.floor(Date.now() / 1000);
+    const traceEvents: NostrEvent[] = [
+      {
+        id: msg1,
+        pubkey: humanPk,
+        created_at: nowSec - 600,
+        kind: 9,
+        tags: [
+          ["h", ch1],
+          ["p", agentPk],
+          ["ms", "100"],
+        ],
+        content: "can we draw all 24 hours as gestural ink plates?",
+      },
+      {
+        id: msg2,
+        pubkey: agentPk,
+        created_at: nowSec - 594,
+        kind: 9,
+        tags: [
+          ["h", ch1],
+          ["auth", humanPk],
+          ["buzz:request", msg1],
+          ["ms", "500"],
+        ],
+        content: "Yes — Marey Score, 24-Hour Dial, and Cascade Field.",
+      },
+      {
+        id: msg3,
+        pubkey: humanPk,
+        created_at: nowSec - 560,
+        kind: 9,
+        tags: [
+          ["h", ch2],
+          ["ms", "0"],
+        ],
+        content: `Sharing update from buzz://message?channel=${ch1}&id=${msg2}`,
+      },
+    ];
+
+    const snapshotRead = vi.fn(async (filters: readonly { "#h"?: readonly string[]; ids?: readonly string[] }[]) => {
+      if (filters[0]?.ids?.includes(msg2)) return [traceEvents[1]];
+      return traceEvents;
+    });
+
+    const openNav = vi.fn(async () => ({ status: "opened" }));
+
+    const session = {
+      viewer: humanPk,
+      subscribeLive: vi.fn(() => () => {}),
+      snapshotRead,
+      readRemote: vi.fn(async () => []),
+      profiles: {
+        snapshot: () => profilesMap,
+        subscribe: () => () => {},
+        ensure: async () => {},
+        owner: (pk: string) => (pk === agentPk ? humanPk : undefined),
+      },
+      channels: {
+        list: () => ({
+          status: "ready" as const,
+          channels: [
+            { id: ch1, name: "design-sync", lastActivityAt: nowSec - 594 },
+            { id: ch2, name: "plugin-marketplace", lastActivityAt: nowSec - 560 },
+          ],
+        }),
+        get: (id: string) =>
+          id === ch1
+            ? { id: ch1, name: "design-sync" }
+            : id === ch2
+              ? { id: ch2, name: "plugin-marketplace" }
+              : undefined,
+        subscribeList: () => () => {},
+        ensureList: () => {},
+      },
+      typing: {
+        snapshot: () => [],
+        subscribe: () => () => {},
+      },
+    };
+
+    const relay = {
+      snapshot: () => ({
+        status: "ready" as const,
+        generation: 1,
+        scope: `wss://buzz.example:${humanPk}`,
+        session,
+        viewer: humanPk,
+      }),
+      subscribe: vi.fn(() => () => {}),
+      retry: vi.fn(),
+      disconnect: vi.fn(),
+      clearCache: vi.fn(async () => {}),
+    };
+
+    const panels: { component: React.ComponentType<Record<string, unknown>>; matches: (t: string) => boolean }[] = [];
+    const actions: { id: string; title: string; component: React.ComponentType<Record<string, unknown>> }[] = [];
+    const cleanups: (() => void)[] = [];
+
+    apply({
+      react: React,
+      relay,
+      navigation: { open: openNav },
+      effect: (fn: () => () => void) => {
+        const stop = fn();
+        if (stop) cleanups.push(stop);
+      },
+      pages: { register: vi.fn() },
+      panels: { register: (p: (typeof panels)[number]) => panels.push(p) },
+      conversation: { registerMessageAction: (a: (typeof actions)[number]) => actions.push(a) },
+    } as never);
+
+    expect(actions).toHaveLength(1);
+    expect(actions[0]).toMatchObject({ id: "trace-message", title: "Trace in Buzz Vizz" });
+
+    // Invoking the message action opens buzz-vizz:trace:<id>?h=<ch>
+    const openMock = vi.fn(() => true);
+    const closeMock = vi.fn();
+    const ActionComp = actions[0].component;
+    const actionRender = render(
+      React.createElement(ActionComp, {
+        message: { id: msg2, channelId: ch1 },
+        open: openMock,
+        close: closeMock,
+      }),
+    );
+    expect(openMock).toHaveBeenCalledWith(`buzz-vizz:trace:${msg2}?h=${encodeURIComponent(ch1)}`);
+    expect(closeMock).toHaveBeenCalled();
+    actionRender.unmount();
+
+    // Render panel opened directly onto msg2 trace target
+    const Panel = panels[0].component;
+    render(
+      React.createElement(Panel, {
+        target: `buzz-vizz:trace:${msg2}?h=${encodeURIComponent(ch1)}`,
+        channelContext: { channelId: ch1, channelName: "design-sync" },
+        close: vi.fn(),
+      }),
+    );
+
+    // Automatically opens Trace on 24-Hour Dial + sparse public-safe Nostr Linkage Sheet
+    const sheet = await screen.findByLabelText("Nostr linkage sheet");
+    expect(sheet).toBeTruthy();
+    expect(screen.getByRole("img", { name: /24-Hour Dial/i })).toBeTruthy();
+    expect(screen.getByText(/rings: inner quiet → outer busiest/i)).toBeTruthy();
+    // Verify plate button order: Dial, Score, Cascade
+    const plateGroup = screen.getByRole("group", { name: "Trace plate" });
+    expect([...plateGroup.querySelectorAll("button")].map((b) => b.textContent)).toEqual(["Dial", "Score", "Cascade"]);
+    expect(screen.getByText(/Cross-channel/i)).toBeTruthy();
+    expect(screen.getByText(/3 events/i)).toBeTruthy();
+    expect(screen.getByText(/buzz:request → 01/i)).toBeTruthy();
+    expect(screen.getByText(/buzz:\/\/ cite → 02/i)).toBeTruthy();
+    expect(screen.getAllByText(/kind:9/i).length).toBe(3);
+    // SVG hairline DAG rail visually connects the 3 events (2 parent->child edges + 3 nodes)
+    expect(sheet.querySelectorAll("svg.bv-ls-rail path.bv-ls-rail-edge").length).toBe(2);
+    expect(sheet.querySelectorAll("svg.bv-ls-rail circle.bv-ls-rail-node").length).toBe(3);
+    // Mad Libs-style top-level trace overview describes actor role, label, channel span, and participant counts
+    const overview = screen.getByLabelText("Trace overview");
+    expect(overview.textContent).toMatch(/This trace starts with human alice in #design-sync, followed by 2 events across 2 channels involving 1 human and 1 agent/i);
+
+    // Public-safe by default: zero raw message prose is shown until Peek is explicitly enabled
+    expect(screen.queryByText(/Yes — Marey Score, 24-Hour Dial, and Cascade Field/i)).toBeNull();
+    expect(screen.queryByText(/can we draw all 24 hours as gestural ink plates\?/i)).toBeNull();
+    // + Bridges is gone from the toolbar
+    expect(screen.queryByRole("button", { name: /\+ Bridges/i })).toBeNull();
+
+    // Opt-in local Peek shows text and toggles cleanly back off
+    fireEvent.click(screen.getByRole("button", { name: "Peek" }));
+    expect(screen.getByText(/Yes — Marey Score, 24-Hour Dial, and Cascade Field/i)).toBeTruthy();
+    expect(screen.getByText(/can we draw all 24 hours as gestural ink plates\?/i)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Hide text" }));
+    expect(screen.queryByText(/Yes — Marey Score, 24-Hour Dial, and Cascade Field/i)).toBeNull();
+
+    // Step forward to msg3 and back to msg2
+    expect(screen.getByText("02/03")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Next step" }));
+    expect(screen.getByText("03/03")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Previous step" }));
+    expect(screen.getByText("02/03")).toBeTruthy();
+
+    // Open in Buzz acts on the focused step (msg2)
+    fireEvent.click(screen.getByRole("button", { name: /Open in Buzz/i }));
+    expect(openNav).toHaveBeenCalledWith(
+      expect.objectContaining({
+        version: 1,
+        kind: "conversation",
+        channelId: ch1,
+        messageId: msg2,
+      }),
+    );
+
+    // Frame button zooms into the trace's time span and flips to 24h
+    fireEvent.click(screen.getByRole("button", { name: "Frame" }));
+    expect(screen.getByRole("button", { name: "24h" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "24h" }));
+    expect(screen.getByRole("button", { name: "Frame" })).toBeTruthy();
+
+    // Trace Type filter ribbon counts and filters cleanly
+    const crossFilterBtn = screen.getByRole("button", { name: /Cross-Ch/i });
+    expect(crossFilterBtn.textContent).toContain("1");
+    fireEvent.click(crossFilterBtn);
+    expect(crossFilterBtn.getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(crossFilterBtn);
+    expect(crossFilterBtn.getAttribute("aria-pressed")).toBe("false");
+
+    // Public (Redact) mode pseudonymizes names, hides Peek & Open in Buzz, and stamps PUBLIC
+    fireEvent.click(screen.getByRole("button", { name: "Public" }));
+    expect(screen.getByRole("button", { name: "Public" }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.queryByRole("button", { name: "Peek" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Open in Buzz/i })).toBeNull();
+    expect(screen.getByText("PUBLIC")).toBeTruthy();
+    expect(screen.getAllByText(/#ch-01/i).length).toBeGreaterThanOrEqual(1);
+    expect(screen.queryByText(/#design-sync/i)).toBeNull();
+    // Turn Public mode back off
+    fireEvent.click(screen.getByRole("button", { name: "Public" }));
+    expect(screen.getByRole("button", { name: "Peek" })).toBeTruthy();
+
+    // Switch through Score and Cascade (Dial was default first)
+    fireEvent.click(screen.getByRole("button", { name: "Score" }));
+    expect(screen.getByRole("button", { name: "Score" }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByRole("img", { name: /Marey Score/i })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Cascade" }));
+    expect(screen.getByRole("button", { name: "Cascade" }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByRole("img", { name: /Cascade Field/i })).toBeTruthy();
+    expect(screen.getByText(/y-axis: reply depth from origin/i)).toBeTruthy();
+
+    // Vertical wheel zooms into the chart and reveals Reset day; horizontal wheel pans smoothly without resetting
+    const cascadeCanvas = screen.getByRole("img", { name: /Cascade Field/i });
+    fireEvent.wheel(cascadeCanvas, { deltaY: -80, deltaX: 0, clientX: 400, clientY: 200 });
+    expect(screen.getByRole("button", { name: "Reset day" })).toBeTruthy();
+    fireEvent.wheel(cascadeCanvas, { deltaY: 0, deltaX: 60, clientX: 400, clientY: 200 });
+    expect(screen.getByRole("button", { name: "Reset day" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Reset day" }));
+    expect(screen.queryByRole("button", { name: "Reset day" })).toBeNull();
+
+    // Toggle My Fleet
+    fireEvent.click(screen.getByRole("button", { name: "My Fleet" }));
+    expect(screen.getByRole("button", { name: "My Fleet" }).getAttribute("aria-pressed")).toBe("true");
+
+    // Day pagination: Next day and Today are disabled on Today; Previous day queries yesterday's full 00:00–24:00 window and enables Today
+    const prevDayBtn = screen.getByRole("button", { name: "Previous day" });
+    const nextDayBtn = screen.getByRole("button", { name: "Next day" }) as HTMLButtonElement;
+    const todayBtn = screen.getByRole("button", { name: "Today" }) as HTMLButtonElement;
+    expect(nextDayBtn.disabled).toBe(true);
+    expect(todayBtn.disabled).toBe(true);
+
+    fireEvent.click(prevDayBtn);
+    expect((screen.getByRole("button", { name: "Today" }) as HTMLButtonElement).disabled).toBe(false);
+    expect((screen.getByRole("button", { name: "Next day" }) as HTMLButtonElement).disabled).toBe(false);
+
+    // Verify yesterday's exact local-day [since, until] range was covered by parallel slices
+    const yestStartSec = Math.floor(shiftLocalDayMs(localDayStartMs(Date.now()), -1) / 1000);
+    const yestEndSec = Math.floor(localDayEndMs(shiftLocalDayMs(localDayStartMs(Date.now()), -1)) / 1000) - 1;
+    await vi.waitFor(() => {
+      const yestCalls = snapshotRead.mock.calls
+        .map((call) => call[0]?.[0] as { since?: number; until?: number } | undefined)
+        .filter((f): f is { since: number; until: number } =>
+          Boolean(f && typeof f.since === "number" && typeof f.until === "number" && f.since >= yestStartSec && f.until <= yestEndSec),
+        );
+      expect(yestCalls.length).toBeGreaterThanOrEqual(1);
+      expect(Math.min(...yestCalls.map((f) => f.since))).toBe(yestStartSec);
+      expect(Math.max(...yestCalls.map((f) => f.until))).toBe(yestEndSec);
+    });
+
+    // Clicking the date trigger opens the calendar popover with month grid & quick jumps
+    fireEvent.click(screen.getByRole("button", { name: "Choose date" }));
+    expect(screen.getByRole("dialog", { name: "Choose date" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "7d ago" }));
+    expect(screen.queryByRole("dialog", { name: "Choose date" })).toBeNull();
+
+    // Clicking Today jumps back cleanly and disables Today + Next day again
+    fireEvent.click(screen.getByRole("button", { name: "Today" }));
+    expect((screen.getByRole("button", { name: "Today" }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: "Next day" }) as HTMLButtonElement).disabled).toBe(true);
+
+    for (const stop of cleanups) stop();
+  });
+
+  it("computes causal depth, cascade roots, strict vs bridged traces, and hit-testable plate geometry across Score, Dial, and Cascade", () => {
+    const chA = "aaaa1111-bbbb-4ccc-8ddd-eeeeeeee0001";
+    const chB = "aaaa1111-bbbb-4ccc-8ddd-eeeeeeee0002";
+    const chC = "aaaa1111-bbbb-4ccc-8ddd-eeeeeeee0003";
+    const chD = "aaaa1111-bbbb-4ccc-8ddd-eeeeeeee0004";
+    const human1 = "1".repeat(64);
+    const human2 = "2".repeat(64);
+    const agent1 = "3".repeat(64);
+    const ev1 = "a".repeat(64);
+    const ev2 = "b".repeat(64);
+    const ev3 = "c".repeat(64);
+    const ev4 = "d".repeat(64);
+    const ev5 = "e".repeat(64);
+
+    const baseSec = 1_796_060_000;
+    const events: NostrEvent[] = [
+      { id: ev1, pubkey: human1, created_at: baseSec, kind: 9, tags: [["h", chA], ["p", agent1]], content: "Start in A" },
+      {
+        id: ev2,
+        pubkey: agent1,
+        created_at: baseSec + 10,
+        kind: 9,
+        tags: [["h", chA], ["auth", human1], ["buzz:request", ev1]],
+        content: "Agent answered in A",
+      },
+      {
+        id: ev3,
+        pubkey: agent1,
+        created_at: baseSec + 90,
+        kind: 9,
+        tags: [["h", chB], ["auth", human1]],
+        content: `Carried result over from buzz://message?channel=${chA}&id=${ev2}`,
+      },
+      {
+        id: ev5,
+        pubkey: agent1,
+        created_at: baseSec + 110,
+        kind: 9,
+        tags: [["h", chD], ["auth", human1]],
+        content: "Agent also posted in unrelated channel D without citing A or B",
+      },
+      {
+        id: ev4,
+        pubkey: human2,
+        created_at: baseSec + 120,
+        kind: 9,
+        tags: [["h", chC]],
+        content: "Unrelated conversation in C",
+      },
+    ];
+
+    expect(extractBuzzLinks(events[2].content)).toEqual([{ channelId: chA, eventId: ev2, threadId: undefined }]);
+    expect(parseTraceInput(`buzz://message?channel=${chA}&id=${ev2}`)).toEqual({ channelId: chA, eventId: ev2 });
+    expect(latencyBarRatio(0)).toBe(0);
+    expect(latencyBarRatio(60_000)).toBeGreaterThan(latencyBarRatio(1_000));
+
+    const nowMs = (baseSec + 300) * 1000;
+    const graph = buildConnectomeGraph(events, {
+      nowMs,
+      currentChannelId: chA,
+      typingSignals: [{ channelId: chB, pubkey: agent1, atMs: nowMs - 2000 }],
+      resolveChannelName: (id) => (id === chA ? "alpha" : id === chB ? "beta" : id === chC ? "gamma" : "delta"),
+      resolveProfile: (pk) =>
+        pk === agent1
+          ? { name: "Atlas", isAgent: true, owner: human1 }
+          : { name: pk === human1 ? "alice" : "pat", isAgent: false },
+    });
+
+    // Causal depth & cascade root computation
+    expect(graph.eventById.get(ev1)?.depth).toBe(0);
+    expect(graph.eventById.get(ev2)?.depth).toBe(1);
+    expect(graph.eventById.get(ev3)?.depth).toBe(2);
+    expect(graph.eventById.get(ev3)?.cascadeRootId).toBe(ev1);
+    expect(graph.eventById.get(ev1)?.descendantCount).toBe(2);
+    expect(graph.maxDepth).toBe(2);
+    expect(graph.cascadeCount).toBe(1);
+    expect(graph.eventById.get(ev4)?.depth).toBe(0);
+
+    // Stationary ordering preserves previously placed channel order even when rebuilt
+    const initialOrder = graph.channels.map((c) => c.id);
+    const reversedInput = [...graph.channels].reverse();
+    const pinned = orderChannelsStationary(reversedInput, graph.crossChannelBundles, initialOrder);
+    expect(pinned.map((c) => c.id)).toEqual(initialOrder);
+
+    // Strict causal pathway (default): spans chA -> chB via explicit buzz:// citation, excludes chD actor bridge & chC
+    const strictPath = traceCausalPathway(graph, { eventId: ev2 }, (pk) => pk.slice(0, 6));
+    expect(strictPath).not.toBeNull();
+    expect(strictPath!.includeBridges).toBe(false);
+    expect(strictPath!.steps.map((s) => s.event.id)).toEqual([ev1, ev2, ev3]);
+    expect(strictPath!.channelIds.has(chD)).toBe(false);
+    expect(strictPath!.crossChannelHops).toBe(1);
+    expect(strictPath!.availableBridgeCount).toBeGreaterThanOrEqual(1);
+
+    // Explicit '+ Bridges' opt-in includes actor bridge into chD without snowballing unrelated chC
+    const bridgedPath = traceCausalPathway(graph, { eventId: ev2 }, (pk) => pk.slice(0, 6), { includeBridges: true });
+    expect(bridgedPath!.channelIds.has(chD)).toBe(true);
+    expect(bridgedPath!.channelIds.has(chC)).toBe(false);
+
+    // My Fleet for human1 pulls in owned agent1 across chA, chB, chD, excluding human2/chC
+    const fleet = computeMindFocus(graph, human1, { includeFleet: true, label: "My Fleet" });
+    expect(fleet.actorPubkeys.has(agent1)).toBe(true);
+    expect(fleet.channelIds.has(chB)).toBe(true);
+    expect(fleet.channelIds.has(chC)).toBe(false);
+
+    // Trace typology classifier, content-shape fingerprint, protocol tags, and Public redaction
+    const typeIndex = classifyGraphTraces(graph);
+    expect(typeIndex.counts.all).toBe(3); // (ev1-ev2-ev3), (ev5), (ev4)
+    expect(typeIndex.counts.cross).toBe(1);
+    expect(typeIndex.counts.standalone).toBe(2);
+    expect(typeIndex.primaryByEvent.get(ev2)).toBe("cross");
+    expect(typeIndex.primaryByEvent.get(ev4)).toBe("standalone");
+
+    const ev3Node = graph.eventById.get(ev3)!;
+    expect(describeContentShape(ev3Node).buzzLinks).toBe(1);
+    expect(describeContentShape(ev3Node).summary).toContain("1 cite");
+    expect(describeEventTags(graph.eventById.get(ev2)!).some((t) => t.key === "buzz:request")).toBe(true);
+
+    const redaction = createRedactionMap(graph);
+    expect(redaction.channelName(chA)).toMatch(/^ch-\d{2}$/);
+    expect(redaction.actorName(human1, false)).toMatch(/^Human \d{2}$/);
+    expect(redaction.actorName(agent1, true)).toMatch(/^Agent \d{2}$/);
+    expect(redaction.eventId(ev2)).toMatch(/^ev-\d{3}$/);
+
+    // Plate layout, rendering, and O(1) spatial hit-testing across Score, Dial, and Cascade
+    const viewport = {
+      viewStartMs: nowMs - DAY_MS,
+      viewEndMs: nowMs,
+      scoreScrollY: 0,
+      dialZoom: 1,
+      dialPanX: 0,
+      dialPanY: 0,
+    };
+    const ctx = makeCanvasCtxMock() as unknown as CanvasRenderingContext2D;
+    for (const mode of ["score", "dial", "cascade"] as const) {
+      const layout = computePlateLayout(mode, graph, 1000, 640, viewport, nowMs);
+      expect(layout.marks).toHaveLength(5);
+      const m2 = layout.markByEventId.get(ev2)!;
+      const hit = findNearestMark(layout, m2.x + 1, m2.y + 1, 16);
+      expect(hit).not.toBeNull();
+      expect([ev1, ev2, ev3]).toContain(hit!.event.id);
+      renderBasePlate(ctx, layout, graph, getPlateTheme(false));
+      renderBasePlate(ctx, layout, graph, getPlateTheme(true), {
+        redaction,
+        typeFilter: {
+          key: "cross",
+          label: "Cross-Ch",
+          traceCount: typeIndex.counts.cross,
+          eventIds: typeIndex.eventIdsByType.cross,
+          synapseIds: typeIndex.synapseIdsByType.cross,
+        },
+      });
+    }
+
+    // Cascade Field has generous left margin (origin never clips) and descends monotonically with causal depth
+    const cascade = computePlateLayout("cascade", graph, 1000, 640, viewport, nowMs);
+    expect(cascade.plotLeft).toBeGreaterThanOrEqual(76);
+    expect(computePlateLayout("cascade", graph, 500, 480, viewport, nowMs, { compact: true }).plotLeft).toBeGreaterThanOrEqual(66);
+    expect(cascade.markByEventId.get(ev2)!.y).toBeGreaterThan(cascade.markByEventId.get(ev1)!.y);
+    expect(cascade.markByEventId.get(ev3)!.y).toBeGreaterThan(cascade.markByEventId.get(ev2)!.y);
+
+    // Full calendar-day (00:00 -> 24:00) ticks and historical-day Dial plotting
+    const dayStart = localDayStartMs(baseSec * 1000);
+    const dayEnd = localDayEndMs(dayStart);
+    const futureNow = shiftLocalDayMs(dayStart, 3) + 12 * 3600_000;
+    const label = formatDayLabel(dayStart, futureNow);
+    expect(label.isToday).toBe(false);
+    const fullDayViewport = {
+      viewStartMs: dayStart,
+      viewEndMs: dayEnd,
+      scoreScrollY: 0,
+      dialZoom: 1,
+      dialPanX: 0,
+      dialPanY: 0,
+    };
+    const scoreDay = computePlateLayout("score", graph, 1000, 640, fullDayViewport, futureNow, {
+      dayStartMs: dayStart,
+      dayEndMs: dayEnd,
+      isToday: false,
+      dayLabel: label.dial,
+    });
+    expect(scoreDay.timeTicks[0]?.label).toBe("00:00");
+    expect(scoreDay.timeTicks[scoreDay.timeTicks.length - 1]?.label).toBe("24:00");
+    expect(scoreDay.isToday).toBe(false);
+
+    // Past-day Dial plots all 5 events even though futureNow is 3 days later
+    const dialPastDay = computePlateLayout("dial", graph, 1000, 640, fullDayViewport, futureNow, {
+      dayStartMs: dayStart,
+      dayEndMs: dayEnd,
+      isToday: false,
+      dayLabel: label.dial,
+    });
+    expect(dialPastDay.marks).toHaveLength(5);
+    renderBasePlate(ctx, dialPastDay, graph, getPlateTheme(false));
+
+    // Subtle dimming: hovering, pinning, and Trace Type filtering dim background appropriately
+    const alphas: number[] = [];
+    const trackingCtx = {
+      ...makeCanvasCtxMock(),
+      globalAlpha: 1,
+      drawImage: vi.fn(function (this: { globalAlpha: number }) {
+        alphas.push(this.globalAlpha);
+      }),
+    } as unknown as CanvasRenderingContext2D;
+    const dummyBase = {} as HTMLCanvasElement;
+    renderInteractiveOverlay(trackingCtx, dummyBase, scoreDay, graph, getPlateTheme(false), {
+      activePathway: strictPath,
+      isPinned: false,
+      focusedEventId: ev2,
+      hoveredEventId: ev2,
+      mindFocus: null,
+      pointerX: null,
+      pointerY: null,
+      zoomBrush: null,
+      ripples: [],
+      animNowMs: 0,
+    });
+    renderInteractiveOverlay(trackingCtx, dummyBase, scoreDay, graph, getPlateTheme(false), {
+      activePathway: strictPath,
+      isPinned: true,
+      focusedEventId: ev2,
+      hoveredEventId: null,
+      mindFocus: null,
+      redaction,
+      pointerX: null,
+      pointerY: null,
+      zoomBrush: null,
+      ripples: [],
+      animNowMs: 0,
+    });
+    renderInteractiveOverlay(trackingCtx, dummyBase, scoreDay, graph, getPlateTheme(false), {
+      activePathway: null,
+      isPinned: false,
+      focusedEventId: null,
+      hoveredEventId: null,
+      mindFocus: null,
+      typeFilter: {
+        key: "cross",
+        label: "Cross-Ch",
+        traceCount: typeIndex.counts.cross,
+        eventIds: typeIndex.eventIdsByType.cross,
+        synapseIds: typeIndex.synapseIdsByType.cross,
+      },
+      pointerX: null,
+      pointerY: null,
+      zoomBrush: null,
+      ripples: [],
+      animNowMs: 0,
+    });
+    // Type filters are baked directly into renderBasePlate, so overlay composites base at full 1.0 alpha (no chunky double-draw)
+    expect(alphas).toEqual([0.54, 0.4, 1]);
+  });
+
+  it("keeps firehose-worker.cjs SHA-256 aligned with manifest.json host pin", async () => {
+    const manifest = JSON.parse(manifestRaw) as {
+      host?: { processes?: Array<{ args?: string[] }> };
+    };
+    const bootstrap = manifest.host?.processes?.[0]?.args?.[1] ?? "";
+    const match = bootstrap.match(/!==\s*'([0-9a-f]{64})'/);
+    expect(match).not.toBeNull();
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(workerSource));
+    const actualHash = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+    expect(actualHash).toBe(match![1]);
+    expect(workerSource).not.toMatch(/wss?:\/\//i);
+  });
+
+  it("passes the active community relay URL to the firehose worker on start and pair", async () => {
+    const written: string[] = [];
+    const kill = vi.fn(async () => {});
+    const spawn = vi.fn(async () => ({
+      write: async (chunk: string) => {
+        written.push(chunk);
+      },
+      kill,
+      exited: new Promise<number | null>(() => {}),
+    }));
+    const { relay } = makeRelayMock();
+    const relayWithOrigin = {
+      ...relay,
+      snapshot: () => ({
+        ...relay.snapshot(),
+        origin: "https://relay.example.org/",
+      }),
+    };
+    const { startRelayBridge, pairFirehose } = await import("./relay-bridge");
+    const stop = startRelayBridge(relayWithOrigin as never, { spawn } as never);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(spawn).toHaveBeenCalledWith("firehose", expect.any(Object));
+    expect(written.length).toBeGreaterThanOrEqual(2);
+    expect(JSON.parse(written[1])).toEqual({ cmd: "start", relay: "wss://relay.example.org" });
+
+    await pairFirehose();
+    expect(JSON.parse(written[written.length - 1])).toEqual({ cmd: "pair", relay: "wss://relay.example.org" });
+    stop();
+  });
+
+  it("enforces Edward Tufte Small Multiples registry invariants and gallery order", async () => {
+    const { VIZ_REGISTRY, validateVizRegistry } = await import("./gallery");
+    expect(VIZ_REGISTRY.map((v) => v.id)).toEqual([
+      "stream",
+      "typing",
+      "coronagraph",
+      "presence",
+      "trace",
+    ]);
+    expect(() => validateVizRegistry(VIZ_REGISTRY)).not.toThrow();
+
+    // Every home-screen thumbnail declares subtle CSS-only motion and animates cleanly
+    for (const viz of VIZ_REGISTRY) {
+      expect(viz.thumbnailSpec.motion).toBe("subtle");
+      const subtleView = render(
+        React.createElement(viz.Thumbnail, { active: false, motion: "subtle" }),
+      );
+      const animatedNodes = subtleView.container.querySelectorAll('[class*="bv-gal-"]');
+      // Exclude the root <svg class="bv-gal-svg">
+      const animatedChildren = Array.from(animatedNodes).filter(
+        (el) => el.tagName.toLowerCase() !== "svg",
+      );
+      expect(animatedChildren.length).toBeGreaterThan(0);
+      subtleView.unmount();
+
+      const staticView = render(
+        React.createElement(viz.Thumbnail, { active: true, motion: "static" }),
+      );
+      const staticAnimatedChildren = Array.from(
+        staticView.container.querySelectorAll('[class*="bv-gal-"]'),
+      ).filter((el) => el.tagName.toLowerCase() !== "svg");
+      expect(staticAnimatedChildren.length).toBe(0);
+      staticView.unmount();
+    }
+
+    // Missing Thumbnail must fail validation
+    expect(() =>
+      validateVizRegistry([
+        {
+          ...VIZ_REGISTRY[0],
+          id: "broken-no-thumb",
+          Thumbnail: undefined as never,
+        },
+      ]),
+    ).toThrow(/Thumbnail/i);
+
+    // Non-1/1 aspect ratio breaks the watch-sized Small Multiples shared-frame invariant
+    expect(() =>
+      validateVizRegistry([
+        {
+          ...VIZ_REGISTRY[0],
+          id: "broken-ratio",
+          thumbnailSpec: {
+            ...VIZ_REGISTRY[0].thumbnailSpec,
+            aspectRatio: "4/3" as never,
+          },
+        },
+      ]),
+    ).toThrow(/1\/1/i);
+
+    // Disallowed heavy/unbounded motion mode must fail validation
+    expect(() =>
+      validateVizRegistry([
+        {
+          ...VIZ_REGISTRY[0],
+          id: "broken-motion",
+          thumbnailSpec: {
+            ...VIZ_REGISTRY[0].thumbnailSpec,
+            motion: "webgl" as never,
+          },
+        },
+      ]),
+    ).toThrow(/static.*subtle/i);
+  });
+
+  it("renders Stream view as a flow of falling Nostr events via RelayObserver with All events/Messages mode and Pause/Resume", async () => {
+    setupDomMocks();
+    const pages: { id: string; title: string; component: React.ComponentType }[] = [];
+    const cleanups: (() => void)[] = [];
+    const openConversation = vi.fn(async () => true);
+
+    const chId = "aaaa1111-bbbb-4ccc-8ddd-eeeeeeee0009";
+    const humanPk = "1".repeat(64);
+    const agentPk = "2".repeat(64);
+    let liveCb: ((batch: { events: readonly NostrEvent[] }) => void) | undefined;
+
+    const profilesMap = new Map([
+      [humanPk, { name: "alice", username: "alice" }],
+      [agentPk, { name: "Atlas", username: "atlas", isAgent: true as const, ownerPubkey: humanPk }],
+    ]);
+    const channelsMap = new Map([[chId, { id: chId, name: "design-sync" }]]);
+    const { relay } = makeRelayMock();
+    const baseSnap = relay.snapshot();
+    const liveRelay = {
+      ...relay,
+      snapshot: () => ({
+        ...baseSnap,
+        scope: "community:wss://relay.example.org",
+        session: {
+          ...baseSnap.session,
+          subscribeLive: (cb: (batch: { events: readonly NostrEvent[] }) => void) => {
+            liveCb = cb;
+            return () => {
+              liveCb = undefined;
+            };
+          },
+          profiles: {
+            snapshot: () => profilesMap,
+            owner: (pk: string) => (pk === agentPk ? humanPk : undefined),
+            ensure: vi.fn(),
+            subscribe: () => () => {},
+          },
+          channels: {
+            snapshot: () => channelsMap,
+            subscribe: () => () => {},
+          },
+        },
+      }),
+    };
+
+    apply({
+      react: React,
+      relay: liveRelay,
+      navigation: { open: openConversation },
+      effect: (fn: () => () => void) => {
+        const stop = fn();
+        if (stop) cleanups.push(stop);
+      },
+      pages: {
+        register: (p: { id: string; title: string; component: React.ComponentType }) => {
+          pages.push(p);
+        },
+      },
+      panels: { register: vi.fn() },
+    } as never);
+
+    const Page = pages[0].component;
+    render(React.createElement(Page));
+
+    // Open Stream from the watch-sized gallery
+    fireEvent.click(screen.getByRole("button", { name: /Stream/i }));
+    expect(
+      screen.getByRole("img", { name: /Continuous fanfold telemetry printer of live Nostr events across the relay/i }),
+    ).toBeTruthy();
+    expect(screen.queryByRole("img", { name: "Buzz" })).toBeNull();
+    expect(screen.queryByRole("toolbar", { name: /Stream controls/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: "All events" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Labels" })).toBeNull();
+
+    const nowSec = Math.floor(Date.now() / 1000);
+    liveCb?.({
+      events: [
+        {
+          id: "str-msg-1",
+          pubkey: agentPk,
+          created_at: nowSec,
+          kind: 9,
+          tags: [
+            ["h", chId],
+            ["auth", humanPk],
+          ],
+          content: "Stream view is live on the relay",
+        },
+        {
+          id: "str-pres-1",
+          pubkey: humanPk,
+          created_at: nowSec,
+          kind: 20001,
+          tags: [],
+          content: "online",
+        },
+      ],
+    });
+
+    // Stream runs full-bleed with no top sub-navigation bar
+    expect(screen.queryByRole("toolbar", { name: /Stream controls/i })).toBeNull();
+
+    // Dark mode uses desaturated charcoal paper over obsidian backdrop with ivory marks
+    const darkPal = readStreamPalette();
+    expect(darkPal.light).toBe(false);
+    expect(darkPal.bed).toBe("#0d0d0e");
+    expect(darkPal.card).toBe("#1f2021");
+    expect(darkPal.hole).toBe("#dddad0");
+
+    // Light mode places the warm cream fanfold printout over a clean white background
+    const origMatchMedia = window.matchMedia;
+    window.matchMedia = ((q: string) =>
+      ({
+        matches: q === "(prefers-color-scheme: light)",
+        media: q,
+        onchange: null,
+        addListener: () => {},
+        removeListener: () => {},
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        dispatchEvent: () => false,
+      }) as MediaQueryList) as typeof window.matchMedia;
+    try {
+      const lightPal = readStreamPalette();
+      expect(lightPal.light).toBe(true);
+      expect(lightPal.bed).toBe("#ffffff");
+      expect(lightPal.card).toBe("#e8e6dd");
+    } finally {
+      window.matchMedia = origMatchMedia;
+    }
+
+    // Both the human presence mark and agent message mark are printed and counted
+    expect(await screen.findByLabelText("1 human events")).toBeTruthy();
+    expect(screen.getByLabelText("1 agent events")).toBeTruthy();
+
+    // Inline Pause / Resume control toggles cleanly
+    const pauseBtn = screen.getByRole("button", { name: "Pause" });
+    fireEvent.click(pauseBtn);
+    expect(screen.getByRole("button", { name: "Resume" }).getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(screen.getByRole("button", { name: "Resume" }));
+    expect(screen.getByRole("button", { name: "Pause" }).getAttribute("aria-pressed")).toBe("false");
+
+    // Hovering a column in the top platen bar opens the Nostr kind inspector tooltip
+    const canvas = screen.getByRole("img", {
+      name: /Continuous fanfold telemetry printer of live Nostr events across the relay/i,
+    });
+    // Default jsdom 800x640 layout (collapsed 0x0 ResizeObserver is ignored) has cardX=44, railW=26, leftMarginW=54 => matrixX=124; col 0 (kind 9) spans 124..160
+    fireEvent.pointerMove(canvas, { clientX: 142, clientY: 28 });
+    const tip = await screen.findByRole("tooltip");
+    expect(tip.textContent).toMatch(/kind 9/i);
+    expect(tip.textContent).toMatch(/Channel Message/i);
+    expect(tip.textContent).toMatch(/1 printed/i);
+    fireEvent.pointerLeave(canvas);
+
+    // Marks print behind the top platen bar and glide cleanly out into view before becoming clickable
+    await new Promise((r) => setTimeout(r, 900));
+
+    // Clicking a printed event pauses the stream and pins its full detail card for reading
+    fireEvent.click(canvas, { clientX: 142, clientY: 60 });
+    const pinned = await screen.findByRole("region", { name: /Pinned event details/i });
+    expect(pinned.textContent).toMatch(/Stream view is live on the relay/i);
+    expect(pinned.textContent).toMatch(/scroll paper/i);
+    expect(screen.getByRole("button", { name: "Open in Buzz" })).toBeTruthy();
+    const resumeButtons = screen.getAllByRole("button", { name: "Resume" });
+    expect(resumeButtons.some((btn) => btn.getAttribute("aria-pressed") === "true")).toBe(true);
+
+    // Wheel scrolling on the canvas while paused is captured to pan the printout
+    const pausedWheel = new WheelEvent("wheel", { deltaY: 120, cancelable: true, bubbles: true });
+    canvas.dispatchEvent(pausedWheel);
+    expect(pausedWheel.defaultPrevented).toBe(true);
+
+    // Closing the pinned event card resumes the stream
+    fireEvent.click(screen.getByRole("button", { name: /Close event details and resume/i }));
+    expect(screen.queryByRole("region", { name: /Pinned event details/i })).toBeNull();
+    expect(screen.getByRole("button", { name: "Pause" }).getAttribute("aria-pressed")).toBe("false");
+
+    // Once resumed, wheel events are no longer intercepted by paused card scrolling
+    const liveWheel = new WheelEvent("wheel", { deltaY: 120, cancelable: true, bubbles: true });
+    canvas.dispatchEvent(liveWheel);
+    expect(liveWheel.defaultPrevented).toBe(false);
+
+    for (const stop of cleanups) stop();
+  });
+
+  it("links Stream solid curves only to strictly traceable Nostr event references", () => {
+    const samePubkey = "a".repeat(64);
+    const otherPubkey = "b".repeat(64);
+    const makeTestPunch = (uid: number, event: NostrEvent, colIndex: number): StreamPunch => ({
+      uid,
+      event,
+      colIndex,
+      refEventIds: extractReferencedEventIds(event),
+      isAgent: false,
+      hasOwner: false,
+      authorLabel: "test",
+      spread: 0.5,
+      y: 100 + uid * 20,
+      x: 100 + colIndex * 20,
+      slotH: 12,
+      tsMs: 1_700_000_000_000 + uid * 1000,
+      age: 1,
+      sig: event.id.slice(0, 6),
+      bytes: event.content.length,
+    });
+
+    const rootMsg = makeTestPunch(
+      1,
+      { id: "1".repeat(64), pubkey: samePubkey, created_at: 100, kind: 9, tags: [["h", "ch-1"]], content: "root" },
+      0,
+    );
+    const unrelatedTyping = makeTestPunch(
+      2,
+      { id: "2".repeat(64), pubkey: samePubkey, created_at: 101, kind: 20002, tags: [["h", "ch-1"]], content: "" },
+      6,
+    );
+    const unrelatedPresence = makeTestPunch(
+      3,
+      { id: "3".repeat(64), pubkey: samePubkey, created_at: 102, kind: 20001, tags: [], content: "" },
+      7,
+    );
+    const replyMsg = makeTestPunch(
+      4,
+      {
+        id: "4".repeat(64),
+        pubkey: otherPubkey,
+        created_at: 103,
+        kind: 1111,
+        tags: [["h", "ch-1"], ["e", rootMsg.event.id, "", "reply"]],
+        content: "reply",
+      },
+      1,
+    );
+    const threadTypingOnRoot = makeTestPunch(
+      5,
+      {
+        id: "5".repeat(64),
+        pubkey: samePubkey,
+        created_at: 104,
+        kind: 20002,
+        tags: [["h", "ch-1"], ["e", rootMsg.event.id]],
+        content: "",
+      },
+      6,
+    );
+    const reactionOnReply = makeTestPunch(
+      6,
+      {
+        id: "6".repeat(64),
+        pubkey: samePubkey,
+        created_at: 105,
+        kind: 7,
+        tags: [["h", "ch-1"], ["e", replyMsg.event.id]],
+        content: "+",
+      },
+      2,
+    );
+
+    const all = [rootMsg, unrelatedTyping, unrelatedPresence, replyMsg, threadTypingOnRoot, reactionOnReply];
+
+    // Selecting an untagged typing pulse or presence pulse links to nothing, even with same pubkey
+    expect(collectTraceableLinks(all, unrelatedTyping).edges).toHaveLength(0);
+    expect(collectTraceableLinks(all, unrelatedPresence).edges).toHaveLength(0);
+
+    // Selecting replyMsg traces upstream to rootMsg and downstream to reactionOnReply,
+    // without leaking sideways to threadTypingOnRoot or unrelated same-pubkey pulses
+    const replyTrace = collectTraceableLinks(all, replyMsg);
+    expect(Array.from(replyTrace.tracedUids).sort()).toEqual([rootMsg.uid, reactionOnReply.uid]);
+    expect(replyTrace.edges).toHaveLength(2);
+
+    // Selecting rootMsg traces downstream to explicit references (replyMsg, reactionOnReply, threadTypingOnRoot),
+    // and never to untagged typing/presence pulses from the same author
+    const rootTrace = collectTraceableLinks(all, rootMsg);
+    expect(Array.from(rootTrace.tracedUids).sort()).toEqual([
+      replyMsg.uid,
+      threadTypingOnRoot.uid,
+      reactionOnReply.uid,
+    ]);
+  });
+
+  it("places Stream punches honestly from relay timestamps and continuous non-quantized lanes", () => {
+    const baseSec = 1_796_309_900;
+    const baseWall = baseSec * 1000 + 820;
+
+    // 1. Events with Buzz's ["ms", "..."] tag keep their exact millisecond relay timestamp
+    const msgWithMs: NostrEvent = {
+      id: "a".repeat(64),
+      pubkey: "1".repeat(64),
+      created_at: baseSec,
+      kind: 9,
+      tags: [["ms", "485"]],
+      content: "hello",
+    };
+    expect(resolveStreamEventTimeMs(msgWithMs, baseWall, baseWall)).toBe(baseSec * 1000 + 485);
+
+    // 2. Events with integer-second created_at only stay strictly inside [created_at*1000, min(created_at*1000+999, receivedMs)]
+    //    and spread deterministically across their feasible emission window so 60ms batches and second-boundary
+    //    crossings never pile up onto `.999` horizontal stripes.
+    const presenceA: NostrEvent = {
+      id: "b".repeat(64),
+      pubkey: "2".repeat(64),
+      created_at: baseSec,
+      kind: 20001,
+      tags: [],
+      content: "online",
+    };
+    const presenceB: NostrEvent = {
+      id: "d".repeat(64),
+      pubkey: "4".repeat(64),
+      created_at: baseSec,
+      kind: 20001,
+      tags: [],
+      content: "online",
+    };
+    const inSecA = resolveStreamEventTimeMs(presenceA, baseSec * 1000 + 347, baseWall);
+    const inSecB = resolveStreamEventTimeMs(presenceB, baseSec * 1000 + 347, baseWall);
+    expect(inSecA).toBeGreaterThanOrEqual(baseSec * 1000 + 87);
+    expect(inSecA).toBeLessThanOrEqual(baseSec * 1000 + 347);
+    expect(inSecB).toBeGreaterThanOrEqual(baseSec * 1000 + 87);
+    expect(inSecB).toBeLessThanOrEqual(baseSec * 1000 + 347);
+    expect(inSecA).not.toBe(inSecB);
+
+    // Events crossing the second boundary in transit stay strictly inside their true created_at second
+    // and spread across its tail emission window instead of clamping identically to `.999`
+    const pastBoundaryA = resolveStreamEventTimeMs(presenceA, baseSec * 1000 + 1140, baseSec * 1000 + 1140);
+    const pastBoundaryB = resolveStreamEventTimeMs(presenceB, baseSec * 1000 + 1140, baseSec * 1000 + 1140);
+    expect(pastBoundaryA).toBeGreaterThanOrEqual(baseSec * 1000 + 800);
+    expect(pastBoundaryA).toBeLessThanOrEqual(baseSec * 1000 + 999);
+    expect(pastBoundaryB).toBeGreaterThanOrEqual(baseSec * 1000 + 800);
+    expect(pastBoundaryB).toBeLessThanOrEqual(baseSec * 1000 + 999);
+    expect(pastBoundaryA).not.toBe(pastBoundaryB);
+    // Severely misconfigured future sender clocks (> 2s ahead) clamp safely to wall clock
+    const futureEvent: NostrEvent = {
+      id: "c".repeat(64),
+      pubkey: "3".repeat(64),
+      created_at: baseSec + 120,
+      kind: 20001,
+      tags: [],
+      content: "online",
+    };
+    expect(resolveStreamEventTimeMs(futureEvent, baseWall, baseWall)).toBe(baseWall);
+
+    // 3. Continuous horizontal lanes never collapse to 1 center spine or 6 rigid buckets, even on narrow widths
+    const distinctHashes = [0.07, 0.19, 0.31, 0.44, 0.58, 0.71, 0.83, 0.94];
+    const typingSpreadsNarrow = distinctHashes.map((h) =>
+      pickHonestColumnSpread(6, 18, h, baseWall, []),
+    );
+    expect(new Set(typingSpreadsNarrow).size).toBe(distinctHashes.length);
+    expect(typingSpreadsNarrow.every((s) => s !== 0.5)).toBe(true);
+
+    // Simultaneous punches in the same column & lane (±260ms) still step apart by pitchPx
+    const firstSpread = pickHonestColumnSpread(7, 240, 0.5, baseWall, []);
+    const existing: StreamPunch = {
+      uid: 1,
+      event: presenceA,
+      colIndex: 7,
+      refEventIds: [],
+      isAgent: false,
+      hasOwner: false,
+      authorLabel: "test",
+      spread: firstSpread,
+      y: 60,
+      x: 120,
+      slotH: 6,
+      tsMs: baseWall,
+      age: 0,
+      sig: "bbbbbb",
+      bytes: 6,
+    };
+    const collidingSpread = pickHonestColumnSpread(7, 240, 0.5, baseWall + 40, [existing]);
+    expect(Math.abs(collidingSpread - firstSpread) * 240).toBeGreaterThanOrEqual(6.9);
+    // Outside the ±260ms window, the same actor returns cleanly to its natural home lane
+    const laterSpread = pickHonestColumnSpread(7, 240, 0.5, baseWall + 600, [existing]);
+    expect(laterSpread).toBe(firstSpread);
+  });
+
+  it("keeps collecting Stream events while paused and shows Jump to live once delay exceeds 4 seconds", async () => {
+    setupDomMocks();
+    const pages: { id: string; title: string; component: React.ComponentType }[] = [];
+    const cleanups: (() => void)[] = [];
+    const humanPk = "5".repeat(64);
+    const agentPk = "6".repeat(64);
+    let liveCb: ((batch: { events: readonly NostrEvent[] }) => void) | undefined;
+
+    const profilesMap = new Map([
+      [humanPk, { name: "maya", username: "maya" }],
+      [agentPk, { name: "Bot", username: "bot", isAgent: true as const, ownerPubkey: humanPk }],
+    ]);
+    const { relay } = makeRelayMock();
+    const baseSnap = relay.snapshot();
+    const liveRelay = {
+      ...relay,
+      snapshot: () => ({
+        ...baseSnap,
+        scope: "community:wss://relay.example.org",
+        session: {
+          ...baseSnap.session,
+          subscribeLive: (cb: (batch: { events: readonly NostrEvent[] }) => void) => {
+            liveCb = cb;
+            return () => {
+              liveCb = undefined;
+            };
+          },
+          profiles: {
+            snapshot: () => profilesMap,
+            owner: (pk: string) => (pk === agentPk ? humanPk : undefined),
+            ensure: vi.fn(),
+            subscribe: () => () => {},
+          },
+          channels: {
+            snapshot: () => new Map(),
+            subscribe: () => () => {},
+          },
+        },
+      }),
+    };
+
+    const realNow = Date.now;
+    let clockOffsetMs = 0;
+    const nowSpy = vi.spyOn(Date, "now").mockImplementation(() => realNow() + clockOffsetMs);
+
+    try {
+      apply({
+        react: React,
+        relay: liveRelay,
+        navigation: { open: vi.fn(async () => true) },
+        effect: (fn: () => () => void) => {
+          const stop = fn();
+          if (stop) cleanups.push(stop);
+        },
+        pages: {
+          register: (p: { id: string; title: string; component: React.ComponentType }) => {
+            pages.push(p);
+          },
+        },
+        panels: { register: vi.fn() },
+      } as never);
+
+      const Page = pages[0].component;
+      render(React.createElement(Page));
+      fireEvent.click(screen.getByRole("button", { name: /Stream/i }));
+
+      // Initial live event arrives; Jump to live is hidden while live
+      const t0Sec = Math.floor(Date.now() / 1000);
+      liveCb?.({
+        events: [
+          {
+            id: "pause-ev-1",
+            pubkey: humanPk,
+            created_at: t0Sec,
+            kind: 20001,
+            tags: [],
+            content: "online",
+          },
+        ],
+      });
+      expect(await screen.findByLabelText("1 human events")).toBeTruthy();
+      expect(screen.queryByRole("button", { name: /Jump to live/i })).toBeNull();
+
+      // Pause the stream
+      fireEvent.click(screen.getByRole("button", { name: "Pause" }));
+      expect(screen.getByRole("button", { name: "Resume" })).toBeTruthy();
+
+      // Advance wall clock by 6 seconds while paused and emit a new agent event
+      clockOffsetMs = 6000;
+      const t1Sec = Math.floor(Date.now() / 1000);
+      liveCb?.({
+        events: [
+          {
+            id: "pause-ev-2",
+            pubkey: agentPk,
+            created_at: t1Sec,
+            kind: 20001,
+            tags: [["auth", humanPk]],
+            content: "online",
+          },
+        ],
+      });
+
+      // Jump to live button appears once behind by >= 4 seconds
+      const jumpBtn = await screen.findByRole("button", { name: /Jump to live/i });
+      expect(jumpBtn.textContent).toMatch(/−[5-9]s/);
+
+      // Clicking Jump to live resumes, snaps to present, hides Jump to live,
+      // and immediately shows the agent event collected while paused (no gap!)
+      fireEvent.click(jumpBtn);
+      expect(screen.queryByRole("button", { name: /Jump to live/i })).toBeNull();
+      expect(screen.getByRole("button", { name: "Pause" }).getAttribute("aria-pressed")).toBe("false");
+      expect(await screen.findByLabelText("1 agent events")).toBeTruthy();
+    } finally {
+      nowSpy.mockRestore();
+      for (const stop of cleanups) stop();
+    }
+  });
+
+  it("holds Stream poised while firehose is warming up and absorbs the initial live EOSE burst", async () => {
+    setupDomMocks();
+    const pages: { id: string; title: string; component: React.ComponentType }[] = [];
+    const cleanups: (() => void)[] = [];
+    const humanPk = "7".repeat(64);
+    let liveCb: ((batch: { events: readonly NostrEvent[] }) => void) | undefined;
+    let onStdout: ((chunk: string) => void) | undefined;
+
+    const profilesMap = new Map([[humanPk, { name: "sam", username: "sam" }]]);
+    const { relay } = makeRelayMock();
+    const baseSnap = relay.snapshot();
+    const liveRelay = {
+      ...relay,
+      snapshot: () => ({
+        ...baseSnap,
+        scope: "community:wss://relay.example.org",
+        session: {
+          ...baseSnap.session,
+          subscribeLive: (cb: (batch: { events: readonly NostrEvent[] }) => void) => {
+            liveCb = cb;
+            return () => {
+              liveCb = undefined;
+            };
+          },
+          profiles: {
+            snapshot: () => profilesMap,
+            owner: () => undefined,
+            ensure: vi.fn(),
+            subscribe: () => () => {},
+          },
+          channels: {
+            snapshot: () => new Map(),
+            subscribe: () => () => {},
+          },
+        },
+      }),
+    };
+
+    const host = {
+      spawn: vi.fn(async (_name: string, opts: { onStdout?: (chunk: string) => void }) => {
+        onStdout = opts.onStdout;
+        return {
+          write: vi.fn(async () => {}),
+          kill: vi.fn(async () => {}),
+          exited: new Promise<number | null>(() => {}),
+        };
+      }),
+    };
+
+    const realNow = Date.now;
+    let clockOffsetMs = 0;
+    const nowSpy = vi.spyOn(Date, "now").mockImplementation(() => realNow() + clockOffsetMs);
+
+    try {
+      apply({
+        react: React,
+        relay: liveRelay,
+        host,
+        navigation: { open: vi.fn(async () => true) },
+        effect: (fn: () => () => void) => {
+          const stop = fn();
+          if (stop) cleanups.push(stop);
+        },
+        pages: {
+          register: (p: { id: string; title: string; component: React.ComponentType }) => {
+            pages.push(p);
+          },
+        },
+        panels: { register: vi.fn() },
+      } as never);
+
+      const Page = pages[0].component;
+      render(React.createElement(Page));
+      fireEvent.click(screen.getByRole("button", { name: /Stream/i }));
+
+      // While firehose is starting/connecting, Stream holds ready to print and ignores sparse built-in reader events
+      expect(screen.getByText(/Paper ready to print/i)).toBeTruthy();
+      expect(screen.getByText(/Waiting on relay connection/i)).toBeTruthy();
+      onStdout?.(`${JSON.stringify({ type: "status", status: "connecting", paired: true, channels: 0 })}\n`);
+      liveCb?.({
+        events: [
+          {
+            id: "warmup-sparse-1",
+            pubkey: humanPk,
+            created_at: Math.floor(Date.now() / 1000),
+            kind: 20001,
+            tags: [],
+            content: "online",
+          },
+        ],
+      });
+      expect(screen.getByText(/Waiting on relay connection/i)).toBeTruthy();
+      expect(screen.queryByLabelText("1 human events")).toBeNull();
+
+      // Firehose flips live after NIP-42 auth (channels: 0, then 8,155), BEFORE the relay finishes the #h subscriptions:
+      // Stream holds ready to print and rolls through each stage until the firehose reaches full density.
+      onStdout?.(`${JSON.stringify({ type: "status", status: "live", paired: true, channels: 0 })}\n`);
+      expect(await screen.findByText(/Waiting on channel directory/i)).toBeTruthy();
+      onStdout?.(`${JSON.stringify({ type: "status", status: "live", paired: true, channels: 8155 })}\n`);
+      expect(await screen.findByText(/Waiting on 8,155 channel subscriptions/i)).toBeTruthy();
+      clockOffsetMs = 3000;
+      liveCb?.({
+        events: [
+          {
+            id: "warmup-sparse-2",
+            pubkey: humanPk,
+            created_at: Math.floor(Date.now() / 1000),
+            kind: 20001,
+            tags: [],
+            content: "online",
+          },
+        ],
+      });
+      expect(screen.getByText(/Waiting on 8,155 channel subscriptions/i)).toBeTruthy();
+      expect(screen.queryByLabelText("1 human events")).toBeNull();
+
+      // Channel-only firehose event (kind 20002 typing) arrives before `live-global` (20001 presence):
+      // Stream rolls to "Waiting on live presence & typing flow…" and keeps holding until full density arrives.
+      onStdout?.(
+        `${JSON.stringify({
+          type: "events",
+          events: [
+            {
+              id: "ch-early-typing-1",
+              pubkey: humanPk,
+              created_at: Math.floor(Date.now() / 1000),
+              kind: 20002,
+              tags: [],
+              content: "",
+            },
+          ],
+        })}\n`,
+      );
+      expect(await screen.findByText(/Waiting on live presence & typing flow/i)).toBeTruthy();
+      expect(screen.queryByLabelText("1 human events")).toBeNull();
+
+      // A single stray kind 20001 event is NOT enough to release the hold — Stream waits for full-density flow (>= 25 events)
+      onStdout?.(
+        `${JSON.stringify({
+          type: "events",
+          events: [
+            {
+              id: "stray-presence-1",
+              pubkey: humanPk,
+              created_at: Math.floor(Date.now() / 1000),
+              kind: 20001,
+              tags: [],
+              content: "online",
+            },
+          ],
+        })}\n`,
+      );
+      expect(screen.getByText(/Waiting on live presence & typing flow/i)).toBeTruthy();
+      expect(screen.queryByLabelText("1 human events")).toBeNull();
+
+      // Full-density firehose burst (>= 25 live events with presence 20001) -> stamps readyAt and enters 1.2s settle window
+      const warmupBurst = Array.from({ length: 24 }, (_, idx) => ({
+        id: `eose-burst-${idx}`,
+        pubkey: humanPk,
+        created_at: Math.floor(Date.now() / 1000) - 1,
+        kind: idx % 2 === 0 ? 20001 : 20002,
+        tags: [],
+        content: idx % 2 === 0 ? "online" : "",
+      }));
+      onStdout?.(`${JSON.stringify({ type: "events", events: warmupBurst })}\n`);
+      expect(await screen.findByText(/Settling live observations before feed/i)).toBeTruthy();
+      expect(screen.queryByLabelText("1 human events")).toBeNull();
+
+      // Still inside 1.2s EOSE settle window (500ms after readyAt) -> absorbed
+      clockOffsetMs = 3500;
+      onStdout?.(
+        `${JSON.stringify({
+          type: "events",
+          events: [
+            {
+              id: "eose-burst-mid",
+              pubkey: humanPk,
+              created_at: Math.floor(Date.now() / 1000),
+              kind: 9,
+              tags: [],
+              content: "burst-mid",
+            },
+          ],
+        })}\n`,
+      );
+      expect(screen.getByText(/Settling live observations before feed/i)).toBeTruthy();
+      expect(screen.queryByLabelText("1 human events")).toBeNull();
+
+      // Once the 1.2s settle window elapses (4500ms = readyAt + 1500ms):
+      // BOTH a 3s-old stale ephemeral straggler AND a borderline 850ms-old late ephemeral event
+      // (already behind the print head) are dropped instead of clamped onto a horizontal pile-up row,
+      // while a fresh live event feeds the paper cleanly at full density.
+      clockOffsetMs = 4500;
+      const lateMs = Date.now() - 850;
+      onStdout?.(
+        `${JSON.stringify({
+          type: "events",
+          events: [
+            {
+              id: "stale-ephemeral-straggler",
+              pubkey: humanPk,
+              created_at: Math.floor(Date.now() / 1000) - 3,
+              kind: 20001,
+              tags: [],
+              content: "stale",
+            },
+            {
+              id: "borderline-late-ephemeral",
+              pubkey: humanPk,
+              created_at: Math.floor(lateMs / 1000),
+              kind: 20001,
+              tags: [["ms", String(lateMs % 1000)]],
+              content: "online",
+            },
+            {
+              id: "live-full-1",
+              pubkey: humanPk,
+              created_at: Math.floor(Date.now() / 1000),
+              kind: 9,
+              tags: [],
+              content: "steady live",
+            },
+          ],
+        })}\n`,
+      );
+      expect(await screen.findByLabelText("1 human events")).toBeTruthy();
+      expect(screen.queryByText(/Paper ready to print/i)).toBeNull();
+    } finally {
+      nowSpy.mockRestore();
+      for (const stop of cleanups) stop();
+    }
+  });
+
+  it("15. bundles every relay event kind (including gift-wrapped & private) into dedicated platen areas and matches relay gates", async () => {
+    const [{ default: workerSrc }, { default: manifest }] = await Promise.all([
+      import("./firehose-worker.cjs?raw"),
+      import("../manifest.json"),
+    ]);
+    const {
+      columnIndexForKind,
+      isWrappedOrEncryptedKind,
+      kindLabel,
+      NOSTR_COLUMNS,
+    } = await import("./art-stream-types");
+
+    // 1. Platen area mapping: 5 super-groups (CHAT, LIVE, CHANNELS, APP, PRIVATE) with no standalone artifact column.
+    const groups = [...new Set(NOSTR_COLUMNS.map((c) => c.group))];
+    expect(groups).toEqual(["chat", "live", "channels", "app", "private"]);
+    expect(NOSTR_COLUMNS.some((c) => c.id === "k45010")).toBe(false);
+
+    const colOf = (k: number) => NOSTR_COLUMNS[columnIndexForKind(k)];
+    // Artifacts & Git bundle into APP -> 450xx
+    expect(colOf(45010).group).toBe("app");
+    expect(colOf(45010).id).toBe("k450xx");
+    expect(colOf(45011).id).toBe("k450xx");
+    expect(colOf(1618).id).toBe("k450xx");
+    expect(colOf(30617).id).toBe("k450xx");
+    // Huddles, workflows, agent jobs bundle into APP -> 43-48k
+    expect(colOf(48100).id).toBe("k48xxx");
+    expect(colOf(46001).id).toBe("k48xxx");
+    expect(colOf(43001).id).toBe("k48xxx");
+    // Agent presence & huddle reaction bursts bundle into LIVE
+    expect(colOf(20003).id).toBe("k20001");
+    expect(colOf(24810).id).toBe("k20002");
+    // Gift wrap & encrypted events bundle into PRIVATE -> WRAP (k1059)
+    for (const k of [1059, 24200, 44200, 30174, 24134]) {
+      expect(colOf(k).group).toBe("private");
+      expect(colOf(k).id).toBe("k1059");
+      expect(isWrappedOrEncryptedKind(k)).toBe(true);
+    }
+    // Personal notices, private self-authored & unknown custom kinds bundle into PRIVATE -> PRIV (kpriv)
+    for (const k of [44100, 44101, 30622, 30300, 30350, 30179, 30078, 55555]) {
+      expect(colOf(k).group).toBe("private");
+      expect(colOf(k).id).toBe("kpriv");
+    }
+
+    // Worker enforces uniform 2 KiB IPC memory trim + loopback/TLS URL guards + O(1) dedup (zero kind redaction blocklist)
+    expect(workerSrc).not.toContain("STRIP_CONTENT_KINDS");
+    expect(workerSrc).not.toContain("seenOrder");
+    expect(workerSrc).toContain("const MAX_IPC_CONTENT_CHARS = 2048;");
+    expect(workerSrc).toContain("function trimEventForIpc(e)");
+    expect(workerSrc).toContain("function isAllowedCredentialUrl(rawUrl)");
+    expect(workerSrc).toContain("function isAllowedRelayUrl(rawUrl)");
+    // Exercise trimEventForIpc + URL guard helpers directly from the worker source
+    const helperMatch = workerSrc.match(
+      /(const MAX_IPC_CONTENT_CHARS =[\s\S]*?function trimEventForIpc[\s\S]*?\n\})/,
+    );
+    expect(helperMatch).toBeTruthy();
+    const helpers = new Function(
+      `${helperMatch![1]}; return { trimEventForIpc, isAllowedCredentialUrl, isAllowedRelayUrl };`,
+    )() as {
+      trimEventForIpc: (e: { id: string; content: string }) => { id: string; content: string; contentLength?: number };
+      isAllowedCredentialUrl: (u: string) => boolean;
+      isAllowedRelayUrl: (u: string) => boolean;
+    };
+    const shortEv = { id: "short", content: "hello" };
+    expect(helpers.trimEventForIpc(shortEv)).toBe(shortEv); // zero-copy fast path
+    const longContent = `${"x".repeat(3000)} see buzz://message?channel=c1&id=m1 end`;
+    const trimmedEv = helpers.trimEventForIpc({ id: "long", content: longContent });
+    expect(trimmedEv.contentLength).toBe(longContent.length);
+    expect(trimmedEv.content.length).toBeLessThan(2150);
+    expect(trimmedEv.content).toContain("buzz://message?channel=c1&id=m1");
+    expect(helpers.isAllowedCredentialUrl("http://127.0.0.1:49152/rpc")).toBe(true);
+    expect(helpers.isAllowedCredentialUrl("https://evil.example/rpc")).toBe(false);
+    expect(helpers.isAllowedRelayUrl("wss://relay.example.org")).toBe(true);
+    expect(helpers.isAllowedRelayUrl("ws://127.0.0.1:7777")).toBe(true);
+    expect(helpers.isAllowedRelayUrl("ws://relay.example.org")).toBe(false);
+
+    // Exact event names survive bundling in specimen headers
+    expect(kindLabel(1059)).toBe("Gift Wrap (kind 1059)");
+    expect(kindLabel(45010)).toBe("Artifact (kind 45010)");
+    expect(kindLabel(24200)).toBe("Agent Observer Frame (kind 24200)");
+    expect(kindLabel(44200)).toBe("Agent Turn Metric (kind 44200)");
+    expect(kindLabel(48100)).toBe("Huddle Started (kind 48100)");
+
+    // 2. firehose-worker.cjs SHA-256 matches manifest.json pin and never puts P-gated/engram/author-only kinds
+    //    into public channel/global subscriptions (which the Buzz relay rejects).
+    const digest = await globalThis.crypto.subtle.digest("SHA-256", new TextEncoder().encode(workerSrc));
+    const actualSha = Array.from(new Uint8Array(digest))
+      .map((b) => b.toString(16).padStart(2, "0"))
+      .join("");
+    expect(manifest.host.processes[0].args[1]).toContain(actualSha);
+
+    const parseConstArray = (name: string): number[] => {
+      const m = workerSrc.match(new RegExp(`const ${name} = \\[([\\s\\S]*?)\\];`));
+      expect(m, `missing ${name}`).toBeTruthy();
+      return (m![1].match(/\b\d+\b/g) ?? []).map((n: string) => Number.parseInt(n, 10));
+    };
+    const chKinds = new Set(parseConstArray("LIVE_CHANNEL_KINDS"));
+    const globalKinds = new Set(parseConstArray("LIVE_GLOBAL_KINDS"));
+    const restricted = [1059, 24200, 30174, 30179, 30300, 30350, 30622, 44100, 44101, 44200];
+    for (const k of restricted) {
+      expect(chKinds.has(k), `LIVE_CHANNEL_KINDS must not include restricted kind ${k}`).toBe(false);
+      expect(globalKinds.has(k), `LIVE_GLOBAL_KINDS must not include restricted kind ${k}`).toBe(false);
+    }
+    expect(workerSrc).toContain('this.subscribe("live-me-p", [{ "#p": [this.pubkey], limit: 0 }]');
+    expect(workerSrc).toContain(
+      'this.subscribe("live-me-author", [{ kinds: LIVE_AUTHOR_ONLY_KINDS, authors: [this.pubkey], limit: 0 }]',
+    );
+
+    // 3. Stream plots a fuzzed-timestamp NIP-59 kind 1059 gift wrap without dropping it.
+    setupDomMocks();
+    const pages: { id: string; title: string; component: React.ComponentType }[] = [];
+    const cleanups: (() => void)[] = [];
+    let pushLive: ((batch: { events: readonly NostrEvent[] }) => void) | undefined;
+    const { relay } = makeRelayMock();
+    const baseSnap = relay.snapshot();
+    const liveRelay = {
+      ...relay,
+      snapshot: () => ({
+        ...baseSnap,
+        session: {
+          ...baseSnap.session,
+          subscribeLive: (cb: (batch: { events: readonly NostrEvent[] }) => void) => {
+            pushLive = cb;
+            return () => {
+              pushLive = undefined;
+            };
+          },
+          profiles: {
+            snapshot: () => new Map(),
+            owner: () => undefined,
+            ensure: vi.fn(),
+            subscribe: () => () => {},
+          },
+          channels: {
+            snapshot: () => new Map(),
+            subscribe: () => () => {},
+          },
+        },
+      }),
+    };
+
+    try {
+      apply({
+        react: React,
+        pages: {
+          register: (p: { id: string; title: string; component: React.ComponentType }) => (
+            pages.push(p), () => {}
+          ),
+        },
+        panels: { register: () => () => {} },
+        relay: liveRelay,
+        conversation: { registerMessageAction: () => () => {} },
+        navigation: { navigateToConversation: vi.fn() },
+        effect: (fn: () => void | (() => void)) => {
+          const stop = fn();
+          if (typeof stop === "function") cleanups.push(stop);
+        },
+      } as unknown as Parameters<typeof apply>[0]);
+
+      const Page = pages[0].component;
+      render(<Page />);
+      fireEvent.click(screen.getByRole("button", { name: /stream/i }));
+
+      // NIP-59 gift wrap with created_at fuzzed 12 hours in the past and stripped content
+      const fuzzedSec = Math.floor(Date.now() / 1000) - 12 * 3600;
+      const emit = pushLive as ((batch: { events: readonly NostrEvent[] }) => void) | undefined;
+      expect(emit).toBeDefined();
+      emit?.({
+        events: [
+          {
+            id: "gift-wrap-1059-ev",
+            pubkey: "f".repeat(64),
+            created_at: fuzzedSec,
+            kind: 1059,
+            tags: [["p", "1".repeat(64)]],
+            content: "",
+            contentLength: 512,
+          },
+        ],
+      });
+      expect(await screen.findByLabelText("1 human events")).toBeTruthy();
+    } finally {
+      for (const stop of cleanups) stop();
+    }
+  });
+});

@@ -1,0 +1,22 @@
+tagline: Read-only live and historical relay visualizations for Buzz
+description: |
+  Buzz Vizz is an extensible gallery of read-only live and historical relay
+  visualizations for your active Buzz community. It stays in standby until you
+  start observing or open a view, and stops automatically after you close it.
+
+  ### Host access
+
+  Out of the box, Buzz Vizz reads through Buzz's built-in relay service. An
+  optional local Node worker (`firehose`, SHA-256 pinned in `manifest.json`)
+  can be paired once with Buzz's credential service to stream all entitled
+  relay events over a read-only WebSocket and load history faster. Encrypted
+  and private-scoped payloads are stripped in the worker before reaching the UI.
+category: people-and-communities
+tags: [visualization, nostr, relay, agents, telemetry]
+setup:
+  - title: Open Buzz Vizz
+    detail: Select Buzz Vizz in the sidebar or click its icon in any channel header for the side panel.
+  - title: Start observing or pick a view
+    detail: Click "Start observing" on the landing page or select any visualization to begin live observation. Use "Clear cache" anytime to wipe local caches.
+  - title: Optional — connect direct stream
+    detail: Click "Connect direct stream" and approve the read-only pairing prompt in Buzz to stream all entitled relay events directly.

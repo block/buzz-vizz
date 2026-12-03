@@ -1,0 +1,648 @@
+import { React } from "../react";
+import type { VizThumbnailProps } from "./types";
+
+function animClass(motion: VizThumbnailProps["motion"], cls: string): string {
+  return motion === "subtle" ? cls : "";
+}
+
+/**
+ * 04 · Presence — Watch-sized gesture
+ * Mimics art-presence-scene: a tilted 3D disc of people dots with amber agents
+ * floating above, each tethered by a thin vertical plumb line to its owner.
+ */
+export function PresenceThumbnail({ active, motion }: VizThumbnailProps) {
+  const rippleA = animClass(motion, "bv-gal-ripple-a");
+  const rippleB = animClass(motion, "bv-gal-ripple-b");
+  const bobClasses = [
+    animClass(motion, "bv-gal-bob-a"),
+    animClass(motion, "bv-gal-bob-b"),
+    animClass(motion, "bv-gal-bob-c"),
+  ] as const;
+  const tetherClasses = [
+    animClass(motion, "bv-gal-tether-a"),
+    animClass(motion, "bv-gal-tether-b"),
+    animClass(motion, "bv-gal-tether-c"),
+  ] as const;
+
+  // Human dots resting on the tilted disc (cx, cy, r, opacity)
+  const humans: readonly [number, number, number, number][] = [
+    [34, 72, 1.8, 0.45],
+    [43, 66, 2.2, 0.72],
+    [52, 76, 2.5, 0.9],
+    [60, 68, 2.1, 0.65],
+    [70, 74, 2.6, 0.92],
+    [79, 67, 2.0, 0.62],
+    [87, 73, 1.7, 0.42],
+    [47, 83, 1.9, 0.55],
+    [63, 84, 2.2, 0.75],
+    [75, 81, 1.8, 0.5],
+    [39, 78, 1.6, 0.36],
+    [57, 61, 1.6, 0.4],
+    [68, 62, 1.7, 0.44],
+  ];
+
+  // Elevated agents floating above owners (x, ownerY, agentY, r, phaseIdx)
+  const agents: readonly [number, number, number, number, 0 | 1 | 2][] = [
+    [43, 66, 40, 2.5, 0],
+    [52, 76, 45, 2.8, 1],
+    [70, 74, 37, 3.0, 2],
+    [79, 67, 46, 2.3, 0],
+    [63, 84, 54, 2.4, 1],
+  ];
+
+  return (
+    <svg
+      className="bv-gal-svg"
+      viewBox="0 0 120 120"
+      data-active={active ? "true" : "false"}
+      role="img"
+      aria-label="Presence miniature: tilted disc of people with agents floating above on vertical tethers"
+    >
+      {/* Altitude guide ring & tilted disc rim */}
+      <ellipse
+        cx="60"
+        cy="73"
+        rx="46"
+        ry="21.5"
+        fill="none"
+        stroke="var(--gal-ink)"
+        strokeOpacity="0.1"
+        strokeWidth="0.7"
+        strokeDasharray="1.5 2.5"
+      />
+      <ellipse
+        cx="60"
+        cy="73"
+        rx="41"
+        ry="18.5"
+        fill="var(--gal-ink)"
+        fillOpacity="0.035"
+        stroke="var(--gal-ink)"
+        strokeOpacity="0.22"
+        strokeWidth="0.85"
+      />
+      <ellipse
+        cx="60"
+        cy="73"
+        rx="23"
+        ry="10.2"
+        fill="none"
+        stroke="var(--gal-ink)"
+        strokeOpacity="0.1"
+        strokeWidth="0.65"
+      />
+
+      {/* Expanding heartbeat ripples on active people */}
+      <ellipse
+        cx="70"
+        cy="74"
+        rx="7.5"
+        ry="3.6"
+        fill="none"
+        stroke="var(--gal-ink)"
+        strokeOpacity="0.45"
+        strokeWidth="0.75"
+        className={rippleA}
+      />
+      <ellipse
+        cx="52"
+        cy="76"
+        rx="6.8"
+        ry="3.2"
+        fill="none"
+        stroke="var(--gal-agent)"
+        strokeOpacity="0.42"
+        strokeWidth="0.75"
+        className={rippleB}
+      />
+
+      {/* People on the disc */}
+      {humans.map(([x, y, r, op], idx) => (
+        <circle key={idx} cx={x} cy={y} r={r} fill="var(--gal-ink)" fillOpacity={op} />
+      ))}
+
+      {/* Vertical owner-to-agent tethers anchored at the person, stretching smoothly with each floating agent */}
+      {agents.map(([x, oy, ay, , phase], idx) => (
+        <line
+          key={`t-${idx}`}
+          x1={x}
+          y1={oy - 1.5}
+          x2={x}
+          y2={ay + 1.5}
+          stroke="var(--gal-agent)"
+          strokeOpacity="0.44"
+          strokeWidth="0.75"
+          className={tetherClasses[phase]}
+        />
+      ))}
+
+      {/* Floating agents layer with staggered gentle levitation */}
+      {agents.map(([x, , ay, r, phase], idx) => (
+        <circle
+          key={`a-${idx}`}
+          cx={x}
+          cy={ay}
+          r={r}
+          fill="var(--gal-agent)"
+          fillOpacity={idx === 2 ? 0.98 : 0.86}
+          className={bobClasses[phase]}
+        />
+      ))}
+    </svg>
+  );
+}
+
+/**
+ * 02 · Typing — Watch-sized gesture
+ * Mimics art-typing-scene: Bayer-dithered circular discs packed into two halves,
+ * humans on the left (ink) and agents on the right (amber).
+ */
+export function TypingThumbnail({ active, motion }: VizThumbnailProps) {
+  const waveClasses = [
+    animClass(motion, "bv-gal-type-a"),
+    animClass(motion, "bv-gal-type-b"),
+    animClass(motion, "bv-gal-type-c"),
+    animClass(motion, "bv-gal-type-d"),
+  ] as const;
+
+  // Packed human discs (left half) and agent discs (right half): [cx, cy, r, opacity, waveIdx]
+  const leftDiscs: readonly [number, number, number, number, 0 | 1 | 2 | 3][] = [
+    [35, 59, 13.5, 0.92, 0],
+    [22, 46, 7.2, 0.65, 2],
+    [47, 45, 6.2, 0.58, 1],
+    [24, 75, 6.8, 0.6, 3],
+    [45, 76, 8.0, 0.72, 2],
+    [16, 61, 4.2, 0.36, 1],
+  ];
+  const rightDiscs: readonly [number, number, number, number, 0 | 1 | 2 | 3][] = [
+    [84, 58, 14.5, 0.95, 1],
+    [72, 43, 6.6, 0.65, 3],
+    [98, 45, 6.0, 0.55, 0],
+    [74, 76, 7.6, 0.72, 2],
+    [97, 74, 6.4, 0.58, 3],
+    [104, 60, 4.0, 0.38, 0],
+  ];
+
+  return (
+    <svg
+      className="bv-gal-svg"
+      viewBox="0 0 120 120"
+      data-active={active ? "true" : "false"}
+      role="img"
+      aria-label="Typing miniature: dithered circular blobs of humans on the left and agents on the right"
+    >
+      <defs>
+        {/* Crisp 4x4 ordered Bayer-like pixel dither patterns */}
+        <pattern id="bv-gal-bayer-ink" width="4" height="4" patternUnits="userSpaceOnUse">
+          <rect x="0" y="0" width="1.6" height="1.6" fill="var(--gal-ink)" />
+          <rect x="2" y="2" width="1.6" height="1.6" fill="var(--gal-ink)" fillOpacity="0.82" />
+          <rect x="2" y="0" width="1.1" height="1.1" fill="var(--gal-ink)" fillOpacity="0.32" />
+        </pattern>
+        <pattern id="bv-gal-bayer-agent" width="4" height="4" patternUnits="userSpaceOnUse">
+          <rect x="0" y="0" width="1.6" height="1.6" fill="var(--gal-agent)" />
+          <rect x="2" y="2" width="1.6" height="1.6" fill="var(--gal-agent)" fillOpacity="0.85" />
+          <rect x="2" y="0" width="1.1" height="1.1" fill="var(--gal-agent)" fillOpacity="0.35" />
+        </pattern>
+      </defs>
+
+      {/* Whisper-faint center meridian separating humans (left) and agents (right) */}
+      <line
+        x1="60"
+        y1="22"
+        x2="60"
+        y2="98"
+        stroke="var(--gal-ink)"
+        strokeOpacity="0.14"
+        strokeWidth="0.75"
+        strokeDasharray="1.5 3"
+      />
+
+      {/* Left half: human typers */}
+      <g>
+        {leftDiscs.map(([cx, cy, r, op, wave], idx) => (
+          <circle
+            key={`l-${idx}`}
+            cx={cx}
+            cy={cy}
+            r={r}
+            fill="url(#bv-gal-bayer-ink)"
+            fillOpacity={op}
+            className={waveClasses[wave]}
+          />
+        ))}
+      </g>
+
+      {/* Right half: agent typers */}
+      <g>
+        {rightDiscs.map(([cx, cy, r, op, wave], idx) => (
+          <circle
+            key={`r-${idx}`}
+            cx={cx}
+            cy={cy}
+            r={r}
+            fill="url(#bv-gal-bayer-agent)"
+            fillOpacity={op}
+            className={waveClasses[wave]}
+          />
+        ))}
+      </g>
+    </svg>
+  );
+}
+
+/**
+ * 03 · Coronagraph — Watch-sized gesture
+ * Mimics art-coronagraph: Plotter architectural cross-section through the 24h relay
+ * tube — inner circular bore, diagonally hatched agent wall, shaded outer human wall,
+ * dashed prior-week silhouette behind, and a slow 24h polar sweep hairline.
+ */
+export function CoronagraphThumbnail({ active, motion }: VizThumbnailProps) {
+  const innerBreath = animClass(motion, "bv-gal-corona-inner");
+  const outerBreath = animClass(motion, "bv-gal-corona-outer");
+  const sweep = animClass(motion, "bv-gal-corona-sweep");
+
+  // Smooth 24-hour polar contours around (60, 60)
+  const polarPath = (radii: readonly number[]): string => {
+    const n = radii.length;
+    const pts = radii.map((r, i) => {
+      const a = (i / n) * Math.PI * 2 - Math.PI / 2;
+      return [60 + Math.cos(a) * r, 60 + Math.sin(a) * r] as const;
+    });
+    let d = "";
+    for (let i = 0; i < n; i++) {
+      const p0 = pts[(i - 1 + n) % n];
+      const p1 = pts[i];
+      const p2 = pts[(i + 1) % n];
+      const p3 = pts[(i + 2) % n];
+      if (i === 0) d += `M ${p1[0].toFixed(1)} ${p1[1].toFixed(1)}`;
+      const c1x = p1[0] + (p2[0] - p0[0]) / 6;
+      const c1y = p1[1] + (p2[1] - p0[1]) / 6;
+      const c2x = p2[0] - (p3[0] - p1[0]) / 6;
+      const c2y = p2[1] - (p3[1] - p1[1]) / 6;
+      d += ` C ${c1x.toFixed(1)} ${c1y.toFixed(1)}, ${c2x.toFixed(1)} ${c2y.toFixed(1)}, ${p2[0].toFixed(1)} ${p2[1].toFixed(1)}`;
+    }
+    return `${d} Z`;
+  };
+
+  // 16 samples around 24h clock (00h at top, busy midday on right/bottom)
+  const humanWall = polarPath([21, 20, 22, 27, 37, 45, 43, 47, 41, 35, 39, 32, 26, 23, 22, 21]);
+  const agentWall = polarPath([18, 17, 19, 23, 29, 34, 33, 36, 31, 26, 28, 24, 20, 18, 18, 18]);
+  const priorWeek = polarPath([20, 21, 24, 31, 41, 40, 46, 43, 37, 38, 34, 29, 25, 22, 21, 20]);
+
+  return (
+    <svg
+      className="bv-gal-svg"
+      viewBox="0 0 120 120"
+      data-active={active ? "true" : "false"}
+      role="img"
+      aria-label="Coronagraph miniature: hatched 24-hour polar cross-section of agent and human activity"
+    >
+      <defs>
+        <pattern
+          id="bv-gal-corona-hatch"
+          width="4.5"
+          height="4.5"
+          patternUnits="userSpaceOnUse"
+          patternTransform="rotate(45)"
+        >
+          <line x1="0" y1="0" x2="0" y2="4.5" stroke="var(--gal-ink)" strokeOpacity="0.46" strokeWidth="0.9" />
+        </pattern>
+      </defs>
+
+      {/* Quiet cardinal hairlines */}
+      <line x1="60" y1="12" x2="60" y2="108" stroke="var(--gal-ink)" strokeOpacity="0.09" strokeWidth="0.65" />
+      <line x1="12" y1="60" x2="108" y2="60" stroke="var(--gal-ink)" strokeOpacity="0.09" strokeWidth="0.65" />
+
+      {/* Dashed prior-week comparison contour */}
+      <path
+        d={priorWeek}
+        fill="none"
+        stroke="var(--gal-ink)"
+        strokeOpacity="0.3"
+        strokeWidth="0.8"
+        strokeDasharray="2.2 2.2"
+      />
+
+      {/* Outer human cut wall */}
+      <path
+        d={humanWall}
+        fill="var(--gal-ink)"
+        fillOpacity="0.11"
+        stroke="var(--gal-ink)"
+        strokeOpacity="0.72"
+        strokeWidth="1.05"
+        className={outerBreath}
+      />
+
+      {/* Inner diagonally hatched agent cut wall */}
+      <path
+        d={agentWall}
+        fill="url(#bv-gal-corona-hatch)"
+        stroke="var(--gal-ink)"
+        strokeOpacity="0.52"
+        strokeWidth="0.85"
+        className={innerBreath}
+      />
+
+      {/* Slow 24-hour polar clock sweep hairline */}
+      <g className={sweep}>
+        <line
+          x1="60"
+          y1="46.5"
+          x2="60"
+          y2="13.5"
+          stroke="var(--gal-agent)"
+          strokeOpacity="0.65"
+          strokeWidth="0.95"
+          strokeLinecap="round"
+        />
+        <circle cx="60" cy="46.5" r="1.45" fill="var(--gal-agent)" fillOpacity="0.88" />
+      </g>
+
+      {/* Hollow central bore */}
+      <circle
+        cx="60"
+        cy="60"
+        r="13.5"
+        fill="var(--gal-face)"
+        stroke="var(--gal-ink)"
+        strokeOpacity="0.65"
+        strokeWidth="0.95"
+      />
+      <circle cx="60" cy="60" r="1.4" fill="var(--gal-ink)" fillOpacity="0.45" />
+    </svg>
+  );
+}
+
+/**
+ * 05 · Trace — Watch-sized gesture
+ * Mimics art-trace-plates (Marey Score & Cascades): bare horizontal 24h channel
+ * hairlines crossed by ink ticks, amber agent arcs, and blue cross-channel cites.
+ */
+export function TraceThumbnail({ active, motion }: VizThumbnailProps) {
+  const citeFlow = animClass(motion, "bv-gal-trace-flow");
+  const handoffA = animClass(motion, "bv-gal-handoff-a");
+  const handoffB = animClass(motion, "bv-gal-handoff-b");
+  const nowScan = animClass(motion, "bv-gal-now-scan");
+  const nodeA = animClass(motion, "bv-gal-node-a");
+  const nodeB = animClass(motion, "bv-gal-node-b");
+  const nodeC = animClass(motion, "bv-gal-node-c");
+  const lanes = [26, 40, 54, 68, 82, 96];
+
+  // Crisp message ticks [x, laneIndex, isAgent]
+  const ticks: readonly [number, number, boolean][] = [
+    [22, 1, false],
+    [27, 1, true],
+    [33, 2, false],
+    [39, 2, true],
+    [45, 0, false],
+    [50, 3, false],
+    [55, 3, true],
+    [61, 1, false],
+    [66, 4, true],
+    [72, 2, false],
+    [77, 2, true],
+    [83, 4, false],
+    [88, 5, true],
+    [93, 3, false],
+  ];
+
+  const citePath = "M 45 26 C 58 26, 62 54, 72 54 C 80 54, 84 68, 93 68";
+  const agentArcA = "M 27 40 C 33 32, 39 26, 45 26";
+  const agentArcB = "M 55 68 C 60 68, 61 82, 66 82";
+  const agentArcC = "M 77 54 C 82 54, 83 96, 88 96";
+
+  return (
+    <svg
+      className="bv-gal-svg"
+      viewBox="0 0 120 120"
+      data-active={active ? "true" : "false"}
+      role="img"
+      aria-label="Trace miniature: 24-hour channel hairlines linked by curved causal reply and citation arcs"
+    >
+      {/* Bare horizontal channel hairlines */}
+      {lanes.map((y) => (
+        <line
+          key={y}
+          x1="16"
+          y1={y}
+          x2="104"
+          y2={y}
+          stroke="var(--gal-ink)"
+          strokeOpacity="0.16"
+          strokeWidth="0.7"
+        />
+      ))}
+
+      {/* Subtle animated "now" time hairline */}
+      <line
+        x1="97"
+        y1="20"
+        x2="97"
+        y2="102"
+        stroke="#d2462f"
+        strokeOpacity="0.52"
+        strokeWidth="0.85"
+        className={nowScan}
+      />
+
+      {/* Reply & handoff arcs linking channels */}
+      <path d="M 22 40 C 26 40, 29 54, 33 54" fill="none" stroke="var(--gal-ink)" strokeOpacity="0.48" strokeWidth="0.9" />
+      <path d="M 33 54 C 40 54, 43 68, 50 68" fill="none" stroke="var(--gal-ink)" strokeOpacity="0.42" strokeWidth="0.9" />
+      <path d={agentArcA} fill="none" stroke="var(--gal-agent)" strokeOpacity="0.46" strokeWidth="1.0" />
+      <path d={agentArcB} fill="none" stroke="var(--gal-agent)" strokeOpacity="0.46" strokeWidth="1.0" />
+      <path d={agentArcC} fill="none" stroke="var(--gal-agent)" strokeOpacity="0.78" strokeWidth="1.0" />
+
+      {/* Traveling delegation pulses along amber handoff arcs */}
+      <path
+        d={agentArcA}
+        pathLength="100"
+        fill="none"
+        stroke="var(--gal-agent)"
+        strokeOpacity="0.96"
+        strokeWidth="1.3"
+        strokeLinecap="round"
+        className={handoffA}
+      />
+      <path
+        d={agentArcB}
+        pathLength="100"
+        fill="none"
+        stroke="var(--gal-agent)"
+        strokeOpacity="0.96"
+        strokeWidth="1.3"
+        strokeLinecap="round"
+        className={handoffB}
+      />
+
+      {/* Focal cross-channel buzz:// citation cascade with traveling signal pulse */}
+      <g>
+        <path
+          d={citePath}
+          fill="none"
+          stroke="var(--gal-cite)"
+          strokeOpacity="0.35"
+          strokeWidth="1.25"
+          strokeLinecap="round"
+        />
+        <path
+          d={citePath}
+          pathLength="100"
+          fill="none"
+          stroke="var(--gal-cite)"
+          strokeOpacity="0.98"
+          strokeWidth="1.55"
+          strokeLinecap="round"
+          className={citeFlow}
+        />
+        <circle cx="45" cy="26" r="2.1" fill="var(--gal-cite)" className={nodeA} />
+        <circle cx="72" cy="54" r="2.1" fill="var(--gal-cite)" className={nodeB} />
+        <circle
+          cx="93"
+          cy="68"
+          r="2.2"
+          fill="var(--gal-face)"
+          stroke="var(--gal-cite)"
+          strokeWidth="1.3"
+          className={nodeC}
+        />
+      </g>
+
+      {/* Gestural message ink ticks */}
+      {ticks.map(([x, laneIdx, isAgent], idx) => {
+        const y = lanes[laneIdx];
+        return (
+          <line
+            key={idx}
+            x1={x}
+            y1={y - 3.2}
+            x2={x}
+            y2={y + 3.2}
+            stroke={isAgent ? "var(--gal-agent)" : "var(--gal-ink)"}
+            strokeOpacity={isAgent ? 0.9 : 0.72}
+            strokeWidth={isAgent ? "1.25" : "1.0"}
+            strokeLinecap="round"
+          />
+        );
+      })}
+    </svg>
+  );
+}
+
+/**
+ * 01 · Stream — Watch-sized gesture
+ * Mimics art-stream: continuous fanfold stream printout with uniform printed marks
+ * (round/capsule for humans, sharp rectangular/square for agents) and sprocket rails.
+ */
+export function StreamThumbnail({ active, motion }: VizThumbnailProps) {
+  const driftA = animClass(motion, "bv-gal-rain");
+  const driftB = animClass(motion, "bv-gal-rain-slow");
+  const pinA = animClass(motion, "bv-gal-pin-a");
+  const pinB = animClass(motion, "bv-gal-pin-b");
+
+  // Tractor-feed sprocket hole y-positions along left and right edges
+  const sprockets = [18, 30, 42, 54, 66, 78, 90, 102];
+
+  // Uniform printed marks [x, y, h, isAgent] — round capsule (human) vs sharp rect (agent)
+  const slots: readonly [number, number, number, boolean][] = [
+    [32, 22, 9, false],
+    [40, 25, 4, false],
+    [54, 34, 10, true],
+    [62, 37, 4, true],
+    [70, 37, 4, true],
+    [44, 52, 9, false],
+    [52, 55, 4, false],
+    [76, 62, 10, true],
+    [84, 65, 4, true],
+    [34, 78, 9, false],
+    [42, 81, 4, false],
+    [62, 88, 9, true],
+    [70, 91, 4, true],
+  ];
+
+  // High-density micro-pinholes [x, y, isAgent] — round circle (human) vs sharp square (agent)
+  const pins: readonly [number, number, boolean][] = [
+    [32, 40, false],
+    [46, 26, false],
+    [68, 24, true],
+    [82, 30, false],
+    [36, 64, false],
+    [56, 70, false],
+    [74, 48, true],
+    [86, 52, false],
+    [48, 86, false],
+    [78, 82, true],
+    [86, 94, false],
+    [28, 92, false],
+  ];
+
+  return (
+    <svg
+      className="bv-gal-svg"
+      viewBox="0 0 120 120"
+      data-active={active ? "true" : "false"}
+      role="img"
+      aria-label="Stream miniature: continuous fanfold telemetry printer with sprocket holes and plotted ink marks"
+    >
+      {/* Card vertical rails & faint column guides */}
+      <line x1="22" y1="10" x2="22" y2="110" stroke="var(--gal-ink)" strokeOpacity="0.16" strokeWidth="0.65" strokeDasharray="1.8 2.2" />
+      <line x1="98" y1="10" x2="98" y2="110" stroke="var(--gal-ink)" strokeOpacity="0.16" strokeWidth="0.65" strokeDasharray="1.8 2.2" />
+      <line x1="48" y1="12" x2="48" y2="108" stroke="var(--gal-ink)" strokeOpacity="0.09" strokeWidth="0.5" />
+      <line x1="74" y1="12" x2="74" y2="108" stroke="var(--gal-ink)" strokeOpacity="0.09" strokeWidth="0.5" />
+
+      {/* Fanfold crease */}
+      <line x1="12" y1="60" x2="108" y2="60" stroke="var(--gal-ink)" strokeOpacity="0.14" strokeWidth="0.65" strokeDasharray="3 2.5" />
+
+      {/* Tractor-feed sprocket holes */}
+      <g className={driftB}>
+        {sprockets.map((y) => (
+          <g key={y}>
+            <circle cx="15" cy={y} r="1.9" fill="var(--gal-ink)" fillOpacity="0.32" />
+            <circle cx="105" cy={y} r="1.9" fill="var(--gal-ink)" fillOpacity="0.32" />
+          </g>
+        ))}
+      </g>
+
+      {/* Uniform printed marks: round for humans, sharp rectangular/square for agents */}
+      <g className={driftA}>
+        {pins.map(([x, y, isAgent], idx) => {
+          const pinPulse = idx === 2 || idx === 9 ? pinA : idx === 4 || idx === 6 ? pinB : "";
+          return isAgent ? (
+            <rect
+              key={`${x}-${y}`}
+              x={x - 1.25}
+              y={y - 1.25}
+              width="2.5"
+              height="2.5"
+              fill="var(--gal-ink)"
+              fillOpacity="0.72"
+              className={pinPulse}
+            />
+          ) : (
+            <circle
+              key={`${x}-${y}`}
+              cx={x}
+              cy={y}
+              r="1.25"
+              fill="var(--gal-ink)"
+              fillOpacity="0.72"
+              className={pinPulse}
+            />
+          );
+        })}
+        {slots.map(([x, y, h, isAgent]) => (
+          <rect
+            key={`${x}-${y}`}
+            x={x - 1.8}
+            y={y}
+            width="3.6"
+            height={h}
+            rx={isAgent ? "0" : "1.8"}
+            fill="var(--gal-ink)"
+            fillOpacity="0.86"
+          />
+        ))}
+      </g>
+    </svg>
+  );
+}

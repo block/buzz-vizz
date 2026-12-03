@@ -1,0 +1,206 @@
+import { React } from "../react";
+import type { ObserverState } from "../observer";
+import { VIZ_REGISTRY, type VizId } from "./registry";
+
+export type GalleryHomeProps = {
+  observerState: ObserverState;
+  compact?: boolean;
+  cacheState: "idle" | "clearing" | "cleared";
+  onOpenViz: (id: VizId) => void;
+  onStartObserving: () => void;
+  onPauseObserving: () => void;
+  onPairDirectStream: () => void;
+  onClearCache: () => void;
+};
+
+function formatRelayHost(url: string | null | undefined): string | null {
+  if (!url) return null;
+  try {
+    return new URL(url).host;
+  } catch {
+    return url.replace(/^wss?:\/\//, "").replace(/\/.*$/, "") || null;
+  }
+}
+
+function describeObservation(state: ObserverState): {
+  tone: "idle" | "live" | "busy" | "fallback";
+  label: string;
+  detail: string;
+} {
+  if (!state.active) {
+    return {
+      tone: "idle",
+      label: "Standby",
+      detail: "Select a view to start observing",
+    };
+  }
+  const fh = state.firehose;
+  if (fh.status === "live") {
+    const ch = fh.channels > 0 ? ` · ${fh.channels.toLocaleString()} ch` : "";
+    return {
+      tone: "live",
+      label: `Observing${ch}`,
+      detail: "Live relay stream · channels, global & private events",
+    };
+  }
+  if (
+    fh.status === "starting" ||
+    fh.status === "connecting" ||
+    fh.status === "authenticating" ||
+    fh.status === "pairing"
+  ) {
+    return {
+      tone: "busy",
+      label: fh.status === "pairing" ? "Approve in Buzz…" : "Connecting…",
+      detail:
+        fh.status === "pairing"
+          ? "Waiting for read-only approval in Buzz"
+          : "Connecting to your relay…",
+    };
+  }
+  if (fh.status === "error") {
+    return {
+      tone: "fallback",
+      label: "Buzz reader",
+      detail: fh.error
+        ? `Direct stream paused (${fh.error}) · observing via Buzz`
+        : "Direct stream paused · observing via Buzz",
+    };
+  }
+  return {
+    tone: "fallback",
+    label: "Buzz reader",
+    detail: "Observing active channels via Buzz",
+  };
+}
+
+export function GalleryHome({
+  observerState,
+  compact = false,
+  cacheState,
+  onOpenViz,
+  onStartObserving,
+  onPauseObserving,
+  onPairDirectStream,
+  onClearCache,
+}: GalleryHomeProps) {
+  const obs = describeObservation(observerState);
+  const relayHost = formatRelayHost(observerState.relayUrl);
+  const canPair =
+    observerState.active &&
+    (observerState.firehose.status === "unpaired" ||
+      observerState.firehose.status === "offline" ||
+      observerState.firehose.status === "error");
+
+  return (
+    <div className={`bv-gal${compact ? " compact" : ""}`}>
+      <div className="bv-gal-inner">
+        <header className="bv-gal-masthead" aria-label="Observation controls">
+          <div className="bv-gal-brand">
+            <h1 className="bv-gal-title">Buzz Vizz</h1>
+            <p className="bv-gal-lede">Read-only relay visualizations</p>
+          </div>
+
+          <div
+            className={`bv-gal-bar tone-${obs.tone}`}
+            role="region"
+            aria-label="Relay observer status"
+          >
+            <span className="bv-gal-status" title={obs.detail}>
+              <span className="bv-gal-dot" aria-hidden />
+              <span className="bv-gal-status-label">{obs.label}</span>
+            </span>
+
+            <span className="bv-gal-bar-sep" aria-hidden />
+
+            <div className="bv-gal-bar-actions">
+              {!observerState.active ? (
+                <button
+                  type="button"
+                  className="bv-cta-primary"
+                  onClick={onStartObserving}
+                >
+                  Start observing
+                </button>
+              ) : (
+                <>
+                  {canPair && (
+                    <button
+                      type="button"
+                      className="bv-cta-primary"
+                      onClick={onPairDirectStream}
+                    >
+                      Connect direct stream
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="bv-cta-secondary"
+                    onClick={onPauseObserving}
+                  >
+                    Pause
+                  </button>
+                </>
+              )}
+              <button
+                type="button"
+                className="bv-cta-link"
+                disabled={cacheState === "clearing"}
+                onClick={onClearCache}
+                title="Clear all local Buzz Vizz caches (IndexedDB days, localStorage, neighborhoods, and Firehose channel directory)"
+              >
+                {cacheState === "clearing"
+                  ? "Clearing…"
+                  : cacheState === "cleared"
+                    ? "Cache cleared"
+                    : "Clear cache"}
+              </button>
+            </div>
+          </div>
+        </header>
+
+        <main className="bv-gal-wall">
+          <section className="bv-gal-grid" aria-label="Visualization gallery">
+            {VIZ_REGISTRY.map((viz) => {
+              const Thumb = viz.Thumbnail;
+              return (
+                <button
+                  key={viz.id}
+                  type="button"
+                  className="bv-gal-tile"
+                  title={viz.thumbnailSpec.caption}
+                  onClick={() => onOpenViz(viz.id)}
+                >
+                  <div className="bv-gal-dial" data-motion={viz.thumbnailSpec.motion}>
+                    <Thumb active={observerState.active} motion={viz.thumbnailSpec.motion} />
+                  </div>
+                  <div className="bv-gal-meta">
+                    <div className="bv-gal-tile-title">{viz.title}</div>
+                    <div className="bv-gal-tile-sub">{viz.subtitle}</div>
+                  </div>
+                </button>
+              );
+            })}
+          </section>
+        </main>
+
+        <footer className="bv-gal-colophon" aria-label="Observer details">
+          <span className="bv-gal-colophon-left">
+            <span className="bv-gal-colophon-tag">
+              {VIZ_REGISTRY.length} views · Local
+            </span>
+            {relayHost && (
+              <>
+                <span className="bv-gal-colophon-sep" aria-hidden>
+                  ·
+                </span>
+                <span className="bv-gal-colophon-host">{relayHost}</span>
+              </>
+            )}
+          </span>
+          <span className="bv-gal-colophon-detail">{obs.detail}</span>
+        </footer>
+      </div>
+    </div>
+  );
+}
