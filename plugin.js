@@ -728,7 +728,7 @@ async function queryEventsPaged(filter, opts) {
 		if (until !== void 0) req.until = until;
 		const got = await queryEvents(req, opts);
 		if (!got.length) break;
-		let oldest = Infinity;
+		let oldest = 1e400;
 		let fresh = 0;
 		for (const e of got) {
 			if (e.created_at < oldest) oldest = e.created_at;
@@ -1029,7 +1029,7 @@ function followNeighborhoods(here, cb) {
 	if (!loading && !loadedAt) loading = load().finally(() => loading = null);
 	return () => void listeners.delete(cb);
 }
-var hex$1 = (pk, at) => parseInt(pk.slice(at, at + 8), 16) / 4294967295;
+var hex$1 = (pk, at) => parseInt(pk.slice(at, at + 8), 16) / 0xffffffff;
 /** All distinct pubkeys seen across channel member lists (for batched presence polling). */
 function knownNeighborhoodPeople() {
 	return rows ? [...rows.keys()] : [];
@@ -1470,7 +1470,7 @@ function salt() {
 }
 /** A pubkey as an anonymous 32-bit tag (FNV-1a over salt + pubkey). */
 function tag(pubkey, s) {
-	let h = 2166136261;
+	let h = 0x811c9dc5;
 	const str = s + pubkey;
 	for (let i = 0; i < str.length; i++) h = Math.imul(h ^ str.charCodeAt(i), 16777619);
 	return h >>> 0;
@@ -1668,7 +1668,7 @@ var History = class {
 				until,
 				limit: pageLimit
 			}, { timeoutMs: 3e4 });
-			let oldest = Infinity;
+			let oldest = 1e400;
 			let fresh = 0;
 			const ids = /* @__PURE__ */ new Set();
 			for (const e of got) {
@@ -5755,12 +5755,12 @@ function readStreamPalette() {
 	};
 }
 function hash01(str) {
-	let h = 2166136261;
+	let h = 0x811c9dc5;
 	for (let i = 0; i < str.length; i++) {
 		h ^= str.charCodeAt(i);
 		h = Math.imul(h, 16777619);
 	}
-	return (h >>> 0) / 4294967295;
+	return (h >>> 0) / 0xffffffff;
 }
 function tagValue(event, key) {
 	for (const t of event.tags ?? []) if (t[0] === key && t[1]) return t[1];
@@ -6127,9 +6127,9 @@ function drawBuzzBeeWatermark(ctx, cx, cy, widthPx, fill) {
 /** Fast deterministic [0, 1] hash for per-stamp placement, tilt, and organic ink texture. */
 function stampHash(idx, salt) {
 	let h = Math.imul(idx + 1, 374761393) + Math.imul(salt + 1, 668265263) | 0;
-	h = Math.imul(h ^ h >>> 13, 1274126177);
+	h = Math.imul(h ^ h >>> 13, 0x4bf19f61);
 	h = h ^ h >>> 16;
-	return (h >>> 0) / 4294967295;
+	return (h >>> 0) / 0xffffffff;
 }
 /** Core concentric seal + curved IBM legend + Buzz bee geometry shared by bleed & core passes. */
 function drawSealGeometry(ctx, cx, cy, r, primaryInk, secondaryInk, strokeScale = 1) {
@@ -7646,7 +7646,7 @@ var artPref = {
 };
 /** Stable 32-bit FNV-1a hash, for pan, pitch, and deterministic jitter. */
 function hashStr(s) {
-	let h = 2166136261;
+	let h = 0x811c9dc5;
 	for (let i = 0; i < s.length; i++) {
 		h ^= s.charCodeAt(i);
 		h = Math.imul(h, 16777619);
@@ -7996,7 +7996,7 @@ var smooth$3 = (a, b, x) => {
 };
 var clamp01$1 = (x) => x < 0 ? 0 : x > 1 ? 1 : x;
 /** Opaque pixel, little-endian ABGR, for a Uint32Array view of ImageData. */
-var px32 = (c) => (4278190080 | Math.round(c[2]) << 16 | Math.round(c[1]) << 8 | Math.round(c[0])) >>> 0;
+var px32 = (c) => (0xff000000 | Math.round(c[2]) << 16 | Math.round(c[1]) << 8 | Math.round(c[0])) >>> 0;
 function readTheme$1(el = document.documentElement) {
 	const s = getComputedStyle(el);
 	const v = (n, f) => parseColor$1(s.getPropertyValue(n), f);
@@ -8445,7 +8445,7 @@ var TypingScene = class {
 			const row = (y & 7) << 3;
 			for (let x = 0; x < bw; x++, i++) {
 				const v = px[i];
-				if ((v & 16777215) === 0) {
+				if ((v & 0xffffff) === 0) {
 					px[i] = bg;
 					continue;
 				}
@@ -8555,7 +8555,7 @@ function TypingVignette({ onControls }) {
 			const entries = getTypingSnapshot();
 			if (!entries.length) return;
 			const now = performance.now();
-			const fresh = entries.filter((entry) => now - (liveSeenAt.get(entry.pubkey) ?? -Infinity) > 2200);
+			const fresh = entries.filter((entry) => now - (liveSeenAt.get(entry.pubkey) ?? -1e400) > 2200);
 			if (!fresh.length) return;
 			const offs = planOffsets(fresh.length, BATCH_MS);
 			fresh.forEach((entry, i) => {
@@ -10942,8 +10942,8 @@ var PresenceScene = class {
 		const thickness = (t) => {
 			this.ct = Math.cos(t);
 			this.st = Math.sin(t);
-			let lo = Infinity;
-			let hi = -Infinity;
+			let lo = 1e400;
+			let hi = -1e400;
 			for (let i = 0; i < 96; i++) {
 				const a = i / 96 * Math.PI * 2;
 				this.proj(this.cx + Math.cos(a) * this.rx * RING_R, this.cy + Math.sin(a) * this.ry * RING_R, z);
@@ -10953,7 +10953,7 @@ var PresenceScene = class {
 			return hi - lo;
 		};
 		let best = 1.2;
-		let bestH = Infinity;
+		let bestH = 1e400;
 		for (let t = 1; t <= MAX_TILT; t += .005) {
 			const h = thickness(t);
 			if (h < bestH) [best, bestH] = [t, h];
@@ -11081,10 +11081,10 @@ var PresenceScene = class {
 	scx = 0;
 	scy = 0;
 	scatterOf(d) {
-		let h = 2166136261;
+		let h = 0x811c9dc5;
 		for (let i = 0; i < d.pk.length; i++) h = Math.imul(h ^ d.pk.charCodeAt(i), 16777619);
 		const a = (h >>> 0) / 4294967296 * Math.PI * 2;
-		const r = Math.sqrt((Math.imul(h, 2654435761) >>> 0) / 4294967296) * RING_R * .92;
+		const r = Math.sqrt((Math.imul(h, 0x9e3779b1) >>> 0) / 4294967296) * RING_R * .92;
 		this.scx = this.cx + Math.cos(a) * this.rx * r - d.x;
 		this.scy = this.cy + Math.sin(a) * this.ry * r - d.y;
 	}
@@ -11366,8 +11366,8 @@ var PresenceScene = class {
 		this.oy = 0;
 		this.fitting = true;
 		const measure = () => {
-			let yBot = -Infinity;
-			let yTop = Infinity;
+			let yBot = -1e400;
+			let yTop = 1e400;
 			let half = 0;
 			for (const z of [Z_AWAY * this.step, Z_AGENT_BUSY * this.step]) for (let i = 0; i < 48; i++) {
 				const a = i / 48 * Math.PI * 2;
@@ -11518,7 +11518,7 @@ var PresenceScene = class {
 			x: 0,
 			y: 0,
 			away: false,
-			activeAt: -Infinity,
+			activeAt: -1e400,
 			lastAt: now,
 			leftAt: 0,
 			born: quiet ? now - APPEAR_MS : now,
@@ -11936,9 +11936,9 @@ var PresenceScene = class {
 			g.beginPath();
 			const span = this.arcOnly ? .7 : Math.PI * 2;
 			const n = this.arcOnly ? 16 : 96;
-			let top = Infinity;
-			let x0 = Infinity;
-			let x1 = -Infinity;
+			let top = 1e400;
+			let x0 = 1e400;
+			let x1 = -1e400;
 			for (let i = 0; i <= n; i++) {
 				const [x, y] = at(-span / 2 + i / n * span, z);
 				if (i) g.lineTo(x, y);
@@ -11963,7 +11963,7 @@ var PresenceScene = class {
 		const n = 72;
 		const da = Math.PI * 2 / n;
 		let bi = 0;
-		let bx = -Infinity;
+		let bx = -1e400;
 		for (let i = 0; i < n; i++) {
 			const x = at(i * da, z)[0];
 			if (x > bx) {
@@ -12376,8 +12376,7 @@ function PresenceVignette({ onControls }) {
 	]);
 	React.useEffect(() => {
 		const el = body.current;
-		const cv = canvas.current;
-		const scene = new PresenceScene(cv);
+		const scene = new PresenceScene(canvas.current);
 		sceneRef.current = scene;
 		if (artPref.get("presence-me", "0") === "1" && myKey) scene.setMe([myKey]);
 		const motion = window.matchMedia?.("(prefers-reduced-motion: reduce)");
@@ -13005,7 +13004,7 @@ function buildConnectomeGraph(rawEvents, opts) {
 		return a;
 	};
 	if (currentChannelId) ensureChannel(currentChannelId);
-	let minTsMs = Infinity;
+	let minTsMs = 1e400;
 	let maxTsMs = 0;
 	for (const ev of events) {
 		if (ev.tsMs < minTsMs) minTsMs = ev.tsMs;
@@ -13788,7 +13787,7 @@ function classifyEventsGroup(events) {
 	const humanPubkeys = /* @__PURE__ */ new Set();
 	const agentChildrenByParent = /* @__PURE__ */ new Map();
 	let hasAgentsAudience = false;
-	let minDepth = Infinity;
+	let minDepth = 1e400;
 	let maxDepth = 0;
 	for (const ev of events) {
 		channelIds.add(ev.channelId);
@@ -14422,7 +14421,7 @@ function findNearestMark(layout, x, y, maxDist = 16, filterEventIds) {
 	const gy = Math.floor(y / layout.cellSize);
 	const maxD2 = maxDist * maxDist;
 	let best = null;
-	let bestScore = Infinity;
+	let bestScore = 1e400;
 	for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) {
 		const bucket = layout.grid.get(cellKey(gx + dx, gy + dy));
 		if (!bucket) continue;
@@ -16167,7 +16166,7 @@ function TraceVignette({ channelId, channelName, focusEventId, compact = false, 
 			const todayKey = localDayKey(localDayStartMs(Date.now()));
 			const activeKey = selectedDayKeyRef.current;
 			let oldestKey = null;
-			let oldestAt = Infinity;
+			let oldestAt = 1e400;
 			for (const [k, b] of cache) {
 				if (k === todayKey || k === activeKey || k === key) continue;
 				if (b.lastAccessedMs < oldestAt) {
@@ -16431,7 +16430,7 @@ function TraceVignette({ channelId, channelName, focusEventId, compact = false, 
 						signal: ctrl.signal
 					});
 					if (!active || ctrl.signal.aborted) break;
-					let oldest = Infinity;
+					let oldest = 1e400;
 					let fresh = 0;
 					for (const ev of got) {
 						if (ev.created_at < oldest) oldest = ev.created_at;
@@ -16975,8 +16974,8 @@ function TraceVignette({ channelId, channelName, focusEventId, compact = false, 
 			setCustomWindow(null);
 			return;
 		}
-		let minTs = Infinity;
-		let maxTs = -Infinity;
+		let minTs = 1e400;
+		let maxTs = -1e400;
 		for (const st of pinnedPathway.steps) {
 			if (st.event.tsMs < minTs) minTs = st.event.tsMs;
 			if (st.event.tsMs > maxTs) maxTs = st.event.tsMs;
