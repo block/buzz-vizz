@@ -71,7 +71,9 @@ function makeCanvasCtxMock() {
   return {
     clearRect: vi.fn(),
     fillRect: vi.fn(),
+    strokeRect: vi.fn(),
     rect: vi.fn(),
+    roundRect: vi.fn(),
     clip: vi.fn(),
     createImageData: (w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4), width: w, height: h }),
     getImageData: (_x: number, _y: number, w: number, h: number) => ({
@@ -84,11 +86,14 @@ function makeCanvasCtxMock() {
     beginPath: vi.fn(),
     closePath: vi.fn(),
     arc: vi.fn(),
+    arcTo: vi.fn(),
+    ellipse: vi.fn(),
     moveTo: vi.fn(),
     lineTo: vi.fn(),
     quadraticCurveTo: vi.fn(),
     bezierCurveTo: vi.fn(),
     setLineDash: vi.fn(),
+    getLineDash: () => [] as number[],
     stroke: vi.fn(),
     fill: vi.fn(),
     save: vi.fn(),
@@ -96,12 +101,16 @@ function makeCanvasCtxMock() {
     scale: vi.fn(),
     translate: vi.fn(),
     rotate: vi.fn(),
+    transform: vi.fn(),
     setTransform: vi.fn(),
+    resetTransform: vi.fn(),
     fillText: vi.fn(),
     strokeText: vi.fn(),
     measureText: () => ({ width: 10 }),
     createRadialGradient: () => ({ addColorStop: vi.fn() }),
     createLinearGradient: () => ({ addColorStop: vi.fn() }),
+    createConicGradient: () => ({ addColorStop: vi.fn() }),
+    createPattern: () => null,
   };
 }
 
