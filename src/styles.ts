@@ -375,6 +375,16 @@ const CSS = `
 .corona-dates.corona-dates-line { flex-direction: row; align-items: center; gap: 12px; height: 100%; font-size: 11px; line-height: 1; white-space: nowrap; }
 .corona-dates-line .corona-dates-v { font-size: 12px; }
 .corona-range-line-wrap { display: inline-flex; align-items: center; gap: 14px; height: 100%; }
+.s-plate .corona-title-svg { font-size: 22px; font-weight: 400; letter-spacing: -0.01em; fill: var(--ink); stroke: none; }
+.s-plate .corona-dates-svg { cursor: pointer; outline: none; }
+.s-plate .corona-dates-svg-text { font-size: 11px; fill: var(--ink); stroke: none; }
+.s-plate .corona-dates-svg-v { font-family: var(--mono); font-variant-numeric: tabular-nums; font-size: 12px; letter-spacing: -0.01em; fill: var(--ink); }
+.s-plate .corona-dates-svg-n { font-size: 11px; fill: var(--ink); fill-opacity: 0.5; }
+.s-plate .corona-dates-svg-c { font-size: 11px; fill: var(--ink); fill-opacity: 0.72; text-decoration: underline; text-underline-offset: 3px; transition: fill-opacity 0.15s; }
+.s-plate .corona-dates-svg:hover .corona-dates-svg-c, .s-plate .corona-dates-svg:focus-visible .corona-dates-svg-c { fill-opacity: 1; }
+.s-plate .corona-key-svg-mark { fill: none; stroke: var(--ink); stroke-width: 1; stroke-opacity: 0.72; }
+.s-plate .corona-key-svg-text { font-size: 11px; fill: var(--ink); fill-opacity: 0.72; stroke: none; }
+.s-plate .corona-loading-svg { font-family: var(--mono); font-size: 10.5px; fill: var(--ink); fill-opacity: 0.55; stroke: none; }
 .corona-toggle { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
 .corona-loading { display: inline-flex; align-items: center; gap: 6px; font-family: var(--mono); font-size: 10.5px; color: var(--soft); white-space: nowrap; }
 .corona-loading-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--ink); opacity: 0.65; animation: corona-pulse 1.4s ease-in-out infinite; }

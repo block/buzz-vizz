@@ -521,16 +521,6 @@ export function SectionPlate({ stage = false }: { stage?: boolean }) {
       loading older days… ({rows.length} loaded)
     </span>
   ) : null;
-  // On the drawing view: clean title above the reading column (or top margin when narrow).
-  const heading = (
-    <div className="corona-heading">
-      {stage && (
-        <div className="corona-title">
-          <span className="corona-title-name">Humans and Agents in Buzz</span>
-        </div>
-      )}
-    </div>
-  );
   // On the calendar grid view: classic top-left ← Back button + bare selected date range (no background fill).
   const gridHeader = (
     <div className="corona-heading corona-heading-grid">
@@ -563,28 +553,6 @@ export function SectionPlate({ stage = false }: { stage?: boolean }) {
           <span className="corona-title-name">Humans and Agents in Buzz</span>
         </div>
       )}
-    </div>
-  );
-  // On the drawing, the dates are one small transparent line at the strip's left, level with its key on the right.
-  const rangeLine = (
-    <div className="corona-range-line-wrap">
-      <button
-        type="button"
-        className="corona-dates corona-dates-line"
-        onClick={() => {
-          setPlaying(false);
-          setGrid(true);
-        }}
-        title="Choose dates"
-      >
-        <span className="corona-dates-v">{fmtRange(rows[lo].start, rows[hi].start)}</span>
-        <span className="corona-dates-n">
-          {whole ? "all " : ""}
-          {hi - lo + 1} {hi === lo ? "day" : "days"}
-        </span>
-        <span className="corona-dates-c">change dates</span>
-      </button>
-      {loadingBadge}
     </div>
   );
   // Top left of the drawing, under the title, how the days are shown, as two thin icons: a ring (one day,
@@ -947,27 +915,63 @@ export function SectionPlate({ stage = false }: { stage?: boolean }) {
             </g>
           ))}
         </g>
-        {/* What's on the strip, each mark drawn the way the strip draws it, then its name; right-aligned. */}
-        {/* The row over the strip sits clear of the playhead's handle (its top is TH + 19 up). */}
-        <foreignObject x={L.tx0} y={L.ty - TH - 60} width={340} height={22}>
-          {rangeLine}
-        </foreignObject>
-        <foreignObject x={L.tx0 + 340} y={L.ty - TH - 60} width={L.tx1 - L.tx0 - 340 - 92} height={22} pointerEvents="none">
-          <div className="corona-key">
-            <span className="corona-key-item">
-              <svg width={8} height={8} viewBox="-4 -4 8 8" aria-hidden>
-                <path d="M0,-3.5L3.5,0L0,3.5L-3.5,0Z" />
-              </svg>
-              notable day
-            </span>
-          </div>
-        </foreignObject>
+        {/* What's on the strip, drawn as native SVG (avoids WebKit <foreignObject> viewBox layer drift). */}
+        {/* The row over the strip sits clear of the playhead's handle (its top is TH + 19 up), aligned with the view icons. */}
+        <g
+          className="corona-dates-svg"
+          transform={`translate(${L.tx0},${L.ty - TH - 45})`}
+          role="button"
+          tabIndex={0}
+          aria-label="Choose dates"
+          onClick={() => {
+            setPlaying(false);
+            setGrid(true);
+          }}
+          onKeyDown={(e) =>
+            (e.key === "Enter" || e.key === " ") &&
+            (e.stopPropagation(), e.preventDefault(), setPlaying(false), setGrid(true))
+          }
+        >
+          <title>Choose dates</title>
+          <rect x={-4} y={-15} width={310} height={22} fill="transparent" />
+          <text className="corona-dates-svg-text" x={0} y={0}>
+            <tspan className="corona-dates-svg-v">{fmtRange(rows[lo].start, rows[hi].start)}</tspan>
+            <tspan className="corona-dates-svg-n" dx={12}>
+              {whole ? "all " : ""}
+              {hi - lo + 1} {hi === lo ? "day" : "days"}
+            </tspan>
+            <tspan className="corona-dates-svg-c" dx={12}>
+              change dates
+            </tspan>
+          </text>
+        </g>
+        {loadingMore && (
+          <text className="corona-loading-svg" x={L.tx0 + 312} y={L.ty - TH - 45} pointerEvents="none">
+            · loading older days… ({rows.length} loaded)
+          </text>
+        )}
+        <g
+          className="corona-key-svg"
+          transform={`translate(${L.tx1 - 156},${L.ty - TH - 45})`}
+          pointerEvents="none"
+        >
+          <path className="corona-key-svg-mark" d="M3.5,-7.5l3.5,3.5l-3.5,3.5l-3.5,-3.5z" />
+          <text className="corona-key-svg-text" x={12} y={0}>
+            notable day
+          </text>
+        </g>
         {/* Last, so the 3D view's orbit area never sits on top of the switch. */}
         {shapes}
         {/* The title heads the reading column when there is one beside the drawing; else the top margin. */}
-        <foreignObject x={L.narrow ? L.tx0 : L.ix} y={L.narrow ? 24 : L.iy + 44} width={L.narrow ? L.tx1 - L.tx0 : L.tx1 - L.ix} height={L.narrow ? TOP - 16 : 40}>
-          {heading}
-        </foreignObject>
+        {stage && (
+          <text
+            className="corona-title-svg"
+            x={L.narrow ? L.tx0 : L.ix}
+            y={L.narrow ? 44 : L.iy + 64}
+          >
+            Humans and Agents in Buzz
+          </text>
+        )}
       </svg>
     </figure>
   );

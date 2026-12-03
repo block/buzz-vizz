@@ -2291,6 +2291,16 @@ var CSS = `
 .corona-dates.corona-dates-line { flex-direction: row; align-items: center; gap: 12px; height: 100%; font-size: 11px; line-height: 1; white-space: nowrap; }
 .corona-dates-line .corona-dates-v { font-size: 12px; }
 .corona-range-line-wrap { display: inline-flex; align-items: center; gap: 14px; height: 100%; }
+.s-plate .corona-title-svg { font-size: 22px; font-weight: 400; letter-spacing: -0.01em; fill: var(--ink); stroke: none; }
+.s-plate .corona-dates-svg { cursor: pointer; outline: none; }
+.s-plate .corona-dates-svg-text { font-size: 11px; fill: var(--ink); stroke: none; }
+.s-plate .corona-dates-svg-v { font-family: var(--mono); font-variant-numeric: tabular-nums; font-size: 12px; letter-spacing: -0.01em; fill: var(--ink); }
+.s-plate .corona-dates-svg-n { font-size: 11px; fill: var(--ink); fill-opacity: 0.5; }
+.s-plate .corona-dates-svg-c { font-size: 11px; fill: var(--ink); fill-opacity: 0.72; text-decoration: underline; text-underline-offset: 3px; transition: fill-opacity 0.15s; }
+.s-plate .corona-dates-svg:hover .corona-dates-svg-c, .s-plate .corona-dates-svg:focus-visible .corona-dates-svg-c { fill-opacity: 1; }
+.s-plate .corona-key-svg-mark { fill: none; stroke: var(--ink); stroke-width: 1; stroke-opacity: 0.72; }
+.s-plate .corona-key-svg-text { font-size: 11px; fill: var(--ink); fill-opacity: 0.72; stroke: none; }
+.s-plate .corona-loading-svg { font-family: var(--mono); font-size: 10.5px; fill: var(--ink); fill-opacity: 0.55; stroke: none; }
 .corona-toggle { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
 .corona-loading { display: inline-flex; align-items: center; gap: 6px; font-family: var(--mono); font-size: 10.5px; color: var(--soft); white-space: nowrap; }
 .corona-loading-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--ink); opacity: 0.65; animation: corona-pulse 1.4s ease-in-out infinite; }
@@ -9255,14 +9265,14 @@ function SectionPlate({ stage = false }) {
 	const zone = new Intl.DateTimeFormat([], { timeZoneName: "short" }).formatToParts(/* @__PURE__ */ new Date(day.start * 1e3)).find((x) => x.type === "timeZoneName")?.value ?? "";
 	const R = 202;
 	const cls = stage ? "corona corona-plate drafting-plate s-plate" : "corona-plate drafting-plate drafting-wide s-plate";
-	const loadingBadge = dayHistory.progress.phase === "loading" ? /* @__PURE__ */ React.createElement("span", {
+	const loadingMore = dayHistory.progress.phase === "loading";
+	const loadingBadge = loadingMore ? /* @__PURE__ */ React.createElement("span", {
 		className: "corona-loading",
 		title: "Fetching older days backwards in time and caching them locally"
 	}, /* @__PURE__ */ React.createElement("span", {
 		className: "corona-loading-dot",
 		"aria-hidden": true
 	}), "loading older days… (", rows.length, " loaded)") : null;
-	const heading = /* @__PURE__ */ React.createElement("div", { className: "corona-heading" }, stage && /* @__PURE__ */ React.createElement("div", { className: "corona-title" }, /* @__PURE__ */ React.createElement("span", { className: "corona-title-name" }, "Humans and Agents in Buzz")));
 	const gridHeader = /* @__PURE__ */ React.createElement("div", { className: "corona-heading corona-heading-grid" }, /* @__PURE__ */ React.createElement("div", { className: "corona-grid-left" }, /* @__PURE__ */ React.createElement("button", {
 		type: "button",
 		className: "corona-back-btn",
@@ -9275,15 +9285,6 @@ function SectionPlate({ stage = false }) {
 		className: "corona-back-arrow",
 		"aria-hidden": true
 	}, "←"), /* @__PURE__ */ React.createElement("span", null, "Back")), /* @__PURE__ */ React.createElement("div", { className: "corona-dates-readout" }, /* @__PURE__ */ React.createElement("span", { className: "corona-dates-v" }, fmtRange(rows[lo].start, rows[hi].start)), /* @__PURE__ */ React.createElement("span", { className: "corona-dates-n" }, whole ? "all " : "", hi - lo + 1, " ", hi === lo ? "day" : "days")), loadingBadge), stage && /* @__PURE__ */ React.createElement("div", { className: "corona-title" }, /* @__PURE__ */ React.createElement("span", { className: "corona-title-name" }, "Humans and Agents in Buzz")));
-	const rangeLine = /* @__PURE__ */ React.createElement("div", { className: "corona-range-line-wrap" }, /* @__PURE__ */ React.createElement("button", {
-		type: "button",
-		className: "corona-dates corona-dates-line",
-		onClick: () => {
-			setPlaying(false);
-			setGrid(true);
-		},
-		title: "Choose dates"
-	}, /* @__PURE__ */ React.createElement("span", { className: "corona-dates-v" }, fmtRange(rows[lo].start, rows[hi].start)), /* @__PURE__ */ React.createElement("span", { className: "corona-dates-n" }, whole ? "all " : "", hi - lo + 1, " ", hi === lo ? "day" : "days"), /* @__PURE__ */ React.createElement("span", { className: "corona-dates-c" }, "change dates")), loadingBadge);
 	const shapeIcon = (k, x, label, art) => /* @__PURE__ */ React.createElement("g", {
 		className: `corona-shape${shape === k ? " on" : ""}`,
 		transform: `translate(${x},${L.ty - TH - 49})`,
@@ -9799,28 +9800,54 @@ function SectionPlate({ stage = false }) {
 		width: 26,
 		height: 24,
 		fill: "transparent"
-	}), art))), /* @__PURE__ */ React.createElement("foreignObject", {
-		x: L.tx0,
-		y: L.ty - TH - 60,
-		width: 340,
-		height: 22
-	}, rangeLine), /* @__PURE__ */ React.createElement("foreignObject", {
-		x: L.tx0 + 340,
-		y: L.ty - TH - 60,
-		width: L.tx1 - L.tx0 - 340 - 92,
+	}), art))), /* @__PURE__ */ React.createElement("g", {
+		className: "corona-dates-svg",
+		transform: `translate(${L.tx0},${L.ty - TH - 45})`,
+		role: "button",
+		tabIndex: 0,
+		"aria-label": "Choose dates",
+		onClick: () => {
+			setPlaying(false);
+			setGrid(true);
+		},
+		onKeyDown: (e) => (e.key === "Enter" || e.key === " ") && (e.stopPropagation(), e.preventDefault(), setPlaying(false), setGrid(true))
+	}, /* @__PURE__ */ React.createElement("title", null, "Choose dates"), /* @__PURE__ */ React.createElement("rect", {
+		x: -4,
+		y: -15,
+		width: 310,
 		height: 22,
+		fill: "transparent"
+	}), /* @__PURE__ */ React.createElement("text", {
+		className: "corona-dates-svg-text",
+		x: 0,
+		y: 0
+	}, /* @__PURE__ */ React.createElement("tspan", { className: "corona-dates-svg-v" }, fmtRange(rows[lo].start, rows[hi].start)), /* @__PURE__ */ React.createElement("tspan", {
+		className: "corona-dates-svg-n",
+		dx: 12
+	}, whole ? "all " : "", hi - lo + 1, " ", hi === lo ? "day" : "days"), /* @__PURE__ */ React.createElement("tspan", {
+		className: "corona-dates-svg-c",
+		dx: 12
+	}, "change dates"))), loadingMore && /* @__PURE__ */ React.createElement("text", {
+		className: "corona-loading-svg",
+		x: L.tx0 + 312,
+		y: L.ty - TH - 45,
 		pointerEvents: "none"
-	}, /* @__PURE__ */ React.createElement("div", { className: "corona-key" }, /* @__PURE__ */ React.createElement("span", { className: "corona-key-item" }, /* @__PURE__ */ React.createElement("svg", {
-		width: 8,
-		height: 8,
-		viewBox: "-4 -4 8 8",
-		"aria-hidden": true
-	}, /* @__PURE__ */ React.createElement("path", { d: "M0,-3.5L3.5,0L0,3.5L-3.5,0Z" })), "notable day"))), shapes, /* @__PURE__ */ React.createElement("foreignObject", {
+	}, "· loading older days… (", rows.length, " loaded)"), /* @__PURE__ */ React.createElement("g", {
+		className: "corona-key-svg",
+		transform: `translate(${L.tx1 - 156},${L.ty - TH - 45})`,
+		pointerEvents: "none"
+	}, /* @__PURE__ */ React.createElement("path", {
+		className: "corona-key-svg-mark",
+		d: "M3.5,-7.5l3.5,3.5l-3.5,3.5l-3.5,-3.5z"
+	}), /* @__PURE__ */ React.createElement("text", {
+		className: "corona-key-svg-text",
+		x: 12,
+		y: 0
+	}, "notable day")), shapes, stage && /* @__PURE__ */ React.createElement("text", {
+		className: "corona-title-svg",
 		x: L.narrow ? L.tx0 : L.ix,
-		y: L.narrow ? 24 : L.iy + 44,
-		width: L.narrow ? L.tx1 - L.tx0 : L.tx1 - L.ix,
-		height: L.narrow ? 64 : 40
-	}, heading)));
+		y: L.narrow ? 44 : L.iy + 64
+	}, "Humans and Agents in Buzz")));
 }
 /** The day, set in the occulting disc where the sun would be: the weekday and year small and
 *  tracked out, the month and day between them, and a ◆ under them on a notable day. */
