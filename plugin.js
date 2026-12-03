@@ -4,7 +4,7 @@ function bindReact(react) {
 	React = react;
 }
 // src/firehose-worker.cjs?raw
-var firehose_worker_default = "// Bundled Node firehose worker for Buzz Vizz (zero external dependencies; uses Node's built-in WebSocket + fetch).\n// Executed by the SHA-256 verified stdin bootstrap; receives `onCommand(fn)` and `emit(obj)` from the bootstrap.\nconst fs = require(\"node:fs\");\nconst path = require(\"node:path\");\nconst os = require(\"node:os\");\n\nconst PROVIDERS_DIR = path.join(os.homedir(), \".buzz-foundation\", \"credential-providers\");\nconst STORE_DIR = path.join(os.homedir(), \".buzz-vizz\");\nconst STORE_PATH = path.join(STORE_DIR, \"pairing.json\");\nconst CHANNELS_CACHE_PATH = path.join(STORE_DIR, \"channels-cache.json\");\nconst CLIENT_NAME = \"Buzz Vizz\";\n\nconst LIVE_CHANNEL_KINDS = [\n  // Chat, threads, reactions, deletions, file metadata, reports\n  9, 7, 5, 1111, 1063, 1984,\n  // Ephemeral channel signals (typing, huddle reaction bursts)\n  20002, 24810,\n  // NIP-29 membership, moderation, solo roles & channel state\n  9000, 9001, 9002, 9005, 9007, 9008, 9009, 9021, 9022,\n  9040, 9041, 9042, 9043, 9044, 9050,\n  39003, 39005, 39008, 39009,\n  // Stream v2, edits, pins, bookmarks, scheduled, reminders, diffs, system, canvas, pin list\n  40002, 40003, 40004, 40005, 40006, 40007, 40008, 40010, 40011, 40099, 40100, 30623,\n  // DM lifecycle\n  41001, 41010, 41011, 41012,\n  // Agent jobs\n  43001, 43002, 43003, 43004, 43005, 43006,\n  // Forum & NIP-AR artifacts (+ removal)\n  45001, 45002, 45003, 45010, 45011,\n  // Workflows\n  30620, 46001, 46002, 46003, 46004, 46005, 46006, 46007,\n  46010, 46011, 46012, 46020, 46030, 46031,\n  // Audit & huddles\n  48001, 48100, 48101, 48102, 48103, 48104, 48106,\n  // NIP-34 Git & multi-repo projects\n  1617, 1618, 1619, 1621, 1630, 1631, 1632, 1633, 30617, 30618, 30621,\n];\n// Public & shared-gated global kinds (explicitly excludes P-gated, engram, and author-only kinds\n// which are subscribed via dedicated self-scoped subscriptions below).\nconst LIVE_GLOBAL_KINDS = [\n  // Profiles, notes, contacts, deletions, reactions, metadata, files, reports\n  0, 1, 3, 5, 7, 41, 1063, 1984,\n  // NIP-43 membership, identity archival & workspace admin\n  8000, 8001, 8002, 8003, 9030, 9031, 9032, 9033, 9035, 9036, 13534, 13535, 28936,\n  // Lists & agent profiles\n  10000, 10001, 10002, 10003, 10030, 10100,\n  // Ephemeral global (presence, agent presence, pairing, operator listener)\n  20001, 20003, 24134, 24245,\n  // Sets, long-form notes, read state, personas/teams/agents, emojis, status, verified profiles\n  30000, 30003, 30023, 30030, 30078,\n  30175, 30176, 30177, 30178, 30180,\n  30315, 30382,\n  // NIP-34 Git, workflows, projects\n  1617, 1618, 1619, 1621, 1630, 1631, 1632, 1633,\n  30617, 30618, 30620, 30621,\n  // NIP-29 channel directory & group state\n  39000, 39001, 39002, 39003, 39005, 39006, 39007, 39008, 39009,\n  // Relay sidecars, DM creation, feedback, jobs, workflows, audit, huddles\n  40901, 40902, 41001, 42000,\n  43001, 43002, 43003, 43004, 43005, 43006,\n  46001, 46002, 46003, 46004, 46005, 46006, 46007, 46010, 46011, 46012,\n  48001, 48100, 48101, 48102, 48103, 48104, 48106,\n];\n// Author-only & private self-authored kinds (subscribed with authors=[self]).\nconst LIVE_AUTHOR_ONLY_KINDS = [30174, 30179, 30300, 30350];\n// Uniform IPC memory bound: keep short events zero-copy and trim oversized payloads (>2 KiB)\n// while preserving exact original `contentLength` and any trailing `buzz://` links for Trace.\nconst MAX_IPC_CONTENT_CHARS = 2048;\nconst BUZZ_LINK_RE = /buzz:\\/\\/[^\\s<>)\"'`\\]]+/g;\nconst LOOPBACK_HOSTS = new Set([\"127.0.0.1\", \"localhost\", \"::1\", \"[::1]\"]);\nconst H_PER_SUB = 2048;\nconst PAGE = 1000;\n\nconst nowSec = () => Math.floor(Date.now() / 1000);\n\nfunction isLoopbackHost(hostname) {\n  return LOOPBACK_HOSTS.has(String(hostname || \"\").toLowerCase());\n}\n\nfunction isAllowedCredentialUrl(rawUrl) {\n  try {\n    const u = new URL(rawUrl);\n    return (u.protocol === \"http:\" || u.protocol === \"https:\") && isLoopbackHost(u.hostname);\n  } catch {\n    return false;\n  }\n}\n\nfunction isAllowedRelayUrl(rawUrl) {\n  try {\n    const u = new URL(rawUrl);\n    if (u.protocol === \"wss:\") return true;\n    return u.protocol === \"ws:\" && isLoopbackHost(u.hostname);\n  } catch {\n    return false;\n  }\n}\n\nfunction trimEventForIpc(e) {\n  if (!e || typeof e.content !== \"string\" || e.content.length <= MAX_IPC_CONTENT_CHARS) {\n    return e;\n  }\n  const origLen = e.content.length;\n  let content = e.content.slice(0, MAX_IPC_CONTENT_CHARS);\n  // Fast native substring check before regex so large ciphertext / canvas blobs never scan via regex.\n  if (e.content.indexOf(\"buzz://\", MAX_IPC_CONTENT_CHARS) !== -1) {\n    const tailLinks = e.content.slice(MAX_IPC_CONTENT_CHARS).match(BUZZ_LINK_RE);\n    if (tailLinks && tailLinks.length) {\n      content = `${content}\\n${tailLinks.join(\" \")}`;\n    }\n  }\n  return { ...e, content, contentLength: origLen };\n}\n\nfunction discoverInstances() {\n  if (!fs.existsSync(PROVIDERS_DIR)) return [];\n  return fs\n    .readdirSync(PROVIDERS_DIR)\n    .filter((f) => f.endsWith(\".json\"))\n    .map((f) => {\n      try {\n        return JSON.parse(fs.readFileSync(path.join(PROVIDERS_DIR, f), \"utf8\"));\n      } catch {\n        return null;\n      }\n    })\n    .filter((x) => x && x.url && x.instance)\n    .sort((a, b) => (a.instance.includes(\".dev\") ? 1 : 0) - (b.instance.includes(\".dev\") ? 1 : 0));\n}\n\nclass Credentials {\n  constructor() {\n    this.n = 0;\n    this.mode = null;\n    this.provider = null;\n    this.pubkey = null;\n    this.relay = null;\n    const env = process.env.BUZZ_CREDENTIAL_PROVIDER;\n    if (env) {\n      try {\n        const p = JSON.parse(env);\n        this.provider = { url: p.url, token: p.token, instance: \"agent-env\" };\n        this.mode = \"agent\";\n        return;\n      } catch {}\n    }\n    this.loadPairing();\n  }\n\n  loadPairing() {\n    if (!fs.existsSync(STORE_PATH)) return;\n    try {\n      const saved = JSON.parse(fs.readFileSync(STORE_PATH, \"utf8\"));\n      if (!saved?.token) return;\n      const live = discoverInstances().find((i) => i.instance === saved.instance);\n      this.provider = { url: live?.url ?? saved.url, token: saved.token, instance: saved.instance };\n      this.pubkey = saved.pubkey ?? null;\n      this.relay = saved.relay ?? null;\n      this.mode = \"paired\";\n    } catch {\n      this.provider = null;\n    }\n  }\n\n  savePairing(saved) {\n    fs.mkdirSync(STORE_DIR, { recursive: true, mode: 0o700 });\n    fs.writeFileSync(STORE_PATH, JSON.stringify(saved), { mode: 0o600 });\n  }\n\n  forget() {\n    if (this.mode === \"paired\") {\n      try {\n        fs.rmSync(STORE_PATH, { force: true });\n      } catch {}\n    }\n    if (this.mode !== \"agent\") {\n      this.provider = null;\n      this.mode = null;\n      this.pubkey = null;\n    }\n  }\n\n  hasToken() {\n    return !!this.provider?.token;\n  }\n\n  async post(url, body, token, timeoutMs) {\n    if (!isAllowedCredentialUrl(url)) {\n      const err = new Error(`Refusing non-loopback credential service URL: ${url}`);\n      err.code = \"invalid_url\";\n      throw err;\n    }\n    const headers = { \"buzz-credential-provider\": \"1\", \"content-type\": \"application/json\" };\n    if (token) headers.authorization = `Bearer ${token}`;\n    let res;\n    try {\n      res = await fetch(url, {\n        method: \"POST\",\n        headers,\n        body: JSON.stringify(body),\n        signal: AbortSignal.timeout(timeoutMs),\n      });\n    } catch (e) {\n      const err = new Error(`Can't reach Buzz credential service at ${url} (${e.message})`);\n      err.code = \"unreachable\";\n      throw err;\n    }\n    let json;\n    try {\n      json = await res.json();\n    } catch {\n      const err = new Error(`Buzz credential service answered ${res.status} with no JSON`);\n      err.code = \"bad_response\";\n      throw err;\n    }\n    if (json.error) {\n      const err = new Error(json.message || json.error);\n      err.code = json.error;\n      throw err;\n    }\n    return json.result;\n  }\n\n  async pair(relayUrl) {\n    const inst = discoverInstances()[0];\n    if (!inst) {\n      const err = new Error(\"No running Buzz credential service found.\");\n      err.code = \"unreachable\";\n      throw err;\n    }\n    const result = await this.post(\n      inst.url,\n      { id: String(++this.n), method: \"pair\", params: [CLIENT_NAME, relayUrl] },\n      null,\n      150_000,\n    );\n    const r = JSON.parse(result);\n    this.provider = { url: inst.url, token: r.token, instance: r.instance ?? inst.instance };\n    this.pubkey = r.pubkey ?? null;\n    this.relay = relayUrl;\n    this.mode = \"paired\";\n    this.savePairing({ instance: this.provider.instance, url: inst.url, token: r.token, pubkey: this.pubkey, relay: relayUrl });\n    return r;\n  }\n\n  async call(method, params = []) {\n    if (!this.provider?.token) {\n      const err = new Error(\"Not paired with Buzz yet\");\n      err.code = \"unpaired\";\n      throw err;\n    }\n    if (this.mode === \"paired\") {\n      const live = discoverInstances().find((i) => i.instance === this.provider.instance);\n      if (live) this.provider.url = live.url;\n    }\n    try {\n      return await this.post(this.provider.url, { id: String(++this.n), method, params }, this.provider.token, 30_000);\n    } catch (e) {\n      if (e.code === \"revoked\" && this.mode === \"paired\") this.forget();\n      throw e;\n    }\n  }\n}\n\nclass Firehose {\n  constructor() {\n    this.credentials = new Credentials();\n    this.url = this.credentials.relay || null;\n    this.ws = null;\n    this.status = \"idle\";\n    this.error = null;\n    this.pubkey = this.credentials.pubkey;\n    this.subs = new Map();\n    this.seq = 0;\n    this.channels = new Set();\n    this.channelsLastSync = 0;\n    this.seen = new Set();\n    this.liveQueue = [];\n    this.flushTimer = null;\n    this.backoff = 1000;\n    this.retryTimer = null;\n    this.stopped = false;\n    this.authId = null;\n  }\n\n  setStatus(status, error = null) {\n    this.status = status;\n    this.error = error;\n    emit({\n      type: \"status\",\n      status: this.status,\n      error: this.error,\n      relay: this.url,\n      pubkey: this.pubkey,\n      channels: this.channels.size,\n      paired: this.credentials.hasToken(),\n    });\n  }\n\n  async start(relayUrl) {\n    const nextUrl = relayUrl || this.url;\n    const changed = Boolean(nextUrl && this.url && nextUrl !== this.url);\n    if (nextUrl) this.url = nextUrl;\n    if (changed) {\n      this.stop();\n      this.channels.clear();\n    }\n    this.stopped = false;\n    if (!this.url) {\n      this.setStatus(\"unpaired\");\n      return;\n    }\n    if (!this.credentials.hasToken()) {\n      this.setStatus(\"unpaired\");\n      return;\n    }\n    if (this.credentials.mode === \"paired\" && this.credentials.relay && this.credentials.relay !== this.url) {\n      this.setStatus(\"unpaired\");\n      return;\n    }\n    if (!changed && this.ws && (this.status === \"live\" || this.status === \"connecting\" || this.status === \"authenticating\")) {\n      return;\n    }\n    await this.connect();\n  }\n\n  async pair(relayUrl) {\n    if (relayUrl) this.url = relayUrl;\n    if (!this.url) {\n      this.setStatus(\"unpaired\", \"No active Buzz community relay URL.\");\n      return;\n    }\n    this.setStatus(\"pairing\");\n    try {\n      await this.credentials.pair(this.url);\n      await this.connect();\n    } catch (e) {\n      this.setStatus(\"unpaired\", `${e.code ?? \"error\"}: ${e.message}`);\n    }\n  }\n\n  unpair() {\n    this.stop();\n    this.credentials.forget();\n    this.channels.clear();\n    this.clearDirectoryCache();\n    this.setStatus(this.credentials.hasToken() ? \"offline\" : \"unpaired\");\n  }\n\n  stop() {\n    this.stopped = true;\n    clearTimeout(this.retryTimer);\n    clearTimeout(this.flushTimer);\n    this.flushTimer = null;\n    if (this.ws) {\n      const ws = this.ws;\n      this.ws = null;\n      try {\n        ws.close();\n      } catch {}\n    }\n    this.failPending(\"stopped\");\n  }\n\n  failPending(reason) {\n    for (const [, s] of this.subs) s.onClosed?.(reason);\n    this.subs.clear();\n  }\n\n  scheduleRetry(reason) {\n    if (this.stopped) return;\n    this.setStatus(\"offline\", reason);\n    const wait = this.backoff;\n    this.backoff = Math.min(this.backoff * 2, 30_000);\n    clearTimeout(this.retryTimer);\n    this.retryTimer = setTimeout(() => {\n      void this.connect();\n    }, wait);\n  }\n\n  async connect() {\n    if (this.ws) {\n      const prev = this.ws;\n      this.ws = null;\n      try {\n        prev.close();\n      } catch {}\n    }\n    this.failPending(\"reconnecting\");\n    if (!isAllowedRelayUrl(this.url)) {\n      this.setStatus(\"error\", `Refusing non-TLS remote relay URL: ${this.url}`);\n      return;\n    }\n    this.setStatus(\"connecting\");\n    let assertion;\n    let authTag;\n    try {\n      this.pubkey = await this.credentials.call(\"get_public_key\");\n      assertion = await this.credentials.call(\"federated_identity\", [this.url]);\n      authTag = await this.credentials.call(\"auth_tag\");\n    } catch (e) {\n      if (e.code === \"revoked\" || e.code === \"unpaired\") {\n        this.setStatus(\"unpaired\", e.message);\n        return;\n      }\n      this.scheduleRetry(`${e.code ?? \"error\"}: ${e.message}`);\n      return;\n    }\n\n    const headers = assertion ? { \"Nostr-Federated-Identity\": `Bearer ${assertion}` } : {};\n    let ws;\n    try {\n      ws = new WebSocket(this.url, { headers });\n    } catch (e) {\n      this.scheduleRetry(`WebSocket init failed: ${e.message}`);\n      return;\n    }\n    this.ws = ws;\n    ws.addEventListener(\"open\", () => {\n      if (this.ws !== ws) return;\n      this.setStatus(\"authenticating\");\n    });\n    ws.addEventListener(\"error\", () => {\n      // Close handler schedules retry.\n    });\n    ws.addEventListener(\"close\", (ev) => {\n      if (this.ws !== ws) return;\n      this.ws = null;\n      this.failPending(\"closed\");\n      this.scheduleRetry(`Socket closed ${ev.code ?? \"\"} ${ev.reason ?? \"\"}`.trim());\n    });\n    ws.addEventListener(\"message\", (ev) => {\n      if (this.ws !== ws) return;\n      let msg;\n      try {\n        msg = JSON.parse(typeof ev.data === \"string\" ? ev.data : Buffer.from(ev.data).toString(\"utf8\"));\n      } catch {\n        return;\n      }\n      void this.onMessage(msg, authTag).catch((e) => {\n        this.setStatus(\"error\", e.message);\n      });\n    });\n  }\n\n  send(msg) {\n    if (this.ws && this.ws.readyState === WebSocket.OPEN) {\n      this.ws.send(JSON.stringify(msg));\n    }\n  }\n\n  async onMessage(msg, authTag) {\n    const [type] = msg;\n    if (type === \"AUTH\") {\n      const tags = [\n        [\"relay\", this.url],\n        [\"challenge\", msg[1]],\n      ];\n      if (authTag) tags.push(JSON.parse(authTag));\n      const signed = JSON.parse(\n        await this.credentials.call(\"sign_event\", [\n          JSON.stringify({ kind: 22242, tags, content: \"\", created_at: nowSec() }),\n        ]),\n      );\n      this.authId = signed.id;\n      this.send([\"AUTH\", signed]);\n    } else if (type === \"OK\") {\n      if (msg[1] !== this.authId) return;\n      if (!msg[2]) {\n        this.setStatus(\"error\", `Relay refused sign-in: ${msg[3] ?? \"\"}`);\n        return;\n      }\n      this.backoff = 1000;\n      this.setStatus(\"live\");\n      void this.afterAuth();\n    } else if (type === \"EVENT\") {\n      this.subs.get(msg[1])?.onEvent?.(msg[2]);\n    } else if (type === \"EOSE\") {\n      this.subs.get(msg[1])?.onEose?.();\n    } else if (type === \"CLOSED\") {\n      const s = this.subs.get(msg[1]);\n      this.subs.delete(msg[1]);\n      s?.onClosed?.(msg[2] ?? \"\");\n    }\n  }\n\n  subscribe(prefix, filters, handlers) {\n    const id = `${prefix}-${++this.seq}`;\n    this.subs.set(id, handlers);\n    this.send([\"REQ\", id, ...filters]);\n    return id;\n  }\n\n  unsubscribe(id) {\n    if (this.subs.delete(id)) this.send([\"CLOSE\", id]);\n  }\n\n  async query(filter, { max = PAGE, timeoutMs = 25_000 } = {}) {\n    if (this.status !== \"live\") throw new Error(`Firehose not live (${this.status})`);\n    const out = new Map();\n    let until = filter.until;\n    const reqLimit = filter.limit ?? PAGE;\n    const pageSize = Math.min(PAGE, Math.max(1, reqLimit));\n    const hardMax = Math.max(1, max);\n\n    while (out.size < hardMax) {\n      const remaining = hardMax - out.size;\n      const pageFilter = { ...filter, limit: Math.min(pageSize, remaining) };\n      if (until !== undefined) pageFilter.until = until;\n      const got = await new Promise((resolve, reject) => {\n        const events = [];\n        const timer = setTimeout(() => {\n          this.unsubscribe(id);\n          resolve(events);\n        }, timeoutMs);\n        const id = this.subscribe(\"q\", [pageFilter], {\n          onEvent: (e) => events.push(trimEventForIpc(e)),\n          onEose: () => {\n            clearTimeout(timer);\n            this.unsubscribe(id);\n            resolve(events);\n          },\n          onClosed: (reason) => {\n            clearTimeout(timer);\n            reason ? reject(new Error(reason)) : resolve(events);\n          },\n        });\n      });\n\n      let oldest = Infinity;\n      let fresh = 0;\n      for (const e of got) {\n        if (e.created_at < oldest) oldest = e.created_at;\n        if (!out.has(e.id)) {\n          out.set(e.id, e);\n          fresh++;\n        }\n      }\n      if (got.length < pageFilter.limit || fresh === 0 || !Number.isFinite(oldest) || out.size >= hardMax) break;\n      until = oldest === until ? oldest - 1 : oldest;\n      if (filter.since !== undefined && until < filter.since) break;\n    }\n    return [...out.values()].sort((a, b) => b.created_at - a.created_at);\n  }\n\n  async afterAuth() {\n    const seeded = this.loadCachedDirectory();\n    if (seeded && this.channels.size > 0) {\n      // Subscribe immediately from local channel cache (<100ms), then refresh incrementally.\n      this.goLive();\n      this.setStatus(\"live\");\n      try {\n        await this.loadDirectory(Math.max(0, this.channelsLastSync - 60));\n      } catch {}\n      if (this.status === \"live\") this.setStatus(\"live\");\n      return;\n    }\n    try {\n      await this.loadDirectory(0);\n    } catch {}\n    if (this.status !== \"live\") return;\n    this.goLive();\n    this.setStatus(\"live\");\n  }\n\n  loadCachedDirectory() {\n    if (!this.url || !fs.existsSync(CHANNELS_CACHE_PATH)) return false;\n    try {\n      const raw = JSON.parse(fs.readFileSync(CHANNELS_CACHE_PATH, \"utf8\"));\n      const entry = raw?.byRelay?.[this.url];\n      if (!entry || !Array.isArray(entry.channels) || !entry.channels.length) return false;\n      for (const id of entry.channels) {\n        if (typeof id === \"string\" && id) this.channels.add(id);\n      }\n      this.channelsLastSync = typeof entry.syncedAt === \"number\" ? entry.syncedAt : 0;\n      return true;\n    } catch {\n      return false;\n    }\n  }\n\n  saveCachedDirectory() {\n    if (!this.url || !this.channels.size) return;\n    try {\n      let existing = { byRelay: {} };\n      if (fs.existsSync(CHANNELS_CACHE_PATH)) {\n        try {\n          const parsed = JSON.parse(fs.readFileSync(CHANNELS_CACHE_PATH, \"utf8\"));\n          if (parsed && typeof parsed === \"object\" && parsed.byRelay) existing = parsed;\n        } catch {}\n      }\n      existing.byRelay[this.url] = {\n        syncedAt: this.channelsLastSync || nowSec(),\n        channels: [...this.channels],\n      };\n      fs.mkdirSync(STORE_DIR, { recursive: true, mode: 0o700 });\n      fs.writeFileSync(CHANNELS_CACHE_PATH, JSON.stringify(existing), { mode: 0o600 });\n    } catch {}\n  }\n\n  clearDirectoryCache() {\n    this.channelsLastSync = 0;\n    try {\n      fs.rmSync(CHANNELS_CACHE_PATH, { force: true });\n    } catch {}\n  }\n\n  ingestChannel(ev) {\n    const d = ev.tags.find((t) => t[0] === \"d\")?.[1];\n    if (!d || this.channels.has(d)) return false;\n    this.channels.add(d);\n    return true;\n  }\n\n  async loadDirectory(sinceSec = 0) {\n    let until;\n    let maxCreated = this.channelsLastSync;\n    const newlyAdded = [];\n    for (let page = 0; page < 50; page++) {\n      if (this.status !== \"live\") return;\n      const filter = { kinds: [39000], limit: PAGE };\n      if (sinceSec > 0) filter.since = sinceSec;\n      if (until !== undefined) filter.until = until;\n      let evs = await this.query(filter, { max: PAGE, timeoutMs: 20_000 });\n      for (let retry = 0; page === 0 && sinceSec === 0 && evs.length === 0 && retry < 2; retry++) {\n        evs = await this.query({ kinds: [39000], limit: PAGE }, { max: PAGE, timeoutMs: 12_000 });\n      }\n      for (const e of evs) {\n        if (e.created_at > maxCreated) maxCreated = e.created_at;\n        if (this.ingestChannel(e)) {\n          const d = e.tags.find((t) => t[0] === \"d\")?.[1];\n          if (d) newlyAdded.push(d);\n        }\n      }\n      if (evs.length < PAGE) break;\n      const oldest = Math.min(...evs.map((e) => e.created_at));\n      until = oldest === until ? oldest - 1 : oldest;\n    }\n    this.channelsLastSync = Math.max(maxCreated, nowSec());\n    this.saveCachedDirectory();\n    if (sinceSec > 0 && newlyAdded.length > 0 && this.status === \"live\") {\n      const onEvent = (e) => this.onLive(e);\n      const since = nowSec();\n      for (let i = 0; i < newlyAdded.length; i += H_PER_SUB) {\n        this.subscribe(\"live-ch\", [{ kinds: LIVE_CHANNEL_KINDS, \"#h\": newlyAdded.slice(i, i + H_PER_SUB), since }], { onEvent });\n      }\n    }\n  }\n\n  goLive() {\n    const since = nowSec();\n    const ids = [...this.channels];\n    const onEvent = (e) => this.onLive(e);\n    for (let i = 0; i < ids.length; i += H_PER_SUB) {\n      this.subscribe(\"live-ch\", [{ kinds: LIVE_CHANNEL_KINDS, \"#h\": ids.slice(i, i + H_PER_SUB), since }], { onEvent });\n    }\n    this.subscribe(\"live-global\", [{ kinds: LIVE_GLOBAL_KINDS, since }], { onEvent });\n    if (this.pubkey) {\n      // Kindless #p=[self] subscription with limit: 0 (no historical pull, no `since` cutoff)\n      // catches every live P-gated event addressed to you — including NIP-59 kind:1059 gift wraps\n      // whose created_at timestamps are intentionally fuzzed in the past, plus observer frames\n      // (24200), turn metrics (44200), membership notices (44100/44101), DM visibility (30622),\n      // agent engrams (30174), and any future #p-addressed kind.\n      this.subscribe(\"live-me-p\", [{ \"#p\": [this.pubkey], limit: 0 }], { onEvent });\n      // Author-only & private self-authored kinds (reminders, push leases, private agents, engrams).\n      this.subscribe(\"live-me-author\", [{ kinds: LIVE_AUTHOR_ONLY_KINDS, authors: [this.pubkey], limit: 0 }], { onEvent });\n    }\n  }\n\n  onLive(e) {\n    if (this.seen.has(e.id)) return;\n    this.seen.add(e.id);\n    if (this.seen.size > 50_000) {\n      const oldest = this.seen.values().next().value;\n      if (oldest !== undefined) this.seen.delete(oldest);\n    }\n    if (e.kind === 39000 && this.ingestChannel(e)) {\n      const d = e.tags.find((t) => t[0] === \"d\")?.[1];\n      if (d) {\n        this.subscribe(\"live-ch\", [{ kinds: LIVE_CHANNEL_KINDS, \"#h\": [d], since: nowSec() }], {\n          onEvent: (ev) => this.onLive(ev),\n        });\n      }\n    }\n    this.liveQueue.push(trimEventForIpc(e));\n    if (this.liveQueue.length >= 200) {\n      this.flushLive();\n    } else if (!this.flushTimer) {\n      this.flushTimer = setTimeout(() => this.flushLive(), 60);\n    }\n  }\n\n  flushLive() {\n    if (this.flushTimer) {\n      clearTimeout(this.flushTimer);\n      this.flushTimer = null;\n    }\n    if (!this.liveQueue.length) return;\n    const batch = this.liveQueue.splice(0, this.liveQueue.length);\n    emit({ type: \"events\", events: batch });\n  }\n}\n\nconst firehose = new Firehose();\n\nonCommand(async (msg) => {\n  if (!msg || typeof msg !== \"object\") return;\n  if (msg.cmd === \"start\") {\n    await firehose.start(msg.relay);\n  } else if (msg.cmd === \"pair\") {\n    await firehose.pair(msg.relay);\n  } else if (msg.cmd === \"unpair\") {\n    firehose.unpair();\n  } else if (msg.cmd === \"clearCache\") {\n    firehose.clearDirectoryCache();\n    emit({ type: \"cacheCleared\" });\n  } else if (msg.cmd === \"query\") {\n    const id = msg.id;\n    try {\n      const events = await firehose.query(msg.filter || {}, { max: msg.max, timeoutMs: msg.timeoutMs });\n      emit({ type: \"queryResult\", id, events });\n    } catch (e) {\n      emit({ type: \"queryError\", id, error: e instanceof Error ? e.message : String(e) });\n    }\n  }\n});\n\n// Wait for the host to send `{ cmd: \"start\", relay }` with the active community's relay URL.\n";
+var firehose_worker_default = "// Bundled Node firehose worker for Buzz Vizz (zero external dependencies; uses Node's built-in WebSocket + fetch).\n// Executed by the SHA-256 verified stdin bootstrap; receives `onCommand(fn)` and `emit(obj)` from the bootstrap.\nconst fs = require(\"node:fs\");\nconst path = require(\"node:path\");\nconst os = require(\"node:os\");\n\nconst PROVIDERS_DIR = path.join(os.homedir(), \".buzz-foundation\", \"credential-providers\");\nconst STORE_DIR = path.join(os.homedir(), \".buzz-vizz\");\nconst STORE_PATH = path.join(STORE_DIR, \"pairing.json\");\nconst CHANNELS_CACHE_PATH = path.join(STORE_DIR, \"channels-cache.json\");\nconst CLIENT_NAME = \"Buzz Vizz\";\n\nconst LIVE_CHANNEL_KINDS = [\n  // Chat, threads, reactions, deletions, file metadata, reports\n  9, 7, 5, 1111, 1063, 1984,\n  // Ephemeral channel signals (typing, huddle reaction bursts)\n  20002, 24810,\n  // NIP-29 membership, moderation, solo roles & channel state\n  9000, 9001, 9002, 9005, 9007, 9008, 9009, 9021, 9022,\n  9040, 9041, 9042, 9043, 9044, 9050,\n  39003, 39005, 39008, 39009,\n  // Stream v2, edits, pins, bookmarks, scheduled, reminders, diffs, system, canvas, pin list\n  40002, 40003, 40004, 40005, 40006, 40007, 40008, 40010, 40011, 40099, 40100, 30623,\n  // DM lifecycle\n  41001, 41010, 41011, 41012,\n  // Agent jobs\n  43001, 43002, 43003, 43004, 43005, 43006,\n  // Forum & NIP-AR artifacts (+ removal)\n  45001, 45002, 45003, 45010, 45011,\n  // Workflows\n  30620, 46001, 46002, 46003, 46004, 46005, 46006, 46007,\n  46010, 46011, 46012, 46020, 46030, 46031,\n  // Audit & huddles\n  48001, 48100, 48101, 48102, 48103, 48104, 48106,\n  // NIP-34 Git & multi-repo projects\n  1617, 1618, 1619, 1621, 1630, 1631, 1632, 1633, 30617, 30618, 30621,\n];\n// Public & shared-gated global kinds (explicitly excludes P-gated, engram, and author-only kinds\n// which are subscribed via dedicated self-scoped subscriptions below).\nconst LIVE_GLOBAL_KINDS = [\n  // Profiles, notes, contacts, deletions, reactions, metadata, files, reports\n  0, 1, 3, 5, 7, 41, 1063, 1984,\n  // NIP-43 membership, identity archival & workspace admin\n  8000, 8001, 8002, 8003, 9030, 9031, 9032, 9033, 9035, 9036, 13534, 13535, 28936,\n  // Lists & agent profiles\n  10000, 10001, 10002, 10003, 10030, 10100,\n  // Ephemeral global (presence, agent presence, pairing, operator listener)\n  20001, 20003, 24134, 24245,\n  // Sets, long-form notes, read state, personas/teams/agents, emojis, status, verified profiles\n  30000, 30003, 30023, 30030, 30078,\n  30175, 30176, 30177, 30178, 30180,\n  30315, 30382,\n  // NIP-34 Git, workflows, projects\n  1617, 1618, 1619, 1621, 1630, 1631, 1632, 1633,\n  30617, 30618, 30620, 30621,\n  // NIP-29 channel directory & group state\n  39000, 39001, 39002, 39003, 39005, 39006, 39007, 39008, 39009,\n  // Relay sidecars, DM creation, feedback, jobs, workflows, audit, huddles\n  40901, 40902, 41001, 42000,\n  43001, 43002, 43003, 43004, 43005, 43006,\n  46001, 46002, 46003, 46004, 46005, 46006, 46007, 46010, 46011, 46012,\n  48001, 48100, 48101, 48102, 48103, 48104, 48106,\n];\n// Author-only & private self-authored kinds (subscribed with authors=[self]).\nconst LIVE_AUTHOR_ONLY_KINDS = [30174, 30179, 30300, 30350];\n// Uniform IPC memory bound: keep short events zero-copy and trim oversized payloads (>2 KiB)\n// while preserving exact original `contentLength` and any trailing `buzz://` links for Trace.\nconst MAX_IPC_CONTENT_CHARS = 2048;\nconst BUZZ_LINK_RE = /buzz:\\/\\/[^\\s<>)\"'`\\]]+/g;\nconst LOOPBACK_HOSTS = new Set([\"127.0.0.1\", \"localhost\", \"::1\", \"[::1]\"]);\nconst H_PER_SUB = 2048;\nconst PAGE = 1000;\n\nconst nowSec = () => Math.floor(Date.now() / 1000);\n\nfunction isLoopbackHost(hostname) {\n  return LOOPBACK_HOSTS.has(String(hostname || \"\").toLowerCase());\n}\n\nfunction isAllowedCredentialUrl(rawUrl) {\n  try {\n    const u = new URL(rawUrl);\n    return (u.protocol === \"http:\" || u.protocol === \"https:\") && isLoopbackHost(u.hostname);\n  } catch {\n    return false;\n  }\n}\n\nfunction isAllowedRelayUrl(rawUrl) {\n  try {\n    const u = new URL(rawUrl);\n    if (u.protocol === \"wss:\") return true;\n    return u.protocol === \"ws:\" && isLoopbackHost(u.hostname);\n  } catch {\n    return false;\n  }\n}\n\nfunction trimEventForIpc(e) {\n  if (!e || typeof e.content !== \"string\" || e.content.length <= MAX_IPC_CONTENT_CHARS) {\n    return e;\n  }\n  const origLen = e.content.length;\n  let content = e.content.slice(0, MAX_IPC_CONTENT_CHARS);\n  // Fast native substring check before regex so large ciphertext / canvas blobs never scan via regex.\n  if (e.content.indexOf(\"buzz://\", MAX_IPC_CONTENT_CHARS) !== -1) {\n    const tailLinks = e.content.slice(MAX_IPC_CONTENT_CHARS).match(BUZZ_LINK_RE);\n    if (tailLinks && tailLinks.length) {\n      content = `${content}\\n${tailLinks.join(\" \")}`;\n    }\n  }\n  return { ...e, content, contentLength: origLen };\n}\n\nfunction discoverInstances() {\n  if (!fs.existsSync(PROVIDERS_DIR)) return [];\n  return fs\n    .readdirSync(PROVIDERS_DIR)\n    .filter((f) => f.endsWith(\".json\"))\n    .map((f) => {\n      try {\n        return JSON.parse(fs.readFileSync(path.join(PROVIDERS_DIR, f), \"utf8\"));\n      } catch {\n        return null;\n      }\n    })\n    .filter((x) => x && x.url && x.instance)\n    .sort((a, b) => (a.instance.includes(\".dev\") ? 1 : 0) - (b.instance.includes(\".dev\") ? 1 : 0));\n}\n\nclass Credentials {\n  constructor() {\n    this.n = 0;\n    this.mode = null;\n    this.provider = null;\n    this.pubkey = null;\n    this.relay = null;\n    const env = process.env.BUZZ_CREDENTIAL_PROVIDER;\n    if (env) {\n      try {\n        const p = JSON.parse(env);\n        this.provider = { url: p.url, token: p.token, instance: \"agent-env\" };\n        this.mode = \"agent\";\n        return;\n      } catch {}\n    }\n    this.loadPairing();\n  }\n\n  loadPairing() {\n    if (!fs.existsSync(STORE_PATH)) return;\n    try {\n      const saved = JSON.parse(fs.readFileSync(STORE_PATH, \"utf8\"));\n      if (!saved?.token) return;\n      const live = discoverInstances().find((i) => i.instance === saved.instance);\n      this.provider = { url: live?.url ?? saved.url, token: saved.token, instance: saved.instance };\n      this.pubkey = saved.pubkey ?? null;\n      this.relay = saved.relay ?? null;\n      this.mode = \"paired\";\n    } catch {\n      this.provider = null;\n    }\n  }\n\n  savePairing(saved) {\n    fs.mkdirSync(STORE_DIR, { recursive: true, mode: 0o700 });\n    fs.writeFileSync(STORE_PATH, JSON.stringify(saved), { mode: 0o600 });\n  }\n\n  forget() {\n    if (this.mode === \"paired\") {\n      try {\n        fs.rmSync(STORE_PATH, { force: true });\n      } catch {}\n    }\n    if (this.mode !== \"agent\") {\n      this.provider = null;\n      this.mode = null;\n      this.pubkey = null;\n    }\n  }\n\n  hasToken() {\n    return !!this.provider?.token;\n  }\n\n  async post(url, body, token, timeoutMs) {\n    if (!isAllowedCredentialUrl(url)) {\n      const err = new Error(`Refusing non-loopback credential service URL: ${url}`);\n      err.code = \"invalid_url\";\n      throw err;\n    }\n    const headers = { \"buzz-credential-provider\": \"1\", \"content-type\": \"application/json\" };\n    if (token) headers.authorization = `Bearer ${token}`;\n    let res;\n    try {\n      res = await fetch(url, {\n        method: \"POST\",\n        headers,\n        body: JSON.stringify(body),\n        signal: AbortSignal.timeout(timeoutMs),\n      });\n    } catch (e) {\n      const err = new Error(`Can't reach Buzz credential service at ${url} (${e.message})`);\n      err.code = \"unreachable\";\n      throw err;\n    }\n    let json;\n    try {\n      json = await res.json();\n    } catch {\n      const err = new Error(`Buzz credential service answered ${res.status} with no JSON`);\n      err.code = \"bad_response\";\n      throw err;\n    }\n    if (json.error) {\n      const err = new Error(json.message || json.error);\n      err.code = json.error;\n      throw err;\n    }\n    return json.result;\n  }\n\n  async pair(relayUrl) {\n    const instances = discoverInstances();\n    if (!instances.length) {\n      const err = new Error(\"No running Buzz credential service found.\");\n      err.code = \"unreachable\";\n      throw err;\n    }\n    let lastErr = null;\n    for (const inst of instances) {\n      try {\n        const result = await this.post(\n          inst.url,\n          { id: String(++this.n), method: \"pair\", params: [CLIENT_NAME, relayUrl] },\n          null,\n          150_000,\n        );\n        const r = JSON.parse(result);\n        this.provider = { url: inst.url, token: r.token, instance: r.instance ?? inst.instance };\n        this.pubkey = r.pubkey ?? null;\n        this.relay = relayUrl;\n        this.mode = \"paired\";\n        this.savePairing({ instance: this.provider.instance, url: inst.url, token: r.token, pubkey: this.pubkey, relay: relayUrl });\n        return r;\n      } catch (e) {\n        lastErr = e;\n        // Only fall through to another instance when the current one cannot be reached.\n        if (e?.code !== \"unreachable\" && e?.code !== \"invalid_url\") {\n          throw e;\n        }\n      }\n    }\n    throw lastErr || Object.assign(new Error(\"No reachable Buzz credential service found.\"), { code: \"unreachable\" });\n  }\n\n  async call(method, params = []) {\n    if (!this.provider?.token) {\n      const err = new Error(\"Not paired with Buzz yet\");\n      err.code = \"unpaired\";\n      throw err;\n    }\n    if (this.mode === \"paired\") {\n      const live = discoverInstances().find((i) => i.instance === this.provider.instance);\n      if (live) this.provider.url = live.url;\n    }\n    try {\n      return await this.post(this.provider.url, { id: String(++this.n), method, params }, this.provider.token, 30_000);\n    } catch (e) {\n      if (e.code === \"revoked\" && this.mode === \"paired\") this.forget();\n      throw e;\n    }\n  }\n}\n\nclass Firehose {\n  constructor() {\n    this.credentials = new Credentials();\n    this.url = this.credentials.relay || null;\n    this.ws = null;\n    this.status = \"idle\";\n    this.error = null;\n    this.pubkey = this.credentials.pubkey;\n    this.subs = new Map();\n    this.seq = 0;\n    this.channels = new Set();\n    this.channelsLastSync = 0;\n    this.seen = new Set();\n    this.liveQueue = [];\n    this.flushTimer = null;\n    this.backoff = 1000;\n    this.retryTimer = null;\n    this.stopped = false;\n    this.authId = null;\n    this.activeQueries = new Map();\n  }\n\n  directoryScopeKey() {\n    if (!this.url || !this.pubkey) return null;\n    return `${this.url}::${this.pubkey}`;\n  }\n\n  setStatus(status, error = null) {\n    this.status = status;\n    this.error = error;\n    emit({\n      type: \"status\",\n      status: this.status,\n      error: this.error,\n      relay: this.url,\n      pubkey: this.pubkey,\n      channels: this.channels.size,\n      paired: this.credentials.hasToken(),\n    });\n  }\n\n  async start(relayUrl, viewerPubkey) {\n    const nextUrl = relayUrl || this.url;\n    const relayChanged = Boolean(nextUrl && this.url && nextUrl !== this.url);\n    const viewerChanged = Boolean(viewerPubkey && this.pubkey && viewerPubkey !== this.pubkey);\n    const changed = relayChanged || viewerChanged;\n    if (nextUrl) this.url = nextUrl;\n    if (changed) {\n      this.stop();\n      this.channels.clear();\n      this.channelsLastSync = 0;\n      this.seen.clear();\n      if (viewerChanged) this.pubkey = viewerPubkey;\n    }\n    this.stopped = false;\n    this.backoff = 1000;\n    if (!this.url) {\n      this.setStatus(\"unpaired\");\n      return;\n    }\n    if (!this.credentials.hasToken()) {\n      this.setStatus(\"unpaired\");\n      return;\n    }\n    if (this.credentials.mode === \"paired\" && this.credentials.relay && this.credentials.relay !== this.url) {\n      this.setStatus(\"unpaired\");\n      return;\n    }\n    if (!changed && this.ws && (this.status === \"live\" || this.status === \"connecting\" || this.status === \"authenticating\")) {\n      return;\n    }\n    await this.connect();\n  }\n\n  async pair(relayUrl) {\n    if (relayUrl) this.url = relayUrl;\n    if (!this.url) {\n      this.setStatus(\"unpaired\", \"No active Buzz community relay URL.\");\n      return;\n    }\n    this.stopped = false;\n    this.backoff = 1000;\n    this.channels.clear();\n    this.channelsLastSync = 0;\n    this.seen.clear();\n    this.setStatus(\"pairing\");\n    try {\n      await this.credentials.pair(this.url);\n      if (this.stopped) return;\n      await this.connect();\n    } catch (e) {\n      if (this.stopped) return;\n      this.setStatus(\"unpaired\", `${e.code ?? \"error\"}: ${e.message}`);\n    }\n  }\n\n  unpair() {\n    this.stop();\n    this.credentials.forget();\n    this.channels.clear();\n    this.clearDirectoryCache();\n    this.setStatus(this.credentials.hasToken() ? \"offline\" : \"unpaired\");\n  }\n\n  stop() {\n    this.stopped = true;\n    clearTimeout(this.retryTimer);\n    clearTimeout(this.flushTimer);\n    this.flushTimer = null;\n    if (this.ws) {\n      const ws = this.ws;\n      this.ws = null;\n      try {\n        ws.close();\n      } catch {}\n    }\n    this.failPending(\"stopped\");\n  }\n\n  failPending(reason) {\n    for (const [, q] of this.activeQueries) q.cancel(reason);\n    this.activeQueries.clear();\n    for (const [, s] of this.subs) s.onClosed?.(reason);\n    this.subs.clear();\n  }\n\n  cancelQuery(queryId) {\n    const q = this.activeQueries.get(queryId);\n    if (!q) return;\n    this.activeQueries.delete(queryId);\n    q.cancel(\"Aborted\");\n  }\n\n  scheduleRetry(reason) {\n    if (this.stopped) return;\n    this.setStatus(\"offline\", reason);\n    const wait = this.backoff;\n    this.backoff = Math.min(this.backoff * 2, 30_000);\n    clearTimeout(this.retryTimer);\n    this.retryTimer = setTimeout(() => {\n      void this.connect();\n    }, wait);\n  }\n\n  async connect() {\n    if (this.stopped) return;\n    if (this.ws) {\n      const prev = this.ws;\n      this.ws = null;\n      try {\n        prev.close();\n      } catch {}\n    }\n    this.failPending(\"reconnecting\");\n    if (!isAllowedRelayUrl(this.url)) {\n      this.setStatus(\"error\", `Refusing non-TLS remote relay URL: ${this.url}`);\n      return;\n    }\n    this.setStatus(\"connecting\");\n    let assertion;\n    let authTag;\n    try {\n      this.pubkey = await this.credentials.call(\"get_public_key\");\n      assertion = await this.credentials.call(\"federated_identity\", [this.url]);\n      authTag = await this.credentials.call(\"auth_tag\");\n    } catch (e) {\n      if (this.stopped) return;\n      if (e.code === \"revoked\" || e.code === \"unpaired\") {\n        this.setStatus(\"unpaired\", e.message);\n        return;\n      }\n      this.scheduleRetry(`${e.code ?? \"error\"}: ${e.message}`);\n      return;\n    }\n    if (this.stopped) return;\n\n    const headers = assertion ? { \"Nostr-Federated-Identity\": `Bearer ${assertion}` } : {};\n    let ws;\n    try {\n      ws = new WebSocket(this.url, { headers });\n    } catch (e) {\n      this.scheduleRetry(`WebSocket init failed: ${e.message}`);\n      return;\n    }\n    this.ws = ws;\n    ws.addEventListener(\"open\", () => {\n      if (this.ws !== ws) return;\n      this.setStatus(\"authenticating\");\n    });\n    ws.addEventListener(\"error\", () => {\n      // Close handler schedules retry.\n    });\n    ws.addEventListener(\"close\", (ev) => {\n      if (this.ws !== ws) return;\n      this.ws = null;\n      this.failPending(\"closed\");\n      this.scheduleRetry(`Socket closed ${ev.code ?? \"\"} ${ev.reason ?? \"\"}`.trim());\n    });\n    ws.addEventListener(\"message\", (ev) => {\n      if (this.ws !== ws) return;\n      let msg;\n      try {\n        msg = JSON.parse(typeof ev.data === \"string\" ? ev.data : Buffer.from(ev.data).toString(\"utf8\"));\n      } catch {\n        return;\n      }\n      void this.onMessage(msg, authTag).catch((e) => {\n        this.setStatus(\"error\", e.message);\n      });\n    });\n  }\n\n  send(msg) {\n    if (this.ws && this.ws.readyState === WebSocket.OPEN) {\n      this.ws.send(JSON.stringify(msg));\n    }\n  }\n\n  async onMessage(msg, authTag) {\n    const [type] = msg;\n    if (type === \"AUTH\") {\n      const tags = [\n        [\"relay\", this.url],\n        [\"challenge\", msg[1]],\n      ];\n      if (authTag) tags.push(JSON.parse(authTag));\n      const signed = JSON.parse(\n        await this.credentials.call(\"sign_event\", [\n          JSON.stringify({ kind: 22242, tags, content: \"\", created_at: nowSec() }),\n        ]),\n      );\n      this.authId = signed.id;\n      this.send([\"AUTH\", signed]);\n    } else if (type === \"OK\") {\n      if (msg[1] !== this.authId) return;\n      if (!msg[2]) {\n        this.setStatus(\"error\", `Relay refused sign-in: ${msg[3] ?? \"\"}`);\n        return;\n      }\n      this.backoff = 1000;\n      this.setStatus(\"live\");\n      void this.afterAuth();\n    } else if (type === \"EVENT\") {\n      this.subs.get(msg[1])?.onEvent?.(msg[2]);\n    } else if (type === \"EOSE\") {\n      this.subs.get(msg[1])?.onEose?.();\n    } else if (type === \"CLOSED\") {\n      const s = this.subs.get(msg[1]);\n      this.subs.delete(msg[1]);\n      s?.onClosed?.(msg[2] ?? \"\");\n    }\n  }\n\n  subscribe(prefix, filters, handlers) {\n    const id = `${prefix}-${++this.seq}`;\n    this.subs.set(id, handlers);\n    this.send([\"REQ\", id, ...filters]);\n    return id;\n  }\n\n  unsubscribe(id) {\n    if (this.subs.delete(id)) this.send([\"CLOSE\", id]);\n  }\n\n  async query(filter, { max = PAGE, timeoutMs = 25_000, queryId = null } = {}) {\n    if (this.status !== \"live\") throw new Error(`Firehose not live (${this.status})`);\n    const out = new Map();\n    let until = filter.until;\n    const reqLimit = filter.limit ?? PAGE;\n    const pageSize = Math.min(PAGE, Math.max(1, reqLimit));\n    const hardMax = Math.max(1, max);\n    let cancelledReason = null;\n    let cancelCurrentPage = null;\n\n    if (queryId) {\n      this.activeQueries.set(queryId, {\n        cancel: (reason = \"Aborted\") => {\n          cancelledReason = reason;\n          if (cancelCurrentPage) cancelCurrentPage(reason);\n        },\n      });\n    }\n\n    try {\n      while (out.size < hardMax) {\n        if (cancelledReason) throw new Error(cancelledReason);\n        const remaining = hardMax - out.size;\n        const pageFilter = { ...filter, limit: Math.min(pageSize, remaining) };\n        if (until !== undefined) pageFilter.until = until;\n        const got = await new Promise((resolve, reject) => {\n          const events = [];\n          let settled = false;\n          const finish = (fn, val) => {\n            if (settled) return;\n            settled = true;\n            clearTimeout(timer);\n            cancelCurrentPage = null;\n            fn(val);\n          };\n          const timer = setTimeout(() => {\n            this.unsubscribe(id);\n            finish(reject, new Error(\"Firehose query timed out\"));\n          }, timeoutMs);\n          const id = this.subscribe(\"q\", [pageFilter], {\n            onEvent: (e) => events.push(trimEventForIpc(e)),\n            onEose: () => {\n              this.unsubscribe(id);\n              finish(resolve, events);\n            },\n            onClosed: (reason) => {\n              finish(reason ? reject : resolve, reason ? new Error(reason) : events);\n            },\n          });\n          cancelCurrentPage = (reason) => {\n            this.unsubscribe(id);\n            finish(reject, new Error(reason));\n          };\n        });\n\n        let oldest = Infinity;\n        let fresh = 0;\n        for (const e of got) {\n          if (e.created_at < oldest) oldest = e.created_at;\n          if (!out.has(e.id)) {\n            out.set(e.id, e);\n            fresh++;\n          }\n        }\n        if (got.length < pageFilter.limit || fresh === 0 || !Number.isFinite(oldest) || out.size >= hardMax) break;\n        until = oldest === until ? oldest - 1 : oldest;\n        if (filter.since !== undefined && until < filter.since) break;\n      }\n      return [...out.values()].sort((a, b) => b.created_at - a.created_at);\n    } finally {\n      cancelCurrentPage = null;\n      if (queryId) this.activeQueries.delete(queryId);\n    }\n  }\n\n  async afterAuth() {\n    const seeded = this.loadCachedDirectory();\n    if (seeded && this.channels.size > 0) {\n      // Subscribe immediately from local channel cache (<100ms), then refresh incrementally.\n      this.goLive();\n      this.setStatus(\"live\");\n      try {\n        await this.loadDirectory(Math.max(0, this.channelsLastSync - 60));\n      } catch {}\n      if (this.status === \"live\") this.setStatus(\"live\");\n      return;\n    }\n    try {\n      await this.loadDirectory(0);\n    } catch {}\n    if (this.status !== \"live\") return;\n    this.goLive();\n    this.setStatus(\"live\");\n  }\n\n  loadCachedDirectory() {\n    const scopeKey = this.directoryScopeKey();\n    if (!scopeKey || !fs.existsSync(CHANNELS_CACHE_PATH)) return false;\n    try {\n      const raw = JSON.parse(fs.readFileSync(CHANNELS_CACHE_PATH, \"utf8\"));\n      const entry = raw?.byScope?.[scopeKey];\n      if (!entry || !Array.isArray(entry.channels) || !entry.channels.length) return false;\n      for (const id of entry.channels) {\n        if (typeof id === \"string\" && id) this.channels.add(id);\n      }\n      this.channelsLastSync = typeof entry.syncedAt === \"number\" ? entry.syncedAt : 0;\n      return true;\n    } catch {\n      return false;\n    }\n  }\n\n  saveCachedDirectory() {\n    const scopeKey = this.directoryScopeKey();\n    if (!scopeKey || !this.channels.size) return;\n    try {\n      let existing = { byScope: {} };\n      if (fs.existsSync(CHANNELS_CACHE_PATH)) {\n        try {\n          const parsed = JSON.parse(fs.readFileSync(CHANNELS_CACHE_PATH, \"utf8\"));\n          if (parsed && typeof parsed === \"object\" && parsed.byScope && typeof parsed.byScope === \"object\") {\n            existing = { byScope: parsed.byScope };\n          }\n        } catch {}\n      }\n      existing.byScope[scopeKey] = {\n        syncedAt: this.channelsLastSync || nowSec(),\n        channels: [...this.channels],\n      };\n      fs.mkdirSync(STORE_DIR, { recursive: true, mode: 0o700 });\n      fs.writeFileSync(CHANNELS_CACHE_PATH, JSON.stringify(existing), { mode: 0o600 });\n    } catch {}\n  }\n\n  clearDirectoryCache() {\n    this.channelsLastSync = 0;\n    try {\n      fs.rmSync(CHANNELS_CACHE_PATH, { force: true });\n    } catch {}\n  }\n\n  ingestChannel(ev) {\n    const d = ev.tags.find((t) => t[0] === \"d\")?.[1];\n    if (!d || this.channels.has(d)) return false;\n    this.channels.add(d);\n    return true;\n  }\n\n  async loadDirectory(sinceSec = 0) {\n    let until;\n    let maxCreated = this.channelsLastSync;\n    const newlyAdded = [];\n    for (let page = 0; page < 50; page++) {\n      if (this.status !== \"live\") return;\n      const filter = { kinds: [39000], limit: PAGE };\n      if (sinceSec > 0) filter.since = sinceSec;\n      if (until !== undefined) filter.until = until;\n      let evs = await this.query(filter, { max: PAGE, timeoutMs: 20_000 });\n      for (let retry = 0; page === 0 && sinceSec === 0 && evs.length === 0 && retry < 2; retry++) {\n        evs = await this.query({ kinds: [39000], limit: PAGE }, { max: PAGE, timeoutMs: 12_000 });\n      }\n      for (const e of evs) {\n        if (e.created_at > maxCreated) maxCreated = e.created_at;\n        if (this.ingestChannel(e)) {\n          const d = e.tags.find((t) => t[0] === \"d\")?.[1];\n          if (d) newlyAdded.push(d);\n        }\n      }\n      if (evs.length < PAGE) break;\n      const oldest = Math.min(...evs.map((e) => e.created_at));\n      until = oldest === until ? oldest - 1 : oldest;\n    }\n    this.channelsLastSync = Math.max(maxCreated, nowSec());\n    this.saveCachedDirectory();\n    if (sinceSec > 0 && newlyAdded.length > 0 && this.status === \"live\") {\n      const onEvent = (e) => this.onLive(e);\n      const since = nowSec();\n      for (let i = 0; i < newlyAdded.length; i += H_PER_SUB) {\n        this.subscribe(\"live-ch\", [{ kinds: LIVE_CHANNEL_KINDS, \"#h\": newlyAdded.slice(i, i + H_PER_SUB), since }], { onEvent });\n      }\n    }\n  }\n\n  goLive() {\n    const since = nowSec();\n    const ids = [...this.channels];\n    const onEvent = (e) => this.onLive(e);\n    for (let i = 0; i < ids.length; i += H_PER_SUB) {\n      this.subscribe(\"live-ch\", [{ kinds: LIVE_CHANNEL_KINDS, \"#h\": ids.slice(i, i + H_PER_SUB), since }], { onEvent });\n    }\n    this.subscribe(\"live-global\", [{ kinds: LIVE_GLOBAL_KINDS, since }], { onEvent });\n    if (this.pubkey) {\n      // Kindless #p=[self] subscription with limit: 0 (no historical pull, no `since` cutoff)\n      // catches every live P-gated event addressed to you — including NIP-59 kind:1059 gift wraps\n      // whose created_at timestamps are intentionally fuzzed in the past, plus observer frames\n      // (24200), turn metrics (44200), membership notices (44100/44101), DM visibility (30622),\n      // agent engrams (30174), and any future #p-addressed kind.\n      this.subscribe(\"live-me-p\", [{ \"#p\": [this.pubkey], limit: 0 }], { onEvent });\n      // Author-only & private self-authored kinds (reminders, push leases, private agents, engrams).\n      this.subscribe(\"live-me-author\", [{ kinds: LIVE_AUTHOR_ONLY_KINDS, authors: [this.pubkey], limit: 0 }], { onEvent });\n    }\n  }\n\n  onLive(e) {\n    if (this.seen.has(e.id)) return;\n    this.seen.add(e.id);\n    if (this.seen.size > 50_000) {\n      const oldest = this.seen.values().next().value;\n      if (oldest !== undefined) this.seen.delete(oldest);\n    }\n    if (e.kind === 39000 && this.ingestChannel(e)) {\n      const d = e.tags.find((t) => t[0] === \"d\")?.[1];\n      if (d) {\n        this.subscribe(\"live-ch\", [{ kinds: LIVE_CHANNEL_KINDS, \"#h\": [d], since: nowSec() }], {\n          onEvent: (ev) => this.onLive(ev),\n        });\n      }\n    }\n    this.liveQueue.push(trimEventForIpc(e));\n    if (this.liveQueue.length >= 200) {\n      this.flushLive();\n    } else if (!this.flushTimer) {\n      this.flushTimer = setTimeout(() => this.flushLive(), 60);\n    }\n  }\n\n  flushLive() {\n    if (this.flushTimer) {\n      clearTimeout(this.flushTimer);\n      this.flushTimer = null;\n    }\n    if (!this.liveQueue.length) return;\n    const batch = this.liveQueue.splice(0, this.liveQueue.length);\n    emit({ type: \"events\", events: batch });\n  }\n}\n\nconst firehose = new Firehose();\n\nonCommand(async (msg) => {\n  if (!msg || typeof msg !== \"object\") return;\n  if (msg.cmd === \"start\") {\n    await firehose.start(msg.relay, msg.viewer);\n  } else if (msg.cmd === \"pair\") {\n    await firehose.pair(msg.relay);\n  } else if (msg.cmd === \"unpair\") {\n    firehose.unpair();\n  } else if (msg.cmd === \"clearCache\") {\n    firehose.clearDirectoryCache();\n    emit({ type: \"cacheCleared\" });\n  } else if (msg.cmd === \"cancelQuery\" && typeof msg.id === \"string\") {\n    firehose.cancelQuery(msg.id);\n  } else if (msg.cmd === \"query\") {\n    const id = msg.id;\n    try {\n      const events = await firehose.query(msg.filter || {}, {\n        max: msg.max,\n        timeoutMs: msg.timeoutMs,\n        queryId: id,\n      });\n      emit({ type: \"queryResult\", id, events });\n    } catch (e) {\n      emit({ type: \"queryError\", id, error: e instanceof Error ? e.message : String(e) });\n    }\n  }\n});\n\n// Wait for the host to send `{ cmd: \"start\", relay }` with the active community's relay URL.\n";
 // src/firehose-client.ts
 var FIREHOSE_READY_MIN_EVENTS = 25;
 var INITIAL_STATE = {
@@ -22,9 +22,15 @@ var firehoseLiveEvents = 0;
 var firehosePresenceSeen = false;
 var stateListeners$1 = /* @__PURE__ */ new Set();
 var proc = null;
+var activeHost = void 0;
+var activeOnEvents = null;
 var relayUrlGetter = null;
-var lastSentRelay = null;
+var viewerGetter = null;
+var lastSentScope = null;
+var activeRunId = 0;
+var spawnPromise = null;
 var querySeq = 0;
+var cacheClearedWaiters = /* @__PURE__ */ new Set();
 var pendingQueries = /* @__PURE__ */ new Map();
 function setState(patch) {
 	const next = {
@@ -77,16 +83,26 @@ function sendCmd(obj) {
 	if (!proc) return Promise.reject(/* @__PURE__ */ new Error("Firehose process is not running"));
 	return proc.write(`${JSON.stringify(obj)}\n`);
 }
-function setFirehoseRelay(relayUrl) {
-	if (!proc || !relayUrl || relayUrl === lastSentRelay) return;
-	lastSentRelay = relayUrl;
-	sendCmd({
+function setFirehoseRelay(relayUrl, viewerPubkey) {
+	if (!proc || !relayUrl) return;
+	const viewer = viewerPubkey ?? viewerGetter?.() ?? null;
+	const scopeKey = `${relayUrl}::${viewer ?? ""}`;
+	if (scopeKey === lastSentScope) return;
+	lastSentScope = scopeKey;
+	sendCmd(viewer ? {
+		cmd: "start",
+		relay: relayUrl,
+		viewer
+	} : {
 		cmd: "start",
 		relay: relayUrl
 	}).catch(() => {});
 }
 async function pairFirehose(relayUrl) {
-	if (!proc) return;
+	if (!proc) {
+		if (!activeHost?.spawn || !activeOnEvents) return;
+		if (!await spawnFirehoseProcess(activeRunId, { sendInitialStart: false })) return;
+	}
 	const target = relayUrl ?? relayUrlGetter?.() ?? void 0;
 	setState({
 		status: "pairing",
@@ -101,9 +117,67 @@ async function unpairFirehose() {
 	if (!proc) return;
 	await sendCmd({ cmd: "unpair" });
 }
-async function clearFirehoseCache() {
-	if (!proc) return;
-	await sendCmd({ cmd: "clearCache" });
+async function clearFirehoseCache$1(hostOverride) {
+	if (proc) {
+		await new Promise((resolve) => {
+			let done = false;
+			const finish = () => {
+				if (done) return;
+				done = true;
+				clearTimeout(timer);
+				cacheClearedWaiters.delete(finish);
+				resolve();
+			};
+			const timer = setTimeout(finish, 3e3);
+			cacheClearedWaiters.add(finish);
+			sendCmd({ cmd: "clearCache" }).catch(finish);
+		});
+		return;
+	}
+	const host = hostOverride ?? activeHost;
+	if (!host?.spawn) return;
+	const b64 = toBase64Utf8(firehose_worker_default);
+	let handle = null;
+	try {
+		await new Promise((resolve) => {
+			let finished = false;
+			let buf = "";
+			const finish = () => {
+				if (finished) return;
+				finished = true;
+				clearTimeout(timer);
+				resolve();
+			};
+			const timer = setTimeout(finish, 3e3);
+			host.spawn("firehose", { onStdout(chunk) {
+				if (finished || !chunk) return;
+				buf += chunk;
+				const nl = buf.lastIndexOf("\n");
+				if (nl === -1) return;
+				const lines = buf.slice(0, nl).split("\n");
+				buf = buf.slice(nl + 1);
+				for (const line of lines) {
+					if (!line.trim()) continue;
+					try {
+						if (JSON.parse(line).type === "cacheCleared") {
+							finish();
+							return;
+						}
+					} catch {}
+				}
+			} }).then(async (h) => {
+				handle = h;
+				if (finished) {
+					await h.kill().catch(() => {});
+					return;
+				}
+				await h.write(`${b64}\n`);
+				await h.write(`${JSON.stringify({ cmd: "clearCache" })}\n`);
+			}).catch(finish);
+		});
+	} finally {
+		if (handle) await handle.kill().catch(() => {});
+	}
 }
 function firehoseQuery(filter, opts) {
 	if (!isFirehoseLive() || !proc) return Promise.reject(/* @__PURE__ */ new Error("Firehose is not live"));
@@ -119,6 +193,10 @@ function firehoseQuery(filter, opts) {
 			if (!entry) return;
 			clearTimeout(entry.timer);
 			pendingQueries.delete(id);
+			sendCmd({
+				cmd: "cancelQuery",
+				id
+			}).catch(() => {});
 			reject(/* @__PURE__ */ new Error("Aborted"));
 		};
 		if (opts?.signal?.aborted) {
@@ -129,6 +207,10 @@ function firehoseQuery(filter, opts) {
 		const timer = setTimeout(() => {
 			opts?.signal?.removeEventListener("abort", onAbort);
 			pendingQueries.delete(id);
+			sendCmd({
+				cmd: "cancelQuery",
+				id
+			}).catch(() => {});
 			reject(/* @__PURE__ */ new Error("Firehose query timed out"));
 		}, ipcTimeoutMs);
 		pendingQueries.set(id, {
@@ -158,32 +240,16 @@ function firehoseQuery(filter, opts) {
 		});
 	});
 }
-function startFirehose(host, onEvents, getRelayUrl) {
-	relayUrlGetter = getRelayUrl ?? null;
-	lastSentRelay = null;
-	if (!host?.spawn) {
-		firehoseLiveEvents = 0;
-		firehosePresenceSeen = false;
-		setState({
-			available: false,
-			status: "unavailable",
-			channels: 0,
-			pubkey: null,
-			error: null,
-			paired: false,
-			firstEventAt: null,
-			readyAt: null
-		});
-		return () => {
-			relayUrlGetter = null;
-			lastSentRelay = null;
-		};
-	}
-	let disposed = false;
+function spawnFirehoseProcess(runId, opts) {
+	if (proc) return Promise.resolve(proc);
+	if (spawnPromise) return spawnPromise;
+	const host = activeHost;
+	const onEvents = activeOnEvents;
+	if (!host?.spawn || !onEvents) return Promise.resolve(null);
 	const bufChunks = [];
 	let stderrTail = "";
 	const handleLine = (line) => {
-		if (!line.trim()) return;
+		if (runId !== activeRunId || !line.trim()) return;
 		let msg;
 		try {
 			msg = JSON.parse(line);
@@ -218,7 +284,8 @@ function startFirehose(host, onEvents, getRelayUrl) {
 				if (patch.firstEventAt !== void 0 || patch.readyAt !== void 0) setState(patch);
 			}
 			onEvents(evs);
-		} else if (msg.type === "queryResult" && typeof msg.id === "string") {
+		} else if (msg.type === "cacheCleared") for (const cb of [...cacheClearedWaiters]) cb();
+		else if (msg.type === "queryResult" && typeof msg.id === "string") {
 			const p = pendingQueries.get(msg.id);
 			if (p) {
 				clearTimeout(p.timer);
@@ -244,9 +311,9 @@ function startFirehose(host, onEvents, getRelayUrl) {
 		readyAt: null
 	});
 	const b64 = toBase64Utf8(firehose_worker_default);
-	host.spawn("firehose", {
+	const promise = host.spawn("firehose", {
 		onStdout(chunk) {
-			if (disposed || !chunk) return;
+			if (runId !== activeRunId || !chunk) return;
 			const nl = chunk.lastIndexOf("\n");
 			if (nl === -1) {
 				bufChunks.push(chunk);
@@ -259,26 +326,35 @@ function startFirehose(host, onEvents, getRelayUrl) {
 			for (const line of head.split("\n")) if (line) handleLine(line);
 		},
 		onStderr(chunk) {
-			if (disposed) return;
+			if (runId !== activeRunId) return;
 			stderrTail = (stderrTail + chunk).slice(-1024);
 		}
 	}).then(async (handle) => {
-		if (disposed) {
+		if (runId !== activeRunId) {
 			await handle.kill().catch(() => {});
-			return;
+			return null;
 		}
 		proc = handle;
 		await handle.write(`${b64}\n`);
-		const initialRelay = relayUrlGetter?.() ?? null;
-		lastSentRelay = initialRelay;
-		await sendCmd(initialRelay ? {
-			cmd: "start",
-			relay: initialRelay
-		} : { cmd: "start" });
+		if (runId !== activeRunId) {
+			if (proc === handle) proc = null;
+			await handle.kill().catch(() => {});
+			return null;
+		}
+		if (opts.sendInitialStart) {
+			const initialRelay = relayUrlGetter?.() ?? null;
+			const initialViewer = viewerGetter?.() ?? null;
+			lastSentScope = initialRelay ? `${initialRelay}::${initialViewer ?? ""}` : null;
+			const cmd = { cmd: "start" };
+			if (initialRelay) cmd.relay = initialRelay;
+			if (initialViewer) cmd.viewer = initialViewer;
+			await sendCmd(cmd);
+		}
 		handle.exited.then((code) => {
 			if (proc === handle) proc = null;
 			rejectAllPending("Relay observer exited");
-			if (!disposed) {
+			for (const cb of [...cacheClearedWaiters]) cb();
+			if (runId === activeRunId) {
 				firehoseLiveEvents = 0;
 				firehosePresenceSeen = false;
 				setState({
@@ -290,8 +366,9 @@ function startFirehose(host, onEvents, getRelayUrl) {
 				});
 			}
 		});
+		return handle;
 	}).catch((err) => {
-		if (disposed) return;
+		if (runId !== activeRunId) return null;
 		const msg = err instanceof Error ? err.message : String(err);
 		firehoseLiveEvents = 0;
 		firehosePresenceSeen = false;
@@ -302,14 +379,56 @@ function startFirehose(host, onEvents, getRelayUrl) {
 			firstEventAt: null,
 			readyAt: null
 		});
+		return null;
+	}).finally(() => {
+		if (spawnPromise === promise) spawnPromise = null;
 	});
+	spawnPromise = promise;
+	return promise;
+}
+function startFirehose(host, onEvents, getRelayUrl, getViewerPubkey) {
+	const runId = ++activeRunId;
+	activeHost = host;
+	activeOnEvents = onEvents;
+	relayUrlGetter = getRelayUrl ?? null;
+	viewerGetter = getViewerPubkey ?? null;
+	lastSentScope = null;
+	if (!host?.spawn) {
+		firehoseLiveEvents = 0;
+		firehosePresenceSeen = false;
+		setState({
+			available: false,
+			status: "unavailable",
+			channels: 0,
+			pubkey: null,
+			error: null,
+			paired: false,
+			firstEventAt: null,
+			readyAt: null
+		});
+		return () => {
+			if (activeRunId === runId) {
+				activeRunId++;
+				activeHost = void 0;
+				activeOnEvents = null;
+				relayUrlGetter = null;
+				viewerGetter = null;
+				lastSentScope = null;
+			}
+		};
+	}
+	spawnFirehoseProcess(runId, { sendInitialStart: true });
 	return () => {
-		disposed = true;
+		if (activeRunId === runId) activeRunId++;
+		activeHost = void 0;
+		activeOnEvents = null;
 		relayUrlGetter = null;
-		lastSentRelay = null;
+		viewerGetter = null;
+		lastSentScope = null;
 		firehoseLiveEvents = 0;
 		firehosePresenceSeen = false;
 		rejectAllPending("Firehose stopped");
+		for (const cb of [...cacheClearedWaiters]) cb();
 		const active = proc;
 		proc = null;
 		if (active) active.kill().catch(() => {});
@@ -317,12 +436,30 @@ function startFirehose(host, onEvents, getRelayUrl) {
 	};
 }
 // src/relay-bridge.ts
+function clearFirehoseCache() {
+	return clearFirehoseCache$1(hostRef);
+}
 var tag$1 = (e, name) => e.tags.find((t) => t[0] === name)?.[1];
 var channelOf = (e) => tag$1(e, "h");
 var isAgentEvent = (e) => e.tags.some((t) => t[0] === "auth");
 var ownerOf = (e) => tag$1(e, "auth") || null;
 var liveListeners = /* @__PURE__ */ new Set();
 var stateListeners = /* @__PURE__ */ new Set();
+var scopeChangeListeners = /* @__PURE__ */ new Set();
+function subscribeScopeChange(cb) {
+	scopeChangeListeners.add(cb);
+	return () => {
+		scopeChangeListeners.delete(cb);
+	};
+}
+function notifyScopeChange() {
+	resetLiveDedup();
+	scopeChangeListeners.forEach((cb) => {
+		try {
+			cb();
+		} catch {}
+	});
+}
 var relayRef = null;
 var hostRef = void 0;
 var navRef = null;
@@ -385,12 +522,23 @@ function emitLiveEvents(events) {
 * "Start observing" or opens a visualization).
 */
 function configureRelayBridge(relay, host, navigation) {
+	deactivateRelayBridge();
 	relayRef = relay;
 	hostRef = host;
 	navRef = navigation ?? null;
+	let lastScopeKey = extractCommunityScopeKey(relay.snapshot());
+	let lastSession = relay.snapshot()?.session ?? null;
 	updateState(relay.snapshot());
 	const stopRelayStateOnly = relay.subscribe(() => {
-		updateState(relay.snapshot());
+		const snap = relay.snapshot();
+		updateState(snap);
+		const nextScopeKey = extractCommunityScopeKey(snap);
+		const nextSession = snap?.session ?? null;
+		const scopeChanged = Boolean(lastScopeKey && nextScopeKey && nextScopeKey !== lastScopeKey);
+		const sessionChanged = Boolean(lastSession && nextSession && nextSession !== lastSession);
+		if (nextScopeKey) lastScopeKey = nextScopeKey;
+		if (nextSession) lastSession = nextSession;
+		if (scopeChanged || sessionChanged) notifyScopeChange();
 	});
 	return () => {
 		deactivateRelayBridge();
@@ -426,7 +574,7 @@ function startActiveBridge(relay, host) {
 	const sync = () => {
 		const snap = relay.snapshot();
 		updateState(snap);
-		setFirehoseRelay(extractRelayUrl(snap));
+		setFirehoseRelay(extractRelayUrl(snap), extractViewerPubkey(snap));
 		if (snap.session !== boundSession) {
 			stopLive?.();
 			stopLive = null;
@@ -438,7 +586,7 @@ function startActiveBridge(relay, host) {
 	};
 	sync();
 	const stopRelay = relay.subscribe(sync);
-	const stopFirehose = startFirehose(host, emitLiveEvents, getCurrentRelayUrl);
+	const stopFirehose = startFirehose(host, emitLiveEvents, getCurrentRelayUrl, getCurrentViewerPubkey);
 	return () => {
 		controller.abort();
 		if (bridgeController === controller) bridgeController = null;
@@ -448,27 +596,49 @@ function startActiveBridge(relay, host) {
 		stopRelay();
 	};
 }
+var SCOPE_WITH_VIEWER_RE = /^(.+):([0-9a-f]{64})$/i;
 function parseCommunityScope(scope) {
 	if (!scope) return null;
-	const at = scope.lastIndexOf(":");
-	if (at <= 0) return null;
+	const trimmed = scope.trim();
+	const match = SCOPE_WITH_VIEWER_RE.exec(trimmed);
+	if (!match) return null;
+	const communityOrigin = match[1].trim();
+	const viewer = match[2].toLowerCase();
+	if (!/^https?:\/\/\S+$/i.test(communityOrigin) && !/^wss?:\/\/\S+$/i.test(communityOrigin)) return null;
 	return {
-		communityOrigin: scope.slice(0, at),
-		viewer: scope.slice(at + 1)
+		communityOrigin,
+		viewer
 	};
 }
 function normalizeRelayUrl(origin) {
 	const trimmed = origin?.trim();
 	if (!trimmed) return null;
 	const ws = trimmed.replace(/^http(s?):\/\//i, "ws$1://").replace(/\/+$/, "");
-	return /^wss?:\/\//i.test(ws) ? ws : null;
+	return /^wss?:\/\/[^/\s]+/i.test(ws) ? ws : null;
 }
 function extractRelayUrl(snap) {
 	if (!snap) return null;
-	return normalizeRelayUrl(snap.origin ?? parseCommunityScope(snap.scope)?.communityOrigin);
+	return normalizeRelayUrl(snap.origin ?? parseCommunityScope(snap.scope)?.communityOrigin ?? snap.scope);
+}
+function extractViewerPubkey(snap) {
+	if (!snap) return null;
+	const raw = snap.viewer ?? snap.session?.viewer ?? parseCommunityScope(snap.scope)?.viewer ?? null;
+	return raw && HEX64$3.test(raw.toLowerCase()) ? raw.toLowerCase() : null;
+}
+function extractCommunityScopeKey(snap) {
+	const relayUrl = extractRelayUrl(snap);
+	if (!relayUrl) return null;
+	const viewer = extractViewerPubkey(snap);
+	return viewer ? `${relayUrl}::${viewer}` : `${relayUrl}::anon`;
 }
 function getCurrentRelayUrl() {
 	return relayRef ? extractRelayUrl(relayRef.snapshot()) : null;
+}
+function getCurrentViewerPubkey() {
+	return relayRef ? extractViewerPubkey(relayRef.snapshot()) : null;
+}
+function getCurrentCommunityScopeKey() {
+	return relayRef ? extractCommunityScopeKey(relayRef.snapshot()) : null;
 }
 function canNavigate() {
 	if (!navRef || !relayRef) return false;
@@ -737,8 +907,8 @@ async function queryEventsPaged(filter, opts) {
 			out.push(e);
 			fresh++;
 		}
-		if (got.length < pageSize || fresh === 0 || !Number.isFinite(oldest)) break;
-		until = oldest;
+		if (got.length < (req.limit ?? pageSize) || fresh === 0 || !Number.isFinite(oldest)) break;
+		until = oldest === until ? oldest - 1 : oldest;
 		if (filter.since !== void 0 && until < filter.since) break;
 	}
 	return out;
@@ -974,6 +1144,639 @@ function resetArtCounters() {
 	agents.clear();
 	humansActive.clear();
 }
+// src/art-drafting-lib.ts
+/** Local midnight of the day containing `sec`, `daysBack` days earlier. */
+function midnight(sec, daysBack = 0) {
+	const d = /* @__PURE__ */ new Date(sec * 1e3);
+	d.setHours(0, 0, 0, 0);
+	d.setDate(d.getDate() - daysBack);
+	return Math.floor(d.getTime() / 1e3);
+}
+var sum = (a) => {
+	let s = 0;
+	for (let i = 0; i < a.length; i++) s += a[i];
+	return s;
+};
+// src/trace-day-cache.ts
+var DB_NAME = "buzz-vizz-trace-days-v3";
+var LEGACY_DB_NAME = "buzz-vizz-trace-days-v2";
+var STORE_NAME = "days";
+var MAX_PERSISTED_DAYS_PER_SCOPE = 30;
+var MAX_PERSISTED_DAYS_TOTAL = 90;
+var MAX_CONTENT_CHARS = 4e3;
+var KEEP_TAGS = /* @__PURE__ */ new Set([
+	"h",
+	"e",
+	"q",
+	"p",
+	"auth",
+	"audience",
+	"buzz:request",
+	"ms",
+	"d",
+	"name",
+	"imeta",
+	"about",
+	"t"
+]);
+var BUZZ_LINK_RE = /buzz:\/\/[^\s<>)"'`]+/gi;
+var cacheClearedListeners = /* @__PURE__ */ new Set();
+function subscribeCacheCleared(cb) {
+	cacheClearedListeners.add(cb);
+	return () => {
+		cacheClearedListeners.delete(cb);
+	};
+}
+function notifyTraceCacheInvalidated() {
+	for (const cb of cacheClearedListeners) try {
+		cb();
+	} catch {}
+}
+async function clearCachedDays() {
+	const db = await openDb();
+	if (db) await new Promise((resolve) => {
+		try {
+			const tx = db.transaction(STORE_NAME, "readwrite");
+			tx.objectStore(STORE_NAME).clear();
+			tx.oncomplete = () => resolve();
+			tx.onerror = () => resolve();
+			tx.onabort = () => resolve();
+		} catch {
+			resolve();
+		}
+	});
+	if (typeof indexedDB !== "undefined") try {
+		indexedDB.deleteDatabase(LEGACY_DB_NAME);
+	} catch {}
+	notifyTraceCacheInvalidated();
+}
+var dbPromise = null;
+function openDb() {
+	if (typeof indexedDB === "undefined") return Promise.resolve(null);
+	if (dbPromise) return dbPromise;
+	dbPromise = new Promise((resolve) => {
+		try {
+			const req = indexedDB.open(DB_NAME, 1);
+			req.onupgradeneeded = () => {
+				const db = req.result;
+				if (!db.objectStoreNames.contains(STORE_NAME)) db.createObjectStore(STORE_NAME, { keyPath: "cacheKey" });
+			};
+			req.onsuccess = () => resolve(req.result);
+			req.onerror = () => resolve(null);
+		} catch {
+			resolve(null);
+		}
+	});
+	return dbPromise;
+}
+function buildCacheKey(scopeKey, dayKey) {
+	return `${scopeKey}::${dayKey}`;
+}
+/** Strip unused Nostr tags & cap mega-blobs while preserving all buzz:// citation links. */
+function compactTraceEvent(ev) {
+	const tags = [];
+	for (const t of ev.tags) if (t.length >= 2 && KEEP_TAGS.has(t[0])) tags.push([...t]);
+	let content = ev.content;
+	if (content.length > MAX_CONTENT_CHARS) {
+		const head = content.slice(0, MAX_CONTENT_CHARS);
+		const tailLinks = content.slice(MAX_CONTENT_CHARS).match(BUZZ_LINK_RE);
+		content = tailLinks?.length ? `${head}\n${tailLinks.join(" ")}` : head;
+	}
+	return {
+		id: ev.id,
+		pubkey: ev.pubkey,
+		created_at: ev.created_at,
+		kind: ev.kind,
+		tags,
+		content
+	};
+}
+async function readCachedDay(dayKey, scopeKey) {
+	const resolvedScope = scopeKey ?? getCurrentCommunityScopeKey();
+	if (!resolvedScope) return null;
+	const db = await openDb();
+	if (!db) return null;
+	const cacheKey = buildCacheKey(resolvedScope, dayKey);
+	return new Promise((resolve) => {
+		try {
+			const req = db.transaction(STORE_NAME, "readonly").objectStore(STORE_NAME).get(cacheKey);
+			req.onsuccess = () => {
+				const val = req.result;
+				if (!val || !Array.isArray(val.events) || val.scopeKey !== resolvedScope) {
+					resolve(null);
+					return;
+				}
+				resolve(val);
+			};
+			req.onerror = () => resolve(null);
+		} catch {
+			resolve(null);
+		}
+	});
+}
+async function writeCachedDay(record, scopeKey) {
+	const resolvedScope = scopeKey ?? record.scopeKey ?? getCurrentCommunityScopeKey();
+	if (!resolvedScope) return;
+	const db = await openDb();
+	if (!db) return;
+	const compact = {
+		...record,
+		scopeKey: resolvedScope,
+		cacheKey: buildCacheKey(resolvedScope, record.dayKey),
+		events: record.events.map(compactTraceEvent)
+	};
+	await new Promise((resolve) => {
+		try {
+			const tx = db.transaction(STORE_NAME, "readwrite");
+			tx.objectStore(STORE_NAME).put(compact);
+			tx.oncomplete = () => resolve();
+			tx.onerror = () => resolve();
+			tx.onabort = () => resolve();
+		} catch {
+			resolve();
+		}
+	});
+	pruneOldDays(db);
+}
+async function pruneOldDays(db) {
+	try {
+		const entries = await new Promise((resolve) => {
+			const out = [];
+			const req = db.transaction(STORE_NAME, "readonly").objectStore(STORE_NAME).openCursor();
+			req.onsuccess = () => {
+				const cursor = req.result;
+				if (!cursor) {
+					resolve(out);
+					return;
+				}
+				const v = cursor.value;
+				if (v.cacheKey) out.push({
+					cacheKey: v.cacheKey,
+					scopeKey: v.scopeKey ?? "",
+					savedAtMs: v.savedAtMs ?? 0
+				});
+				cursor.continue();
+			};
+			req.onerror = () => resolve(out);
+		});
+		const toDelete = /* @__PURE__ */ new Set();
+		const byScope = /* @__PURE__ */ new Map();
+		for (const item of entries) {
+			let arr = byScope.get(item.scopeKey);
+			if (!arr) {
+				arr = [];
+				byScope.set(item.scopeKey, arr);
+			}
+			arr.push(item);
+		}
+		for (const list of byScope.values()) {
+			if (list.length <= MAX_PERSISTED_DAYS_PER_SCOPE) continue;
+			list.sort((a, b) => a.savedAtMs - b.savedAtMs);
+			for (const item of list.slice(0, list.length - MAX_PERSISTED_DAYS_PER_SCOPE)) toDelete.add(item.cacheKey);
+		}
+		const remaining = entries.filter((e) => !toDelete.has(e.cacheKey));
+		if (remaining.length > MAX_PERSISTED_DAYS_TOTAL) {
+			remaining.sort((a, b) => a.savedAtMs - b.savedAtMs);
+			for (const item of remaining.slice(0, remaining.length - MAX_PERSISTED_DAYS_TOTAL)) toDelete.add(item.cacheKey);
+		}
+		if (!toDelete.size) return;
+		const store = db.transaction(STORE_NAME, "readwrite").objectStore(STORE_NAME);
+		for (const key of toDelete) store.delete(key);
+	} catch {}
+}
+// src/art-drafting-history.ts
+function localDayKeyFromSec(startSec) {
+	const d = /* @__PURE__ */ new Date(startSec * 1e3);
+	return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+var LEGACY_CACHE = "buzz-vizz:drafting-days:v5";
+var CACHE_PREFIX = "buzz-vizz:drafting-days:v6:";
+function cacheKeyForScope(scopeKey) {
+	return scopeKey ? `${CACHE_PREFIX}${scopeKey}` : null;
+}
+/** This Mac's salt for author tags, made once. */
+function salt() {
+	const k = "buzz-vizz:drafting-salt";
+	let v = localStorage.getItem(k);
+	if (!v) {
+		v = Array.from(crypto.getRandomValues(/* @__PURE__ */ new Uint8Array(8)), (b) => b.toString(16).padStart(2, "0")).join("");
+		localStorage.setItem(k, v);
+	}
+	return v;
+}
+/** A pubkey as an anonymous 32-bit tag (FNV-1a over salt + pubkey). */
+function tag(pubkey, s) {
+	let h = 0x811c9dc5;
+	const str = s + pubkey;
+	for (let i = 0; i < str.length; i++) h = Math.imul(h ^ str.charCodeAt(i), 16777619);
+	return h >>> 0;
+}
+var MAX_DAYS = 180;
+var EMPTY_STOP = 7;
+var SETTLE = 600;
+var sleep = (ms, signal) => new Promise((resolve) => {
+	if (signal?.aborted) {
+		resolve();
+		return;
+	}
+	const onAbort = () => {
+		clearTimeout(t);
+		resolve();
+	};
+	const t = setTimeout(() => {
+		signal?.removeEventListener("abort", onAbort);
+		resolve();
+	}, ms);
+	signal?.addEventListener("abort", onAbort, { once: true });
+});
+var History = class {
+	days = /* @__PURE__ */ new Map();
+	cached = /* @__PURE__ */ new Map();
+	first = null;
+	listeners = /* @__PURE__ */ new Set();
+	running = null;
+	runController = null;
+	runEpoch = 0;
+	loaded = false;
+	loadedScopeKey = null;
+	progress = {
+		phase: "idle",
+		daysDone: 0,
+		daysWanted: 0,
+		first: null
+	};
+	ensureCache() {
+		const scopeKey = getCurrentCommunityScopeKey();
+		if (this.loaded && this.loadedScopeKey === scopeKey) return;
+		if (this.loadedScopeKey !== scopeKey) {
+			this.days.clear();
+			this.cached.clear();
+			this.first = null;
+			this.progress = {
+				phase: "idle",
+				daysDone: 0,
+				daysWanted: 0,
+				first: null
+			};
+		}
+		this.loaded = true;
+		this.loadedScopeKey = scopeKey;
+		const storageKey = cacheKeyForScope(scopeKey);
+		if (!storageKey) return;
+		try {
+			const raw = localStorage.getItem(storageKey);
+			if (!raw) return;
+			const parsed = JSON.parse(raw);
+			if (typeof parsed.first === "number") this.first = parsed.first;
+			for (const [k, v] of Object.entries(parsed.days ?? {})) {
+				const start = Number(k);
+				if (!Number.isFinite(start) || !Array.isArray(v.h) || !Array.isArray(v.a)) continue;
+				const human = new Uint16Array(v.h);
+				const agent = new Uint16Array(v.a);
+				let total = 0;
+				for (let i = 0; i < human.length; i++) total += human[i] + agent[i];
+				const row = {
+					start,
+					human,
+					agent,
+					total,
+					humans: Array.isArray(v.hp) ? v.hp : [],
+					agents: Array.isArray(v.ap) ? v.ap : []
+				};
+				this.cached.set(start, row);
+				this.days.set(start, row);
+			}
+			this.progress.first = this.first;
+		} catch {}
+	}
+	save(scopeKey) {
+		const storageKey = cacheKeyForScope(scopeKey);
+		if (!storageKey) return;
+		try {
+			const days = {};
+			for (const [k, v] of this.cached) days[String(k)] = {
+				h: Array.from(v.human),
+				a: Array.from(v.agent),
+				hp: v.humans,
+				ap: v.agents
+			};
+			localStorage.setItem(storageKey, JSON.stringify({
+				first: this.first,
+				days
+			}));
+		} catch {}
+	}
+	emit() {
+		this.listeners.forEach((l) => l());
+	}
+	onChange(cb) {
+		this.ensureCache();
+		this.listeners.add(cb);
+		return () => {
+			this.listeners.delete(cb);
+		};
+	}
+	firehoseSubBound = false;
+	abort() {
+		this.runEpoch++;
+		if (this.runController) {
+			const ctrl = this.runController;
+			this.runController = null;
+			ctrl.abort();
+		}
+		this.running = null;
+		if (this.progress.phase === "loading") {
+			this.progress = {
+				...this.progress,
+				phase: "idle"
+			};
+			this.emit();
+		}
+	}
+	resetForScopeChange() {
+		this.abort();
+		this.days.clear();
+		this.cached.clear();
+		this.first = null;
+		this.loaded = false;
+		this.loadedScopeKey = null;
+		this.progress = {
+			phase: "idle",
+			daysDone: 0,
+			daysWanted: 0,
+			first: null
+		};
+		this.ensureCache();
+		this.emit();
+		if (this.listeners.size > 0 && this.progress.phase !== "done") this.ensure();
+	}
+	ensure() {
+		this.ensureCache();
+		if (!this.firehoseSubBound) {
+			this.firehoseSubBound = true;
+			subscribeFirehoseState(() => {
+				if (this.listeners.size > 0 && isFirehoseLive() && !this.running && this.progress.phase !== "done") this.ensure();
+			});
+		}
+		if (this.running) return this.running;
+		const epoch = ++this.runEpoch;
+		const controller = new AbortController();
+		this.runController = controller;
+		const scopeKey = getCurrentCommunityScopeKey();
+		const runPromise = this.run(epoch, controller.signal, scopeKey).finally(() => {
+			if (this.running === runPromise) this.running = null;
+			if (this.runController === controller) this.runController = null;
+		});
+		this.running = runPromise;
+		return runPromise;
+	}
+	subscribe(cb) {
+		const off = this.onChange(cb);
+		if (this.progress.phase !== "done") this.ensure();
+		return off;
+	}
+	list() {
+		this.ensureCache();
+		return [...this.days.values()].sort((a, b) => a.start - b.start);
+	}
+	async run(epoch, signal, scopeKey) {
+		const isStale = () => epoch !== this.runEpoch || signal.aborted;
+		const p = this.progress;
+		const now = Math.floor(Date.now() / 1e3);
+		const today = midnight(now);
+		p.phase = "loading";
+		p.error = null;
+		p.daysDone = 0;
+		const want = [];
+		for (let i = 1; i < MAX_DAYS; i++) {
+			const start = midnight(now, i);
+			if (this.first != null && start < this.first) break;
+			if (!(midnight(start + 86400 + 7200) + SETTLE < now) || !this.cached.has(start)) want.push(start);
+		}
+		p.daysWanted = want.length;
+		this.emit();
+		let probeErr = null;
+		for (let i = 0;; i++) {
+			if (isStale()) return;
+			if (isFirehoseLive() || getRelayState().status === "live") try {
+				await queryEvents({
+					kinds: [9],
+					since: today,
+					limit: 1
+				}, {
+					timeoutMs: 15e3,
+					signal
+				});
+				if (isStale()) return;
+				probeErr = null;
+				break;
+			} catch (err) {
+				if (isStale()) return;
+				probeErr = err instanceof Error ? err.message : String(err);
+				if (i >= 3) {
+					p.phase = "failed";
+					p.error = probeErr;
+					this.emit();
+					return;
+				}
+			}
+			if (i > 20) {
+				if (isStale()) return;
+				p.phase = "failed";
+				p.error = probeErr ?? "Relay is not ready";
+				this.emit();
+				return;
+			}
+			await sleep(1500, signal);
+		}
+		let empties = 0;
+		let consecutiveFailed = 0;
+		for (const start of want) {
+			if (isStale()) return;
+			const end = midnight(start + 86400 + 7200);
+			let row = null;
+			let lastErr = null;
+			for (let attempt = 0; attempt < 4 && !row; attempt++) {
+				if (isStale()) return;
+				if (attempt) await sleep(2e3 * attempt, signal);
+				if (isStale()) return;
+				try {
+					row = await this.fetchDay(start, end, signal, scopeKey);
+				} catch (err) {
+					if (isStale()) return;
+					lastErr = err instanceof Error ? err.message : String(err);
+				}
+			}
+			if (isStale()) return;
+			if (!row) {
+				p.error = lastErr;
+				consecutiveFailed++;
+				if (consecutiveFailed >= 10) break;
+				await sleep(Math.min(15e3, 2e3 * consecutiveFailed), signal);
+				continue;
+			}
+			consecutiveFailed = 0;
+			p.error = null;
+			this.days.set(start, row);
+			if (end + SETTLE < now) this.cached.set(start, row);
+			p.daysDone++;
+			if (row.total === 0 && start < today - 86400) {
+				if (++empties >= EMPTY_STOP && this.first == null) {
+					const nonEmpty = [...this.days.values()].filter((d) => d.total > 0).map((d) => d.start);
+					this.first = nonEmpty.length ? Math.min(...nonEmpty) : today;
+					break;
+				}
+			} else empties = 0;
+			this.save(scopeKey ?? getCurrentCommunityScopeKey());
+			this.emit();
+		}
+		if (isStale()) return;
+		this.save(scopeKey ?? getCurrentCommunityScopeKey());
+		p.first = this.first;
+		p.phase = consecutiveFailed >= 10 ? "failed" : "done";
+		this.emit();
+	}
+	async fetchSlice(dayStart, dayEnd, sliceStart, sliceEnd, s, signal) {
+		const human = /* @__PURE__ */ new Uint16Array(96);
+		const agent = /* @__PURE__ */ new Uint16Array(96);
+		const humans = /* @__PURE__ */ new Set();
+		const agents = /* @__PURE__ */ new Set();
+		let total = 0;
+		let until = sliceEnd;
+		const seen = /* @__PURE__ */ new Set();
+		const span = (dayEnd - dayStart) / 96;
+		for (;;) {
+			if (signal.aborted) throw new Error("Aborted");
+			const pageLimit = isFirehoseLive() ? FIREHOSE_READ_LIMIT : 500;
+			const got = await queryEvents({
+				kinds: [9],
+				since: sliceStart,
+				until,
+				limit: pageLimit
+			}, {
+				timeoutMs: 3e4,
+				signal
+			});
+			let oldest = 1e400;
+			let fresh = 0;
+			const ids = /* @__PURE__ */ new Set();
+			for (const e of got) {
+				ids.add(e.id);
+				if (e.created_at < oldest) oldest = e.created_at;
+				if (seen.has(e.id)) continue;
+				fresh++;
+				const slot = Math.min(95, Math.max(0, Math.floor((e.created_at - dayStart) / span)));
+				const a = isAgentEvent(e) || !!peekProfile(e.pubkey)?.bot;
+				(a ? agent : human)[slot] = Math.min(65535, (a ? agent : human)[slot] + 1);
+				(a ? agents : humans).add(tag(e.pubkey, s));
+				total++;
+			}
+			if (got.length < pageLimit || fresh === 0 || !Number.isFinite(oldest)) break;
+			until = oldest === until ? oldest - 1 : oldest;
+			seen.clear();
+			ids.forEach((id) => seen.add(id));
+			if (until < sliceStart) break;
+		}
+		return {
+			human,
+			agent,
+			humans,
+			agents,
+			total
+		};
+	}
+	clearCache() {
+		this.abort();
+		try {
+			localStorage.removeItem(LEGACY_CACHE);
+			const keysToRemove = [];
+			for (let i = 0; i < localStorage.length; i++) {
+				const k = localStorage.key(i);
+				if (k && k.startsWith(CACHE_PREFIX)) keysToRemove.push(k);
+			}
+			for (const k of keysToRemove) localStorage.removeItem(k);
+		} catch {}
+		this.days.clear();
+		this.cached.clear();
+		this.first = null;
+		this.loaded = false;
+		this.loadedScopeKey = null;
+		this.progress = {
+			phase: "idle",
+			daysDone: 0,
+			daysWanted: 0,
+			first: null
+		};
+		this.emit();
+	}
+	async fetchDay(start, end, signal, scopeKey) {
+		const s = salt();
+		try {
+			const traceCached = await readCachedDay(localDayKeyFromSec(start), scopeKey);
+			if (signal.aborted) throw new Error("Aborted");
+			if (traceCached && traceCached.events.length > 0) {
+				const human = /* @__PURE__ */ new Uint16Array(96);
+				const agent = /* @__PURE__ */ new Uint16Array(96);
+				const humans = /* @__PURE__ */ new Set();
+				const agents = /* @__PURE__ */ new Set();
+				const seen = /* @__PURE__ */ new Set();
+				const span = (end - start) / 96;
+				let total = 0;
+				for (const e of traceCached.events) {
+					if (e.kind !== 9 || seen.has(e.id)) continue;
+					if (e.created_at < start || e.created_at >= end) continue;
+					seen.add(e.id);
+					const slot = Math.min(95, Math.max(0, Math.floor((e.created_at - start) / span)));
+					const a = isAgentEvent(e) || !!peekProfile(e.pubkey)?.bot;
+					(a ? agent : human)[slot] = Math.min(65535, (a ? agent : human)[slot] + 1);
+					(a ? agents : humans).add(tag(e.pubkey, s));
+					total++;
+				}
+				return {
+					start,
+					human,
+					agent,
+					total,
+					humans: [...humans],
+					agents: [...agents]
+				};
+			}
+		} catch (err) {
+			if (signal.aborted) throw err;
+		}
+		const SLICES = 4;
+		const step = Math.ceil((end - start) / SLICES);
+		const slices = await Promise.all(Array.from({ length: SLICES }, (_, i) => {
+			const s0 = start + i * step;
+			const s1 = Math.min(end - 1, start + (i + 1) * step - 1);
+			return s0 <= s1 ? this.fetchSlice(start, end, s0, s1, s, signal) : null;
+		}));
+		const human = /* @__PURE__ */ new Uint16Array(96);
+		const agent = /* @__PURE__ */ new Uint16Array(96);
+		const humans = /* @__PURE__ */ new Set();
+		const agents = /* @__PURE__ */ new Set();
+		let total = 0;
+		for (const sl of slices) {
+			if (!sl) continue;
+			total += sl.total;
+			for (let i = 0; i < 96; i++) {
+				human[i] = Math.min(65535, human[i] + sl.human[i]);
+				agent[i] = Math.min(65535, agent[i] + sl.agent[i]);
+			}
+			sl.humans.forEach((h) => humans.add(h));
+			sl.agents.forEach((a) => agents.add(a));
+		}
+		return {
+			start,
+			human,
+			agent,
+			total,
+			humans: [...humans],
+			agents: [...agents]
+		};
+	}
+};
+var dayHistory = new History();
 // src/art-neighborhoods.ts
 /** Channels bigger than this are company-wide; they say nothing about who works with whom. */
 var MAX_CHANNEL = 400;
@@ -990,6 +1793,9 @@ var layout = null;
 var spots = /* @__PURE__ */ new Map();
 var groupOf = /* @__PURE__ */ new Map();
 var loading = null;
+var loadController = null;
+var retryTimer = null;
+var loadEpoch = 0;
 var loadedAt = 0;
 var listeners = /* @__PURE__ */ new Set();
 var whoIsHere = () => [];
@@ -1045,7 +1851,21 @@ function regroupNeighborhoods(here) {
 	groupOf.clear();
 	return true;
 }
+function cancelNeighborhoodsLoad() {
+	loadEpoch++;
+	if (retryTimer !== null) {
+		clearTimeout(retryTimer);
+		retryTimer = null;
+	}
+	if (loadController) {
+		const ctrl = loadController;
+		loadController = null;
+		ctrl.abort();
+	}
+	loading = null;
+}
 function clearNeighborhoodsCache() {
+	cancelNeighborhoodsLoad();
 	rows = /* @__PURE__ */ new Map();
 	channels = 0;
 	layout = null;
@@ -1055,14 +1875,19 @@ function clearNeighborhoodsCache() {
 	listeners.forEach((l) => l());
 }
 async function load() {
+	const epoch = ++loadEpoch;
+	const ctrl = new AbortController();
+	loadController = ctrl;
 	try {
 		const got = await queryEventsPaged({
 			kinds: [39002],
 			limit: 500
 		}, {
 			maxEvents: 2e4,
-			timeoutMs: 12e4
+			timeoutMs: 12e4,
+			signal: ctrl.signal
 		});
+		if (epoch !== loadEpoch || ctrl.signal.aborted) return;
 		const lists = [];
 		for (const e of got) {
 			const m = /* @__PURE__ */ new Set();
@@ -1077,9 +1902,16 @@ async function load() {
 		loadedAt = Date.now();
 		listeners.forEach((l) => l());
 	} catch {
-		setTimeout(() => {
-			if (listeners.size && !loading && !loadedAt) loading = load().finally(() => loading = null);
+		if (epoch !== loadEpoch || ctrl.signal.aborted) return;
+		if (retryTimer !== null) clearTimeout(retryTimer);
+		retryTimer = setTimeout(() => {
+			retryTimer = null;
+			if (epoch === loadEpoch && listeners.size && !loading && !loadedAt) loading = load().finally(() => {
+				if (epoch === loadEpoch) loading = null;
+			});
 		}, 15e3);
+	} finally {
+		if (loadController === ctrl) loadController = null;
 	}
 }
 function index(lists) {
@@ -1289,494 +2121,6 @@ function groupOrder() {
 	if (!l) return [];
 	return l.label.map((lab, k) => [lab, k]).filter(([, k]) => k !== l.loose).sort((a, b) => a[0] - b[0]).map(([, k]) => k);
 }
-// src/art-drafting-lib.ts
-/** Local midnight of the day containing `sec`, `daysBack` days earlier. */
-function midnight(sec, daysBack = 0) {
-	const d = /* @__PURE__ */ new Date(sec * 1e3);
-	d.setHours(0, 0, 0, 0);
-	d.setDate(d.getDate() - daysBack);
-	return Math.floor(d.getTime() / 1e3);
-}
-var sum = (a) => {
-	let s = 0;
-	for (let i = 0; i < a.length; i++) s += a[i];
-	return s;
-};
-// src/trace-day-cache.ts
-var DB_NAME = "buzz-vizz-trace-days-v2";
-var STORE_NAME = "days";
-var MAX_PERSISTED_DAYS = 30;
-var MAX_CONTENT_CHARS = 4e3;
-var KEEP_TAGS = /* @__PURE__ */ new Set([
-	"h",
-	"e",
-	"q",
-	"p",
-	"auth",
-	"audience",
-	"buzz:request",
-	"ms",
-	"d",
-	"name",
-	"imeta",
-	"about",
-	"t"
-]);
-var BUZZ_LINK_RE = /buzz:\/\/[^\s<>)"'`]+/gi;
-var cacheClearedListeners = /* @__PURE__ */ new Set();
-function subscribeCacheCleared(cb) {
-	cacheClearedListeners.add(cb);
-	return () => {
-		cacheClearedListeners.delete(cb);
-	};
-}
-async function clearCachedDays() {
-	const db = await openDb();
-	if (db) await new Promise((resolve) => {
-		try {
-			const tx = db.transaction(STORE_NAME, "readwrite");
-			tx.objectStore(STORE_NAME).clear();
-			tx.oncomplete = () => resolve();
-			tx.onerror = () => resolve();
-			tx.onabort = () => resolve();
-		} catch {
-			resolve();
-		}
-	});
-	for (const cb of cacheClearedListeners) try {
-		cb();
-	} catch {}
-}
-var dbPromise = null;
-function openDb() {
-	if (typeof indexedDB === "undefined") return Promise.resolve(null);
-	if (dbPromise) return dbPromise;
-	dbPromise = new Promise((resolve) => {
-		try {
-			const req = indexedDB.open(DB_NAME, 1);
-			req.onupgradeneeded = () => {
-				const db = req.result;
-				if (!db.objectStoreNames.contains(STORE_NAME)) db.createObjectStore(STORE_NAME, { keyPath: "dayKey" });
-			};
-			req.onsuccess = () => resolve(req.result);
-			req.onerror = () => resolve(null);
-		} catch {
-			resolve(null);
-		}
-	});
-	return dbPromise;
-}
-/** Strip unused Nostr tags & cap mega-blobs while preserving all buzz:// citation links. */
-function compactTraceEvent(ev) {
-	const tags = [];
-	for (const t of ev.tags) if (t.length >= 2 && KEEP_TAGS.has(t[0])) tags.push([...t]);
-	let content = ev.content;
-	if (content.length > MAX_CONTENT_CHARS) {
-		const head = content.slice(0, MAX_CONTENT_CHARS);
-		const tailLinks = content.slice(MAX_CONTENT_CHARS).match(BUZZ_LINK_RE);
-		content = tailLinks?.length ? `${head}\n${tailLinks.join(" ")}` : head;
-	}
-	return {
-		id: ev.id,
-		pubkey: ev.pubkey,
-		created_at: ev.created_at,
-		kind: ev.kind,
-		tags,
-		content
-	};
-}
-async function readCachedDay(dayKey) {
-	const db = await openDb();
-	if (!db) return null;
-	return new Promise((resolve) => {
-		try {
-			const req = db.transaction(STORE_NAME, "readonly").objectStore(STORE_NAME).get(dayKey);
-			req.onsuccess = () => {
-				const val = req.result;
-				if (!val || !Array.isArray(val.events)) {
-					resolve(null);
-					return;
-				}
-				resolve(val);
-			};
-			req.onerror = () => resolve(null);
-		} catch {
-			resolve(null);
-		}
-	});
-}
-async function writeCachedDay(record) {
-	const db = await openDb();
-	if (!db) return;
-	const compact = {
-		...record,
-		events: record.events.map(compactTraceEvent)
-	};
-	await new Promise((resolve) => {
-		try {
-			const tx = db.transaction(STORE_NAME, "readwrite");
-			tx.objectStore(STORE_NAME).put(compact);
-			tx.oncomplete = () => resolve();
-			tx.onerror = () => resolve();
-			tx.onabort = () => resolve();
-		} catch {
-			resolve();
-		}
-	});
-	pruneOldDays(db);
-}
-async function pruneOldDays(db) {
-	try {
-		const entries = await new Promise((resolve) => {
-			const out = [];
-			const req = db.transaction(STORE_NAME, "readonly").objectStore(STORE_NAME).openCursor();
-			req.onsuccess = () => {
-				const cursor = req.result;
-				if (!cursor) {
-					resolve(out);
-					return;
-				}
-				const v = cursor.value;
-				if (v.dayKey) out.push({
-					dayKey: v.dayKey,
-					savedAtMs: v.savedAtMs ?? 0
-				});
-				cursor.continue();
-			};
-			req.onerror = () => resolve(out);
-		});
-		if (entries.length <= MAX_PERSISTED_DAYS) return;
-		entries.sort((a, b) => a.savedAtMs - b.savedAtMs);
-		const toDelete = entries.slice(0, entries.length - MAX_PERSISTED_DAYS);
-		const store = db.transaction(STORE_NAME, "readwrite").objectStore(STORE_NAME);
-		for (const item of toDelete) store.delete(item.dayKey);
-	} catch {}
-}
-// src/art-drafting-history.ts
-function localDayKeyFromSec(startSec) {
-	const d = /* @__PURE__ */ new Date(startSec * 1e3);
-	return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-}
-var CACHE = "buzz-vizz:drafting-days:v5";
-/** This Mac's salt for author tags, made once. */
-function salt() {
-	const k = "buzz-vizz:drafting-salt";
-	let v = localStorage.getItem(k);
-	if (!v) {
-		v = Array.from(crypto.getRandomValues(/* @__PURE__ */ new Uint8Array(8)), (b) => b.toString(16).padStart(2, "0")).join("");
-		localStorage.setItem(k, v);
-	}
-	return v;
-}
-/** A pubkey as an anonymous 32-bit tag (FNV-1a over salt + pubkey). */
-function tag(pubkey, s) {
-	let h = 0x811c9dc5;
-	const str = s + pubkey;
-	for (let i = 0; i < str.length; i++) h = Math.imul(h ^ str.charCodeAt(i), 16777619);
-	return h >>> 0;
-}
-var MAX_DAYS = 180;
-var EMPTY_STOP = 7;
-var SETTLE = 600;
-var sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-var History = class {
-	days = /* @__PURE__ */ new Map();
-	cached = /* @__PURE__ */ new Map();
-	first = null;
-	listeners = /* @__PURE__ */ new Set();
-	running = null;
-	loaded = false;
-	progress = {
-		phase: "idle",
-		daysDone: 0,
-		daysWanted: 0,
-		first: null
-	};
-	ensureCache() {
-		if (this.loaded) return;
-		this.loaded = true;
-		try {
-			const raw = localStorage.getItem(CACHE);
-			if (!raw) return;
-			const parsed = JSON.parse(raw);
-			if (typeof parsed.first === "number") this.first = parsed.first;
-			for (const [k, v] of Object.entries(parsed.days ?? {})) {
-				const start = Number(k);
-				if (!Number.isFinite(start) || !Array.isArray(v.h) || !Array.isArray(v.a)) continue;
-				const human = new Uint16Array(v.h);
-				const agent = new Uint16Array(v.a);
-				let total = 0;
-				for (let i = 0; i < human.length; i++) total += human[i] + agent[i];
-				const row = {
-					start,
-					human,
-					agent,
-					total,
-					humans: Array.isArray(v.hp) ? v.hp : [],
-					agents: Array.isArray(v.ap) ? v.ap : []
-				};
-				this.cached.set(start, row);
-				this.days.set(start, row);
-			}
-			this.progress.first = this.first;
-		} catch {}
-	}
-	save() {
-		try {
-			const days = {};
-			for (const [k, v] of this.cached) days[String(k)] = {
-				h: Array.from(v.human),
-				a: Array.from(v.agent),
-				hp: v.humans,
-				ap: v.agents
-			};
-			localStorage.setItem(CACHE, JSON.stringify({
-				first: this.first,
-				days
-			}));
-		} catch {}
-	}
-	emit() {
-		this.listeners.forEach((l) => l());
-	}
-	onChange(cb) {
-		this.ensureCache();
-		this.listeners.add(cb);
-		return () => {
-			this.listeners.delete(cb);
-		};
-	}
-	firehoseSubBound = false;
-	ensure() {
-		this.ensureCache();
-		if (!this.firehoseSubBound) {
-			this.firehoseSubBound = true;
-			subscribeFirehoseState(() => {
-				if (isFirehoseLive() && !this.running && this.progress.phase !== "done") this.ensure();
-			});
-		}
-		return this.running ??= this.run().finally(() => {
-			this.running = null;
-		});
-	}
-	subscribe(cb) {
-		const off = this.onChange(cb);
-		if (this.progress.phase !== "done") this.ensure();
-		return off;
-	}
-	list() {
-		this.ensureCache();
-		return [...this.days.values()].sort((a, b) => a.start - b.start);
-	}
-	async run() {
-		const p = this.progress;
-		const now = Math.floor(Date.now() / 1e3);
-		const today = midnight(now);
-		p.phase = "loading";
-		p.error = null;
-		p.daysDone = 0;
-		const want = [];
-		for (let i = 1; i < MAX_DAYS; i++) {
-			const start = midnight(now, i);
-			if (this.first != null && start < this.first) break;
-			if (!(midnight(start + 86400 + 7200) + SETTLE < now) || !this.cached.has(start)) want.push(start);
-		}
-		p.daysWanted = want.length;
-		this.emit();
-		let probeErr = null;
-		for (let i = 0;; i++) {
-			if (isFirehoseLive() || getRelayState().status === "live") try {
-				await queryEvents({
-					kinds: [9],
-					since: today,
-					limit: 1
-				}, { timeoutMs: 15e3 });
-				probeErr = null;
-				break;
-			} catch (err) {
-				probeErr = err instanceof Error ? err.message : String(err);
-				if (i >= 3) {
-					p.phase = "failed";
-					p.error = probeErr;
-					this.emit();
-					return;
-				}
-			}
-			if (i > 20) {
-				p.phase = "failed";
-				p.error = probeErr ?? "Relay is not ready";
-				this.emit();
-				return;
-			}
-			await sleep(1500);
-		}
-		let empties = 0;
-		let consecutiveFailed = 0;
-		for (const start of want) {
-			const end = midnight(start + 86400 + 7200);
-			let row = null;
-			let lastErr = null;
-			for (let attempt = 0; attempt < 4 && !row; attempt++) {
-				if (attempt) await sleep(2e3 * attempt);
-				try {
-					row = await this.fetchDay(start, end);
-				} catch (err) {
-					lastErr = err instanceof Error ? err.message : String(err);
-				}
-			}
-			if (!row) {
-				p.error = lastErr;
-				consecutiveFailed++;
-				if (consecutiveFailed >= 10) break;
-				await sleep(Math.min(15e3, 2e3 * consecutiveFailed));
-				continue;
-			}
-			consecutiveFailed = 0;
-			p.error = null;
-			this.days.set(start, row);
-			if (end + SETTLE < now) this.cached.set(start, row);
-			p.daysDone++;
-			if (row.total === 0 && start < today - 86400) {
-				if (++empties >= EMPTY_STOP && this.first == null) {
-					const nonEmpty = [...this.days.values()].filter((d) => d.total > 0).map((d) => d.start);
-					this.first = nonEmpty.length ? Math.min(...nonEmpty) : today;
-					break;
-				}
-			} else empties = 0;
-			this.save();
-			this.emit();
-		}
-		this.save();
-		p.first = this.first;
-		p.phase = consecutiveFailed >= 10 ? "failed" : "done";
-		this.emit();
-	}
-	async fetchSlice(dayStart, dayEnd, sliceStart, sliceEnd, s) {
-		const human = /* @__PURE__ */ new Uint16Array(96);
-		const agent = /* @__PURE__ */ new Uint16Array(96);
-		const humans = /* @__PURE__ */ new Set();
-		const agents = /* @__PURE__ */ new Set();
-		let total = 0;
-		let until = sliceEnd;
-		const seen = /* @__PURE__ */ new Set();
-		const span = (dayEnd - dayStart) / 96;
-		for (;;) {
-			const pageLimit = isFirehoseLive() ? FIREHOSE_READ_LIMIT : 500;
-			const got = await queryEvents({
-				kinds: [9],
-				since: sliceStart,
-				until,
-				limit: pageLimit
-			}, { timeoutMs: 3e4 });
-			let oldest = 1e400;
-			let fresh = 0;
-			const ids = /* @__PURE__ */ new Set();
-			for (const e of got) {
-				ids.add(e.id);
-				if (e.created_at < oldest) oldest = e.created_at;
-				if (seen.has(e.id)) continue;
-				fresh++;
-				const slot = Math.min(95, Math.max(0, Math.floor((e.created_at - dayStart) / span)));
-				const a = isAgentEvent(e) || !!peekProfile(e.pubkey)?.bot;
-				(a ? agent : human)[slot] = Math.min(65535, (a ? agent : human)[slot] + 1);
-				(a ? agents : humans).add(tag(e.pubkey, s));
-				total++;
-			}
-			if (got.length < pageLimit || fresh === 0 || !Number.isFinite(oldest)) break;
-			until = oldest === until ? oldest - 1 : oldest;
-			seen.clear();
-			ids.forEach((id) => seen.add(id));
-			if (until < sliceStart) break;
-		}
-		return {
-			human,
-			agent,
-			humans,
-			agents,
-			total
-		};
-	}
-	clearCache() {
-		try {
-			localStorage.removeItem(CACHE);
-		} catch {}
-		this.days.clear();
-		this.cached.clear();
-		this.first = null;
-		this.loaded = false;
-		this.progress = {
-			phase: "idle",
-			daysDone: 0,
-			daysWanted: 0,
-			first: null
-		};
-		this.emit();
-	}
-	async fetchDay(start, end) {
-		const s = salt();
-		try {
-			const traceCached = await readCachedDay(localDayKeyFromSec(start));
-			if (traceCached && traceCached.events.length > 0) {
-				const human = /* @__PURE__ */ new Uint16Array(96);
-				const agent = /* @__PURE__ */ new Uint16Array(96);
-				const humans = /* @__PURE__ */ new Set();
-				const agents = /* @__PURE__ */ new Set();
-				const seen = /* @__PURE__ */ new Set();
-				const span = (end - start) / 96;
-				let total = 0;
-				for (const e of traceCached.events) {
-					if (e.kind !== 9 || seen.has(e.id)) continue;
-					if (e.created_at < start || e.created_at >= end) continue;
-					seen.add(e.id);
-					const slot = Math.min(95, Math.max(0, Math.floor((e.created_at - start) / span)));
-					const a = isAgentEvent(e) || !!peekProfile(e.pubkey)?.bot;
-					(a ? agent : human)[slot] = Math.min(65535, (a ? agent : human)[slot] + 1);
-					(a ? agents : humans).add(tag(e.pubkey, s));
-					total++;
-				}
-				return {
-					start,
-					human,
-					agent,
-					total,
-					humans: [...humans],
-					agents: [...agents]
-				};
-			}
-		} catch {}
-		const SLICES = 4;
-		const step = Math.ceil((end - start) / SLICES);
-		const slices = await Promise.all(Array.from({ length: SLICES }, (_, i) => {
-			const s0 = start + i * step;
-			const s1 = Math.min(end - 1, start + (i + 1) * step - 1);
-			return s0 <= s1 ? this.fetchSlice(start, end, s0, s1, s) : null;
-		}));
-		const human = /* @__PURE__ */ new Uint16Array(96);
-		const agent = /* @__PURE__ */ new Uint16Array(96);
-		const humans = /* @__PURE__ */ new Set();
-		const agents = /* @__PURE__ */ new Set();
-		let total = 0;
-		for (const sl of slices) {
-			if (!sl) continue;
-			total += sl.total;
-			for (let i = 0; i < 96; i++) {
-				human[i] = Math.min(65535, human[i] + sl.human[i]);
-				agent[i] = Math.min(65535, agent[i] + sl.agent[i]);
-			}
-			sl.humans.forEach((h) => humans.add(h));
-			sl.agents.forEach((a) => agents.add(a));
-		}
-		return {
-			start,
-			human,
-			agent,
-			total,
-			humans: [...humans],
-			agents: [...agents]
-		};
-	}
-};
-var dayHistory = new History();
 // src/observer/cache.ts
 /**
 * Wipe every local Buzz Vizz cache in one action:
@@ -1787,10 +2131,10 @@ var dayHistory = new History();
 * - Firehose worker's persisted channel directory cache
 */
 async function clearAllCaches() {
+	dayHistory.clearCache();
+	clearNeighborhoodsCache();
 	resetLiveDedup();
 	resetArtCounters();
-	clearNeighborhoodsCache();
-	dayHistory.clearCache();
 	await Promise.all([clearCachedDays().catch(() => {}), clearFirehoseCache().catch(() => {})]);
 }
 // src/observer/index.ts
@@ -1820,10 +2164,18 @@ function configureObserver(relay, host, navigation) {
 	const unbindBridge = configureRelayBridge(relay, host, navigation);
 	const stopRelaySub = subscribeRelayState(notifyObserverListeners);
 	const stopFirehoseSub = subscribeFirehoseState(notifyObserverListeners);
+	const stopScopeSub = subscribeScopeChange(() => {
+		resetArtCounters();
+		clearNeighborhoodsCache();
+		dayHistory.resetForScopeChange();
+		notifyTraceCacheInvalidated();
+		notifyObserverListeners();
+	});
 	notifyObserverListeners();
 	return () => {
 		clearIdleTimer();
 		pauseObserving();
+		stopScopeSub();
 		stopFirehoseSub();
 		stopRelaySub();
 		unbindBridge();
@@ -1842,6 +2194,8 @@ function startObserving() {
 function pauseObserving() {
 	clearIdleTimer();
 	const wasActive = isRelayBridgeActive() || countersStop !== null;
+	dayHistory.abort();
+	cancelNeighborhoodsLoad();
 	if (countersStop) {
 		const stop = countersStop;
 		countersStop = null;
@@ -1941,24 +2295,25 @@ var CSS = `
   font: 13px/1.4 var(--sans);
   -webkit-font-smoothing: antialiased;
   box-sizing: border-box;
+  outline: none;
+  container-type: inline-size;
+  container-name: bv-shell;
 }
 .buzz-vizz *, .buzz-vizz *::before, .buzz-vizz *::after { box-sizing: border-box; }
-@media (prefers-color-scheme: light) {
-  .buzz-vizz {
-    --bg: #ffffff;
-    --bg-raised: #f6f8fa;
-    --bg-hover: #eef1f4;
-    --bg-active: #dde6f0;
-    --border: #d8dee4;
-    --text: #1f2328;
-    --muted: #656d76;
-    --accent: #0969da;
-    --ok: #1a7f37;
-    --warn: #9a6700;
-    --bad: #cf222e;
-    --agent: #8250df;
-    --human: #0550ae;
-  }
+.buzz-vizz[data-bv-theme="light"] {
+  --bg: #ffffff;
+  --bg-raised: #f6f8fa;
+  --bg-hover: #eef1f4;
+  --bg-active: #dde6f0;
+  --border: #d8dee4;
+  --text: #1f2328;
+  --muted: #656d76;
+  --accent: #0969da;
+  --ok: #1a7f37;
+  --warn: #9a6700;
+  --bad: #cf222e;
+  --agent: #8250df;
+  --human: #0550ae;
 }
 .buzz-vizz button {
   font: inherit;
@@ -2007,15 +2362,11 @@ var CSS = `
 
 /* Typing's own palette. Dark: Buzz (black, white people, bee-yellow agents). Light: pure white ground, crisp ink, high-contrast golden amber for dots (3.26:1) and deep gold for text (5.44:1). */
 .art-typing { --bg: #000000; --human: #f2f2f2; --agent: #ffd400; --agent-text: #ffd400; --muted: #6e6e6e; background: var(--bg); }
-@media (prefers-color-scheme: light) {
-  .art-typing { --bg: #ffffff; --human: #141414; --agent: #c48000; --agent-text: #965d00; --muted: #666666; --text: #141414; }
-}
+.buzz-vizz[data-bv-theme="light"] .art-typing { --bg: #ffffff; --human: #141414; --agent: #c48000; --agent-text: #965d00; --muted: #666666; --text: #141414; }
 
 /* The bee: white on dark, ink on light. */
 .art-logo-fill { fill: #ffffff; }
-@media (prefers-color-scheme: light) {
-  .art-logo-fill { fill: #1c1c1c; }
-}
+.buzz-vizz[data-bv-theme="light"] .art-logo-fill { fill: #1c1c1c; }
 
 /* Light/dark cross-dissolve: canvases ease their own palettes; the DOM eases here (Art.tsx toggles the class). */
 .art.theme-fading, .art.theme-fading * { transition: background-color 1.2s ease-in-out, color 1.2s ease-in-out, fill 1.2s ease-in-out, border-color 1.2s ease-in-out; }
@@ -2082,9 +2433,7 @@ var CSS = `
 
 /* Presence and live stages on the Typing palette (.art-typing sets --bg, --human, --agent, --muted). */
 .art-live { display: flex; flex-direction: column; --text: var(--human); --border: color-mix(in srgb, var(--bg) 82%, var(--human)); --flap-a: color-mix(in srgb, var(--bg) 91%, var(--human)); --flap-b: color-mix(in srgb, var(--bg) 94%, var(--human)); }
-@media (prefers-color-scheme: light) {
-  .art-live { --border: color-mix(in srgb, var(--bg) 84%, var(--human)); --flap-a: color-mix(in srgb, var(--bg) 40%, #fff); --flap-b: color-mix(in srgb, var(--bg) 62%, #fff); }
-}
+.buzz-vizz[data-bv-theme="light"] .art-live { --border: color-mix(in srgb, var(--bg) 84%, var(--human)); --flap-a: color-mix(in srgb, var(--bg) 40%, #fff); --flap-b: color-mix(in srgb, var(--bg) 62%, #fff); }
 .art-live-body { position: relative; flex: 1; min-height: 0; }
 .art-live-await { position: absolute; left: 50%; top: 42%; transform: translate(-50%, -50%); display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 8px 18px; border-radius: 12px; background: var(--bg); font-family: var(--mono); font-size: 12px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--muted); white-space: nowrap; pointer-events: none; animation: art-live-breathe 3.2s ease-in-out infinite; }
 .art-live-await small { font-size: 11px; letter-spacing: 0.04em; text-transform: none; opacity: 0.8; }
@@ -2100,12 +2449,10 @@ var CSS = `
   padding: 24px 24px 40px;
   font-family: "Cal Sans", "Inter", var(--sans);
 }
-@media (prefers-color-scheme: light) {
-  .drafting {
-    --bg: #f1eee6; --text: #1d1d1b; --muted: #6f6b62;
-    --paper: #fbfaf6; --ink: #1d1d1b; --soft: rgba(29, 29, 27, 0.55); --faint: rgba(29, 29, 27, 0.25);
-    --d-agent: #2f5bd3; --d-red: #d2462f;
-  }
+.buzz-vizz[data-bv-theme="light"] .drafting {
+  --bg: #f1eee6; --text: #1d1d1b; --muted: #6f6b62;
+  --paper: #fbfaf6; --ink: #1d1d1b; --soft: rgba(29, 29, 27, 0.55); --faint: rgba(29, 29, 27, 0.25);
+  --d-agent: #2f5bd3; --d-red: #d2462f;
 }
 .drafting-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(440px, 1fr)); gap: 24px; max-width: 1400px; margin: 0 auto; }
 .drafting-plate { margin: 0; }
@@ -2199,16 +2546,12 @@ var CSS = `
   flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center;
   background: var(--paper); color: var(--ink); padding: 8px 24px 72px; font-family: "Cal Sans", "Inter", var(--sans);
 }
-@media (prefers-color-scheme: light) {
-  .corona-stage { --ink: #000; --paper: #fff; --soft: rgba(0, 0, 0, 0.55); --faint: rgba(0, 0, 0, 0.22); }
-}
+.buzz-vizz[data-bv-theme="light"] .corona-stage { --ink: #000; --paper: #fff; --soft: rgba(0, 0, 0, 0.55); --faint: rgba(0, 0, 0, 0.22); }
 /* Coronagraph: no text selection (it is dragged and clicked, not read like a page), and in dark
    mode a brighter people fill and agents hatch: on black the light defaults all but vanish. */
 .corona-plate, .corona-stage { -webkit-user-select: none; user-select: none; }
-@media (prefers-color-scheme: dark) {
-  .corona-plate .s-mark { fill-opacity: 0.2; }
-  .corona-plate .s-hatch-strong { stroke-opacity: 0.85; }
-}
+.buzz-vizz[data-bv-theme="dark"] .corona-plate .s-mark { fill-opacity: 0.2; }
+.buzz-vizz[data-bv-theme="dark"] .corona-plate .s-hatch-strong { stroke-opacity: 0.85; }
 .corona-stage .corona { margin: 0; width: 100%; height: 100%; display: flex; }
 .corona-stage .corona > svg { flex: 1; width: 100%; height: 100%; border: none; background: var(--paper); outline: none; }
 .s-plate { position: relative; }
@@ -2551,13 +2894,104 @@ var SHELL_CSS = `
   min-height: 100%;
 }
 .buzz-vizz.bv-compact .bv-bar {
-  min-height: 44px;
-  padding: 0 14px;
-  gap: 8px;
+  min-height: 40px;
+  padding: 4px 10px;
+  gap: 6px 8px;
+}
+.buzz-vizz.bv-compact .bv-nav-group {
+  flex: 1 1 auto;
+  max-width: 100%;
+  gap: 4px;
+}
+.buzz-vizz.bv-compact .bv-nav {
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  gap: 0 2px;
 }
 .buzz-vizz.bv-compact .bv-tab {
-  height: 44px;
-  padding: 0 9px;
+  height: 32px;
+  padding: 0 7px;
+  font-size: 10px;
+  letter-spacing: 0.08em;
+}
+.buzz-vizz.bv-compact .bv-tab.on::after {
+  left: 7px;
+  right: 7px;
+}
+.buzz-vizz.bv-compact .bv-subbar {
+  padding: 5px 10px;
+  gap: 6px;
+}
+.buzz-vizz.bv-compact .bv-type-bar {
+  height: auto;
+  min-height: 36px;
+  padding: 6px 10px;
+  gap: 6px 8px;
+  flex-wrap: wrap;
+  overflow-x: visible;
+}
+.buzz-vizz.bv-compact .bv-type-bar-items {
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.buzz-vizz.bv-compact .bv-plate-colophon {
+  padding: 6px 10px 8px;
+  gap: 4px 10px;
+  font-size: 10px;
+}
+.buzz-vizz.bv-compact .bv-plate-col-hint {
+  display: none;
+}
+@container bv-shell (max-width: 560px) {
+  .buzz-vizz .bv-bar {
+    min-height: 40px;
+    padding: 4px 10px;
+    gap: 6px 8px;
+  }
+  .buzz-vizz .bv-nav-group {
+    flex: 1 1 auto;
+    max-width: 100%;
+    gap: 4px;
+  }
+  .buzz-vizz .bv-nav {
+    flex: 1 1 auto;
+    flex-wrap: wrap;
+    gap: 0 2px;
+  }
+  .buzz-vizz .bv-tab {
+    height: 32px;
+    padding: 0 7px;
+    font-size: 10px;
+    letter-spacing: 0.08em;
+  }
+  .buzz-vizz .bv-tab.on::after {
+    left: 7px;
+    right: 7px;
+  }
+  .buzz-vizz .bv-subbar {
+    padding: 5px 10px;
+    gap: 6px;
+  }
+  .buzz-vizz .bv-type-bar {
+    height: auto;
+    min-height: 36px;
+    padding: 6px 10px;
+    gap: 6px 8px;
+    flex-wrap: wrap;
+    overflow-x: visible;
+  }
+  .buzz-vizz .bv-type-bar-items {
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .buzz-vizz .bv-plate-colophon {
+    padding: 6px 10px 8px;
+    gap: 4px 10px;
+    font-size: 10px;
+  }
+  .buzz-vizz .bv-plate-col-hint {
+    display: none;
+  }
 }
 .buzz-vizz.bv-compact .bv-subbar {
   padding: 5px 14px;
@@ -3012,17 +3446,15 @@ var SHELL_CSS = `
   user-select: none;
   -webkit-user-select: none;
 }
-@media (prefers-color-scheme: light) {
-  .buzz-vizz .bv-plate-root {
-    --pl-paper: #ffffff;
-    --pl-ink: #141414;
-    --pl-soft: rgba(20, 20, 20, 0.58);
-    --pl-faint: rgba(20, 20, 20, 0.22);
-    --pl-rule: rgba(20, 20, 20, 0.14);
-    --pl-agent: #b57400;
-    --pl-cite: #0969da;
-    --pl-now: #d2462f;
-  }
+.buzz-vizz[data-bv-theme="light"] .bv-plate-root {
+  --pl-paper: #ffffff;
+  --pl-ink: #141414;
+  --pl-soft: rgba(20, 20, 20, 0.58);
+  --pl-faint: rgba(20, 20, 20, 0.22);
+  --pl-rule: rgba(20, 20, 20, 0.14);
+  --pl-agent: #b57400;
+  --pl-cite: #0969da;
+  --pl-now: #d2462f;
 }
 
 .buzz-vizz .bv-plate-main {
@@ -3272,20 +3704,17 @@ var SHELL_CSS = `
   color: var(--pl-soft);
 }
 
-/* Bare on-sheet bottom colophon (resting state) */
+/* Bare on-sheet bottom colophon (in flex flow below the canvas so it never overlaps Dial or Cascade) */
 .buzz-vizz .bv-plate-colophon {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  z-index: 3;
+  flex: none;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 14px;
+  gap: 6px 14px;
   flex-wrap: wrap;
-  padding: 8px 18px 10px;
-  pointer-events: none;
+  padding: 7px 18px 9px;
+  border-top: 1px solid color-mix(in srgb, var(--pl-rule) 75%, transparent);
+  background: var(--pl-paper);
   font-family: var(--mono);
   font-size: 10.5px;
   color: var(--pl-soft);
@@ -4270,12 +4699,10 @@ var GALLERY_CSS = `
   background: var(--surface-panel, var(--bg));
   color: var(--text-standard, var(--text));
 }
-@media (prefers-color-scheme: light) {
-  .buzz-vizz .bv-gal {
-    --gal-ink: var(--text-standard, #141414);
-    --gal-agent: #b57400;
-    --gal-cite: #0969da;
-  }
+.buzz-vizz[data-bv-theme="light"] .bv-gal {
+  --gal-ink: var(--text-standard, #141414);
+  --gal-agent: #b57400;
+  --gal-cite: #0969da;
 }
 .buzz-vizz .bv-gal-inner {
   width: 100%;
@@ -4815,19 +5242,17 @@ var GALLERY_CSS = `
   background: var(--str-bed);
   color: var(--str-ink);
 }
-@media (prefers-color-scheme: light) {
-  .buzz-vizz .bv-str-stage {
-    --str-bed: #ffffff;
-    --str-card: #e8e6dd;
-    --str-ink: #3f423d;
-    --str-btn-ink: #e8e6dd;
-    --str-muted: rgba(63, 66, 61, 0.64);
-    --str-surface: rgba(232, 230, 221, 0.96);
-    --str-hairline: rgba(63, 66, 61, 0.28);
-    --str-hole: #262729;
-    --str-hole-ring: rgba(63, 66, 61, 0.18);
-    background: var(--str-bed);
-  }
+.buzz-vizz[data-bv-theme="light"] .bv-str-stage {
+  --str-bed: #ffffff;
+  --str-card: #e8e6dd;
+  --str-ink: #3f423d;
+  --str-btn-ink: #e8e6dd;
+  --str-muted: rgba(63, 66, 61, 0.64);
+  --str-surface: rgba(232, 230, 221, 0.96);
+  --str-hairline: rgba(63, 66, 61, 0.28);
+  --str-hole: #262729;
+  --str-hole-ring: rgba(63, 66, 61, 0.18);
+  background: var(--str-bed);
 }
 .buzz-vizz .bv-str-canvas {
   display: block;
@@ -5346,6 +5771,160 @@ function BuzzLogo() {
 		mask: `url(#${maskId})`
 	}));
 }
+// src/keyboard-scope.ts
+function isEditableTarget(target) {
+	if (!(target instanceof HTMLElement)) return false;
+	if (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable) return true;
+	if (typeof target.closest === "function") {
+		if (target.closest("[contenteditable=\"\"], [contenteditable=\"true\"], [role=\"textbox\"]")) return true;
+	}
+	return false;
+}
+/**
+* Returns true only when the keyboard event originated inside or while focus is within
+* the given plugin container (or its enclosing `.buzz-vizz` shell).
+*/
+function isEventInPluginScope(e, container) {
+	if (!container) return false;
+	const scope = container.closest?.(".buzz-vizz") ?? container;
+	const target = e.target;
+	if (target instanceof Node && scope.contains(target)) return true;
+	const active = typeof document !== "undefined" ? document.activeElement : null;
+	if (active instanceof Node && scope.contains(active)) return true;
+	return false;
+}
+// src/host-theme.ts
+function parseExplicitTheme(el) {
+	if (!el) return null;
+	const attr = (el.getAttribute("data-theme") || el.getAttribute("data-color-scheme") || el.getAttribute("data-mode") || "").trim().toLowerCase();
+	if (attr === "light") return true;
+	if (attr === "dark") return false;
+	const cls = el.classList;
+	if (cls) {
+		if (cls.contains("theme-light") || cls.contains("light-theme") || cls.contains("light")) return true;
+		if (cls.contains("theme-dark") || cls.contains("dark-theme") || cls.contains("dark")) return false;
+	}
+	return null;
+}
+function parseColorLuminance(raw) {
+	if (!raw) return null;
+	const s = raw.trim().toLowerCase();
+	if (!s || s === "transparent" || s === "none" || s === "inherit" || s === "initial") return null;
+	const rgb = s.match(/^rgba?\(\s*([\d.]+)\s*[,\s]\s*([\d.]+)\s*[,\s]\s*([\d.]+)(?:\s*[,/]\s*([\d.]+%?))?\s*\)$/);
+	if (rgb) {
+		const r = Number(rgb[1]);
+		const g = Number(rgb[2]);
+		const b = Number(rgb[3]);
+		const aRaw = rgb[4];
+		const alpha = aRaw === void 0 ? 1 : aRaw.endsWith("%") ? Number(aRaw.slice(0, -1)) / 100 : Number(aRaw);
+		if (!Number.isFinite(alpha) || alpha < .1) return null;
+		if (!Number.isFinite(r) || !Number.isFinite(g) || !Number.isFinite(b)) return null;
+		return (.2126 * r + .7152 * g + .0722 * b) / 255;
+	}
+	const hex = s.match(/^#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/);
+	if (hex) {
+		const h = hex[1];
+		let r = 0;
+		let g = 0;
+		let b = 0;
+		let a = 1;
+		if (h.length === 3) {
+			r = parseInt(h[0] + h[0], 16);
+			g = parseInt(h[1] + h[1], 16);
+			b = parseInt(h[2] + h[2], 16);
+		} else {
+			r = parseInt(h.slice(0, 2), 16);
+			g = parseInt(h.slice(2, 4), 16);
+			b = parseInt(h.slice(4, 6), 16);
+			if (h.length === 8) a = parseInt(h.slice(6, 8), 16) / 255;
+		}
+		if (a < .1) return null;
+		return (.2126 * r + .7152 * g + .0722 * b) / 255;
+	}
+	return null;
+}
+function readComputedHostTheme(el) {
+	if (!el || typeof window === "undefined" || typeof window.getComputedStyle !== "function") return null;
+	try {
+		const cs = window.getComputedStyle(el);
+		const scheme = (cs.colorScheme || "").trim().toLowerCase();
+		if (scheme === "light") return true;
+		if (scheme === "dark") return false;
+		for (const token of [
+			"--surface-panel",
+			"--surface-canvas",
+			"--surface-base"
+		]) {
+			const lum = parseColorLuminance(cs.getPropertyValue(token));
+			if (lum !== null) return lum > .5;
+		}
+		const bgLum = parseColorLuminance(cs.backgroundColor);
+		if (bgLum !== null) return bgLum > .5;
+	} catch {}
+	return null;
+}
+/** Detect whether Buzz's host UI is currently rendered in light theme. */
+function isHostLightTheme(el) {
+	if (typeof document !== "undefined") {
+		const candidates = [];
+		if (el) {
+			let cur = el.parentElement;
+			for (let i = 0; i < 6 && cur; i++) {
+				candidates.push(cur);
+				cur = cur.parentElement;
+			}
+		}
+		candidates.push(document.documentElement, document.body);
+		for (const node of candidates) {
+			const explicit = parseExplicitTheme(node);
+			if (explicit !== null) return explicit;
+		}
+		for (const node of [
+			el?.parentElement,
+			document.documentElement,
+			document.body
+		]) {
+			const computed = readComputedHostTheme(node);
+			if (computed !== null) return computed;
+		}
+	}
+	if (typeof window !== "undefined" && typeof window.matchMedia === "function") return Boolean(window.matchMedia("(prefers-color-scheme: light)")?.matches);
+	return false;
+}
+/** Subscribe to both Buzz host theme mutations and OS prefers-color-scheme changes. */
+function subscribeHostTheme(cb, el) {
+	let last = isHostLightTheme(el);
+	const check = () => {
+		const next = isHostLightTheme(el);
+		if (next !== last) {
+			last = next;
+			cb(next);
+		}
+	};
+	const mq = typeof window !== "undefined" && typeof window.matchMedia === "function" ? window.matchMedia("(prefers-color-scheme: light)") : null;
+	mq?.addEventListener?.("change", check);
+	let mo = null;
+	if (typeof MutationObserver !== "undefined" && typeof document !== "undefined") {
+		mo = new MutationObserver(check);
+		const opts = {
+			attributes: true,
+			attributeFilter: [
+				"data-theme",
+				"data-color-scheme",
+				"data-mode",
+				"class",
+				"style"
+			]
+		};
+		if (document.documentElement) mo.observe(document.documentElement, opts);
+		if (document.body) mo.observe(document.body, opts);
+		if (el?.parentElement && el.parentElement !== document.body && el.parentElement !== document.documentElement) mo.observe(el.parentElement, opts);
+	}
+	return () => {
+		mq?.removeEventListener?.("change", check);
+		mo?.disconnect();
+	};
+}
 // src/art-stream-types.ts
 /**
 * Seventeen honest Nostr event-kind columns across five platen areas matching the full Buzz
@@ -5712,8 +6291,8 @@ var BUZZ_KIND_NAMES = {
 	48104: "Huddle Liveness",
 	48106: "Huddle Guidelines"
 };
-function readStreamPalette() {
-	if (Boolean(window.matchMedia?.("(prefers-color-scheme: light)")?.matches)) return {
+function readStreamPalette(el) {
+	if (isHostLightTheme(el)) return {
 		light: true,
 		bed: "#ffffff",
 		card: "#e8e6dd",
@@ -7211,7 +7790,7 @@ function StreamVignette({ observer, compact = false, onControls }) {
 			const wallMs = Date.now();
 			const liveTargetMs = wallMs - LIVE_LAG_MS;
 			const isPaused = pausedRef.current;
-			const pal = readStreamPalette();
+			const pal = readStreamPalette(hostRef.current);
 			const layout = computeCardLayout(w, h, compactRef.current);
 			const prevPaperClockMs = paperClockMsRef.current;
 			if (feedStartedRef.current) {
@@ -7426,8 +8005,9 @@ function StreamVignette({ observer, compact = false, onControls }) {
 	}, []);
 	React.useEffect(() => {
 		const onKey = (e) => {
+			if (!isEventInPluginScope(e, hostRef.current)) return;
 			const target = e.target;
-			const inEditable = Boolean(target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable));
+			const inEditable = isEditableTarget(target);
 			if (e.key === "Escape" && selected) {
 				dismissSelection(true);
 				return;
@@ -9490,12 +10070,12 @@ function SectionPlate({ stage = false }) {
 			x,
 			y: ya - 7,
 			textAnchor: "middle"
-		}, Math.round(a).toLocaleString(), " agents"), /* @__PURE__ */ React.createElement("text", {
+		}, Math.round(a).toLocaleString(), " ", Math.round(a) === 1 ? "agent" : "agents"), /* @__PURE__ */ React.createElement("text", {
 			className: "s-value s-halo",
 			x,
 			y: yh + 13,
 			textAnchor: "middle"
-		}, Math.round(h).toLocaleString(), " humans"));
+		}, Math.round(h).toLocaleString(), " ", Math.round(h) === 1 ? "human" : "humans"));
 	})()), /* @__PURE__ */ React.createElement("g", { transform: `translate(${L.ix},${L.iy + (L.narrow ? -64 : 22)})` }, tube && /* @__PURE__ */ React.createElement("text", {
 		className: "s-head s-mono",
 		x: 0,
@@ -10110,22 +10690,25 @@ function CoronaTube({ L, total, agent, scale, agentsEver, humansEver, popTop, lo
 		className: "s-1",
 		d: path([proj(326, 0, z(p)), proj(334, 0, z(p))], false)
 	}), [[
+		"agent",
 		"agents",
 		-popAt(agentsEver, p),
 		-7
 	], [
+		"human",
 		"humans",
 		popAt(humansEver, p),
 		13
-	]].map(([name, c, dy]) => {
+	]].map(([singular, plural, c, dy]) => {
 		const [x, y] = proj(330, c / popTop * BAR_H, z(p));
+		const count = Math.round(Math.abs(c));
 		return /* @__PURE__ */ React.createElement("text", {
-			key: name,
+			key: plural,
 			className: "s-value s-halo",
 			x,
 			y: y + dy,
 			textAnchor: "middle"
-		}, Math.round(Math.abs(c)).toLocaleString(), " ", name);
+		}, count.toLocaleString(), " ", count === 1 ? singular : plural);
 	})), /* @__PURE__ */ React.createElement("path", {
 		className: "corona-slice",
 		d: ringAt((q) => wall(tot[q]), zp)
@@ -12188,9 +12771,21 @@ function PresenceTelemetry() {
 				firedAt.current.set(t.kind, now);
 				const el = pips.current.get(t.kind);
 				if (el) {
-					el.classList.remove("on");
-					el.offsetWidth;
-					el.classList.add("on");
+					const reduced = typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
+					if (typeof el.animate === "function") el.animate([{
+						opacity: 1,
+						transform: "scale(1.35)"
+					}, {
+						opacity: .12,
+						transform: "scale(1)"
+					}], {
+						duration: reduced ? 1 : 600,
+						easing: "ease-out"
+					});
+					else {
+						el.classList.remove("on");
+						requestAnimationFrame(() => el.classList.add("on"));
+					}
 				}
 			}
 			pending.current.push({
@@ -12358,10 +12953,10 @@ function PresenceVignette({ onControls }) {
 	}, [onControls]);
 	React.useEffect(() => {
 		const onKey = (e) => {
+			if (!isEventInPluginScope(e, stage.current)) return;
 			const key = e.key.toLowerCase();
 			if (key !== "b" && key !== "g" && key !== "m" && key !== "p" || e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
-			const t = e.target;
-			if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
+			if (isEditableTarget(e.target)) return;
 			if (key === "b") sceneRef.current?.toggleDof();
 			else if (key === "g") applyGrouping(!sceneRef.current?.isGrouped);
 			else if (key === "p") playSeq();
@@ -12477,14 +13072,24 @@ function PresenceVignette({ onControls }) {
 		className: "art-canvas",
 		"aria-label": "Everyone who has pinged, as a disc of dots that pulse on each heartbeat, with active agents on a layer above, tethered to their owners. Drag to tilt.",
 		role: "img"
-	}), here === 0 && /* @__PURE__ */ React.createElement("div", { className: "art-live-await" }, /* @__PURE__ */ React.createElement("span", null, "listening for heartbeats"), getLastQueryError() && /* @__PURE__ */ React.createElement("small", null, getLastQueryError())), hover && /* @__PURE__ */ React.createElement("div", {
-		className: "art-hood",
-		style: {
-			left: hover.x + 16,
-			top: hover.y + 12
-		},
-		"aria-hidden": true
-	}, /* @__PURE__ */ React.createElement("div", { className: "art-hood-t" }, hover.loose ? "No shared channels" : `Cluster ${hover.label}`), /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("strong", null, hover.here), " here · ", /* @__PURE__ */ React.createElement("strong", null, hover.active), " active · ", /* @__PURE__ */ React.createElement("strong", null, hover.online), " online ·", " ", /* @__PURE__ */ React.createElement("strong", null, hover.away), " away"), /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("strong", { className: "art-hood-agent" }, hover.agents), " agents · ", /* @__PURE__ */ React.createElement("strong", null, hover.busy), " busy"), !hover.loose && /* @__PURE__ */ React.createElement("div", { className: "muted" }, "shaped by ", hover.channels, " channels", hover.related.length ? ` · closest to ${hover.related.map((r) => `#${r}`).join(", ")}` : "")), caption?.card === 1 && /* @__PURE__ */ React.createElement("div", {
+	}), here === 0 && /* @__PURE__ */ React.createElement("div", { className: "art-live-await" }, /* @__PURE__ */ React.createElement("span", null, "listening for heartbeats"), getLastQueryError() && /* @__PURE__ */ React.createElement("small", null, getLastQueryError())), hover && (() => {
+		const bw = body.current?.clientWidth || (typeof window !== "undefined" ? window.innerWidth : 800);
+		const bh = body.current?.clientHeight || (typeof window !== "undefined" ? window.innerHeight : 600);
+		const estW = 290;
+		const estH = hover.loose ? 78 : 98;
+		const pad = 12;
+		const left = hover.x + 16 + estW > bw - pad ? Math.max(pad, hover.x - estW - 12) : Math.max(pad, hover.x + 16);
+		const top = hover.y + 12 + estH > bh - pad ? Math.max(pad, hover.y - estH - 12) : Math.max(pad, hover.y + 12);
+		return /* @__PURE__ */ React.createElement("div", {
+			className: "art-hood",
+			style: {
+				left,
+				top,
+				maxWidth: `calc(100% - 24px)`
+			},
+			"aria-hidden": true
+		}, /* @__PURE__ */ React.createElement("div", { className: "art-hood-t" }, hover.loose ? "No shared channels" : `Cluster ${hover.label}`), /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("strong", null, hover.here), " here · ", /* @__PURE__ */ React.createElement("strong", null, hover.active), " active · ", /* @__PURE__ */ React.createElement("strong", null, hover.online), " online ·", " ", /* @__PURE__ */ React.createElement("strong", null, hover.away), " away"), /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("strong", { className: "art-hood-agent" }, hover.agents), " ", hover.agents === 1 ? "agent" : "agents", " ·", " ", /* @__PURE__ */ React.createElement("strong", null, hover.busy), " busy"), !hover.loose && /* @__PURE__ */ React.createElement("div", { className: "muted" }, "shaped by ", hover.channels, " ", hover.channels === 1 ? "channel" : "channels", hover.related.length ? ` · closest to ${hover.related.map((r) => `#${r}`).join(", ")}` : ""));
+	})(), caption?.card === 1 && /* @__PURE__ */ React.createElement("div", {
 		className: "art-title art-title-open",
 		key: "ask",
 		ref: title,
@@ -15826,9 +16431,8 @@ var PLATE_LABELS = {
 		aria: "Cascade Field: full 24-hour calendar day across by causal depth descending from the origin horizon"
 	}
 };
-function readIsLight() {
-	if (typeof window === "undefined" || !window.matchMedia) return false;
-	return window.matchMedia("(prefers-color-scheme: light)").matches;
+function readIsLight(el) {
+	return isHostLightTheme(el);
 }
 var CAL_WEEKDAYS = [
 	"Su",
@@ -16040,6 +16644,7 @@ function TraceVignette({ channelId, channelName, focusEventId, compact = false, 
 	const [redact, setRedact] = React.useState(() => artPref.get("trace-redact", "0") === "1");
 	const [cacheEpoch, setCacheEpoch] = React.useState(0);
 	const [isLight, setIsLight] = React.useState(() => readIsLight());
+	const rootRef = React.useRef(null);
 	const [stageSize, setStageSize] = React.useState({
 		w: 960,
 		h: 600
@@ -16097,19 +16702,19 @@ function TraceVignette({ channelId, channelName, focusEventId, compact = false, 
 		return subscribeCacheCleared(() => {
 			dayCacheRef.current.clear();
 			extraEventsRef.current.clear();
+			channelNamesRef.current.clear();
+			if (channelId && channelName) channelNamesRef.current.set(channelId, channelName);
 			setDataRev((v) => v + 1);
 			setCacheEpoch((v) => v + 1);
 		});
-	}, []);
+	}, [channelId, channelName]);
 	React.useEffect(() => {
 		if (channelId && channelName) channelNamesRef.current.set(channelId, channelName);
 	}, [channelId, channelName]);
 	React.useEffect(() => {
-		const mq = window.matchMedia?.("(prefers-color-scheme: light)");
-		if (!mq?.addEventListener) return;
-		const onChange = () => setIsLight(mq.matches);
-		mq.addEventListener("change", onChange);
-		return () => mq.removeEventListener("change", onChange);
+		const el = rootRef.current;
+		setIsLight(readIsLight(el));
+		return subscribeHostTheme(setIsLight, el);
 	}, []);
 	React.useEffect(() => {
 		const timer = setInterval(() => {
@@ -16339,6 +16944,7 @@ function TraceVignette({ channelId, channelName, focusEventId, compact = false, 
 		const ctrl = new AbortController();
 		let active = true;
 		const loadDay = async () => {
+			const loadScopeKey = getCurrentCommunityScopeKey();
 			const bucket = getOrCreateBucket(selectedDayStartMs);
 			bucket.lastAccessedMs = Date.now();
 			const firehoseOn = isFirehoseLive();
@@ -16360,8 +16966,8 @@ function TraceVignette({ channelId, channelName, focusEventId, compact = false, 
 					totalCount: 0,
 					messageCount: 0
 				});
-				const cached = await readCachedDay(bucket.key);
-				if (!active || ctrl.signal.aborted) return;
+				const cached = await readCachedDay(bucket.key, loadScopeKey);
+				if (!active || ctrl.signal.aborted || getCurrentCommunityScopeKey() !== loadScopeKey) return;
 				if (cached && (!firehoseOn || cached.source === "firehose")) {
 					if (cached.channelNames) {
 						for (const [chId, chName] of cached.channelNames) if (!channelNamesRef.current.has(chId)) channelNamesRef.current.set(chId, chName);
@@ -16539,7 +17145,7 @@ function TraceVignette({ channelId, channelName, focusEventId, compact = false, 
 						const nm = getChannelName(ch) || channelNamesRef.current.get(ch);
 						if (nm) chPairs.push([ch, nm]);
 					}
-					writeCachedDay({
+					if (getCurrentCommunityScopeKey() === loadScopeKey) writeCachedDay({
 						dayKey: bucket.key,
 						dayStartMs: bucket.dayStartMs,
 						dayEndMs: bucket.dayEndMs,
@@ -16547,7 +17153,7 @@ function TraceVignette({ channelId, channelName, focusEventId, compact = false, 
 						savedAtMs: Date.now(),
 						events: persistedEvents,
 						channelNames: chPairs
-					});
+					}, loadScopeKey);
 				}
 			} catch (err) {
 				if (!active || ctrl.signal.aborted) return;
@@ -17059,8 +17665,8 @@ function TraceVignette({ channelId, channelName, focusEventId, compact = false, 
 	]);
 	React.useEffect(() => {
 		const onKey = (e) => {
-			const target = e.target;
-			if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA")) {
+			if (!isEventInPluginScope(e, rootRef.current)) return;
+			if (isEditableTarget(e.target)) {
 				if (e.key === "Escape") setFindOpen(false);
 				return;
 			}
@@ -17428,7 +18034,10 @@ function TraceVignette({ channelId, channelName, focusEventId, compact = false, 
 	]);
 	const hasPinnedReader = Boolean(!loading && pinnedPathway && focusedStep);
 	const hoverShape = hoveredStep ? describeContentShape(hoveredStep.event) : null;
-	return /* @__PURE__ */ React.createElement("div", { className: `bv-plate-root${hasPinnedReader ? " has-reader" : ""}` }, /* @__PURE__ */ React.createElement("div", { className: "bv-plate-main" }, /* @__PURE__ */ React.createElement("div", {
+	return /* @__PURE__ */ React.createElement("div", {
+		className: `bv-plate-root${hasPinnedReader ? " has-reader" : ""}`,
+		ref: rootRef
+	}, /* @__PURE__ */ React.createElement("div", { className: "bv-plate-main" }, /* @__PURE__ */ React.createElement("div", {
 		className: "bv-type-bar",
 		role: "group",
 		"aria-label": "Filter trace types"
@@ -17504,13 +18113,13 @@ function TraceVignette({ channelId, channelName, focusEventId, compact = false, 
 	}, /* @__PURE__ */ React.createElement("span", { className: "bv-plate-slice-bar" }), /* @__PURE__ */ React.createElement("span", { className: "bv-plate-slice-lbl" }, sl.shortLabel || "\xA0")))), /* @__PURE__ */ React.createElement("div", { className: "bv-plate-loader-meta" }, loadProgress.source === "cache" ? "Reading local day cache" : `${loadProgress.doneCount}/${Math.max(1, loadProgress.totalCount)} slices · ${loadProgress.messageCount.toLocaleString()} ev · ${loadProgress.source === "firehose" ? "Relay stream" : "Relay HTTP"}`)), !loading && loadError && graph.totalEvents === 0 && /* @__PURE__ */ React.createElement("div", {
 		className: "bv-plate-empty",
 		role: "alert"
-	}, loadError), !loading && !loadError && graph.totalEvents === 0 && /* @__PURE__ */ React.createElement("div", { className: "bv-plate-empty" }, isToday ? "No events observed yet today." : `No events recorded on ${dayLabel.full}.`), !loading && !hasPinnedReader && hoveredPathway && hoveredStep && hoverCtx && hoverShape ? /* @__PURE__ */ React.createElement("section", {
+	}, loadError), !loading && !loadError && graph.totalEvents === 0 && /* @__PURE__ */ React.createElement("div", { className: "bv-plate-empty" }, isToday ? "No events observed yet today." : `No events recorded on ${dayLabel.full}.`), !loading && !hasPinnedReader && hoveredPathway && hoveredStep && hoverCtx && hoverShape && /* @__PURE__ */ React.createElement("section", {
 		className: "bv-plate-caption hover-preview",
 		"aria-label": "Hovered trace readout"
-	}, /* @__PURE__ */ React.createElement("div", { className: "bv-plate-cap-row" }, /* @__PURE__ */ React.createElement("span", { className: "bv-plate-cap-step" }, hoveredPathway.steps.length > 1 ? `${hoveredStep.index}/${hoveredPathway.steps.length}` : "1"), /* @__PURE__ */ React.createElement("span", { className: "bv-plate-cap-clock" }, formatClock(hoveredStep.event.tsMs)), /* @__PURE__ */ React.createElement("span", { className: "bv-plate-cap-ch" }, "#", redact && redaction ? redaction.channelName(hoveredStep.event.channelId) : hoveredStep.channelName, " (", hoverCtx.channelDayMsgs.toLocaleString(), ")"), /* @__PURE__ */ React.createElement("span", { className: `bv-plate-cap-who${hoveredStep.event.isAgent ? " agent" : ""}` }, redact && redaction ? redaction.actorName(hoveredStep.event.pubkey, hoveredStep.event.isAgent) : hoveredStep.actorName), /* @__PURE__ */ React.createElement("span", { className: `bv-plate-cap-rel${hoveredStep.relation === "cited" ? " cite" : ""}` }, hoveredPathway.steps.length > 1 ? `${hoveredStep.relationLabel}${hoveredStep.deltaMs !== null ? ` · +${formatDuration(hoveredStep.deltaMs)}` : ""}` : "standalone"), /* @__PURE__ */ React.createElement("span", { className: "bv-plate-cap-meta" }, "kind:", hoveredStep.event.event.kind, " ·", " ", redact && redaction ? redaction.eventId(hoveredStep.event.id) : hoveredStep.event.id.slice(0, 6), " ·", " ", hoverShape.summary), /* @__PURE__ */ React.createElement("span", { className: "bv-plate-cap-hint" }, "click to inspect linkage"))) : /* @__PURE__ */ React.createElement("footer", {
+	}, /* @__PURE__ */ React.createElement("div", { className: "bv-plate-cap-row" }, /* @__PURE__ */ React.createElement("span", { className: "bv-plate-cap-step" }, hoveredPathway.steps.length > 1 ? `${hoveredStep.index}/${hoveredPathway.steps.length}` : "1"), /* @__PURE__ */ React.createElement("span", { className: "bv-plate-cap-clock" }, formatClock(hoveredStep.event.tsMs)), /* @__PURE__ */ React.createElement("span", { className: "bv-plate-cap-ch" }, "#", redact && redaction ? redaction.channelName(hoveredStep.event.channelId) : hoveredStep.channelName, " (", hoverCtx.channelDayMsgs.toLocaleString(), ")"), /* @__PURE__ */ React.createElement("span", { className: `bv-plate-cap-who${hoveredStep.event.isAgent ? " agent" : ""}` }, redact && redaction ? redaction.actorName(hoveredStep.event.pubkey, hoveredStep.event.isAgent) : hoveredStep.actorName), /* @__PURE__ */ React.createElement("span", { className: `bv-plate-cap-rel${hoveredStep.relation === "cited" ? " cite" : ""}` }, hoveredPathway.steps.length > 1 ? `${hoveredStep.relationLabel}${hoveredStep.deltaMs !== null ? ` · +${formatDuration(hoveredStep.deltaMs)}` : ""}` : "standalone"), /* @__PURE__ */ React.createElement("span", { className: "bv-plate-cap-meta" }, "kind:", hoveredStep.event.event.kind, " ·", " ", redact && redaction ? redaction.eventId(hoveredStep.event.id) : hoveredStep.event.id.slice(0, 6), " ·", " ", hoverShape.summary), /* @__PURE__ */ React.createElement("span", { className: "bv-plate-cap-hint" }, "click to inspect linkage")))), /* @__PURE__ */ React.createElement("footer", {
 		className: "bv-plate-colophon",
 		"aria-label": "Plate summary and reading guide"
-	}, /* @__PURE__ */ React.createElement("span", { className: "bv-plate-col-stat" }, /* @__PURE__ */ React.createElement("strong", null, windowTag), " · ", graph.totalEvents.toLocaleString(), " ev · ", graph.activeChannelCount, " ch ·", " ", graph.cascadeCount.toLocaleString(), " chains"), /* @__PURE__ */ React.createElement("span", { className: "bv-plate-col-key" }, plateMode === "dial" ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("span", { className: "bv-plate-key-h" }, "↗ human"), /* @__PURE__ */ React.createElement("span", { className: "bv-plate-key-a" }, "↙ agent"), /* @__PURE__ */ React.createElement("span", { className: "bv-plate-key-c" }, "— citation"), /* @__PURE__ */ React.createElement("span", { className: "bv-plate-key-rings" }, "rings: inner quiet → outer busiest")) : plateMode === "cascade" ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("span", { className: "bv-plate-key-h" }, "↑ human"), /* @__PURE__ */ React.createElement("span", { className: "bv-plate-key-a" }, "↓ agent"), /* @__PURE__ */ React.createElement("span", { className: "bv-plate-key-c" }, "— citation"), /* @__PURE__ */ React.createElement("span", { className: "bv-plate-key-rings" }, "y-axis: reply depth from origin")) : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("span", { className: "bv-plate-key-h" }, "↑ human"), /* @__PURE__ */ React.createElement("span", { className: "bv-plate-key-a" }, "↓ agent"), /* @__PURE__ */ React.createElement("span", { className: "bv-plate-key-c" }, "— citation"))), /* @__PURE__ */ React.createElement("span", { className: "bv-plate-col-hint" }, hasPinnedReader ? "click any bead or row to sync · Esc closes sheet" : plateMode === "dial" ? "scroll ↕ zoom · ↔ pan · click inspect · [ ] days" : "scroll ↕ zoom · ↔ pan · drag brush · [ ] days")))), hasPinnedReader && pinnedPathway && focusedStep && /* @__PURE__ */ React.createElement(TraceReader, {
+	}, /* @__PURE__ */ React.createElement("span", { className: "bv-plate-col-stat" }, /* @__PURE__ */ React.createElement("strong", null, windowTag), " · ", graph.totalEvents.toLocaleString(), " ev · ", graph.activeChannelCount, " ch ·", " ", graph.cascadeCount.toLocaleString(), " chains"), /* @__PURE__ */ React.createElement("span", { className: "bv-plate-col-key" }, plateMode === "dial" ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("span", { className: "bv-plate-key-h" }, "↗ human"), /* @__PURE__ */ React.createElement("span", { className: "bv-plate-key-a" }, "↙ agent"), /* @__PURE__ */ React.createElement("span", { className: "bv-plate-key-c" }, "— citation"), /* @__PURE__ */ React.createElement("span", { className: "bv-plate-key-rings" }, "rings: inner quiet → outer busiest")) : plateMode === "cascade" ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("span", { className: "bv-plate-key-h" }, "↑ human"), /* @__PURE__ */ React.createElement("span", { className: "bv-plate-key-a" }, "↓ agent"), /* @__PURE__ */ React.createElement("span", { className: "bv-plate-key-c" }, "— citation"), /* @__PURE__ */ React.createElement("span", { className: "bv-plate-key-rings" }, "y-axis: reply depth from origin")) : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("span", { className: "bv-plate-key-h" }, "↑ human"), /* @__PURE__ */ React.createElement("span", { className: "bv-plate-key-a" }, "↓ agent"), /* @__PURE__ */ React.createElement("span", { className: "bv-plate-key-c" }, "— citation"))), /* @__PURE__ */ React.createElement("span", { className: "bv-plate-col-hint" }, hasPinnedReader ? "click any bead or row to sync · Esc closes sheet" : plateMode === "dial" ? "scroll ↕ zoom · ↔ pan · click inspect · [ ] days" : "scroll ↕ zoom · ↔ pan · drag brush · [ ] days"))), hasPinnedReader && pinnedPathway && focusedStep && /* @__PURE__ */ React.createElement(TraceReader, {
 		graph,
 		pathway: pinnedPathway,
 		focusedEventId: focusedStep.event.id,
@@ -18749,7 +19358,7 @@ function describeObservation(state) {
 		detail: "Observing active channels via Buzz"
 	};
 }
-function GalleryHome({ observerState, compact = false, cacheState, onOpenViz, onStartObserving, onPauseObserving, onPairDirectStream, onClearCache }) {
+function GalleryHome({ observerState, compact = false, cacheState, onOpenViz, onStartObserving, onPauseObserving, onPairDirectStream, onUnpairDirectStream, onClearCache }) {
 	const obs = describeObservation(observerState);
 	const relayHost = formatRelayHost(observerState.relayUrl);
 	const canPair = observerState.active && (observerState.firehose.status === "unpaired" || observerState.firehose.status === "offline" || observerState.firehose.status === "error");
@@ -18777,7 +19386,12 @@ function GalleryHome({ observerState, compact = false, cacheState, onOpenViz, on
 		type: "button",
 		className: "bv-cta-primary",
 		onClick: onPairDirectStream
-	}, "Connect direct stream"), /* @__PURE__ */ React.createElement("button", {
+	}, "Connect direct stream"), observerState.firehose.status === "live" && onUnpairDirectStream && /* @__PURE__ */ React.createElement("button", {
+		type: "button",
+		className: "bv-cta-secondary",
+		onClick: onUnpairDirectStream,
+		title: "Disconnect direct relay stream and forget local pairing"
+	}, "Disconnect"), /* @__PURE__ */ React.createElement("button", {
 		type: "button",
 		className: "bv-cta-secondary",
 		onClick: onPauseObserving
@@ -18821,6 +19435,7 @@ function BuzzVizzPage({ compact = false, channelId, channelName, focusEventId })
 	const [observerMenuOpen, setObserverMenuOpen] = React.useState(false);
 	const [cacheState, setCacheState] = React.useState("idle");
 	const [cacheEpoch, setCacheEpoch] = React.useState(0);
+	const [isLightTheme, setIsLightTheme] = React.useState(() => isHostLightTheme());
 	const root = React.useRef(null);
 	const observerMenuRef = React.useRef(null);
 	const cacheTimerRef = React.useRef(null);
@@ -18859,17 +19474,17 @@ function BuzzVizzPage({ compact = false, channelId, channelName, focusEventId })
 		};
 	}, [observerMenuOpen]);
 	React.useEffect(() => {
-		const mq = window.matchMedia?.("(prefers-color-scheme: light)");
-		if (!mq?.addEventListener) return;
+		const el = root.current;
+		setIsLightTheme(isHostLightTheme(el));
 		let timer = 0;
-		const onChange = () => {
+		const stop = subscribeHostTheme((nextLight) => {
+			setIsLightTheme(nextLight);
 			root.current?.classList.add("theme-fading");
 			window.clearTimeout(timer);
 			timer = window.setTimeout(() => root.current?.classList.remove("theme-fading"), 1300);
-		};
-		mq.addEventListener("change", onChange);
+		}, el);
 		return () => {
-			mq.removeEventListener("change", onChange);
+			stop();
 			window.clearTimeout(timer);
 		};
 	}, []);
@@ -18924,8 +19539,16 @@ function BuzzVizzPage({ compact = false, channelId, channelName, focusEventId })
 	const showBanner = Boolean(activeViz) && observerState.active && !bannerDismissed && (firehose.status === "unpaired" || firehose.status === "pairing" || firehose.status === "error" || firehose.status === "unavailable");
 	const pillTone = !observerState.active ? "idle" : firehose.status === "live" ? "live" : isBusy ? "busy" : "fallback";
 	const pillLabel = !observerState.active ? "Standby" : firehose.status === "live" ? `Observing${firehose.channels > 0 ? ` · ${firehose.channels.toLocaleString()} ch` : ""}` : firehose.status === "pairing" ? "Approve in Buzz…" : isBusy ? "Connecting…" : "Buzz reader";
+	const onShellPointerDown = (e) => {
+		const target = e.target;
+		if (target && target.closest("input, textarea, select, button, a, [contenteditable=''], [contenteditable='true'], [tabindex]")) return;
+		root.current?.focus({ preventScroll: true });
+	};
 	return /* @__PURE__ */ React.createElement("div", {
 		className: `buzz-vizz bv-shell${compact ? " bv-compact" : ""}`,
+		"data-bv-theme": isLightTheme ? "light" : "dark",
+		tabIndex: -1,
+		onPointerDown: onShellPointerDown,
 		ref: root
 	}, activeViz && /* @__PURE__ */ React.createElement("header", { className: "bv-chrome" }, /* @__PURE__ */ React.createElement("div", { className: "bv-bar" }, /* @__PURE__ */ React.createElement("div", { className: "bv-nav-group" }, /* @__PURE__ */ React.createElement("button", {
 		type: "button",
@@ -19030,6 +19653,7 @@ function BuzzVizzPage({ compact = false, channelId, channelName, focusEventId })
 		onStartObserving,
 		onPauseObserving,
 		onPairDirectStream,
+		onUnpairDirectStream,
 		onClearCache
 	}) : /* @__PURE__ */ React.createElement("div", {
 		className: "art-present",

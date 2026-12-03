@@ -1,11 +1,13 @@
 // Persistent local IndexedDB cache for completed past calendar days in Buzz Vizz Trace.
 // Re-visiting Yesterday or any earlier day loads instantaneously from local disk (~20–40ms)
 // without re-querying the relay.
-import type { NostrEvent } from "./relay-bridge";
+import { getCurrentCommunityScopeKey, type NostrEvent } from "./relay-bridge";
 
-const DB_NAME = "buzz-vizz-trace-days-v2";
+const DB_NAME = "buzz-vizz-trace-days-v3";
+const LEGACY_DB_NAME = "buzz-vizz-trace-days-v2";
 const STORE_NAME = "days";
-const MAX_PERSISTED_DAYS = 30;
+const MAX_PERSISTED_DAYS_PER_SCOPE = 30;
+const MAX_PERSISTED_DAYS_TOTAL = 90;
 const MAX_CONTENT_CHARS = 4000;
 const KEEP_TAGS = new Set([
   "h",
@@ -33,6 +35,16 @@ export function subscribeCacheCleared(cb: () => void): () => void {
   };
 }
 
+export function notifyTraceCacheInvalidated(): void {
+  for (const cb of cacheClearedListeners) {
+    try {
+      cb();
+    } catch {
+      // Ignore subscriber errors
+    }
+  }
+}
+
 export async function clearCachedDays(): Promise<void> {
   const db = await openDb();
   if (db) {
@@ -48,16 +60,19 @@ export async function clearCachedDays(): Promise<void> {
       }
     });
   }
-  for (const cb of cacheClearedListeners) {
+  if (typeof indexedDB !== "undefined") {
     try {
-      cb();
+      indexedDB.deleteDatabase(LEGACY_DB_NAME);
     } catch {
-      // Ignore subscriber errors
+      // Best-effort legacy cleanup
     }
   }
+  notifyTraceCacheInvalidated();
 }
 
 export type CachedDayRecord = {
+  cacheKey?: string;
+  scopeKey?: string;
   dayKey: string;
   dayStartMs: number;
   dayEndMs: number;
@@ -78,7 +93,7 @@ function openDb(): Promise<IDBDatabase | null> {
       req.onupgradeneeded = () => {
         const db = req.result;
         if (!db.objectStoreNames.contains(STORE_NAME)) {
-          db.createObjectStore(STORE_NAME, { keyPath: "dayKey" });
+          db.createObjectStore(STORE_NAME, { keyPath: "cacheKey" });
         }
       };
       req.onsuccess = () => resolve(req.result);
@@ -88,6 +103,10 @@ function openDb(): Promise<IDBDatabase | null> {
     }
   });
   return dbPromise;
+}
+
+function buildCacheKey(scopeKey: string, dayKey: string): string {
+  return `${scopeKey}::${dayKey}`;
 }
 
 /** Strip unused Nostr tags & cap mega-blobs while preserving all buzz:// citation links. */
@@ -115,16 +134,19 @@ export function compactTraceEvent(ev: NostrEvent): NostrEvent {
   };
 }
 
-export async function readCachedDay(dayKey: string): Promise<CachedDayRecord | null> {
+export async function readCachedDay(dayKey: string, scopeKey?: string | null): Promise<CachedDayRecord | null> {
+  const resolvedScope = scopeKey ?? getCurrentCommunityScopeKey();
+  if (!resolvedScope) return null;
   const db = await openDb();
   if (!db) return null;
+  const cacheKey = buildCacheKey(resolvedScope, dayKey);
   return new Promise((resolve) => {
     try {
       const tx = db.transaction(STORE_NAME, "readonly");
-      const req = tx.objectStore(STORE_NAME).get(dayKey);
+      const req = tx.objectStore(STORE_NAME).get(cacheKey);
       req.onsuccess = () => {
         const val = req.result as CachedDayRecord | undefined;
-        if (!val || !Array.isArray(val.events)) {
+        if (!val || !Array.isArray(val.events) || val.scopeKey !== resolvedScope) {
           resolve(null);
           return;
         }
@@ -137,11 +159,15 @@ export async function readCachedDay(dayKey: string): Promise<CachedDayRecord | n
   });
 }
 
-export async function writeCachedDay(record: CachedDayRecord): Promise<void> {
+export async function writeCachedDay(record: CachedDayRecord, scopeKey?: string | null): Promise<void> {
+  const resolvedScope = scopeKey ?? record.scopeKey ?? getCurrentCommunityScopeKey();
+  if (!resolvedScope) return;
   const db = await openDb();
   if (!db) return;
   const compact: CachedDayRecord = {
     ...record,
+    scopeKey: resolvedScope,
+    cacheKey: buildCacheKey(resolvedScope, record.dayKey),
     events: record.events.map(compactTraceEvent),
   };
   await new Promise<void>((resolve) => {
@@ -161,8 +187,8 @@ export async function writeCachedDay(record: CachedDayRecord): Promise<void> {
 
 async function pruneOldDays(db: IDBDatabase): Promise<void> {
   try {
-    const entries = await new Promise<Array<{ dayKey: string; savedAtMs: number }>>((resolve) => {
-      const out: Array<{ dayKey: string; savedAtMs: number }> = [];
+    const entries = await new Promise<Array<{ cacheKey: string; scopeKey: string; savedAtMs: number }>>((resolve) => {
+      const out: Array<{ cacheKey: string; scopeKey: string; savedAtMs: number }> = [];
       const tx = db.transaction(STORE_NAME, "readonly");
       const req = tx.objectStore(STORE_NAME).openCursor();
       req.onsuccess = () => {
@@ -171,19 +197,41 @@ async function pruneOldDays(db: IDBDatabase): Promise<void> {
           resolve(out);
           return;
         }
-        const v = cursor.value as { dayKey?: string; savedAtMs?: number };
-        if (v.dayKey) out.push({ dayKey: v.dayKey, savedAtMs: v.savedAtMs ?? 0 });
+        const v = cursor.value as { cacheKey?: string; scopeKey?: string; savedAtMs?: number };
+        if (v.cacheKey) out.push({ cacheKey: v.cacheKey, scopeKey: v.scopeKey ?? "", savedAtMs: v.savedAtMs ?? 0 });
         cursor.continue();
       };
       req.onerror = () => resolve(out);
     });
-    if (entries.length <= MAX_PERSISTED_DAYS) return;
-    entries.sort((a, b) => a.savedAtMs - b.savedAtMs);
-    const toDelete = entries.slice(0, entries.length - MAX_PERSISTED_DAYS);
+    const toDelete = new Set<string>();
+    const byScope = new Map<string, Array<{ cacheKey: string; savedAtMs: number }>>();
+    for (const item of entries) {
+      let arr = byScope.get(item.scopeKey);
+      if (!arr) {
+        arr = [];
+        byScope.set(item.scopeKey, arr);
+      }
+      arr.push(item);
+    }
+    for (const list of byScope.values()) {
+      if (list.length <= MAX_PERSISTED_DAYS_PER_SCOPE) continue;
+      list.sort((a, b) => a.savedAtMs - b.savedAtMs);
+      for (const item of list.slice(0, list.length - MAX_PERSISTED_DAYS_PER_SCOPE)) {
+        toDelete.add(item.cacheKey);
+      }
+    }
+    const remaining = entries.filter((e) => !toDelete.has(e.cacheKey));
+    if (remaining.length > MAX_PERSISTED_DAYS_TOTAL) {
+      remaining.sort((a, b) => a.savedAtMs - b.savedAtMs);
+      for (const item of remaining.slice(0, remaining.length - MAX_PERSISTED_DAYS_TOTAL)) {
+        toDelete.add(item.cacheKey);
+      }
+    }
+    if (!toDelete.size) return;
     const tx = db.transaction(STORE_NAME, "readwrite");
     const store = tx.objectStore(STORE_NAME);
-    for (const item of toDelete) {
-      store.delete(item.dayKey);
+    for (const key of toDelete) {
+      store.delete(key);
     }
   } catch {
     // Best-effort cache maintenance

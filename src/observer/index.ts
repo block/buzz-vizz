@@ -1,6 +1,8 @@
 import type { Host, RelayData } from "@buzz/author";
 import { React } from "../react";
-import { startArtCounters } from "../art-counters";
+import { resetArtCounters, startArtCounters } from "../art-counters";
+import { dayHistory } from "../art-drafting-history";
+import { cancelNeighborhoodsLoad, clearNeighborhoodsCache } from "../art-neighborhoods";
 import {
   activateRelayBridge,
   canNavigate,
@@ -26,9 +28,11 @@ import {
   subscribeLive,
   subscribeProfiles,
   subscribeRelayState,
+  subscribeScopeChange,
   subscribeTyping,
   unpairFirehose,
 } from "../relay-bridge";
+import { notifyTraceCacheInvalidated } from "../trace-day-cache";
 import { clearAllCaches } from "./cache";
 import type { ObserverState, RelayObserver } from "./types";
 
@@ -69,11 +73,19 @@ export function configureObserver(relay: RelayData, host?: Host, navigation?: Na
   const unbindBridge = configureRelayBridge(relay, host, navigation);
   const stopRelaySub = subscribeRelayState(notifyObserverListeners);
   const stopFirehoseSub = subscribeFirehoseState(notifyObserverListeners);
+  const stopScopeSub = subscribeScopeChange(() => {
+    resetArtCounters();
+    clearNeighborhoodsCache();
+    dayHistory.resetForScopeChange();
+    notifyTraceCacheInvalidated();
+    notifyObserverListeners();
+  });
   notifyObserverListeners();
 
   return () => {
     clearIdleTimer();
     pauseObserving();
+    stopScopeSub();
     stopFirehoseSub();
     stopRelaySub();
     unbindBridge();
@@ -96,6 +108,8 @@ export function startObserving(): void {
 export function pauseObserving(): void {
   clearIdleTimer();
   const wasActive = isRelayBridgeActive() || countersStop !== null;
+  dayHistory.abort();
+  cancelNeighborhoodsLoad();
   if (countersStop) {
     const stop = countersStop;
     countersStop = null;

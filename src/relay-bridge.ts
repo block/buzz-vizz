@@ -3,7 +3,7 @@
 import type { Host, RelayData, RelaySnapshot } from "@buzz/author";
 import { React } from "./react";
 import {
-  clearFirehoseCache,
+  clearFirehoseCache as clearFirehoseCacheClient,
   firehoseQuery,
   getFirehoseState,
   isFirehoseLive,
@@ -18,7 +18,6 @@ import {
 } from "./firehose-client";
 
 export {
-  clearFirehoseCache,
   getFirehoseState,
   isFirehoseLive,
   pairFirehose,
@@ -28,6 +27,10 @@ export {
   type FirehoseState,
   type FirehoseStatus,
 };
+
+export function clearFirehoseCache(): Promise<void> {
+  return clearFirehoseCacheClient(hostRef);
+}
 
 export type NostrEvent = {
   id: string;
@@ -69,6 +72,25 @@ type StateCb = () => void;
 
 const liveListeners = new Set<LiveCb>();
 const stateListeners = new Set<StateCb>();
+const scopeChangeListeners = new Set<StateCb>();
+
+export function subscribeScopeChange(cb: StateCb): () => void {
+  scopeChangeListeners.add(cb);
+  return () => {
+    scopeChangeListeners.delete(cb);
+  };
+}
+
+function notifyScopeChange() {
+  resetLiveDedup();
+  scopeChangeListeners.forEach((cb) => {
+    try {
+      cb();
+    } catch {
+      // isolate listener errors
+    }
+  });
+}
 
 type NavLike = {
   open: (target: {
@@ -147,12 +169,25 @@ export function emitLiveEvents(events: readonly NostrEvent[]) {
  * "Start observing" or opens a visualization).
  */
 export function configureRelayBridge(relay: RelayData, host?: Host, navigation?: NavLike): () => void {
+  deactivateRelayBridge();
   relayRef = relay;
   hostRef = host;
   navRef = navigation ?? null;
+  let lastScopeKey = extractCommunityScopeKey(relay.snapshot());
+  let lastSession: RelaySnapshot["session"] | null = relay.snapshot()?.session ?? null;
   updateState(relay.snapshot());
   const stopRelayStateOnly = relay.subscribe(() => {
-    updateState(relay.snapshot());
+    const snap = relay.snapshot();
+    updateState(snap);
+    const nextScopeKey = extractCommunityScopeKey(snap);
+    const nextSession = snap?.session ?? null;
+    const scopeChanged = Boolean(lastScopeKey && nextScopeKey && nextScopeKey !== lastScopeKey);
+    const sessionChanged = Boolean(lastSession && nextSession && nextSession !== lastSession);
+    if (nextScopeKey) lastScopeKey = nextScopeKey;
+    if (nextSession) lastSession = nextSession;
+    if (scopeChanged || sessionChanged) {
+      notifyScopeChange();
+    }
   });
   return () => {
     deactivateRelayBridge();
@@ -194,7 +229,7 @@ function startActiveBridge(relay: RelayData, host?: Host): () => void {
   const sync = () => {
     const snap = relay.snapshot();
     updateState(snap);
-    setFirehoseRelay(extractRelayUrl(snap));
+    setFirehoseRelay(extractRelayUrl(snap), extractViewerPubkey(snap));
     if (snap.session !== boundSession) {
       stopLive?.();
       stopLive = null;
@@ -209,7 +244,7 @@ function startActiveBridge(relay: RelayData, host?: Host): () => void {
 
   sync();
   const stopRelay = relay.subscribe(sync);
-  const stopFirehose = startFirehose(host, emitLiveEvents, getCurrentRelayUrl);
+  const stopFirehose = startFirehose(host, emitLiveEvents, getCurrentRelayUrl, getCurrentViewerPubkey);
 
   return () => {
     controller.abort();
@@ -229,27 +264,56 @@ export function startRelayBridge(relay: RelayData, host?: Host, navigation?: Nav
   };
 }
 
-function parseCommunityScope(scope: string | undefined): { communityOrigin: string; viewer: string } | null {
+const SCOPE_WITH_VIEWER_RE = /^(.+):([0-9a-f]{64})$/i;
+
+export function parseCommunityScope(scope: string | undefined): { communityOrigin: string; viewer: string } | null {
   if (!scope) return null;
-  const at = scope.lastIndexOf(":");
-  if (at <= 0) return null;
-  return { communityOrigin: scope.slice(0, at), viewer: scope.slice(at + 1) };
+  const trimmed = scope.trim();
+  const match = SCOPE_WITH_VIEWER_RE.exec(trimmed);
+  if (!match) return null;
+  const communityOrigin = match[1].trim();
+  const viewer = match[2].toLowerCase();
+  if (!/^https?:\/\/\S+$/i.test(communityOrigin) && !/^wss?:\/\/\S+$/i.test(communityOrigin)) {
+    return null;
+  }
+  return { communityOrigin, viewer };
 }
 
 function normalizeRelayUrl(origin: string | undefined): string | null {
   const trimmed = origin?.trim();
   if (!trimmed) return null;
   const ws = trimmed.replace(/^http(s?):\/\//i, "ws$1://").replace(/\/+$/, "");
-  return /^wss?:\/\//i.test(ws) ? ws : null;
+  return /^wss?:\/\/[^/\s]+/i.test(ws) ? ws : null;
 }
 
 function extractRelayUrl(snap: RelaySnapshot | null): string | null {
   if (!snap) return null;
-  return normalizeRelayUrl(snap.origin ?? parseCommunityScope(snap.scope)?.communityOrigin);
+  return normalizeRelayUrl(snap.origin ?? parseCommunityScope(snap.scope)?.communityOrigin ?? snap.scope);
+}
+
+function extractViewerPubkey(snap: RelaySnapshot | null): string | null {
+  if (!snap) return null;
+  const raw = snap.viewer ?? snap.session?.viewer ?? parseCommunityScope(snap.scope)?.viewer ?? null;
+  return raw && HEX64.test(raw.toLowerCase()) ? raw.toLowerCase() : null;
+}
+
+function extractCommunityScopeKey(snap: RelaySnapshot | null): string | null {
+  const relayUrl = extractRelayUrl(snap);
+  if (!relayUrl) return null;
+  const viewer = extractViewerPubkey(snap);
+  return viewer ? `${relayUrl}::${viewer}` : `${relayUrl}::anon`;
 }
 
 export function getCurrentRelayUrl(): string | null {
   return relayRef ? extractRelayUrl(relayRef.snapshot()) : null;
+}
+
+export function getCurrentViewerPubkey(): string | null {
+  return relayRef ? extractViewerPubkey(relayRef.snapshot()) : null;
+}
+
+export function getCurrentCommunityScopeKey(): string | null {
+  return relayRef ? extractCommunityScopeKey(relayRef.snapshot()) : null;
 }
 
 export function canNavigate(): boolean {
@@ -630,8 +694,8 @@ export async function queryEventsPaged(
       out.push(e);
       fresh++;
     }
-    if (got.length < pageSize || fresh === 0 || !Number.isFinite(oldest)) break;
-    until = oldest;
+    if (got.length < (req.limit ?? pageSize) || fresh === 0 || !Number.isFinite(oldest)) break;
+    until = oldest === until ? oldest - 1 : oldest;
     if (filter.since !== undefined && until < filter.since) break;
   }
   return out;

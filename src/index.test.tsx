@@ -1,5 +1,5 @@
 import * as React from "react";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { apply, inject } from "./index";
 import workerSource from "./firehose-worker.cjs?raw";
@@ -364,7 +364,7 @@ describe("xyz.block.buzz-vizz", () => {
     await Promise.resolve();
     await Promise.resolve();
     expect(writes.length).toBe(2);
-    expect(JSON.parse(writes[1])).toEqual({ cmd: "start" });
+    expect(JSON.parse(writes[1])).toEqual({ cmd: "start", viewer: "a".repeat(64) });
 
     // Open Presence tile so in-viz banner & observer menu are visible
     fireEvent.click(screen.getByRole("button", { name: /Presence/i }));
@@ -988,14 +988,21 @@ describe("xyz.block.buzz-vizz", () => {
     };
     const { startRelayBridge, pairFirehose } = await import("./relay-bridge");
     const stop = startRelayBridge(relayWithOrigin as never, { spawn } as never);
-    await new Promise((r) => setTimeout(r, 0));
-    expect(spawn).toHaveBeenCalledWith("firehose", expect.any(Object));
-    expect(written.length).toBeGreaterThanOrEqual(2);
-    expect(JSON.parse(written[1])).toEqual({ cmd: "start", relay: "wss://relay.example.org" });
+    try {
+      await new Promise((r) => setTimeout(r, 0));
+      expect(spawn).toHaveBeenCalledWith("firehose", expect.any(Object));
+      expect(written.length).toBeGreaterThanOrEqual(2);
+      expect(JSON.parse(written[1])).toEqual({
+        cmd: "start",
+        relay: "wss://relay.example.org",
+        viewer: "a".repeat(64),
+      });
 
-    await pairFirehose();
-    expect(JSON.parse(written[written.length - 1])).toEqual({ cmd: "pair", relay: "wss://relay.example.org" });
-    stop();
+      await pairFirehose();
+      expect(JSON.parse(written[written.length - 1])).toEqual({ cmd: "pair", relay: "wss://relay.example.org" });
+    } finally {
+      stop();
+    }
   });
 
   it("enforces Edward Tufte Small Multiples registry invariants and gallery order", async () => {
@@ -1982,6 +1989,534 @@ describe("xyz.block.buzz-vizz", () => {
       expect(await screen.findByLabelText("1 human events")).toBeTruthy();
     } finally {
       for (const stop of cleanups) stop();
+    }
+  });
+
+  it("16. validates parseCommunityScope strictly and rejects port-only URLs without a 64-hex viewer", async () => {
+    const { parseCommunityScope } = await import("./relay-bridge");
+    const pk = "a".repeat(64);
+    expect(parseCommunityScope(`https://relay.example.com:8443:${pk}`)).toEqual({
+      communityOrigin: "https://relay.example.com:8443",
+      viewer: pk,
+    });
+    expect(parseCommunityScope(`wss://relay.example.com:${pk.toUpperCase()}`)).toEqual({
+      communityOrigin: "wss://relay.example.com",
+      viewer: pk,
+    });
+    // Must not split a URL port like :8443 as a viewer pubkey
+    expect(parseCommunityScope("https://relay.example.com:8443")).toBeNull();
+    expect(parseCommunityScope("https://relay.example.com")).toBeNull();
+    expect(parseCommunityScope(`not-a-url:${pk}`)).toBeNull();
+    expect(parseCommunityScope("https://relay.example.com:deadbeef")).toBeNull();
+  });
+
+  it("17. scopes keyboard shortcuts to .buzz-vizz and ignores Buzz composer contenteditable inputs", async () => {
+    setupDomMocks();
+    const { isEditableTarget, isEventInPluginScope } = await import("./keyboard-scope");
+    const pages: { id: string; title: string; component: React.ComponentType }[] = [];
+    const cleanups: (() => void)[] = [];
+    const { relay } = makeRelayMock();
+
+    // External Buzz composer outside the plugin root
+    const externalComposer = document.createElement("div");
+    externalComposer.setAttribute("contenteditable", "true");
+    externalComposer.setAttribute("role", "textbox");
+    externalComposer.tabIndex = 0;
+    document.body.appendChild(externalComposer);
+
+    try {
+      apply({
+        react: React,
+        relay,
+        navigation: { open: vi.fn(async () => true) },
+        effect: (fn: () => () => void) => {
+          const stop = fn();
+          if (stop) cleanups.push(stop);
+        },
+        pages: {
+          register: (p: { id: string; title: string; component: React.ComponentType }) => {
+            pages.push(p);
+          },
+        },
+        panels: { register: vi.fn() },
+      } as never);
+
+      const Page = pages[0].component;
+      const { container } = render(React.createElement(Page));
+      fireEvent.click(screen.getByRole("button", { name: /Stream/i }));
+
+      const shell = container.querySelector(".buzz-vizz") as HTMLElement;
+      expect(shell).toBeTruthy();
+
+      // Focus external Buzz composer and press Space: Stream must NOT pause and event must NOT be prevented
+      externalComposer.focus();
+      expect(isEditableTarget(externalComposer)).toBe(true);
+      const extEv = new KeyboardEvent("keydown", { key: " ", code: "Space", bubbles: true, cancelable: true });
+      externalComposer.dispatchEvent(extEv);
+      expect(extEv.defaultPrevented).toBe(false);
+      expect(isEventInPluginScope(extEv, shell)).toBe(false);
+      expect(screen.getByRole("button", { name: "Pause" }).getAttribute("aria-pressed")).toBe("false");
+
+      // Even a non-editable element outside .buzz-vizz must not trigger Stream Space shortcut
+      const outsideBtn = document.createElement("button");
+      document.body.appendChild(outsideBtn);
+      outsideBtn.focus();
+      const outsideEv = new KeyboardEvent("keydown", { key: " ", code: "Space", bubbles: true, cancelable: true });
+      outsideBtn.dispatchEvent(outsideEv);
+      expect(outsideEv.defaultPrevented).toBe(false);
+      expect(screen.getByRole("button", { name: "Pause" }).getAttribute("aria-pressed")).toBe("false");
+      outsideBtn.remove();
+
+      // Clicking/focusing inside .buzz-vizz enables plugin keyboard shortcuts
+      shell.focus();
+      const inEv = new KeyboardEvent("keydown", { key: " ", code: "Space", bubbles: true, cancelable: true });
+      shell.dispatchEvent(inEv);
+      expect(inEv.defaultPrevented).toBe(true);
+      expect((await screen.findByRole("button", { name: "Resume" })).getAttribute("aria-pressed")).toBe("true");
+    } finally {
+      externalComposer.remove();
+      for (const stop of cleanups) stop();
+    }
+  });
+
+  it("18. follows Buzz host theme attributes over OS prefers-color-scheme and updates data-bv-theme", async () => {
+    setupDomMocks();
+    const { isHostLightTheme } = await import("./host-theme");
+    const { readStreamPalette } = await import("./art-stream-types");
+    const pages: { id: string; title: string; component: React.ComponentType }[] = [];
+    const cleanups: (() => void)[] = [];
+    const { relay } = makeRelayMock();
+
+    const origMatchMedia = window.matchMedia;
+    // Simulate OS in dark mode while Buzz host explicitly switches to light mode
+    window.matchMedia = ((q: string) =>
+      ({
+        matches: false,
+        media: q,
+        onchange: null,
+        addListener: () => {},
+        removeListener: () => {},
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        dispatchEvent: () => false,
+      }) as MediaQueryList) as typeof window.matchMedia;
+
+    try {
+      document.documentElement.setAttribute("data-theme", "light");
+      expect(isHostLightTheme()).toBe(true);
+      expect(readStreamPalette().light).toBe(true);
+
+      apply({
+        react: React,
+        relay,
+        effect: (fn: () => () => void) => {
+          const stop = fn();
+          if (stop) cleanups.push(stop);
+        },
+        pages: {
+          register: (p: { id: string; title: string; component: React.ComponentType }) => {
+            pages.push(p);
+          },
+        },
+        panels: { register: vi.fn() },
+      } as never);
+
+      const Page = pages[0].component;
+      const { container } = render(React.createElement(Page));
+      const shell = container.querySelector(".buzz-vizz") as HTMLElement;
+      expect(shell.getAttribute("data-bv-theme")).toBe("light");
+
+      // Host flips to dark theme via DOM attribute mutation
+      document.documentElement.setAttribute("data-theme", "dark");
+      await waitFor(() => {
+        expect(shell.getAttribute("data-bv-theme")).toBe("dark");
+      });
+      expect(readStreamPalette(shell).light).toBe(false);
+    } finally {
+      document.documentElement.removeAttribute("data-theme");
+      window.matchMedia = origMatchMedia;
+      for (const stop of cleanups) stop();
+    }
+  });
+
+  it("19. respawns exited firehose worker on pairFirehose, clears cache in Standby, sends cancelQuery on abort, and shows GalleryHome Disconnect", async () => {
+    setupDomMocks();
+    const {
+      startRelayBridge,
+      pairFirehose,
+      clearFirehoseCache,
+      configureRelayBridge,
+    } = await import("./relay-bridge");
+    const { firehoseQuery } = await import("./firehose-client");
+
+    const spawns: Array<{
+      writes: string[];
+      onStdout?: (chunk: string) => void;
+      resolveExit: (code: number | null) => void;
+      kill: ReturnType<typeof vi.fn>;
+    }> = [];
+
+    const spawn = vi.fn(async (_id: string, opts?: { onStdout?: (chunk: string) => void }) => {
+      const writes: string[] = [];
+      let resolveExit!: (code: number | null) => void;
+      const exited = new Promise<number | null>((r) => {
+        resolveExit = r;
+      });
+      const kill = vi.fn(async () => {
+        resolveExit(0);
+      });
+      spawns.push({ writes, onStdout: opts?.onStdout, resolveExit, kill });
+      return {
+        write: async (chunk: string) => {
+          writes.push(chunk);
+        },
+        kill,
+        exited,
+      };
+    });
+
+    const { relay } = makeRelayMock();
+    const relayWithOrigin = {
+      ...relay,
+      snapshot: () => ({
+        ...relay.snapshot(),
+        origin: "https://relay.example.org/",
+      }),
+    };
+
+    // Part A: Standby clearFirehoseCache runs a one-shot clearCache worker and kills it on cacheCleared
+    const stopConfig = configureRelayBridge(relayWithOrigin as never, { spawn } as never);
+    try {
+      const clearPromise = clearFirehoseCache();
+      await waitFor(() => expect(spawns.length).toBe(1));
+      await waitFor(() => expect(spawns[0].writes.some((w) => w.includes('"cmd":"clearCache"'))).toBe(true));
+      spawns[0].onStdout?.(`${JSON.stringify({ type: "cacheCleared" })}\n`);
+      await clearPromise;
+      expect(spawns[0].kill).toHaveBeenCalled();
+    } finally {
+      stopConfig();
+    }
+
+    // Part B: After worker exits unexpectedly, pairFirehose respawns a fresh worker and sends pair
+    const stopActive = startRelayBridge(relayWithOrigin as never, { spawn } as never);
+    try {
+      await waitFor(() => expect(spawns.length).toBe(2));
+      const firstWorker = spawns[1];
+      // Worker exits unexpectedly
+      firstWorker.resolveExit(1);
+      await new Promise((r) => setTimeout(r, 0));
+
+      // Clicking "Connect direct stream" / pairFirehose respawns a new worker instead of no-oping
+      await pairFirehose();
+      expect(spawns.length).toBe(3);
+      const respawned = spawns[2];
+      expect(respawned.writes.some((w) => w.includes('"cmd":"pair"'))).toBe(true);
+
+      // Part C: Aborting firehoseQuery sends cancelQuery to worker
+      respawned.onStdout?.(`${JSON.stringify({ type: "status", status: "live", channels: 5, paired: true })}\n`);
+      const ctrl = new AbortController();
+      const qPromise = firehoseQuery({ kinds: [9] }, { signal: ctrl.signal });
+      await waitFor(() => expect(respawned.writes.some((w) => w.includes('"cmd":"query"'))).toBe(true));
+      ctrl.abort();
+      await expect(qPromise).rejects.toThrow("Aborted");
+      expect(respawned.writes.some((w) => w.includes('"cmd":"cancelQuery"'))).toBe(true);
+    } finally {
+      stopActive();
+    }
+
+    // Part D: GalleryHome exposes a Disconnect button when direct stream is live
+    const { GalleryHome } = await import("./gallery/GalleryHome");
+    const onUnpair = vi.fn();
+    render(
+      React.createElement(GalleryHome, {
+        observerState: {
+          active: true,
+          relayUrl: "wss://relay.example.org",
+          relay: { status: "live", pubkey: "a".repeat(64) },
+          firehose: {
+            available: true,
+            status: "live",
+            channels: 12,
+            pubkey: "a".repeat(64),
+            error: null,
+            paired: true,
+            firstEventAt: Date.now(),
+            readyAt: Date.now(),
+          },
+        },
+        cacheState: "idle",
+        onOpenViz: vi.fn(),
+        onStartObserving: vi.fn(),
+        onPauseObserving: vi.fn(),
+        onPairDirectStream: vi.fn(),
+        onUnpairDirectStream: onUnpair,
+        onClearCache: vi.fn(),
+      }),
+    );
+    const disconnectBtn = screen.getByRole("button", { name: "Disconnect" });
+    fireEvent.click(disconnectBtn);
+    expect(onUnpair).toHaveBeenCalledTimes(1);
+  });
+
+  it("20. decrements until across dense-second pages in HTTP fallback queryEventsPaged and isolates scope changes", async () => {
+    const { configureRelayBridge, queryEventsPaged, subscribeScopeChange } = await import("./relay-bridge");
+    const listeners = new Set<() => void>();
+    let currentOrigin = "https://community-a.example.org";
+    let currentViewer = "a".repeat(64);
+    const seenFilters: Array<{ until?: number; limit?: number }> = [];
+
+    const makeSession = () => ({
+      viewer: currentViewer,
+      snapshotRead: vi.fn(async (filters: Array<{ until?: number; limit?: number }>) => {
+        const filter = filters[0] ?? {};
+        seenFilters.push({ until: filter.until, limit: filter.limit });
+        if (filter.until === undefined) {
+          return [
+            { id: "ev-a1", pubkey: currentViewer, created_at: 1700000100, kind: 9, tags: [], content: "a1" },
+            { id: "ev-a2", pubkey: currentViewer, created_at: 1700000100, kind: 9, tags: [], content: "a2" },
+          ];
+        }
+        if (filter.until === 1700000100) {
+          return [
+            { id: "ev-a3", pubkey: currentViewer, created_at: 1700000100, kind: 9, tags: [], content: "a3" },
+            { id: "ev-a4", pubkey: currentViewer, created_at: 1700000100, kind: 9, tags: [], content: "a4" },
+          ];
+        }
+        if (filter.until === 1700000099) {
+          return [
+            { id: "ev-a5", pubkey: currentViewer, created_at: 1700000090, kind: 9, tags: [], content: "a5" },
+          ];
+        }
+        return [];
+      }),
+      profiles: { snapshot: () => new Map(), owner: () => undefined, ensure: vi.fn(), subscribe: () => () => {} },
+      channels: { snapshot: () => new Map(), subscribe: () => () => {} },
+    });
+
+    let session = makeSession();
+    const relay = {
+      snapshot: () => ({
+        status: "ready",
+        origin: currentOrigin,
+        viewer: currentViewer,
+        scope: `${currentOrigin}:${currentViewer}`,
+        session,
+      }),
+      subscribe: (cb: () => void) => {
+        listeners.add(cb);
+        return () => listeners.delete(cb);
+      },
+    };
+
+    const scopeChanges = vi.fn();
+    const stopScope = subscribeScopeChange(scopeChanges);
+    const stop = configureRelayBridge(relay as never);
+    try {
+      const events = await queryEventsPaged({ kinds: [9], limit: 2 }, { maxEvents: 10 });
+      expect(events.map((e) => e.id)).toEqual(["ev-a1", "ev-a2", "ev-a3", "ev-a4", "ev-a5"]);
+      expect(seenFilters.map((f) => f.until)).toEqual([undefined, 1700000100, 1700000099]);
+
+      // Switching communities triggers scope change notification
+      currentOrigin = "https://community-b.example.org";
+      session = makeSession();
+      for (const cb of listeners) cb();
+      expect(scopeChanges).toHaveBeenCalledTimes(1);
+    } finally {
+      stopScope();
+      stop();
+    }
+  });
+
+  it("21. firehose-worker resets stopped flag on unpair->pair, isolates channel cache by scope, and cancels/times out queries", async () => {
+    expect(workerSource).toContain("return `${this.url}::${this.pubkey}`");
+    expect(workerSource).toContain('new Error("Firehose query timed out")');
+
+    // In-memory filesystem + stubbed Node built-ins to execute firehose-worker.cjs directly in paired mode
+    const files = new Map<string, string>();
+    const instanceDir = "/tmp/buzz-vizz-test-home/.buzz-foundation/credential-providers";
+    files.set(
+      `${instanceDir}/inst-dead.json`,
+      JSON.stringify({ url: "http://127.0.0.1:41233", instance: "inst-dead" }),
+    );
+    files.set(
+      `${instanceDir}/inst-live.json`,
+      JSON.stringify({ url: "http://127.0.0.1:41234", instance: "inst-live" }),
+    );
+    const fakeFs = {
+      existsSync: (p: string) =>
+        p === instanceDir || files.has(p),
+      readFileSync: (p: string) => {
+        const val = files.get(p);
+        if (val === undefined) throw new Error("ENOENT");
+        return val;
+      },
+      writeFileSync: (p: string, data: string) => {
+        files.set(p, String(data));
+      },
+      mkdirSync: () => {},
+      unlinkSync: (p: string) => {
+        files.delete(p);
+      },
+      readdirSync: (p: string) => (p === instanceDir ? ["inst-dead.json", "inst-live.json"] : []),
+      statSync: () => ({ mtimeMs: Date.now() }),
+    };
+    const fakePath = {
+      join: (...parts: string[]) => parts.join("/").replace(/\/+/g, "/"),
+      dirname: (p: string) => p.split("/").slice(0, -1).join("/") || "/",
+    };
+    const fakeOs = {
+      homedir: () => "/tmp/buzz-vizz-test-home",
+      platform: () => "darwin",
+    };
+    const fakeRequire = (mod: string) => {
+      if (mod === "node:fs" || mod === "fs") return fakeFs;
+      if (mod === "node:path" || mod === "path") return fakePath;
+      if (mod === "node:os" || mod === "os") return fakeOs;
+      throw new Error(`Unexpected require(${mod})`);
+    };
+
+    const emitted: Array<Record<string, unknown>> = [];
+    let cmdHandler: ((msg: Record<string, unknown>) => Promise<void> | void) | undefined;
+    const sentFrames: string[] = [];
+    const sockets: FakeWebSocket[] = [];
+
+    class FakeWebSocket {
+      static OPEN = 1;
+      readyState = 1;
+      listeners = new Map<string, Array<(ev: unknown) => void>>();
+      constructor(_url: string, _opts?: unknown) {
+        sockets.push(this);
+        queueMicrotask(() => {
+          this.dispatch("open", {});
+          this.dispatch("message", { data: JSON.stringify(["AUTH", "challenge-1"]) });
+        });
+      }
+      addEventListener(type: string, fn: (ev: unknown) => void) {
+        const list = this.listeners.get(type) ?? [];
+        list.push(fn);
+        this.listeners.set(type, list);
+      }
+      dispatch(type: string, ev: unknown) {
+        for (const fn of this.listeners.get(type) ?? []) fn(ev);
+      }
+      send(raw: string) {
+        sentFrames.push(raw);
+        const frame = JSON.parse(raw) as unknown[];
+        if (frame[0] === "AUTH") {
+          const ev = frame[1] as { id: string };
+          queueMicrotask(() => {
+            this.dispatch("message", { data: JSON.stringify(["OK", ev.id, true, ""]) });
+          });
+        }
+      }
+      close() {
+        this.readyState = 3;
+      }
+    }
+
+    const fakeProcess = {
+      env: {},
+      stderr: { write: () => true },
+    };
+    const fakeBuffer = {
+      byteLength: (s: string) => new TextEncoder().encode(s).byteLength,
+    };
+    const fakeFetch = async (url: string, init?: { body?: string }) => {
+      if (url.includes(":41233")) {
+        throw new Error("ECONNREFUSED");
+      }
+      const req = JSON.parse(String(init?.body ?? "{}")) as { id?: string; method?: string; params?: unknown[] };
+      let result: unknown = "";
+      if (req.method === "pair") {
+        result = JSON.stringify({ token: "paired-tok", pubkey: "b".repeat(64), instance: "inst-live" });
+      } else if (req.method === "get_public_key") {
+        result = "b".repeat(64);
+      } else if (req.method === "federated_identity") {
+        result = "jwt-assertion";
+      } else if (req.method === "auth_tag") {
+        result = "";
+      } else if (req.method === "sign_event") {
+        const ev = JSON.parse(String((req.params ?? [])[0] ?? "{}")) as Record<string, unknown>;
+        result = JSON.stringify({ ...ev, id: "auth-ev-1", pubkey: "b".repeat(64), sig: "0".repeat(128) });
+      }
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ id: req.id, result }),
+      };
+    };
+
+    try {
+      const fn = new Function(
+        "require",
+        "process",
+        "console",
+        "Buffer",
+        "WebSocket",
+        "fetch",
+        "AbortSignal",
+        "setTimeout",
+        "clearTimeout",
+        "setInterval",
+        "clearInterval",
+        "onCommand",
+        "emit",
+        workerSource,
+      );
+      fn(
+        fakeRequire,
+        fakeProcess,
+        console,
+        fakeBuffer,
+        FakeWebSocket,
+        fakeFetch,
+        AbortSignal,
+        setTimeout,
+        clearTimeout,
+        setInterval,
+        clearInterval,
+        (cb: (msg: Record<string, unknown>) => Promise<void> | void) => {
+          cmdHandler = cb;
+        },
+        (msg: Record<string, unknown>) => emitted.push(msg),
+      );
+
+      expect(cmdHandler).toBeDefined();
+      const send = (msg: Record<string, unknown>) => Promise.resolve(cmdHandler?.(msg));
+
+      // Pair worker and wait until live
+      await send({ cmd: "pair", relay: "wss://relay-a.example.org" });
+      await waitFor(() => expect(emitted.some((m) => m.type === "status" && m.status === "live")).toBe(true));
+
+      // Cancel an in-flight query via cancelQuery -> sends CLOSE and emits queryError
+      const q1 = send({ cmd: "query", id: "q-cancel-1", filter: { kinds: [9] }, timeoutMs: 5000 });
+      await waitFor(() => expect(sentFrames.some((f) => f.includes('"REQ"') && f.includes('"kinds":[9]'))).toBe(true));
+      await send({ cmd: "cancelQuery", id: "q-cancel-1" });
+      await q1;
+      expect(emitted.some((m) => m.type === "queryError" && m.id === "q-cancel-1" && m.error === "Aborted")).toBe(true);
+      expect(sentFrames.some((f) => f.includes('"CLOSE"'))).toBe(true);
+
+      // Query timeout rejects with queryError instead of returning empty partial results
+      await send({ cmd: "query", id: "q-timeout-1", filter: { kinds: [9] }, timeoutMs: 25 });
+      expect(
+        emitted.some(
+          (m) => m.type === "queryError" && m.id === "q-timeout-1" && m.error === "Firehose query timed out",
+        ),
+      ).toBe(true);
+
+      // Unpair stops worker (unpaired), then pair clears stopped=false so subsequent WS close schedules retry (offline)
+      await send({ cmd: "unpair" });
+      expect(emitted[emitted.length - 1]).toMatchObject({ type: "status", status: "unpaired" });
+      emitted.length = 0;
+      await send({ cmd: "pair", relay: "wss://relay-a.example.org" });
+      await waitFor(() => expect(emitted.some((m) => m.type === "status" && m.status === "live")).toBe(true));
+      emitted.length = 0;
+      // Simulate unexpected socket drop after unpair -> pair: must emit offline (retry scheduled), NOT stay stuck dead
+      const activeSocket = sockets[sockets.length - 1];
+      activeSocket.dispatch("close", { code: 1006, reason: "network drop" });
+      expect(emitted.some((m) => m.type === "status" && m.status === "offline")).toBe(true);
+    } finally {
+      if (cmdHandler) await Promise.resolve(cmdHandler({ cmd: "unpair" }));
     }
   });
 });

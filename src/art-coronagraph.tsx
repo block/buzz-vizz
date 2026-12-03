@@ -691,10 +691,10 @@ export function SectionPlate({ stage = false }: { stage?: boolean }) {
               <line className="s-1" x1={x} y1={ya} x2={x} y2={yh} style={{ strokeWidth: 2 }} />
               <line className="s-1" x1={x - 4} y1={L.cy} x2={x + 4} y2={L.cy} />
               <text className="s-value s-halo" x={x} y={ya - 7} textAnchor="middle">
-                {Math.round(a).toLocaleString()} agents
+                {Math.round(a).toLocaleString()} {Math.round(a) === 1 ? "agent" : "agents"}
               </text>
               <text className="s-value s-halo" x={x} y={yh + 13} textAnchor="middle">
-                {Math.round(h).toLocaleString()} humans
+                {Math.round(h).toLocaleString()} {Math.round(h) === 1 ? "human" : "humans"}
               </text>
             </g>
           );
@@ -1166,14 +1166,15 @@ function CoronaTube({ L, total, agent, scale, agentsEver, humansEver, popTop, lo
           <path className="s-1" d={path([proj(BAR_X + BAR_W / 2 - 4, 0, z(p)), proj(BAR_X + BAR_W / 2 + 4, 0, z(p))], false)} />
           {(
             [
-              ["agents", -popAt(agentsEver, p), -7],
-              ["humans", popAt(humansEver, p), 13],
+              ["agent", "agents", -popAt(agentsEver, p), -7],
+              ["human", "humans", popAt(humansEver, p), 13],
             ] as const
-          ).map(([name, c, dy]) => {
+          ).map(([singular, plural, c, dy]) => {
             const [x, y] = proj(BAR_X + BAR_W / 2, (c / popTop) * BAR_H, z(p));
+            const count = Math.round(Math.abs(c));
             return (
-              <text key={name} className="s-value s-halo" x={x} y={y + dy} textAnchor="middle">
-                {Math.round(Math.abs(c)).toLocaleString()} {name}
+              <text key={plural} className="s-value s-halo" x={x} y={y + dy} textAnchor="middle">
+                {count.toLocaleString()} {count === 1 ? singular : plural}
               </text>
             );
           })}

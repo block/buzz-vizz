@@ -49,9 +49,15 @@ let firehoseLiveEvents = 0;
 let firehosePresenceSeen = false;
 const stateListeners = new Set<() => void>();
 let proc: HostProcess | null = null;
+let activeHost: Host | undefined = undefined;
+let activeOnEvents: ((events: readonly NostrEvent[]) => void) | null = null;
 let relayUrlGetter: (() => string | null) | null = null;
-let lastSentRelay: string | null = null;
+let viewerGetter: (() => string | null) | null = null;
+let lastSentScope: string | null = null;
+let activeRunId = 0;
+let spawnPromise: Promise<HostProcess | null> | null = null;
 let querySeq = 0;
+const cacheClearedWaiters = new Set<() => void>();
 const pendingQueries = new Map<
   string,
   {
@@ -132,14 +138,21 @@ function sendCmd(obj: Record<string, unknown>): Promise<void> {
   return proc.write(`${JSON.stringify(obj)}\n`);
 }
 
-export function setFirehoseRelay(relayUrl: string | null): void {
-  if (!proc || !relayUrl || relayUrl === lastSentRelay) return;
-  lastSentRelay = relayUrl;
-  void sendCmd({ cmd: "start", relay: relayUrl }).catch(() => {});
+export function setFirehoseRelay(relayUrl: string | null, viewerPubkey?: string | null): void {
+  if (!proc || !relayUrl) return;
+  const viewer = viewerPubkey ?? viewerGetter?.() ?? null;
+  const scopeKey = `${relayUrl}::${viewer ?? ""}`;
+  if (scopeKey === lastSentScope) return;
+  lastSentScope = scopeKey;
+  void sendCmd(viewer ? { cmd: "start", relay: relayUrl, viewer } : { cmd: "start", relay: relayUrl }).catch(() => {});
 }
 
 export async function pairFirehose(relayUrl?: string): Promise<void> {
-  if (!proc) return;
+  if (!proc) {
+    if (!activeHost?.spawn || !activeOnEvents) return;
+    const spawned = await spawnFirehoseProcess(activeRunId, { sendInitialStart: false });
+    if (!spawned) return;
+  }
   const target = relayUrl ?? relayUrlGetter?.() ?? undefined;
   setState({ status: "pairing", error: null });
   await sendCmd(target ? { cmd: "pair", relay: target } : { cmd: "pair" });
@@ -150,9 +163,81 @@ export async function unpairFirehose(): Promise<void> {
   await sendCmd({ cmd: "unpair" });
 }
 
-export async function clearFirehoseCache(): Promise<void> {
-  if (!proc) return;
-  await sendCmd({ cmd: "clearCache" });
+export async function clearFirehoseCache(hostOverride?: Host): Promise<void> {
+  if (proc) {
+    await new Promise<void>((resolve) => {
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        cacheClearedWaiters.delete(finish);
+        resolve();
+      };
+      const timer = setTimeout(finish, 3000);
+      cacheClearedWaiters.add(finish);
+      void sendCmd({ cmd: "clearCache" }).catch(finish);
+    });
+    return;
+  }
+
+  const host = hostOverride ?? activeHost;
+  if (!host?.spawn) return;
+
+  // In Standby (or after worker exit), run a short one-shot clearCache worker command
+  // so ~/.buzz-vizz/channels-cache.json is actually removed from disk.
+  const b64 = toBase64Utf8(workerSource);
+  let handle: HostProcess | null = null;
+  try {
+    await new Promise<void>((resolve) => {
+      let finished = false;
+      let buf = "";
+      const finish = () => {
+        if (finished) return;
+        finished = true;
+        clearTimeout(timer);
+        resolve();
+      };
+      const timer = setTimeout(finish, 3000);
+      void host
+        .spawn!("firehose", {
+          onStdout(chunk) {
+            if (finished || !chunk) return;
+            buf += chunk;
+            const nl = buf.lastIndexOf("\n");
+            if (nl === -1) return;
+            const lines = buf.slice(0, nl).split("\n");
+            buf = buf.slice(nl + 1);
+            for (const line of lines) {
+              if (!line.trim()) continue;
+              try {
+                const msg = JSON.parse(line) as { type?: string };
+                if (msg.type === "cacheCleared") {
+                  finish();
+                  return;
+                }
+              } catch {
+                // ignore non-JSON output
+              }
+            }
+          },
+        })
+        .then(async (h) => {
+          handle = h;
+          if (finished) {
+            await h.kill().catch(() => {});
+            return;
+          }
+          await h.write(`${b64}\n`);
+          await h.write(`${JSON.stringify({ cmd: "clearCache" })}\n`);
+        })
+        .catch(finish);
+    });
+  } finally {
+    if (handle) {
+      await (handle as HostProcess).kill().catch(() => {});
+    }
+  }
 }
 
 export function firehoseQuery(
@@ -174,6 +259,7 @@ export function firehoseQuery(
       if (!entry) return;
       clearTimeout(entry.timer);
       pendingQueries.delete(id);
+      void sendCmd({ cmd: "cancelQuery", id }).catch(() => {});
       reject(new Error("Aborted"));
     };
     if (opts?.signal?.aborted) {
@@ -185,6 +271,7 @@ export function firehoseQuery(
     const timer = setTimeout(() => {
       opts?.signal?.removeEventListener("abort", onAbort);
       pendingQueries.delete(id);
+      void sendCmd({ cmd: "cancelQuery", id }).catch(() => {});
       reject(new Error("Firehose query timed out"));
     }, ipcTimeoutMs);
 
@@ -217,38 +304,21 @@ export function firehoseQuery(
   });
 }
 
-export function startFirehose(
-  host: Host | undefined,
-  onEvents: (events: readonly NostrEvent[]) => void,
-  getRelayUrl?: () => string | null,
-): () => void {
-  relayUrlGetter = getRelayUrl ?? null;
-  lastSentRelay = null;
-  if (!host?.spawn) {
-    firehoseLiveEvents = 0;
-    firehosePresenceSeen = false;
-    setState({
-      available: false,
-      status: "unavailable",
-      channels: 0,
-      pubkey: null,
-      error: null,
-      paired: false,
-      firstEventAt: null,
-      readyAt: null,
-    });
-    return () => {
-      relayUrlGetter = null;
-      lastSentRelay = null;
-    };
-  }
+function spawnFirehoseProcess(
+  runId: number,
+  opts: { sendInitialStart: boolean },
+): Promise<HostProcess | null> {
+  if (proc) return Promise.resolve(proc);
+  if (spawnPromise) return spawnPromise;
+  const host = activeHost;
+  const onEvents = activeOnEvents;
+  if (!host?.spawn || !onEvents) return Promise.resolve(null);
 
-  let disposed = false;
   const bufChunks: string[] = [];
   let stderrTail = "";
 
   const handleLine = (line: string) => {
-    if (!line.trim()) return;
+    if (runId !== activeRunId || !line.trim()) return;
     let msg: Record<string, unknown>;
     try {
       msg = JSON.parse(line) as Record<string, unknown>;
@@ -293,6 +363,8 @@ export function startFirehose(
         }
       }
       onEvents(evs);
+    } else if (msg.type === "cacheCleared") {
+      for (const cb of [...cacheClearedWaiters]) cb();
     } else if (msg.type === "queryResult" && typeof msg.id === "string") {
       const p = pendingQueries.get(msg.id);
       if (p) {
@@ -315,10 +387,10 @@ export function startFirehose(
   setState({ available: true, status: "starting", error: null, firstEventAt: null, readyAt: null });
 
   const b64 = toBase64Utf8(workerSource);
-  void host
+  const promise = host
     .spawn("firehose", {
       onStdout(chunk) {
-        if (disposed || !chunk) return;
+        if (runId !== activeRunId || !chunk) return;
         const nl = chunk.lastIndexOf("\n");
         if (nl === -1) {
           bufChunks.push(chunk);
@@ -333,24 +405,36 @@ export function startFirehose(
         }
       },
       onStderr(chunk) {
-        if (disposed) return;
+        if (runId !== activeRunId) return;
         stderrTail = (stderrTail + chunk).slice(-1024);
       },
     })
     .then(async (handle) => {
-      if (disposed) {
+      if (runId !== activeRunId) {
         await handle.kill().catch(() => {});
-        return;
+        return null;
       }
       proc = handle;
       await handle.write(`${b64}\n`);
-      const initialRelay = relayUrlGetter?.() ?? null;
-      lastSentRelay = initialRelay;
-      await sendCmd(initialRelay ? { cmd: "start", relay: initialRelay } : { cmd: "start" });
+      if (runId !== activeRunId) {
+        if (proc === handle) proc = null;
+        await handle.kill().catch(() => {});
+        return null;
+      }
+      if (opts.sendInitialStart) {
+        const initialRelay = relayUrlGetter?.() ?? null;
+        const initialViewer = viewerGetter?.() ?? null;
+        lastSentScope = initialRelay ? `${initialRelay}::${initialViewer ?? ""}` : null;
+        const cmd: Record<string, unknown> = { cmd: "start" };
+        if (initialRelay) cmd.relay = initialRelay;
+        if (initialViewer) cmd.viewer = initialViewer;
+        await sendCmd(cmd);
+      }
       void handle.exited.then((code) => {
         if (proc === handle) proc = null;
         rejectAllPending("Relay observer exited");
-        if (!disposed) {
+        for (const cb of [...cacheClearedWaiters]) cb();
+        if (runId === activeRunId) {
           firehoseLiveEvents = 0;
           firehosePresenceSeen = false;
           setState({
@@ -362,9 +446,10 @@ export function startFirehose(
           });
         }
       });
+      return handle;
     })
     .catch((err) => {
-      if (disposed) return;
+      if (runId !== activeRunId) return null;
       const msg = err instanceof Error ? err.message : String(err);
       firehoseLiveEvents = 0;
       firehosePresenceSeen = false;
@@ -375,15 +460,66 @@ export function startFirehose(
         firstEventAt: null,
         readyAt: null,
       });
+      return null;
+    })
+    .finally(() => {
+      if (spawnPromise === promise) spawnPromise = null;
     });
 
+  spawnPromise = promise;
+  return promise;
+}
+
+export function startFirehose(
+  host: Host | undefined,
+  onEvents: (events: readonly NostrEvent[]) => void,
+  getRelayUrl?: () => string | null,
+  getViewerPubkey?: () => string | null,
+): () => void {
+  const runId = ++activeRunId;
+  activeHost = host;
+  activeOnEvents = onEvents;
+  relayUrlGetter = getRelayUrl ?? null;
+  viewerGetter = getViewerPubkey ?? null;
+  lastSentScope = null;
+  if (!host?.spawn) {
+    firehoseLiveEvents = 0;
+    firehosePresenceSeen = false;
+    setState({
+      available: false,
+      status: "unavailable",
+      channels: 0,
+      pubkey: null,
+      error: null,
+      paired: false,
+      firstEventAt: null,
+      readyAt: null,
+    });
+    return () => {
+      if (activeRunId === runId) {
+        activeRunId++;
+        activeHost = undefined;
+        activeOnEvents = null;
+        relayUrlGetter = null;
+        viewerGetter = null;
+        lastSentScope = null;
+      }
+    };
+  }
+
+  void spawnFirehoseProcess(runId, { sendInitialStart: true });
+
   return () => {
-    disposed = true;
+    if (activeRunId === runId) activeRunId++;
+    activeHost = undefined;
+    activeOnEvents = null;
     relayUrlGetter = null;
-    lastSentRelay = null;
+    viewerGetter = null;
+    lastSentScope = null;
     firehoseLiveEvents = 0;
     firehosePresenceSeen = false;
     rejectAllPending("Firehose stopped");
+    for (const cb of [...cacheClearedWaiters]) cb();
     const active = proc;
     proc = null;
     if (active) void active.kill().catch(() => {});

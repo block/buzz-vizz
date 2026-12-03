@@ -50,6 +50,7 @@ import {
   channelOf,
   ensureProfiles,
   getChannelName,
+  getCurrentCommunityScopeKey,
   getProfileSummary,
   getTypingSnapshot,
   isFirehoseLive,
@@ -66,6 +67,8 @@ import {
   type ChannelMeta,
   type NostrEvent,
 } from "./relay-bridge";
+import { isHostLightTheme, subscribeHostTheme } from "./host-theme";
+import { isEditableTarget, isEventInPluginScope } from "./keyboard-scope";
 import { readCachedDay, subscribeCacheCleared, writeCachedDay } from "./trace-day-cache";
 
 export type TraceVignetteProps = {
@@ -162,9 +165,8 @@ const PLATE_LABELS: Record<TracePlateMode, { short: string; aria: string }> = {
   },
 };
 
-function readIsLight(): boolean {
-  if (typeof window === "undefined" || !window.matchMedia) return false;
-  return window.matchMedia("(prefers-color-scheme: light)").matches;
+function readIsLight(el?: Element | null): boolean {
+  return isHostLightTheme(el);
 }
 
 const CAL_WEEKDAYS = ["Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"] as const;
@@ -436,6 +438,7 @@ export function TraceVignette({
   const [redact, setRedact] = React.useState<boolean>(() => artPref.get("trace-redact", "0") === "1");
   const [cacheEpoch, setCacheEpoch] = React.useState(0);
   const [isLight, setIsLight] = React.useState<boolean>(() => readIsLight());
+  const rootRef = React.useRef<HTMLDivElement>(null);
   const [stageSize, setStageSize] = React.useState<{ w: number; h: number }>({ w: 960, h: 600 });
 
   const [dataRev, setDataRev] = React.useState(0);
@@ -501,15 +504,19 @@ export function TraceVignette({
   const [findInput, setFindInput] = React.useState("");
   const [findError, setFindError] = React.useState<string | null>(null);
 
-  // React to "Clear local cache" from the Observing menu
+  // React to "Clear local cache" or community/session switch
   React.useEffect(() => {
     return subscribeCacheCleared(() => {
       dayCacheRef.current.clear();
       extraEventsRef.current.clear();
+      channelNamesRef.current.clear();
+      if (channelId && channelName) {
+        channelNamesRef.current.set(channelId, channelName);
+      }
       setDataRev((v) => v + 1);
       setCacheEpoch((v) => v + 1);
     });
-  }, []);
+  }, [channelId, channelName]);
 
   React.useEffect(() => {
     if (channelId && channelName) {
@@ -517,13 +524,11 @@ export function TraceVignette({
     }
   }, [channelId, channelName]);
 
-  // Listen to macOS / Buzz light & dark theme switches
+  // Listen to Buzz host light & dark theme switches (falling back to OS prefers-color-scheme)
   React.useEffect(() => {
-    const mq = window.matchMedia?.("(prefers-color-scheme: light)");
-    if (!mq?.addEventListener) return;
-    const onChange = () => setIsLight(mq.matches);
-    mq.addEventListener("change", onChange);
-    return () => mq.removeEventListener("change", onChange);
+    const el = rootRef.current;
+    setIsLight(readIsLight(el));
+    return subscribeHostTheme(setIsLight, el);
   }, []);
 
   // Keep `now` gliding forward and smoothly advance if local midnight rolls over while viewing Today
@@ -805,6 +810,7 @@ export function TraceVignette({
     let active = true;
 
     const loadDay = async () => {
+      const loadScopeKey = getCurrentCommunityScopeKey();
       const bucket = getOrCreateBucket(selectedDayStartMs);
       bucket.lastAccessedMs = Date.now();
       const firehoseOn = isFirehoseLive();
@@ -830,8 +836,8 @@ export function TraceVignette({
           totalCount: 0,
           messageCount: 0,
         });
-        const cached = await readCachedDay(bucket.key);
-        if (!active || ctrl.signal.aborted) return;
+        const cached = await readCachedDay(bucket.key, loadScopeKey);
+        if (!active || ctrl.signal.aborted || getCurrentCommunityScopeKey() !== loadScopeKey) return;
         if (cached && (!firehoseOn || cached.source === "firehose")) {
           if (cached.channelNames) {
             for (const [chId, chName] of cached.channelNames) {
@@ -1041,15 +1047,20 @@ export function TraceVignette({
             const nm = getChannelName(ch) || channelNamesRef.current.get(ch);
             if (nm) chPairs.push([ch, nm]);
           }
-          void writeCachedDay({
-            dayKey: bucket.key,
-            dayStartMs: bucket.dayStartMs,
-            dayEndMs: bucket.dayEndMs,
-            source: sourceKind,
-            savedAtMs: Date.now(),
-            events: persistedEvents,
-            channelNames: chPairs,
-          });
+          if (getCurrentCommunityScopeKey() === loadScopeKey) {
+            void writeCachedDay(
+              {
+                dayKey: bucket.key,
+                dayStartMs: bucket.dayStartMs,
+                dayEndMs: bucket.dayEndMs,
+                source: sourceKind,
+                savedAtMs: Date.now(),
+                events: persistedEvents,
+                channelNames: chPairs,
+              },
+              loadScopeKey,
+            );
+          }
         }
       } catch (err) {
         if (!active || ctrl.signal.aborted) return;
@@ -1586,8 +1597,8 @@ export function TraceVignette({
   // Keyboard shortcuts: 1/2/3 plate switch, [ / ] (or Left/Right when unpinned) day pagination, t Today, Esc release
   React.useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null;
-      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA")) {
+      if (!isEventInPluginScope(e, rootRef.current)) return;
+      if (isEditableTarget(e.target)) {
         if (e.key === "Escape") setFindOpen(false);
         return;
       }
@@ -1977,7 +1988,7 @@ export function TraceVignette({
   const hoverShape = hoveredStep ? describeContentShape(hoveredStep.event) : null;
 
   return (
-    <div className={`bv-plate-root${hasPinnedReader ? " has-reader" : ""}`}>
+    <div className={`bv-plate-root${hasPinnedReader ? " has-reader" : ""}`} ref={rootRef}>
       <div className="bv-plate-main">
         {/* Hairline Trace Type filter bar across Score, Dial, and Cascade */}
         <div className="bv-type-bar" role="group" aria-label="Filter trace types">
@@ -2104,8 +2115,8 @@ export function TraceVignette({
             </div>
           )}
 
-          {/* Public-safe hover readout (protocol + shape only, zero raw prose) or resting plate colophon */}
-          {!loading && !hasPinnedReader && hoveredPathway && hoveredStep && hoverCtx && hoverShape ? (
+          {/* Public-safe hover readout (protocol + shape only, zero raw prose) */}
+          {!loading && !hasPinnedReader && hoveredPathway && hoveredStep && hoverCtx && hoverShape && (
             <section className="bv-plate-caption hover-preview" aria-label="Hovered trace readout">
               <div className="bv-plate-cap-row">
                 <span className="bv-plate-cap-step">
@@ -2134,45 +2145,46 @@ export function TraceVignette({
                 <span className="bv-plate-cap-hint">click to inspect linkage</span>
               </div>
             </section>
-          ) : (
-            <footer className="bv-plate-colophon" aria-label="Plate summary and reading guide">
-              <span className="bv-plate-col-stat">
-                <strong>{windowTag}</strong> · {graph.totalEvents.toLocaleString()} ev · {graph.activeChannelCount} ch ·{" "}
-                {graph.cascadeCount.toLocaleString()} chains
-              </span>
-              <span className="bv-plate-col-key">
-                {plateMode === "dial" ? (
-                  <>
-                    <span className="bv-plate-key-h">↗ human</span>
-                    <span className="bv-plate-key-a">↙ agent</span>
-                    <span className="bv-plate-key-c">— citation</span>
-                    <span className="bv-plate-key-rings">rings: inner quiet → outer busiest</span>
-                  </>
-                ) : plateMode === "cascade" ? (
-                  <>
-                    <span className="bv-plate-key-h">↑ human</span>
-                    <span className="bv-plate-key-a">↓ agent</span>
-                    <span className="bv-plate-key-c">— citation</span>
-                    <span className="bv-plate-key-rings">y-axis: reply depth from origin</span>
-                  </>
-                ) : (
-                  <>
-                    <span className="bv-plate-key-h">↑ human</span>
-                    <span className="bv-plate-key-a">↓ agent</span>
-                    <span className="bv-plate-key-c">— citation</span>
-                  </>
-                )}
-              </span>
-              <span className="bv-plate-col-hint">
-                {hasPinnedReader
-                  ? "click any bead or row to sync · Esc closes sheet"
-                  : plateMode === "dial"
-                    ? "scroll ↕ zoom · ↔ pan · click inspect · [ ] days"
-                    : "scroll ↕ zoom · ↔ pan · drag brush · [ ] days"}
-              </span>
-            </footer>
           )}
         </div>
+
+        {/* Non-overlapping bottom colophon sits in flex flow below the canvas so it never covers Dial/Cascade */}
+        <footer className="bv-plate-colophon" aria-label="Plate summary and reading guide">
+          <span className="bv-plate-col-stat">
+            <strong>{windowTag}</strong> · {graph.totalEvents.toLocaleString()} ev · {graph.activeChannelCount} ch ·{" "}
+            {graph.cascadeCount.toLocaleString()} chains
+          </span>
+          <span className="bv-plate-col-key">
+            {plateMode === "dial" ? (
+              <>
+                <span className="bv-plate-key-h">↗ human</span>
+                <span className="bv-plate-key-a">↙ agent</span>
+                <span className="bv-plate-key-c">— citation</span>
+                <span className="bv-plate-key-rings">rings: inner quiet → outer busiest</span>
+              </>
+            ) : plateMode === "cascade" ? (
+              <>
+                <span className="bv-plate-key-h">↑ human</span>
+                <span className="bv-plate-key-a">↓ agent</span>
+                <span className="bv-plate-key-c">— citation</span>
+                <span className="bv-plate-key-rings">y-axis: reply depth from origin</span>
+              </>
+            ) : (
+              <>
+                <span className="bv-plate-key-h">↑ human</span>
+                <span className="bv-plate-key-a">↓ agent</span>
+                <span className="bv-plate-key-c">— citation</span>
+              </>
+            )}
+          </span>
+          <span className="bv-plate-col-hint">
+            {hasPinnedReader
+              ? "click any bead or row to sync · Esc closes sheet"
+              : plateMode === "dial"
+                ? "scroll ↕ zoom · ↔ pan · click inspect · [ ] days"
+                : "scroll ↕ zoom · ↔ pan · drag brush · [ ] days"}
+          </span>
+        </footer>
       </div>
 
       {/* Sparse, public-safe Nostr Linkage Sheet beside the 24-hour plate whenever a trace is pinned */}

@@ -2,7 +2,7 @@
 
 Buzz Vizz is structured as a **read-only relay observation platform** with a **Small Multiples gallery**. The observation layer (`src/observer/`) owns relay transport (direct Firehose WebSocket + Buzz `ctx.relay` HTTP fallback), NIP-42 authentication, event deduplication, presence polling, channel directory caching, and cache clearing.
 
-Visualizations never manage relay connections directly. Instead, every visualization is registered declaratively in `src/gallery/registry.tsx` and receives a shared `observer: RelayObserver` prop.
+Visualizations never manage relay connections directly. Instead, every visualization is registered declaratively in `src/gallery/registry.tsx` and receives a shared `observer: RelayObserver` prop from `BuzzVizzPage`. New views should consume `props.observer` directly (as `Stream` does); older views in this repo still import some helpers directly from `src/observer/` and `src/relay-bridge.ts`.
 
 ## 1. Create your visualization component
 
@@ -70,7 +70,6 @@ export function MyVizThumbnail({ active, motion }: VizThumbnailProps) {
 Append a single `defineViz({ ... })` entry to `VIZ_REGISTRY`:
 
 ```tsx
-```tsx
 defineViz({
   id: "my-viz",
   title: "My Viz",
@@ -86,7 +85,6 @@ defineViz({
   Component: (props) => <MyViz {...props} />,
   showLogo: true,
 }),
-```
 ```
 
 Once registered, Buzz Vizz automatically adds your visualization to:
