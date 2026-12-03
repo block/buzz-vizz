@@ -2,6 +2,7 @@
 // and agents, for Coronagraph. Finished days are cached locally as counts only (never ids or text).
 import {
   FIREHOSE_READ_LIMIT,
+  getCurrentCommunityScopeKey,
   getRelayState,
   isAgentEvent,
   isFirehoseLive,
@@ -26,7 +27,12 @@ export const SLOTS = 96; // quarter hours
 export type DayRow = { start: number; human: Uint16Array; agent: Uint16Array; total: number; humans: number[]; agents: number[] };
 export type HistoryProgress = { phase: "idle" | "loading" | "done" | "failed"; daysDone: number; daysWanted: number; first: number | null; error?: string | null };
 
-const CACHE = "buzz-vizz:drafting-days:v5";
+const LEGACY_CACHE = "buzz-vizz:drafting-days:v5";
+const CACHE_PREFIX = "buzz-vizz:drafting-days:v6:";
+
+function cacheKeyForScope(scopeKey: string | null): string | null {
+  return scopeKey ? `${CACHE_PREFIX}${scopeKey}` : null;
+}
 
 /** This Mac's salt for author tags, made once. */
 function salt(): string {
@@ -50,7 +56,22 @@ function tag(pubkey: string, s: string): number {
 const MAX_DAYS = 180;
 const EMPTY_STOP = 7;
 const SETTLE = 600;
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const sleep = (ms: number, signal?: AbortSignal) =>
+  new Promise<void>((resolve) => {
+    if (signal?.aborted) {
+      resolve();
+      return;
+    }
+    const onAbort = () => {
+      clearTimeout(t);
+      resolve();
+    };
+    const t = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
 
 type Stored = { first?: number | null; days: Record<string, { h: number[]; a: number[]; hp?: number[]; ap?: number[] }> };
 
@@ -60,14 +81,27 @@ class History {
   first: number | null = null;
   private listeners = new Set<() => void>();
   private running: Promise<void> | null = null;
+  private runController: AbortController | null = null;
+  private runEpoch = 0;
   private loaded = false;
+  private loadedScopeKey: string | null = null;
   progress: HistoryProgress = { phase: "idle", daysDone: 0, daysWanted: 0, first: null };
 
   private ensureCache() {
-    if (this.loaded) return;
+    const scopeKey = getCurrentCommunityScopeKey();
+    if (this.loaded && this.loadedScopeKey === scopeKey) return;
+    if (this.loadedScopeKey !== scopeKey) {
+      this.days.clear();
+      this.cached.clear();
+      this.first = null;
+      this.progress = { phase: "idle", daysDone: 0, daysWanted: 0, first: null };
+    }
     this.loaded = true;
+    this.loadedScopeKey = scopeKey;
+    const storageKey = cacheKeyForScope(scopeKey);
+    if (!storageKey) return;
     try {
-      const raw = localStorage.getItem(CACHE);
+      const raw = localStorage.getItem(storageKey);
       if (!raw) return;
       const parsed = JSON.parse(raw) as Stored;
       if (typeof parsed.first === "number") this.first = parsed.first;
@@ -95,13 +129,15 @@ class History {
     }
   }
 
-  private save() {
+  private save(scopeKey: string | null) {
+    const storageKey = cacheKeyForScope(scopeKey);
+    if (!storageKey) return;
     try {
       const days: Stored["days"] = {};
       for (const [k, v] of this.cached) {
         days[String(k)] = { h: Array.from(v.human), a: Array.from(v.agent), hp: v.humans, ap: v.agents };
       }
-      localStorage.setItem(CACHE, JSON.stringify({ first: this.first, days }));
+      localStorage.setItem(storageKey, JSON.stringify({ first: this.first, days }));
     } catch {
       // Storage full or unavailable.
     }
@@ -121,20 +157,57 @@ class History {
 
   private firehoseSubBound = false;
 
+  abort(): void {
+    this.runEpoch++;
+    if (this.runController) {
+      const ctrl = this.runController;
+      this.runController = null;
+      ctrl.abort();
+    }
+    this.running = null;
+    if (this.progress.phase === "loading") {
+      this.progress = { ...this.progress, phase: "idle" };
+      this.emit();
+    }
+  }
+
+  resetForScopeChange(): void {
+    this.abort();
+    this.days.clear();
+    this.cached.clear();
+    this.first = null;
+    this.loaded = false;
+    this.loadedScopeKey = null;
+    this.progress = { phase: "idle", daysDone: 0, daysWanted: 0, first: null };
+    this.ensureCache();
+    this.emit();
+    if (this.listeners.size > 0 && this.progress.phase !== "done") {
+      void this.ensure();
+    }
+  }
+
   ensure(): Promise<void> {
     this.ensureCache();
     if (!this.firehoseSubBound) {
       this.firehoseSubBound = true;
       subscribeFirehoseState(() => {
         // When Firehose comes live after an earlier HTTP failure or stall, resume immediately.
-        if (isFirehoseLive() && !this.running && this.progress.phase !== "done") {
+        if (this.listeners.size > 0 && isFirehoseLive() && !this.running && this.progress.phase !== "done") {
           void this.ensure();
         }
       });
     }
-    return (this.running ??= this.run().finally(() => {
-      this.running = null;
-    }));
+    if (this.running) return this.running;
+    const epoch = ++this.runEpoch;
+    const controller = new AbortController();
+    this.runController = controller;
+    const scopeKey = getCurrentCommunityScopeKey();
+    const runPromise = this.run(epoch, controller.signal, scopeKey).finally(() => {
+      if (this.running === runPromise) this.running = null;
+      if (this.runController === controller) this.runController = null;
+    });
+    this.running = runPromise;
+    return runPromise;
   }
 
   subscribe(cb: () => void) {
@@ -148,7 +221,8 @@ class History {
     return [...this.days.values()].sort((a, b) => a.start - b.start);
   }
 
-  private async run() {
+  private async run(epoch: number, signal: AbortSignal, scopeKey: string | null) {
+    const isStale = () => epoch !== this.runEpoch || signal.aborted;
     const p = this.progress;
     const now = Math.floor(Date.now() / 1000);
     const today = midnight(now);
@@ -170,12 +244,15 @@ class History {
     // Wait for either the Firehose WebSocket or Buzz's relay session to be ready.
     let probeErr: string | null = null;
     for (let i = 0; ; i++) {
+      if (isStale()) return;
       if (isFirehoseLive() || getRelayState().status === "live") {
         try {
-          await queryEvents({ kinds: [9], since: today, limit: 1 }, { timeoutMs: 15_000 });
+          await queryEvents({ kinds: [9], since: today, limit: 1 }, { timeoutMs: 15_000, signal });
+          if (isStale()) return;
           probeErr = null;
           break;
         } catch (err) {
+          if (isStale()) return;
           probeErr = err instanceof Error ? err.message : String(err);
           if (i >= 3) {
             p.phase = "failed";
@@ -186,33 +263,39 @@ class History {
         }
       }
       if (i > 20) {
+        if (isStale()) return;
         p.phase = "failed";
         p.error = probeErr ?? "Relay is not ready";
         this.emit();
         return;
       }
-      await sleep(1500);
+      await sleep(1500, signal);
     }
 
     let empties = 0;
     let consecutiveFailed = 0;
     for (const start of want) {
+      if (isStale()) return;
       const end = midnight(start + 86400 + 7200);
       let row: DayRow | null = null;
       let lastErr: string | null = null;
       for (let attempt = 0; attempt < 4 && !row; attempt++) {
-        if (attempt) await sleep(2000 * attempt);
+        if (isStale()) return;
+        if (attempt) await sleep(2000 * attempt, signal);
+        if (isStale()) return;
         try {
-          row = await this.fetchDay(start, end);
+          row = await this.fetchDay(start, end, signal, scopeKey);
         } catch (err) {
+          if (isStale()) return;
           lastErr = err instanceof Error ? err.message : String(err);
         }
       }
+      if (isStale()) return;
       if (!row) {
         p.error = lastErr;
         consecutiveFailed++;
         if (consecutiveFailed >= 10) break;
-        await sleep(Math.min(15_000, 2000 * consecutiveFailed));
+        await sleep(Math.min(15_000, 2000 * consecutiveFailed), signal);
         continue;
       }
       consecutiveFailed = 0;
@@ -227,16 +310,24 @@ class History {
           break;
         }
       } else empties = 0;
-      this.save();
+      this.save(scopeKey ?? getCurrentCommunityScopeKey());
       this.emit();
     }
-    this.save();
+    if (isStale()) return;
+    this.save(scopeKey ?? getCurrentCommunityScopeKey());
     p.first = this.first;
     p.phase = consecutiveFailed >= 10 ? "failed" : "done";
     this.emit();
   }
 
-  private async fetchSlice(dayStart: number, dayEnd: number, sliceStart: number, sliceEnd: number, s: string) {
+  private async fetchSlice(
+    dayStart: number,
+    dayEnd: number,
+    sliceStart: number,
+    sliceEnd: number,
+    s: string,
+    signal: AbortSignal,
+  ) {
     const human = new Uint16Array(SLOTS);
     const agent = new Uint16Array(SLOTS);
     const humans = new Set<number>();
@@ -246,10 +337,11 @@ class History {
     const seen = new Set<string>();
     const span = (dayEnd - dayStart) / SLOTS;
     for (;;) {
+      if (signal.aborted) throw new Error("Aborted");
       const pageLimit = isFirehoseLive() ? FIREHOSE_READ_LIMIT : MAX_READ_LIMIT;
       const got = await queryEvents(
         { kinds: [9], since: sliceStart, until, limit: pageLimit },
-        { timeoutMs: 30_000 },
+        { timeoutMs: 30_000, signal },
       );
       let oldest = Infinity;
       let fresh = 0;
@@ -275,8 +367,15 @@ class History {
   }
 
   clearCache(): void {
+    this.abort();
     try {
-      localStorage.removeItem(CACHE);
+      localStorage.removeItem(LEGACY_CACHE);
+      const keysToRemove: string[] = [];
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (k && k.startsWith(CACHE_PREFIX)) keysToRemove.push(k);
+      }
+      for (const k of keysToRemove) localStorage.removeItem(k);
     } catch {
       // Storage unavailable.
     }
@@ -284,15 +383,17 @@ class History {
     this.cached.clear();
     this.first = null;
     this.loaded = false;
+    this.loadedScopeKey = null;
     this.progress = { phase: "idle", daysDone: 0, daysWanted: 0, first: null };
     this.emit();
   }
 
-  private async fetchDay(start: number, end: number): Promise<DayRow> {
+  private async fetchDay(start: number, end: number, signal: AbortSignal, scopeKey: string | null): Promise<DayRow> {
     const s = salt();
     // Reuse Trace's persisted IndexedDB day events when available so Coronagraph avoids a duplicate relay fetch.
     try {
-      const traceCached = await readCachedDay(localDayKeyFromSec(start));
+      const traceCached = await readCachedDay(localDayKeyFromSec(start), scopeKey);
+      if (signal.aborted) throw new Error("Aborted");
       if (traceCached && traceCached.events.length > 0) {
         const human = new Uint16Array(SLOTS);
         const agent = new Uint16Array(SLOTS);
@@ -313,7 +414,8 @@ class History {
         }
         return { start, human, agent, total, humans: [...humans], agents: [...agents] };
       }
-    } catch {
+    } catch (err) {
+      if (signal.aborted) throw err;
       // Fall through to relay query if IndexedDB is unavailable.
     }
     const SLICES = 4;
@@ -322,7 +424,7 @@ class History {
       Array.from({ length: SLICES }, (_, i) => {
         const s0 = start + i * step;
         const s1 = Math.min(end - 1, start + (i + 1) * step - 1);
-        return s0 <= s1 ? this.fetchSlice(start, end, s0, s1, s) : null;
+        return s0 <= s1 ? this.fetchSlice(start, end, s0, s1, s, signal) : null;
       }),
     );
     const human = new Uint16Array(SLOTS);

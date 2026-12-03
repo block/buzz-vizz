@@ -41,9 +41,20 @@ export function PresenceTelemetry() {
         firedAt.current.set(t.kind, now);
         const el = pips.current.get(t.kind);
         if (el) {
-          el.classList.remove("on");
-          void el.offsetWidth;
-          el.classList.add("on");
+          const reduced =
+            typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
+          if (typeof el.animate === "function") {
+            el.animate(
+              [
+                { opacity: 1, transform: "scale(1.35)" },
+                { opacity: 0.12, transform: "scale(1)" },
+              ],
+              { duration: reduced ? 1 : 600, easing: "ease-out" },
+            );
+          } else {
+            el.classList.remove("on");
+            requestAnimationFrame(() => el.classList.add("on"));
+          }
         }
       }
       pending.current.push({ id: seq.current++, kind: t.kind, who: t.pubkey.slice(0, 8), agent: t.agent, what: what(t) });

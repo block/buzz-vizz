@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { React } from "./react";
 import { BuzzLogo } from "./art-logo";
 import { GalleryHome, getVizById, VIZ_REGISTRY, type VizId } from "./gallery";
+import { isHostLightTheme, subscribeHostTheme } from "./host-theme";
 import {
   clearAllCaches,
   mountObserverSurface,
@@ -33,6 +34,7 @@ export function BuzzVizzPage({
   const [observerMenuOpen, setObserverMenuOpen] = React.useState(false);
   const [cacheState, setCacheState] = React.useState<"idle" | "clearing" | "cleared">("idle");
   const [cacheEpoch, setCacheEpoch] = React.useState(0);
+  const [isLightTheme, setIsLightTheme] = React.useState<boolean>(() => isHostLightTheme());
 
   const root = React.useRef<HTMLDivElement>(null);
   const observerMenuRef = React.useRef<HTMLDivElement>(null);
@@ -83,19 +85,19 @@ export function BuzzVizzPage({
     };
   }, [observerMenuOpen]);
 
-  // Cross-dissolve light/dark theme switches.
+  // Sync with Buzz host light/dark theme (falling back to OS prefers-color-scheme) and cross-dissolve switches.
   React.useEffect(() => {
-    const mq = window.matchMedia?.("(prefers-color-scheme: light)");
-    if (!mq?.addEventListener) return;
+    const el = root.current;
+    setIsLightTheme(isHostLightTheme(el));
     let timer = 0;
-    const onChange = () => {
+    const stop = subscribeHostTheme((nextLight) => {
+      setIsLightTheme(nextLight);
       root.current?.classList.add("theme-fading");
       window.clearTimeout(timer);
       timer = window.setTimeout(() => root.current?.classList.remove("theme-fading"), 1300);
-    };
-    mq.addEventListener("change", onChange);
+    }, el);
     return () => {
-      mq.removeEventListener("change", onChange);
+      stop();
       window.clearTimeout(timer);
     };
   }, []);
@@ -194,8 +196,25 @@ export function BuzzVizzPage({
           ? "Connecting…"
           : "Buzz reader";
 
+  const onShellPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    const target = e.target as HTMLElement | null;
+    if (
+      target &&
+      target.closest("input, textarea, select, button, a, [contenteditable=''], [contenteditable='true'], [tabindex]")
+    ) {
+      return;
+    }
+    root.current?.focus({ preventScroll: true });
+  };
+
   return (
-    <div className={`buzz-vizz bv-shell${compact ? " bv-compact" : ""}`} ref={root}>
+    <div
+      className={`buzz-vizz bv-shell${compact ? " bv-compact" : ""}`}
+      data-bv-theme={isLightTheme ? "light" : "dark"}
+      tabIndex={-1}
+      onPointerDown={onShellPointerDown}
+      ref={root}
+    >
       {activeViz && (
         <header className="bv-chrome">
           <div className="bv-bar">
@@ -381,6 +400,7 @@ export function BuzzVizzPage({
             onStartObserving={onStartObserving}
             onPauseObserving={onPauseObserving}
             onPairDirectStream={onPairDirectStream}
+            onUnpairDirectStream={onUnpairDirectStream}
             onClearCache={onClearCache}
           />
         ) : (

@@ -10,6 +10,7 @@ export type GalleryHomeProps = {
   onStartObserving: () => void;
   onPauseObserving: () => void;
   onPairDirectStream: () => void;
+  onUnpairDirectStream?: () => void;
   onClearCache: () => void;
 };
 
@@ -82,6 +83,7 @@ export function GalleryHome({
   onStartObserving,
   onPauseObserving,
   onPairDirectStream,
+  onUnpairDirectStream,
   onClearCache,
 }: GalleryHomeProps) {
   const obs = describeObservation(observerState);
@@ -131,6 +133,16 @@ export function GalleryHome({
                       onClick={onPairDirectStream}
                     >
                       Connect direct stream
+                    </button>
+                  )}
+                  {observerState.firehose.status === "live" && onUnpairDirectStream && (
+                    <button
+                      type="button"
+                      className="bv-cta-secondary"
+                      onClick={onUnpairDirectStream}
+                      title="Disconnect direct relay stream and forget local pairing"
+                    >
+                      Disconnect
                     </button>
                   )}
                   <button

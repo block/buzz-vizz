@@ -15,6 +15,7 @@ import { followNeighborhoods, knownNeighborhoodPeople, neighborhoodsReady, regro
 import { PresenceScene, type HoverInfo, type PresenceStats } from "./art-presence-scene";
 import { PresenceTelemetry } from "./art-presence-telemetry";
 import { artPref } from "./art-audio";
+import { isEditableTarget, isEventInPluginScope } from "./keyboard-scope";
 import { getLastQueryError, knownProfileKeys, pollPresenceForAuthors, useRelayState } from "./relay-bridge";
 
 const PRESENCE_EMPTY: PresenceStats = { online: 0, away: 0, active: 0, humans: 0, agents: 0, busy: 0 };
@@ -149,10 +150,10 @@ export function PresenceVignette({ onControls }: { onControls?: (node: ReactNode
 
   React.useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (!isEventInPluginScope(e, stage.current)) return;
       const key = e.key.toLowerCase();
       if ((key !== "b" && key !== "g" && key !== "m" && key !== "p") || e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
-      const t = e.target as HTMLElement | null;
-      if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
+      if (isEditableTarget(e.target)) return;
       if (key === "b") sceneRef.current?.toggleDof();
       else if (key === "g") applyGrouping(!sceneRef.current?.isGrouped);
       else if (key === "p") playSeq();
@@ -285,23 +286,34 @@ export function PresenceVignette({ onControls }: { onControls?: (node: ReactNode
             {getLastQueryError() && <small>{getLastQueryError()}</small>}
           </div>
         )}
-        {hover && (
-          <div className="art-hood" style={{ left: hover.x + 16, top: hover.y + 12 }} aria-hidden>
-            <div className="art-hood-t">{hover.loose ? "No shared channels" : `Cluster ${hover.label}`}</div>
-            <div>
-              <strong>{hover.here}</strong> here · <strong>{hover.active}</strong> active · <strong>{hover.online}</strong> online ·{" "}
-              <strong>{hover.away}</strong> away
-            </div>
-            <div>
-              <strong className="art-hood-agent">{hover.agents}</strong> agents · <strong>{hover.busy}</strong> busy
-            </div>
-            {!hover.loose && (
-              <div className="muted">
-                shaped by {hover.channels} channels{hover.related.length ? ` · closest to ${hover.related.map((r) => `#${r}`).join(", ")}` : ""}
+        {hover && (() => {
+          const bw = body.current?.clientWidth || (typeof window !== "undefined" ? window.innerWidth : 800);
+          const bh = body.current?.clientHeight || (typeof window !== "undefined" ? window.innerHeight : 600);
+          const estW = 290;
+          const estH = hover.loose ? 78 : 98;
+          const pad = 12;
+          const left = hover.x + 16 + estW > bw - pad ? Math.max(pad, hover.x - estW - 12) : Math.max(pad, hover.x + 16);
+          const top = hover.y + 12 + estH > bh - pad ? Math.max(pad, hover.y - estH - 12) : Math.max(pad, hover.y + 12);
+          return (
+            <div className="art-hood" style={{ left, top, maxWidth: `calc(100% - ${pad * 2}px)` }} aria-hidden>
+              <div className="art-hood-t">{hover.loose ? "No shared channels" : `Cluster ${hover.label}`}</div>
+              <div>
+                <strong>{hover.here}</strong> here · <strong>{hover.active}</strong> active · <strong>{hover.online}</strong> online ·{" "}
+                <strong>{hover.away}</strong> away
               </div>
-            )}
-          </div>
-        )}
+              <div>
+                <strong className="art-hood-agent">{hover.agents}</strong> {hover.agents === 1 ? "agent" : "agents"} ·{" "}
+                <strong>{hover.busy}</strong> busy
+              </div>
+              {!hover.loose && (
+                <div className="muted">
+                  shaped by {hover.channels} {hover.channels === 1 ? "channel" : "channels"}
+                  {hover.related.length ? ` · closest to ${hover.related.map((r) => `#${r}`).join(", ")}` : ""}
+                </div>
+              )}
+            </div>
+          );
+        })()}
         {caption?.card === 1 && (
           <div className="art-title art-title-open" key="ask" ref={title} style={{ "--dur": "5.2s" } as CSSProperties} aria-hidden>
             <div className="art-title-l1">humans and agents on the relay</div>

@@ -11,6 +11,7 @@
 //   Humans = round / circular / capsule marks
 //   Agents = sharp rectangular / square / diamond marks
 import { React } from "./react";
+import { isEditableTarget, isEventInPluginScope } from "./keyboard-scope";
 import type { FirehoseState, FirehoseStatus, NostrEvent } from "./relay-bridge";
 import type { VizComponentProps } from "./gallery";
 import {
@@ -490,7 +491,7 @@ export function StreamVignette({ observer, compact = false, onControls }: VizCom
       const wallMs = Date.now();
       const liveTargetMs = wallMs - LIVE_LAG_MS;
       const isPaused = pausedRef.current;
-      const pal = readStreamPalette();
+      const pal = readStreamPalette(hostRef.current);
       const layout = computeCardLayout(w, h, compactRef.current);
 
       // Card stays poised until first live event arrives, then advances strictly on real time
@@ -769,14 +770,9 @@ export function StreamVignette({ observer, compact = false, onControls }: VizCom
   // Keyboard shortcuts: Space toggles pause; Esc closes & resumes; arrows / PageUp / PageDown scroll while paused
   React.useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (!isEventInPluginScope(e, hostRef.current)) return;
       const target = e.target as HTMLElement | null;
-      const inEditable = Boolean(
-        target &&
-          (target.tagName === "INPUT" ||
-            target.tagName === "TEXTAREA" ||
-            target.tagName === "SELECT" ||
-            target.isContentEditable),
-      );
+      const inEditable = isEditableTarget(target);
       if (e.key === "Escape" && selected) {
         dismissSelection(true);
         return;

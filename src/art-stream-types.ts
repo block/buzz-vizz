@@ -1,3 +1,4 @@
+import { isHostLightTheme } from "./host-theme";
 import type { NostrEvent } from "./relay-bridge";
 
 export type ColumnGroupId = "chat" | "live" | "channels" | "app" | "private";
@@ -551,8 +552,8 @@ export type StreamPalette = {
   sprocket: string;
 };
 
-export function readStreamPalette(): StreamPalette {
-  const light = Boolean(window.matchMedia?.("(prefers-color-scheme: light)")?.matches);
+export function readStreamPalette(el?: Element | null): StreamPalette {
+  const light = isHostLightTheme(el);
   if (light) {
     return {
       light: true,

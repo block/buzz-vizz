@@ -48,6 +48,9 @@ let layout: Layout | null = null;
 const spots = new Map<string, readonly [number, number]>();
 const groupOf = new Map<string, number>();
 let loading: Promise<void> | null = null;
+let loadController: AbortController | null = null;
+let retryTimer: ReturnType<typeof setTimeout> | null = null;
+let loadEpoch = 0;
 let loadedAt = 0;
 const listeners = new Set<() => void>();
 let whoIsHere: () => string[] = () => [];
@@ -104,7 +107,22 @@ export function regroupNeighborhoods(here: string[]): boolean {
   return true;
 }
 
+export function cancelNeighborhoodsLoad(): void {
+  loadEpoch++;
+  if (retryTimer !== null) {
+    clearTimeout(retryTimer);
+    retryTimer = null;
+  }
+  if (loadController) {
+    const ctrl = loadController;
+    loadController = null;
+    ctrl.abort();
+  }
+  loading = null;
+}
+
 export function clearNeighborhoodsCache(): void {
+  cancelNeighborhoodsLoad();
   rows = new Map<string, Row>();
   channels = 0;
   layout = null;
@@ -115,8 +133,15 @@ export function clearNeighborhoodsCache(): void {
 }
 
 async function load() {
+  const epoch = ++loadEpoch;
+  const ctrl = new AbortController();
+  loadController = ctrl;
   try {
-    const got = await queryEventsPaged({ kinds: [39002], limit: 500 }, { maxEvents: 20_000, timeoutMs: 120_000 });
+    const got = await queryEventsPaged(
+      { kinds: [39002], limit: 500 },
+      { maxEvents: 20_000, timeoutMs: 120_000, signal: ctrl.signal },
+    );
+    if (epoch !== loadEpoch || ctrl.signal.aborted) return;
     const lists: string[][] = [];
     for (const e of got) {
       const m = new Set<string>();
@@ -131,11 +156,20 @@ async function load() {
     loadedAt = Date.now();
     listeners.forEach((l) => l());
   } catch {
+    if (epoch !== loadEpoch || ctrl.signal.aborted) return;
     // No member lists yet (still connecting, offline, or refused): everyone keeps their hashed
     // spot, and we try again shortly while someone is watching.
-    setTimeout(() => {
-      if (listeners.size && !loading && !loadedAt) loading = load().finally(() => (loading = null));
+    if (retryTimer !== null) clearTimeout(retryTimer);
+    retryTimer = setTimeout(() => {
+      retryTimer = null;
+      if (epoch === loadEpoch && listeners.size && !loading && !loadedAt) {
+        loading = load().finally(() => {
+          if (epoch === loadEpoch) loading = null;
+        });
+      }
     }, 15_000);
+  } finally {
+    if (loadController === ctrl) loadController = null;
   }
 }
 

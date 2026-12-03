@@ -13,10 +13,11 @@ import { clearCachedDays } from "../trace-day-cache";
  * - Firehose worker's persisted channel directory cache
  */
 export async function clearAllCaches(): Promise<void> {
+  // Abort in-flight background fetches first so they cannot repopulate cleared caches.
+  dayHistory.clearCache();
+  clearNeighborhoodsCache();
   resetLiveDedup();
   resetArtCounters();
-  clearNeighborhoodsCache();
-  dayHistory.clearCache();
   await Promise.all([
     clearCachedDays().catch(() => {}),
     clearFirehoseCache().catch(() => {}),

@@ -36,9 +36,9 @@ Then open **Settings → Plugins → Manage plugins → Add → Browse** and sel
 Buzz Vizz is strictly read-only — it never publishes messages or modifies channel state, and sends no data to third-party hosts.
 
 - **Standby by default:** Nothing runs in the background until you start observing or open a view, and observation stops 60 seconds after you leave.
-- **Optional direct stream:** Works out of the box through Buzz's built-in `ctx.relay` reader. Optionally, **Connect direct stream** runs a zero-dependency local worker (`src/firehose-worker.cjs`, SHA-256 pinned in `manifest.json`) to stream all entitled relay events directly.
+- **Optional direct stream:** Works out of the box through Buzz's built-in `ctx.relay` reader. Optionally, **Connect direct stream** runs a zero-dependency local worker (`src/firehose-worker.cjs`, SHA-256 pinned in `manifest.json`, requires Node 22+ on `PATH` for global `WebSocket` and `fetch`) to stream all entitled relay events directly. Pairing stores local credentials in `~/.buzz-vizz/pairing.json` (mode `0600`) and channel metadata cache in `~/.buzz-vizz/channels-cache.json`.
 - **Bounded memory & no decryption:** Buzz Vizz never decrypts events; the worker trims payloads over 2 KiB before IPC while preserving original byte lengths.
-- **Local cleanup:** Disconnect the direct stream anytime from the **Observing** menu, or wipe all local caches with **Clear cache**.
+- **Local cleanup:** Disconnect the direct stream anytime from the **Observing** menu or Gallery home (removing `~/.buzz-vizz/pairing.json`), or wipe all local caches with **Clear cache**.
 
 ## Development
 
