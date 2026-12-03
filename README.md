@@ -1,3 +1,11 @@
+<p align="left">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./docs/assets/logo-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="./docs/assets/logo-light.svg">
+    <img src="./docs/assets/logo-light.svg" alt="Buzz Vizz" width="44" height="44">
+  </picture>
+</p>
+
 # Buzz Vizz
 
 Read-only live and historical relay visualizations for [Buzz](https://github.com/block/buzz-app).
@@ -6,7 +14,13 @@ Visualizations live in a single gallery registry (`src/gallery/registry.tsx`) ba
 
 ## Install in Buzz
 
-**From Git:** Open **Settings → Plugins → Manage plugins → Add → Git repository**, enter this repo's HTTPS URL (`main`), and enable **Buzz Vizz**.
+**One-click install:** Open this link in Buzz:
+
+```
+buzz://plugin-install/?repository=https%3A%2F%2Fgithub.com%2Fblock%2Fbuzz-vizz&ref=main
+```
+
+**From Git:** Open **Settings → Plugins → Manage plugins → Add → Git repository**, enter `https://github.com/block/buzz-vizz` (branch `main`), and enable **Buzz Vizz**.
 
 **From a local checkout:**
 
@@ -23,7 +37,7 @@ Buzz Vizz is strictly read-only — it never publishes messages or modifies chan
 
 - **Standby by default:** Nothing runs in the background until you start observing or open a view, and observation stops 60 seconds after you leave.
 - **Optional direct stream:** Works out of the box through Buzz's built-in `ctx.relay` reader. Optionally, **Connect direct stream** runs a zero-dependency local worker (`src/firehose-worker.cjs`, SHA-256 pinned in `manifest.json`) to stream all entitled relay events directly.
-- **Private payloads stay redacted:** Encrypted and private-scoped event contents are stripped in the worker before reaching the UI.
+- **Bounded memory & no decryption:** Buzz Vizz never decrypts events; the worker trims payloads over 2 KiB before IPC while preserving original byte lengths.
 - **Local cleanup:** Disconnect the direct stream anytime from the **Observing** menu, or wipe all local caches with **Clear cache**.
 
 ## Development

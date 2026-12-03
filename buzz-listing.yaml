@@ -9,10 +9,14 @@ description: |
   Out of the box, Buzz Vizz reads through Buzz's built-in relay service. An
   optional local Node worker (`firehose`, SHA-256 pinned in `manifest.json`)
   can be paired once with Buzz's credential service to stream all entitled
-  relay events over a read-only WebSocket and load history faster. Encrypted
-  and private-scoped payloads are stripped in the worker before reaching the UI.
+  relay events over a read-only WebSocket and load history faster. Buzz Vizz
+  never decrypts events, and the worker trims payloads over 2 KiB before IPC
+  to keep memory bounded.
 category: people-and-communities
 tags: [visualization, nostr, relay, agents, telemetry]
+links:
+  docs: https://github.com/block/buzz-vizz/blob/main/docs/ADDING_A_VIZ.md
+  support: https://github.com/block/buzz-vizz/issues
 setup:
   - title: Open Buzz Vizz
     detail: Select Buzz Vizz in the sidebar or click its icon in any channel header for the side panel.
