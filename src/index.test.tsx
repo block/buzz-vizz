@@ -3873,7 +3873,7 @@ describe("xyz.block.buzz-vizz", () => {
       fireEvent.click(screen.getByRole("button", { name: "Mycelium" }));
       await waitFor(() => {
         expect(screen.getByRole("group", { name: "Glass finish" })).toBeTruthy();
-        expect(screen.getByRole("button", { name: "Reseed" })).toBeTruthy();
+        expect(screen.queryByRole("button", { name: "Reseed" })).toBeNull();
       });
     } finally {
       setWebGpuSupportForTest("unknown");

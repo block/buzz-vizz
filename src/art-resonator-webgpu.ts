@@ -317,6 +317,7 @@ interface ImpulseSlot {
   amp: number;
   vel: number;
   targetAmp: number;
+  hold: number;
   sharp: number;
   r: number;
   g: number;
@@ -337,8 +338,7 @@ export class ResonatorWebGpuEngine {
   private readonly impUpload = new Float32Array(IMPULSE_SLOTS * 8);
   private readonly uniUpload = new Float32Array(12);
 
-  private nextHeroSlot = 0;    // slots 0..17 reserved for Hero events (Messages, Artifacts, Reactions, Status, Private, Agents)
-  private nextAmbientSlot = 18; // slots 18..23 capped for Ambient Presence & Typing
+  private lastAmbientAt = 0;
   private width = 960;
   private height = 600;
   private finish: ResonatorFinish = "obsidian";
@@ -411,8 +411,9 @@ export class ResonatorWebGpuEngine {
         dz: Math.sin(th) * rXY,
         amp: initialAmp,
         vel: 0,
-        targetAmp: i < 8 ? 0.08 : 0.0,
-        sharp: 30 + (i % 3) * 12,
+        targetAmp: i < 8 ? 0.11 : 0.0,
+        hold: i < 8 ? 1.5 : 0,
+        sharp: 26 + (i % 3) * 10,
         r: i % 3 === 0 ? 1.35 : i % 5 === 0 ? 0.88 : 0.78,
         g: i % 3 === 0 ? 0.94 : i % 5 === 0 ? 0.46 : 1.06,
         b: i % 3 === 0 ? 0.34 : i % 5 === 0 ? 1.40 : 1.32,
@@ -529,83 +530,97 @@ export class ResonatorWebGpuEngine {
     this.ptrTargetAmp = 0;
   }
 
-  /** Inject a live relay signal into the ferrofluid's priority-partitioned 24-slot damped spring bank. */
+  /** Pick the lowest-amplitude / oldest slot inside [lo, hi) so proud live peaks are never abruptly evicted. */
+  private pickSlot(lo: number, hi: number): ImpulseSlot {
+    let best = this.slots[lo];
+    for (let i = lo + 1; i < hi; i++) {
+      const s = this.slots[i];
+      if (s.amp < best.amp - 0.03 || (Math.abs(s.amp - best.amp) <= 0.03 && s.age > best.age)) {
+        best = s;
+      }
+    }
+    return best;
+  }
+
+  /** Inject a live relay signal into the ferrofluid's priority-partitioned 24-slot viscous spring bank. */
   injectSignal(sig: ClassifiedSignal): void {
     if (this.destroyed) return;
     const isHero = sig.priority === "hero";
-    const lo = isHero ? 0 : 18;
-    const hi = isHero ? 18 : IMPULSE_SLOTS;
 
-    // Reuse an existing close pole inside the same priority tier, else allocate next slot in that tier
+    if (!isHero) {
+      // Heavily rate-limit 53/s Presence & 19/s Typing into 2 subtle background slots (22..23)
+      // so they NEVER dominate or wash out Messages, Artifacts, Reactions, Status, Private & Agents!
+      const now = performance.now();
+      const cooldown = sig.lane === "typing" ? 360 : 850;
+      if (now - this.lastAmbientAt < cooldown) return;
+      this.lastAmbientAt = now;
+
+      const chosen = this.pickSlot(22, IMPULSE_SLOTS);
+      chosen.dx = sig.dirX;
+      chosen.dy = sig.dirY;
+      chosen.dz = sig.dirZ;
+      chosen.targetAmp = Math.min(0.08, 0.03 + sig.energy * 0.05);
+      chosen.vel = Math.min(0.45, chosen.vel + 0.14);
+      chosen.hold = 0.6;
+      chosen.sharp = sig.lane === "typing" ? 48 : 56;
+      chosen.r = sig.r;
+      chosen.g = sig.g;
+      chosen.b = sig.b;
+      chosen.age = 0;
+      this.energyLoad = Math.min(1.0, this.energyLoad + 0.008);
+      return;
+    }
+
+    // Hero slots 0..21: Messages, Artifacts, Canvas, Reactions, User Status, Private/DMs, Agent turns
     let chosen: ImpulseSlot | null = null;
-    for (let i = lo; i < hi; i++) {
+    for (let i = 0; i < 22; i++) {
       const s = this.slots[i];
       const dot = s.dx * sig.dirX + s.dy * sig.dirY + s.dz * sig.dirZ;
-      if (dot > 0.94) {
+      if (dot > 0.93) {
         chosen = s;
         break;
       }
     }
     if (!chosen) {
-      if (isHero) {
-        chosen = this.slots[this.nextHeroSlot];
-        this.nextHeroSlot = (this.nextHeroSlot + 1) % 18;
-      } else {
-        chosen = this.slots[this.nextAmbientSlot];
-        this.nextAmbientSlot = 18 + ((this.nextAmbientSlot - 18 + 1) % (IMPULSE_SLOTS - 18));
-      }
+      chosen = this.pickSlot(0, 22);
       chosen.dx = sig.dirX;
       chosen.dy = sig.dirY;
       chosen.dz = sig.dirZ;
-      chosen.amp = Math.max(chosen.amp * 0.4, 0.02);
     }
 
-    if (isHero) {
-      // Hero events erupt with distinct tall Rosensweig crowns & elastic ripple rings
-      const kick = 1.25 + sig.energy * 2.15;
-      chosen.vel = Math.min(4.0, chosen.vel + kick);
-      chosen.targetAmp = Math.min(0.50, Math.max(chosen.targetAmp, 0.16 + sig.energy * 0.30));
-      chosen.sharp =
-        sig.lane === "message"
-          ? 24
-          : sig.lane === "artifact"
-            ? 34
-            : sig.lane === "reaction"
-              ? 46
-              : sig.lane === "status"
-                ? 16
-                : sig.lane === "private"
-                  ? 30
-                  : 40;
-      this.energyLoad = Math.min(1.0, this.energyLoad + sig.energy * 0.18);
-    } else {
-      // Ambient Presence / Typing: fine living liquid-metal surface shiver (never drowns out Hero spikes)
-      const kick = 0.25 + sig.energy * 0.65;
-      chosen.vel = Math.min(1.5, chosen.vel + kick);
-      chosen.targetAmp = Math.min(0.18, Math.max(chosen.targetAmp, 0.04 + sig.energy * 0.10));
-      chosen.sharp = sig.lane === "typing" ? 56 : 64;
-      this.energyLoad = Math.min(1.0, this.energyLoad + sig.energy * 0.02);
-    }
-
+    // Smooth viscous swell + sustained hold (2.0..3.2s) so peaks rise proudly and settle gracefully
+    // instead of snapping up and collapsing instantly!
+    chosen.targetAmp = Math.min(0.52, Math.max(chosen.targetAmp, 0.24 + sig.energy * 0.26));
+    chosen.vel = Math.min(1.65, chosen.vel + 0.45 + sig.energy * 0.65);
+    chosen.hold =
+      sig.lane === "message"
+        ? 2.8
+        : sig.lane === "artifact"
+          ? 2.6
+          : sig.lane === "status"
+            ? 3.2
+            : sig.lane === "private"
+              ? 2.6
+              : sig.lane === "agent"
+                ? 2.4
+                : 2.0;
+    chosen.sharp =
+      sig.lane === "message"
+        ? 22
+        : sig.lane === "artifact"
+          ? 32
+          : sig.lane === "reaction"
+            ? 42
+            : sig.lane === "status"
+              ? 15
+              : sig.lane === "private"
+                ? 28
+                : 36;
     chosen.r = sig.r;
     chosen.g = sig.g;
     chosen.b = sig.b;
     chosen.age = 0;
-  }
-
-  /** Strike the sculpture right where the user clicked. */
-  strikeAtPointer(): void {
-    if (this.ptrTargetAmp <= 0.01) return;
-    this.injectSignal({
-      lane: "agent",
-      priority: "hero",
-      kind: 44200,
-      r: 1.38, g: 0.98, b: 0.44,
-      energy: 0.96,
-      seedX: 0.5, seedY: 0.5,
-      dirX: this.ptrDirX, dirY: this.ptrDirY, dirZ: this.ptrDirZ,
-      isPrivate: false, isAgent: true, label: "Touch",
-    });
+    this.energyLoad = Math.min(1.0, this.energyLoad + sig.energy * 0.24);
   }
 
   getLastFrameMs(): number {
@@ -625,20 +640,29 @@ export class ResonatorWebGpuEngine {
     const camLerp = 1 - Math.exp(-dt * 7.5);
     this.yaw += (this.targetYaw - this.yaw) * camLerp;
     this.pitch += (this.targetPitch - this.pitch) * camLerp;
-    this.ptrAmp += (this.ptrTargetAmp - this.ptrAmp) * (1 - Math.exp(-dt * 10.0));
-    this.energyLoad = Math.max(0.08, this.energyLoad * Math.exp(-dt * 0.65));
+    this.ptrAmp = 0;
+    this.ptrTargetAmp = 0;
+    this.energyLoad = Math.max(0.06, this.energyLoad * Math.exp(-dt * 0.36));
 
-    // Integrate 24 damped harmonic ferrofluid spikes
+    // Integrate 24 viscous heavy-oil ferrofluid peaks (smooth rise, sustained hold, slow graceful settle)
     for (let i = 0; i < IMPULSE_SLOTS; i++) {
       const s = this.slots[i];
       s.age += dt;
-      // Target amplitude relaxes smoothly back to a subtle breathing baseline on the first 6 slots
-      const idleFloor = i < 6 ? 0.09 + 0.04 * Math.sin(this.simTime * 0.9 + i * 1.3) : 0.0;
-      s.targetAmp = idleFloor + (s.targetAmp - idleFloor) * Math.exp(-dt * 0.82);
+      const idleFloor = i < 6 ? 0.11 + 0.035 * Math.sin(this.simTime * 0.65 + i * 1.3) : 0.0;
 
-      // Spring-damper physics (snappy magnetic eruption + elastic ring-down)
-      const kSpring = 26.0;
-      const cDamp = 5.4;
+      if (s.hold > 0) {
+        s.hold = Math.max(0, s.hold - dt);
+        // Gentle breathing swell while holding at peak
+        s.targetAmp = Math.max(idleFloor, s.targetAmp * Math.exp(-dt * 0.05));
+      } else {
+        // Slow graceful relaxation back toward baseline over ~4-5 seconds
+        const relaxRate = i < 22 ? 0.26 : 0.55;
+        s.targetAmp = idleFloor + (s.targetAmp - idleFloor) * Math.exp(-dt * relaxRate);
+      }
+
+      // Critically-damped viscous ferrofluid oil dynamics (zero snappy collapse)
+      const kSpring = 8.2;
+      const cDamp = 4.9;
       const accel = (s.targetAmp - s.amp) * kSpring - s.vel * cDamp;
       s.vel += accel * dt;
       s.amp = Math.max(0.0, Math.min(0.54, s.amp + s.vel * dt));

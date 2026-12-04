@@ -112,8 +112,8 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
 
   const idleWhisper =
     mode === "ferrofluid"
-      ? "All live events (open · private · DMs · agents) · drag to orbit · click to strike"
-      : "All live events (open · private · DMs · agents) · move pointer to sculpt obsidian glass";
+      ? "All live events (Messages · Artifacts · Reactions · Status · Private · Agents) · drag to orbit"
+      : "All live events (Messages · Artifacts · Reactions · Status · Private · Agents) · sculpted OLED obsidian glass";
 
   const statsRef = React.useRef({
     total: 0,
@@ -198,7 +198,7 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
     }
   }, []);
 
-  const triggerSecondary = React.useCallback(() => {
+  const triggerOrbit = React.useCallback(() => {
     const eng = engineRef.current;
     if (modeRef.current === "ferrofluid") {
       setAutoOrbit((prev) => {
@@ -207,8 +207,6 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
         (eng as ResonatorWebGpuEngine | null)?.setOptions({ autoOrbit: next });
         return next;
       });
-    } else {
-      (eng as MyceliumWebGpuEngine | null)?.reseed();
     }
   }, []);
 
@@ -391,7 +389,7 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
     return () => window.clearInterval(timer);
   }, []);
 
-  // Scoped keyboard shortcuts: M = toggle Ferrofluid/Mycelium, Space = Pulse, O = Orbit, R = Reseed
+  // Scoped keyboard shortcuts: M = toggle Ferrofluid/Mycelium, Space = Pulse, O = Orbit
   React.useEffect(() => {
     const onKey = (ev: KeyboardEvent) => {
       if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
@@ -405,15 +403,12 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
         changeMode(modeRef.current === "ferrofluid" ? "mycelium" : "ferrofluid");
       } else if (modeRef.current === "ferrofluid" && (ev.key === "o" || ev.key === "O")) {
         ev.preventDefault();
-        triggerSecondary();
-      } else if (modeRef.current === "mycelium" && (ev.key === "r" || ev.key === "R")) {
-        ev.preventDefault();
-        triggerSecondary();
+        triggerOrbit();
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [changeMode, triggerPulse, triggerSecondary]);
+  }, [changeMode, triggerPulse, triggerOrbit]);
 
   // Publish Resonator controls (with prominent Ferrofluid | Mycelium mode toggle) into top bar
   React.useEffect(() => {
@@ -487,23 +482,14 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
           ))}
         </div>
 
-        {mode === "ferrofluid" ? (
+        {mode === "ferrofluid" && (
           <button
             type="button"
             className={`bv-btn${autoOrbit ? " is-active" : ""}`}
-            onClick={triggerSecondary}
+            onClick={triggerOrbit}
             title="Toggle gentle 3D camera orbit (O)"
           >
             {autoOrbit ? "Orbiting" : "Orbit"}
-          </button>
-        ) : (
-          <button
-            type="button"
-            className="bv-btn"
-            onClick={triggerSecondary}
-            title="Reseed the sculpted obsidian glass chambers (R)"
-          >
-            Reseed
           </button>
         )}
 
@@ -529,7 +515,7 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
     changeFerroFinish,
     changeMycFinish,
     changeAperture,
-    triggerSecondary,
+    triggerOrbit,
     triggerPulse,
   ]);
 
@@ -540,39 +526,28 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
     return [Math.max(0, Math.min(1, u)), Math.max(0, Math.min(1, v))];
   }, []);
 
+  // Drag-to-orbit on Ferrofluid only (no cursor magnetic pull or hover distortion)
   const onPointerDown = React.useCallback(
     (ev: React.PointerEvent<HTMLCanvasElement>) => {
+      if (modeRef.current !== "ferrofluid") return;
       const [u, v] = pointerUv(ev);
       ptrRef.current = { down: true, moved: false, lastX: u, lastY: v };
-      const eng = engineRef.current;
-      if (!eng) return;
-      if (modeRef.current === "ferrofluid") {
-        (eng as ResonatorWebGpuEngine).setPointerMagnet(u, v, true);
-      } else {
-        (eng as MyceliumWebGpuEngine).setPointerAttractor(u, v, true);
-      }
     },
     [pointerUv],
   );
 
   const onPointerMove = React.useCallback(
     (ev: React.PointerEvent<HTMLCanvasElement>) => {
-      const [u, v] = pointerUv(ev);
+      if (modeRef.current !== "ferrofluid") return;
       const p = ptrRef.current;
+      if (!p.down) return;
+      const [u, v] = pointerUv(ev);
       const du = u - p.lastX;
       const dv = v - p.lastY;
-      const eng = engineRef.current;
-      if (!eng) return;
-
-      if (modeRef.current === "ferrofluid") {
-        if (p.down) {
-          if (Math.hypot(du, dv) > 0.002) p.moved = true;
-          (eng as ResonatorWebGpuEngine).orbitBy(-du * 3.8, dv * 2.6);
-        } else {
-          (eng as ResonatorWebGpuEngine).setPointerMagnet(u, v, true);
-        }
-      } else {
-        (eng as MyceliumWebGpuEngine).setPointerAttractor(u, v, true);
+      const eng = engineRef.current as ResonatorWebGpuEngine | null;
+      if (eng) {
+        if (Math.hypot(du, dv) > 0.002) p.moved = true;
+        eng.orbitBy(-du * 3.8, dv * 2.6);
       }
       p.lastX = u;
       p.lastY = v;
@@ -581,24 +556,13 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
   );
 
   const onPointerUp = React.useCallback(() => {
-    const p = ptrRef.current;
-    if (modeRef.current === "ferrofluid" && p.down && !p.moved) {
-      (engineRef.current as ResonatorWebGpuEngine | null)?.strikeAtPointer();
-    }
-    p.down = false;
-    p.moved = false;
+    ptrRef.current.down = false;
+    ptrRef.current.moved = false;
   }, []);
 
   const onPointerLeave = React.useCallback(() => {
     ptrRef.current.down = false;
     ptrRef.current.moved = false;
-    const eng = engineRef.current;
-    if (!eng) return;
-    if (modeRef.current === "ferrofluid") {
-      (eng as ResonatorWebGpuEngine).setPointerMagnet(0.5, 0.5, false);
-    } else {
-      (eng as MyceliumWebGpuEngine).setPointerAttractor(0.5, 0.5, false);
-    }
   }, []);
 
   const adapterLabel = getWebGpuAdapterLabel() ?? "Metal WebGPU";
