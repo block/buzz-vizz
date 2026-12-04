@@ -3869,10 +3869,10 @@ describe("xyz.block.buzz-vizz", () => {
         expect(screen.getByRole("button", { name: "Pulse" })).toBeTruthy();
       });
 
-      // Live toggling inside Resonator switches cleanly to OLED glass Mycelium relief
+      // Live toggling inside Resonator switches cleanly to luminous Mycelium labyrinth
       fireEvent.click(screen.getByRole("button", { name: "Mycelium" }));
       await waitFor(() => {
-        expect(screen.getByRole("group", { name: "Glass finish" })).toBeTruthy();
+        expect(screen.getByRole("group", { name: "Mycelium palette" })).toBeTruthy();
         expect(screen.queryByRole("button", { name: "Reseed" })).toBeNull();
       });
     } finally {

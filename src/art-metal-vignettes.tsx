@@ -41,9 +41,9 @@ const FERRO_FINISHES: ReadonlyArray<{ id: ResonatorFinish; label: string }> = [
 ];
 
 const MYC_FINISHES: ReadonlyArray<{ id: MyceliumFinish; label: string }> = [
-  { id: "oled-prism", label: "OLED Prism" },
-  { id: "mercury", label: "Mercury" },
-  { id: "ember", label: "Ember" },
+  { id: "silver", label: "Silver" },
+  { id: "gilded", label: "Gilded" },
+  { id: "biolume", label: "Biolume" },
 ];
 
 function normalizeMode(raw: string): ResonatorMode {
@@ -56,8 +56,8 @@ function normalizeFerroFinish(raw: string): ResonatorFinish {
 }
 
 function normalizeMycFinish(raw: string): MyceliumFinish {
-  if (raw === "mercury" || raw === "ember") return raw;
-  return "oled-prism";
+  if (raw === "gilded" || raw === "biolume") return raw;
+  return "silver";
 }
 
 function normalizeAperture(raw: string): MetalAperture {
@@ -73,7 +73,7 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
     normalizeFerroFinish(artPref.get("resonator_finish", "obsidian")),
   );
   const [mycFinish, setMycFinish] = React.useState<MyceliumFinish>(() =>
-    normalizeMycFinish(artPref.get("mycelium_finish", "oled-prism")),
+    normalizeMycFinish(artPref.get("mycelium_finish", "silver")),
   );
   const [aperture, setAperture] = React.useState<MetalAperture>(() =>
     normalizeAperture(artPref.get("metal_aperture", "all")),
@@ -113,7 +113,7 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
   const idleWhisper =
     mode === "ferrofluid"
       ? "All live events (Messages · Artifacts · Reactions · Status · Private · Agents) · drag to orbit"
-      : "All live events (Messages · Artifacts · Reactions · Status · Private · Agents) · sculpted OLED obsidian glass";
+      : "All live events (Messages · Artifacts · Reactions · Status · Private · Agents) · living Physarum mycelium";
 
   const statsRef = React.useRef({
     total: 0,
@@ -427,7 +427,7 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
           <button
             type="button"
             className={`bv-seg-btn${mode === "mycelium" ? " is-active" : ""}`}
-            title="Sculpted OLED liquid-black glass relief driven by 180k compute agents (M)"
+            title="220k-agent luminous silver-white Physarum mycelium labyrinth (M)"
             onClick={() => changeMode("mycelium")}
           >
             Mycelium
@@ -448,7 +448,7 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
             ))}
           </div>
         ) : (
-          <div className="bv-seg" role="group" aria-label="Glass finish">
+          <div className="bv-seg" role="group" aria-label="Mycelium palette">
             {MYC_FINISHES.map((f) => (
               <button
                 key={f.id}
