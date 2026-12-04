@@ -11,7 +11,7 @@ const GPU_BUF_COPY_DST = 0x08;
 const GPU_BUF_UNIFORM = 0x40;
 const GPU_BUF_STORAGE = 0x80;
 
-export type ResonatorFinish = "obsidian" | "chrome" | "brass";
+export type ResonatorFinish = "obsidian" | "oled-prism" | "chrome" | "brass";
 
 export interface ResonatorOptions {
   finish?: ResonatorFinish;
@@ -137,18 +137,51 @@ fn studioEnv(dir: vec3<f32>) -> vec3<f32> {
   let d = normalize(dir);
   var col = vec3(0.005, 0.006, 0.009);
   // Overhead razor-clean white studio lightbar
-  let barTop = smoothstep(0.58, 0.72, d.y) * smoothstep(0.32, 0.06, abs(d.x - 0.08));
-  col += vec3(3.2, 3.25, 3.4) * barTop;
+  let barTop = smoothstep(0.52, 0.68, d.y) * smoothstep(0.42, 0.08, abs(d.x - 0.08));
+  col += vec3(3.4, 3.45, 3.6) * barTop;
   // Left brushed-champagne warm rim strip
-  let barL = smoothstep(0.62, 0.86, -d.x) * smoothstep(0.55, 0.10, abs(d.y - 0.14));
-  col += vec3(2.4, 1.72, 0.88) * barL;
+  let barL = smoothstep(0.48, 0.80, -d.x) * smoothstep(0.62, 0.12, abs(d.y - 0.16));
+  col += vec3(2.6, 1.85, 0.96) * barL;
   // Right cool titanium-silver rim strip
-  let barR = smoothstep(0.64, 0.88, d.x) * smoothstep(0.50, 0.08, abs(d.y + 0.05));
-  col += vec3(0.95, 1.55, 2.35) * barR;
+  let barR = smoothstep(0.50, 0.82, d.x) * smoothstep(0.58, 0.10, abs(d.y + 0.04));
+  col += vec3(1.1, 1.72, 2.55) * barR;
+  // Subtle curved front-upper softbox so ferrofluid facets catch chrome sheen
+  let frontArc = smoothstep(0.42, 0.82, d.z) * exp(-pow((d.y - 0.34) / 0.16, 2.0));
+  col += vec3(1.35, 1.38, 1.45) * frontArc;
   // Architectural horizon strip
-  let hor = exp(-pow((d.y + 0.02) / 0.045, 2.0));
-  col += vec3(0.42, 0.48, 0.58) * hor;
+  let hor = exp(-pow((d.y + 0.02) / 0.055, 2.0));
+  col += vec3(0.52, 0.58, 0.68) * hor;
   return col;
+}
+
+// Monotone-ordered single-channel studio band for zero-magenta Cauchy dispersion
+fn oledStrip(coord: f32, center: f32, halfW: f32, softness: f32) -> f32 {
+  let d = abs(coord - center);
+  return 1.0 - smoothstep(halfW - softness, halfW + softness, d);
+}
+
+fn oledPrismEnv(dir: vec3<f32>) -> vec3<f32> {
+  let d = normalize(dir);
+  // Sweeping diagonal darkroom studio lightbar in reflection space
+  let diag = d.y * 0.78 + d.x * 0.62;
+  let disp = 0.13;
+  // Ordered R/G/B Cauchy dispersion: cool cobalt/cyan on one flank, pure white core, molten gold/tangerine on opposite flank
+  let r1 = oledStrip(diag - disp, 0.34, 0.19, 0.11);
+  let g1 = oledStrip(diag,        0.34, 0.19, 0.11);
+  let b1 = oledStrip(diag + disp, 0.34, 0.19, 0.11);
+
+  // Secondary lower counter-sweep band so lower spikes catch cobalt/gold refractions too
+  let diag2 = -d.y * 0.72 + d.x * 0.69;
+  let r2 = oledStrip(diag2 - disp * 0.9, 0.58, 0.15, 0.10);
+  let g2 = oledStrip(diag2,              0.58, 0.15, 0.10);
+  let b2 = oledStrip(diag2 + disp * 0.9, 0.58, 0.15, 0.10);
+
+  // Crisp overhead razor chrome highlight
+  let crown = pow(max(0.0, d.y * 0.85 + d.z * 0.52), 18.0);
+
+  let c1 = vec3(r1 * 2.55, g1 * 2.15, b1 * 2.75);
+  let c2 = vec3(r2 * 1.95, g2 * 1.55, b2 * 2.35);
+  return c1 + c2 + vec3(2.4, 2.48, 2.65) * crown;
 }
 
 fn aces(x: vec3<f32>) -> vec3<f32> {
@@ -236,6 +269,17 @@ fn aces(x: vec3<f32>) -> vec3<f32> {
           + vec3(1.0, 0.97, 0.92) * keySpec * occ
           + tipCol * tipHeight * fresnel * 0.38;
     } else if (u.finishCode < 1.5) {
+      // OLED Prism: pitch-black obsidian liquid glass + monotone Cauchy-dispersed cobalt/white/tangerine reflections
+      let fresnel = 0.14 + 0.86 * pow(1.0 - NdotV, 2.1);
+      let rimBand = pow(1.0 - NdotV, 2.6);
+      let warmSide = smoothstep(-0.32, 0.48, N.y * 0.72 + N.x * 0.68);
+      let prismRim = mix(vec3(0.06, 0.62, 2.15), vec3(2.25, 0.78, 0.06), warmSide);
+      let prismSpec = oledPrismEnv(R);
+      col = vec3(0.0005, 0.0006, 0.001)
+          + prismSpec * fresnel * occ * 1.15
+          + prismRim * rimBand * (0.48 + tipHeight * 1.25) * occ
+          + vec3(1.0, 0.99, 0.97) * keySpec * occ * 1.35;
+    } else if (u.finishCode < 2.5) {
       // Liquid Chrome: high-albedo brushed mercury mirror
       let fresnel = 0.42 + 0.58 * pow(1.0 - NdotV, 2.2);
       col = vec3(0.025, 0.030, 0.040) * occ
@@ -570,7 +614,8 @@ export class ResonatorWebGpuEngine {
       this.impUpload[o + 7] = s.sharp;
     }
 
-    const finishCode = this.finish === "chrome" ? 1 : this.finish === "brass" ? 2 : 0;
+    const finishCode =
+      this.finish === "oled-prism" ? 1 : this.finish === "chrome" ? 2 : this.finish === "brass" ? 3 : 0;
     this.uniUpload[0] = this.simTime;
     this.uniUpload[1] = this.width / Math.max(1, this.height);
     this.uniUpload[2] = this.yaw;

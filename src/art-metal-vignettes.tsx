@@ -1,13 +1,12 @@
-// Live Apple Metal / WebGPU visualization vignettes for Buzz Vizz:
-//   - ResonatorVignette (Ferrofluid Resonator — 3D SDF raymarched liquid obsidian)
-//   - FluidVignette     (Ink & Gold Fluid — 2D Navier-Stokes PDE + 2.5D silk relief)
-//   - PrismVignette     (Prism Caustics — refracted-triangle Jacobian Cauchy dispersion)
-//   - MyceliumVignette  (Living Mycelium — 220k-agent GPU compute vascular network)
+// Unified Apple Metal / WebGPU Resonator visualization for Buzz Vizz.
+// Offers a live toggle between two sculptural obsidian Metal shaders fed from
+// the full live relay aperture (open channels, private channels, encrypted DMs
+// kind:1059, ephemeral signals, and agent turns):
+//   1. Ferrofluid — 3D SDF raymarched obsidian liquid-metal sculpture
+//   2. Mycelium   — Sculpted OLED liquid-black glass relief driven by 180k GPU compute agents
 //
-// All four open the full live relay aperture (open channels, private channels,
-// encrypted DMs kind:1059, ephemeral signals, and agent turns) via observer.subscribeLive
-// with zero React re-renders inside rAF or event ingestion and strictly anonymized
-// private/DM HUD readouts.
+// Zero React re-renders inside requestAnimationFrame or live event ingestion;
+// private channels and encrypted DMs remain strictly anonymous in HUD readouts.
 
 import { React } from "./react";
 import type { VizComponentProps } from "./gallery";
@@ -20,15 +19,13 @@ import {
   type MetalAperture,
 } from "./art-metal-events";
 import { ResonatorWebGpuEngine, type ResonatorFinish } from "./art-resonator-webgpu";
-import { FluidWebGpuEngine, type FluidPalette } from "./art-fluid-webgpu";
-import { PrismWebGpuEngine, type PrismMode } from "./art-prism-webgpu";
-import { MyceliumWebGpuEngine, type MyceliumPalette } from "./art-mycelium-webgpu";
+import { MyceliumWebGpuEngine, type MyceliumFinish } from "./art-mycelium-webgpu";
 import { isEditableTarget, isEventInPluginScope } from "./keyboard-scope";
 import { getWebGpuAdapterLabel } from "./webgpu-support";
 
-type MetalVizKind = "resonator" | "fluid" | "prism" | "mycelium";
+export type ResonatorMode = "ferrofluid" | "mycelium";
 
-interface AnyMetalEngine {
+interface AnyResonatorEngine {
   resize(cssW: number, cssH: number, dpr: number): void;
   injectSignal(sig: ClassifiedSignal): void;
   renderFrame(nowMs: number): void;
@@ -36,131 +33,57 @@ interface AnyMetalEngine {
   destroy(): void;
 }
 
-interface PresetOption {
-  id: string;
-  label: string;
+const FERRO_FINISHES: ReadonlyArray<{ id: ResonatorFinish; label: string }> = [
+  { id: "obsidian", label: "Obsidian" },
+  { id: "oled-prism", label: "OLED Prism" },
+  { id: "chrome", label: "Chrome" },
+  { id: "brass", label: "Brass" },
+];
+
+const MYC_FINISHES: ReadonlyArray<{ id: MyceliumFinish; label: string }> = [
+  { id: "oled-prism", label: "OLED Prism" },
+  { id: "mercury", label: "Mercury" },
+  { id: "ember", label: "Ember" },
+];
+
+function normalizeMode(raw: string): ResonatorMode {
+  return raw === "mycelium" ? "mycelium" : "ferrofluid";
 }
 
-interface MetalVizSpec {
-  kind: MetalVizKind;
-  ariaLabel: string;
-  idleWhisper: string;
-  prefPresetKey: string;
-  prefApertureKey: string;
-  defaultPreset: string;
-  presetGroupLabel: string;
-  presets: readonly PresetOption[];
-  secondaryAction?: {
-    label: string;
-    activeLabel?: string;
-    title: string;
-    hotkey: string;
-  };
+function normalizeFerroFinish(raw: string): ResonatorFinish {
+  if (raw === "oled-prism" || raw === "chrome" || raw === "brass") return raw;
+  return "obsidian";
 }
 
-const RESONATOR_SPEC: MetalVizSpec = {
-  kind: "resonator",
-  ariaLabel: "Ferrofluid Resonator — WebGPU 3D liquid obsidian sculpture driven by all live relay events",
-  idleWhisper: "Listening to all live events (open · private · DMs · agents) · drag to orbit · click to strike",
-  prefPresetKey: "resonator_finish",
-  prefApertureKey: "metal_aperture",
-  defaultPreset: "obsidian",
-  presetGroupLabel: "Ferrofluid finish",
-  presets: [
-    { id: "obsidian", label: "Obsidian" },
-    { id: "chrome", label: "Chrome" },
-    { id: "brass", label: "Brass" },
-  ],
-  secondaryAction: {
-    label: "Orbit",
-    activeLabel: "Orbiting",
-    title: "Toggle gentle 3D camera orbit (O)",
-    hotkey: "o",
-  },
-};
-
-const FLUID_SPEC: MetalVizSpec = {
-  kind: "fluid",
-  ariaLabel: "Ink & Gold Fluid — WebGPU Navier-Stokes silk fluid driven by all live relay events",
-  idleWhisper: "Listening to all live events (open · private · DMs · agents) · drag to stir silk",
-  prefPresetKey: "fluid_palette",
-  prefApertureKey: "metal_aperture",
-  defaultPreset: "gold-ink",
-  presetGroupLabel: "Fluid palette",
-  presets: [
-    { id: "gold-ink", label: "Gold & Ink" },
-    { id: "sumi", label: "Sumi-e" },
-    { id: "aurora", label: "Aurora" },
-  ],
-  secondaryAction: {
-    label: "Clear",
-    title: "Clear fluid canvas (C)",
-    hotkey: "c",
-  },
-};
-
-const PRISM_SPEC: MetalVizSpec = {
-  kind: "prism",
-  ariaLabel: "Optical Prism Caustics — WebGPU refracted spectral light driven by all live relay events",
-  idleWhisper: "Listening to all live events (open · private · DMs · agents) · move pointer to bend light",
-  prefPresetKey: "prism_mode",
-  prefApertureKey: "metal_aperture",
-  defaultPreset: "spectrum",
-  presetGroupLabel: "Optical glass",
-  presets: [
-    { id: "spectrum", label: "Spectrum" },
-    { id: "champagne", label: "Champagne" },
-    { id: "ice", label: "Ice" },
-  ],
-};
-
-const MYCELIUM_SPEC: MetalVizSpec = {
-  kind: "mycelium",
-  ariaLabel: "Living Mycelium — WebGPU 220k-agent filament network driven by all live relay events",
-  idleWhisper: "Listening to all live events (open · private · DMs · agents) · move pointer to attract filaments",
-  prefPresetKey: "mycelium_palette",
-  prefApertureKey: "metal_aperture",
-  defaultPreset: "gilded",
-  presetGroupLabel: "Filament palette",
-  presets: [
-    { id: "gilded", label: "Gilded" },
-    { id: "biolume", label: "Biolume" },
-    { id: "alabaster", label: "Alabaster" },
-  ],
-  secondaryAction: {
-    label: "Reseed",
-    title: "Reseed 220k compute filaments (R)",
-    hotkey: "r",
-  },
-};
+function normalizeMycFinish(raw: string): MyceliumFinish {
+  if (raw === "mercury" || raw === "ember") return raw;
+  return "oled-prism";
+}
 
 function normalizeAperture(raw: string): MetalAperture {
   if (raw === "active" || raw === "private-agents") return raw;
   return "all";
 }
 
-function normalizePreset(spec: MetalVizSpec, raw: string): string {
-  return spec.presets.some((p) => p.id === raw) ? raw : spec.defaultPreset;
-}
-
-function MetalStage({
-  spec,
-  observer,
-  compact,
-  onControls,
-}: VizComponentProps & { spec: MetalVizSpec }) {
-  const [preset, setPreset] = React.useState<string>(() =>
-    normalizePreset(spec, artPref.get(spec.prefPresetKey, spec.defaultPreset)),
+export function ResonatorVignette({ observer, compact, onControls }: VizComponentProps) {
+  const [mode, setMode] = React.useState<ResonatorMode>(() =>
+    normalizeMode(artPref.get("resonator_mode", "ferrofluid")),
+  );
+  const [ferroFinish, setFerroFinish] = React.useState<ResonatorFinish>(() =>
+    normalizeFerroFinish(artPref.get("resonator_finish", "obsidian")),
+  );
+  const [mycFinish, setMycFinish] = React.useState<MyceliumFinish>(() =>
+    normalizeMycFinish(artPref.get("mycelium_finish", "oled-prism")),
   );
   const [aperture, setAperture] = React.useState<MetalAperture>(() =>
-    normalizeAperture(artPref.get(spec.prefApertureKey, "all")),
+    normalizeAperture(artPref.get("metal_aperture", "all")),
   );
   const [autoOrbit, setAutoOrbit] = React.useState<boolean>(true);
   const [gpuError, setGpuError] = React.useState<string | null>(null);
 
   const stageRef = React.useRef<HTMLDivElement>(null);
   const canvasRef = React.useRef<HTMLCanvasElement>(null);
-  const engineRef = React.useRef<AnyMetalEngine | null>(null);
+  const engineRef = React.useRef<AnyResonatorEngine | null>(null);
   const rectRef = React.useRef<{ left: number; top: number; width: number; height: number }>({
     left: 0,
     top: 0,
@@ -168,14 +91,18 @@ function MetalStage({
     height: 1,
   });
 
-  const presetRef = React.useRef(preset);
+  const modeRef = React.useRef(mode);
+  const ferroFinishRef = React.useRef(ferroFinish);
+  const mycFinishRef = React.useRef(mycFinish);
   const apertureRef = React.useRef(aperture);
   const orbitRef = React.useRef(autoOrbit);
-  presetRef.current = preset;
+
+  modeRef.current = mode;
+  ferroFinishRef.current = ferroFinish;
+  mycFinishRef.current = mycFinish;
   apertureRef.current = aperture;
   orbitRef.current = autoOrbit;
 
-  // Pointer drag state
   const ptrRef = React.useRef<{ down: boolean; moved: boolean; lastX: number; lastY: number }>({
     down: false,
     moved: false,
@@ -183,15 +110,20 @@ function MetalStage({
     lastY: 0,
   });
 
-  // Zero-re-render telemetry refs
+  const idleWhisper =
+    mode === "ferrofluid"
+      ? "All live events (open · private · DMs · agents) · drag to orbit · click to strike"
+      : "All live events (open · private · DMs · agents) · move pointer to sculpt obsidian glass";
+
   const statsRef = React.useRef({
     total: 0,
     agents: 0,
     priv: 0,
     timestamps: [] as number[],
-    lastWhisper: spec.idleWhisper,
+    lastWhisper: idleWhisper,
     dirty: false,
   });
+
   const whisperElRef = React.useRef<HTMLDivElement>(null);
   const countElRef = React.useRef<HTMLSpanElement>(null);
   const rateElRef = React.useRef<HTMLSpanElement>(null);
@@ -200,39 +132,40 @@ function MetalStage({
   const pulseTimersRef = React.useRef<ReturnType<typeof setTimeout>[]>([]);
   const pulseCounterRef = React.useRef(0);
 
-  const changePreset = React.useCallback(
-    (next: string) => {
-      setPreset(next);
-      presetRef.current = next;
-      artPref.set(spec.prefPresetKey, next);
-      const eng = engineRef.current;
-      if (!eng) return;
-      if (spec.kind === "resonator") {
-        (eng as ResonatorWebGpuEngine).setOptions({ finish: next as ResonatorFinish });
-      } else if (spec.kind === "fluid") {
-        (eng as FluidWebGpuEngine).setOptions({ palette: next as FluidPalette });
-      } else if (spec.kind === "prism") {
-        (eng as PrismWebGpuEngine).setOptions({ mode: next as PrismMode });
-      } else {
-        (eng as MyceliumWebGpuEngine).setOptions({ palette: next as MyceliumPalette });
-      }
-    },
-    [spec.kind, spec.prefPresetKey],
-  );
+  const changeMode = React.useCallback((next: ResonatorMode) => {
+    setMode(next);
+    modeRef.current = next;
+    artPref.set("resonator_mode", next);
+  }, []);
 
-  const changeAperture = React.useCallback(
-    (next: MetalAperture) => {
-      setAperture(next);
-      apertureRef.current = next;
-      artPref.set(spec.prefApertureKey, next);
-    },
-    [spec.prefApertureKey],
-  );
+  const changeFerroFinish = React.useCallback((next: ResonatorFinish) => {
+    setFerroFinish(next);
+    ferroFinishRef.current = next;
+    artPref.set("resonator_finish", next);
+    if (modeRef.current === "ferrofluid") {
+      (engineRef.current as ResonatorWebGpuEngine | null)?.setOptions({ finish: next });
+    }
+  }, []);
+
+  const changeMycFinish = React.useCallback((next: MyceliumFinish) => {
+    setMycFinish(next);
+    mycFinishRef.current = next;
+    artPref.set("mycelium_finish", next);
+    if (modeRef.current === "mycelium") {
+      (engineRef.current as MyceliumWebGpuEngine | null)?.setOptions({ finish: next });
+    }
+  }, []);
+
+  const changeAperture = React.useCallback((next: MetalAperture) => {
+    setAperture(next);
+    apertureRef.current = next;
+    artPref.set("metal_aperture", next);
+  }, []);
 
   const triggerPulse = React.useCallback(() => {
     for (const id of pulseTimersRef.current) clearTimeout(id);
     pulseTimersRef.current = [];
-    const burst = spec.kind === "resonator" ? 7 : 6;
+    const burst = modeRef.current === "ferrofluid" ? 7 : 6;
     for (let i = 0; i < burst; i++) {
       const id = setTimeout(() => {
         const idx = pulseCounterRef.current++;
@@ -240,25 +173,23 @@ function MetalStage({
       }, i * 95);
       pulseTimersRef.current.push(id);
     }
-  }, [spec.kind]);
+  }, []);
 
   const triggerSecondary = React.useCallback(() => {
     const eng = engineRef.current;
-    if (spec.kind === "resonator") {
+    if (modeRef.current === "ferrofluid") {
       setAutoOrbit((prev) => {
         const next = !prev;
         orbitRef.current = next;
         (eng as ResonatorWebGpuEngine | null)?.setOptions({ autoOrbit: next });
         return next;
       });
-    } else if (spec.kind === "fluid") {
-      (eng as FluidWebGpuEngine | null)?.clearFluid();
-    } else if (spec.kind === "mycelium") {
+    } else {
       (eng as MyceliumWebGpuEngine | null)?.reseed();
     }
-  }, [spec.kind]);
+  }, []);
 
-  // Initialize Apple Metal WebGPU engine once on mount
+  // Mount the active Apple Metal WebGPU engine whenever `mode` switches (fresh <canvas key={mode}>)
   React.useEffect(() => {
     const canvas = canvasRef.current;
     const stage = stageRef.current;
@@ -266,10 +197,10 @@ function MetalStage({
 
     let cancelled = false;
     let rafId = 0;
-    let engine: AnyMetalEngine | null = null;
+    let engine: AnyResonatorEngine | null = null;
     let ro: ResizeObserver | null = null;
 
-    const updateSize = (eng: AnyMetalEngine) => {
+    const updateSize = (eng: AnyResonatorEngine) => {
       const rect = stage.getBoundingClientRect();
       rectRef.current = {
         left: rect.left,
@@ -280,25 +211,15 @@ function MetalStage({
       eng.resize(rect.width || 960, rect.height || 600, window.devicePixelRatio || 1);
     };
 
-    const createEngine = async (): Promise<AnyMetalEngine> => {
-      if (spec.kind === "resonator") {
+    const createEngine = async (): Promise<AnyResonatorEngine> => {
+      if (mode === "ferrofluid") {
         return ResonatorWebGpuEngine.create(canvas, {
-          finish: presetRef.current as ResonatorFinish,
+          finish: ferroFinishRef.current,
           autoOrbit: orbitRef.current,
         });
       }
-      if (spec.kind === "fluid") {
-        return FluidWebGpuEngine.create(canvas, {
-          palette: presetRef.current as FluidPalette,
-        });
-      }
-      if (spec.kind === "prism") {
-        return PrismWebGpuEngine.create(canvas, {
-          mode: presetRef.current as PrismMode,
-        });
-      }
       return MyceliumWebGpuEngine.create(canvas, {
-        palette: presetRef.current as MyceliumPalette,
+        finish: mycFinishRef.current,
       });
     };
 
@@ -350,7 +271,7 @@ function MetalStage({
       engineRef.current = null;
       engine?.destroy();
     };
-  }, [spec.kind]);
+  }, [mode]);
 
   // Subscribe to the FULL live relay stream (open, private, encrypted DMs, ephemeral, agent turns)
   React.useEffect(() => {
@@ -416,7 +337,7 @@ function MetalStage({
     return () => window.clearInterval(timer);
   }, []);
 
-  // Scoped keyboard shortcuts (Space = pulse, plus view-specific hotkey)
+  // Scoped keyboard shortcuts: M = toggle Ferrofluid/Mycelium, Space = Pulse, O = Orbit, R = Reseed
   React.useEffect(() => {
     const onKey = (ev: KeyboardEvent) => {
       if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
@@ -425,40 +346,73 @@ function MetalStage({
       if (ev.key === " " || ev.code === "Space") {
         ev.preventDefault();
         triggerPulse();
-      } else if (spec.secondaryAction && ev.key.toLowerCase() === spec.secondaryAction.hotkey) {
+      } else if (ev.key === "m" || ev.key === "M") {
+        ev.preventDefault();
+        changeMode(modeRef.current === "ferrofluid" ? "mycelium" : "ferrofluid");
+      } else if (modeRef.current === "ferrofluid" && (ev.key === "o" || ev.key === "O")) {
+        ev.preventDefault();
+        triggerSecondary();
+      } else if (modeRef.current === "mycelium" && (ev.key === "r" || ev.key === "R")) {
         ev.preventDefault();
         triggerSecondary();
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [spec.secondaryAction, triggerPulse, triggerSecondary]);
+  }, [changeMode, triggerPulse, triggerSecondary]);
 
-  // Publish compact controls into Buzz Vizz's top header bar
+  // Publish Resonator controls (with prominent Ferrofluid | Mycelium mode toggle) into top bar
   React.useEffect(() => {
     if (!onControls) return;
-    const sec = spec.secondaryAction;
-    const secLabel =
-      sec && spec.kind === "resonator"
-        ? autoOrbit
-          ? sec.activeLabel ?? sec.label
-          : sec.label
-        : sec?.label;
-
     onControls(
       <div className="bv-rain-controls">
-        <div className="bv-seg" role="group" aria-label={spec.presetGroupLabel}>
-          {spec.presets.map((p) => (
-            <button
-              key={p.id}
-              type="button"
-              className={`bv-seg-btn${preset === p.id ? " is-active" : ""}`}
-              onClick={() => changePreset(p.id)}
-            >
-              {p.label}
-            </button>
-          ))}
+        <div className="bv-seg" role="group" aria-label="Resonator form">
+          <button
+            type="button"
+            className={`bv-seg-btn${mode === "ferrofluid" ? " is-active" : ""}`}
+            title="3D raymarched obsidian ferrofluid sculpture (M)"
+            onClick={() => changeMode("ferrofluid")}
+          >
+            Ferrofluid
+          </button>
+          <button
+            type="button"
+            className={`bv-seg-btn${mode === "mycelium" ? " is-active" : ""}`}
+            title="Sculpted OLED liquid-black glass relief driven by 180k compute agents (M)"
+            onClick={() => changeMode("mycelium")}
+          >
+            Mycelium
+          </button>
         </div>
+
+        {mode === "ferrofluid" ? (
+          <div className="bv-seg" role="group" aria-label="Ferrofluid finish">
+            {FERRO_FINISHES.map((f) => (
+              <button
+                key={f.id}
+                type="button"
+                className={`bv-seg-btn${ferroFinish === f.id ? " is-active" : ""}`}
+                onClick={() => changeFerroFinish(f.id)}
+              >
+                {f.label}
+              </button>
+            ))}
+          </div>
+        ) : (
+          <div className="bv-seg" role="group" aria-label="Glass finish">
+            {MYC_FINISHES.map((f) => (
+              <button
+                key={f.id}
+                type="button"
+                className={`bv-seg-btn${mycFinish === f.id ? " is-active" : ""}`}
+                onClick={() => changeMycFinish(f.id)}
+              >
+                {f.label}
+              </button>
+            ))}
+          </div>
+        )}
+
         <div className="bv-seg" role="group" aria-label="Live aperture">
           {(
             [
@@ -478,16 +432,27 @@ function MetalStage({
             </button>
           ))}
         </div>
-        {sec && secLabel && (
+
+        {mode === "ferrofluid" ? (
           <button
             type="button"
-            className={`bv-btn${spec.kind === "resonator" && autoOrbit ? " is-active" : ""}`}
+            className={`bv-btn${autoOrbit ? " is-active" : ""}`}
             onClick={triggerSecondary}
-            title={sec.title}
+            title="Toggle gentle 3D camera orbit (O)"
           >
-            {secLabel}
+            {autoOrbit ? "Orbiting" : "Orbit"}
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="bv-btn"
+            onClick={triggerSecondary}
+            title="Reseed the sculpted obsidian glass chambers (R)"
+          >
+            Reseed
           </button>
         )}
+
         <button
           type="button"
           className="bv-btn"
@@ -501,20 +466,19 @@ function MetalStage({
     return () => onControls(null);
   }, [
     onControls,
-    spec.kind,
-    spec.presetGroupLabel,
-    spec.presets,
-    spec.secondaryAction,
-    preset,
+    mode,
+    ferroFinish,
+    mycFinish,
     aperture,
     autoOrbit,
-    changePreset,
+    changeMode,
+    changeFerroFinish,
+    changeMycFinish,
     changeAperture,
     triggerSecondary,
     triggerPulse,
   ]);
 
-  // Tactile pointer interaction customized per Metal simulation
   const pointerUv = React.useCallback((ev: React.PointerEvent<HTMLCanvasElement>): [number, number] => {
     const r = rectRef.current;
     const u = (ev.clientX - r.left) / Math.max(1, r.width);
@@ -528,23 +492,13 @@ function MetalStage({
       ptrRef.current = { down: true, moved: false, lastX: u, lastY: v };
       const eng = engineRef.current;
       if (!eng) return;
-      if (spec.kind === "resonator") {
+      if (modeRef.current === "ferrofluid") {
         (eng as ResonatorWebGpuEngine).setPointerMagnet(u, v, true);
-      } else if (spec.kind === "prism") {
-        (eng as PrismWebGpuEngine).setPointerLens(u, v, true);
-        eng.injectSignal({
-          lane: "message",
-          r: 1.05, g: 1.04, b: 1.14,
-          energy: 0.92,
-          seedX: u, seedY: v,
-          dirX: 0, dirY: 0, dirZ: 1,
-          isPrivate: false, isAgent: false, label: "Touch",
-        });
-      } else if (spec.kind === "mycelium") {
+      } else {
         (eng as MyceliumWebGpuEngine).setPointerAttractor(u, v, true);
       }
     },
-    [pointerUv, spec.kind],
+    [pointerUv],
   );
 
   const onPointerMove = React.useCallback(
@@ -556,50 +510,42 @@ function MetalStage({
       const eng = engineRef.current;
       if (!eng) return;
 
-      if (spec.kind === "resonator") {
+      if (modeRef.current === "ferrofluid") {
         if (p.down) {
           if (Math.hypot(du, dv) > 0.002) p.moved = true;
           (eng as ResonatorWebGpuEngine).orbitBy(-du * 3.8, dv * 2.6);
         } else {
           (eng as ResonatorWebGpuEngine).setPointerMagnet(u, v, true);
         }
-      } else if (spec.kind === "fluid") {
-        if (p.down || Math.hypot(du, dv) > 0.004) {
-          (eng as FluidWebGpuEngine).stirPointer(u, v, du * (p.down ? 1.5 : 0.7), dv * (p.down ? 1.5 : 0.7));
-        }
-      } else if (spec.kind === "prism") {
-        (eng as PrismWebGpuEngine).setPointerLens(u, v, true);
-      } else if (spec.kind === "mycelium") {
+      } else {
         (eng as MyceliumWebGpuEngine).setPointerAttractor(u, v, true);
       }
       p.lastX = u;
       p.lastY = v;
     },
-    [pointerUv, spec.kind],
+    [pointerUv],
   );
 
   const onPointerUp = React.useCallback(() => {
     const p = ptrRef.current;
-    if (spec.kind === "resonator" && p.down && !p.moved) {
+    if (modeRef.current === "ferrofluid" && p.down && !p.moved) {
       (engineRef.current as ResonatorWebGpuEngine | null)?.strikeAtPointer();
     }
     p.down = false;
     p.moved = false;
-  }, [spec.kind]);
+  }, []);
 
   const onPointerLeave = React.useCallback(() => {
     ptrRef.current.down = false;
     ptrRef.current.moved = false;
     const eng = engineRef.current;
     if (!eng) return;
-    if (spec.kind === "resonator") {
+    if (modeRef.current === "ferrofluid") {
       (eng as ResonatorWebGpuEngine).setPointerMagnet(0.5, 0.5, false);
-    } else if (spec.kind === "prism") {
-      (eng as PrismWebGpuEngine).setPointerLens(0.5, 0.5, false);
-    } else if (spec.kind === "mycelium") {
+    } else {
       (eng as MyceliumWebGpuEngine).setPointerAttractor(0.5, 0.5, false);
     }
-  }, [spec.kind]);
+  }, []);
 
   const adapterLabel = getWebGpuAdapterLabel() ?? "Metal WebGPU";
 
@@ -608,9 +554,10 @@ function MetalStage({
       ref={stageRef}
       className={`bv-rain-stage bv-metal-stage${compact ? " is-compact" : ""}`}
       tabIndex={0}
-      aria-label={spec.ariaLabel}
+      aria-label="Resonator — Apple Metal WebGPU obsidian ferrofluid and sculpted glass relief driven by all live relay events"
     >
       <canvas
+        key={mode}
         ref={canvasRef}
         className="bv-rain-canvas"
         onPointerDown={onPointerDown}
@@ -625,7 +572,7 @@ function MetalStage({
         <>
           <div className="bv-rain-hud bv-rain-hud-tl" aria-live="off">
             <div ref={whisperElRef} className="bv-rain-whisper">
-              {spec.idleWhisper}
+              {idleWhisper}
             </div>
             {!compact && (
               <div className="bv-rain-legend">
@@ -656,20 +603,4 @@ function MetalStage({
       )}
     </div>
   );
-}
-
-export function ResonatorVignette(props: VizComponentProps) {
-  return <MetalStage {...props} spec={RESONATOR_SPEC} />;
-}
-
-export function FluidVignette(props: VizComponentProps) {
-  return <MetalStage {...props} spec={FLUID_SPEC} />;
-}
-
-export function PrismVignette(props: VizComponentProps) {
-  return <MetalStage {...props} spec={PRISM_SPEC} />;
-}
-
-export function MyceliumVignette(props: VizComponentProps) {
-  return <MetalStage {...props} spec={MYCELIUM_SPEC} />;
 }

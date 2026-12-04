@@ -1,24 +1,26 @@
-// Apple Metal / WebGPU Living Mycelium engine for Buzz Vizz.
-// 220,000-agent GPU compute Physarum vascular network with 16 live relay
-// attractors (open channels, agents, encrypted DMs & private channels),
-// interactive pointer attraction, ping-pong 3x3 diffusion/decay compute pass,
-// and filmic HDR capillary tone mapping.
+// Apple Metal / WebGPU Sculpted Obsidian Glass Relief (Mycelium) engine for Buzz Vizz.
+// 180,000-agent GPU compute Physarum network sculpted through full-resolution
+// multi-pass separable Gaussian elevation into M4 Tandem OLED liquid-black glass
+// with monotone Cauchy chromatic dispersion (cobalt -> cyan -> pure liquid chrome ->
+// molten gold -> fiery tangerine) against true pitch-black OLED voids.
 
 import type { ClassifiedSignal } from "./art-metal-events";
 
+const GPU_TEX_TEXTURE_BINDING = 0x04;
+const GPU_TEX_RENDER_ATTACHMENT = 0x10;
 const GPU_BUF_COPY_DST = 0x08;
 const GPU_BUF_UNIFORM = 0x40;
 const GPU_BUF_STORAGE = 0x80;
 
-export type MyceliumPalette = "gilded" | "biolume" | "alabaster";
+export type MyceliumFinish = "oled-prism" | "mercury" | "ember";
 
 export interface MyceliumOptions {
-  palette?: MyceliumPalette;
+  finish?: MyceliumFinish;
 }
 
 const MW = 960;
 const MH = 600;
-const AGENT_COUNT = 220_000;
+const AGENT_COUNT = 180_000;
 const ATTRACTOR_SLOTS = 16;
 
 const FULLSCREEN_VS = /* wgsl */ `
@@ -39,6 +41,7 @@ struct VSOut {
 }
 `;
 
+// Large-scale architectural Physarum compute with toroidal wrap (bold sweeping chambers, no boxy border)
 const MYC_AGENT_WGSL = /* wgsl */ `
 struct Agent {
   x: f32,
@@ -52,10 +55,6 @@ struct MParams {
   h: f32,
   time: f32,
   count: f32,
-  palette: f32,
-  _p0: f32,
-  _p1: f32,
-  _p2: f32,
 };
 
 struct Attractor {
@@ -81,8 +80,8 @@ fn hash(n: u32) -> f32 {
 }
 
 fn sampleTrail(px: f32, py: f32, iw: i32, ih: i32) -> f32 {
-  let ix = clamp(i32(px), 0, iw - 1);
-  let iy = clamp(i32(py), 0, ih - 1);
+  let ix = ((i32(px) % iw) + iw) % iw;
+  let iy = ((i32(py) % ih) + ih) % ih;
   let t = trail[u32(iy * iw + ix)];
   return t.r + t.g + t.b;
 }
@@ -95,76 +94,67 @@ fn cs_main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let ih = i32(u.h);
   var a = agents[idx];
 
-  let sDist = 11.0;
-  let sAng = 0.48;
+  // Monumental architectural sensor scale -> bold sweeping glossy obsidian loops & vast dark chambers
+  let sDist = 48.0;
+  let sAng = 0.56;
   let vF = sampleTrail(a.x + cos(a.ang) * sDist, a.y + sin(a.ang) * sDist, iw, ih);
   let vL = sampleTrail(a.x + cos(a.ang - sAng) * sDist, a.y + sin(a.ang - sAng) * sDist, iw, ih);
   let vR = sampleTrail(a.x + cos(a.ang + sAng) * sDist, a.y + sin(a.ang + sAng) * sDist, iw, ih);
 
   let rnd = hash(idx * 1973u + u32(u.time * 1000.0));
-  let turn = 0.34;
+  let turn = 0.19;
   if (vF > vL && vF > vR) {
-    a.ang += (rnd - 0.5) * 0.06;
+    a.ang += (rnd - 0.5) * 0.03;
   } else if (vL > vR) {
-    a.ang -= turn * (0.7 + 0.45 * rnd);
+    a.ang -= turn * (0.75 + 0.35 * rnd);
   } else if (vR > vL) {
-    a.ang += turn * (0.7 + 0.45 * rnd);
+    a.ang += turn * (0.75 + 0.35 * rnd);
   } else {
-    a.ang += (rnd - 0.5) * 0.55;
+    a.ang += (rnd - 0.5) * 0.30;
   }
 
+  // Live relay event attractors smoothly warp and bend the sculpted glass channels
   let uv = vec2(a.x / u.w, a.y / u.h);
   for (var k: u32 = 0u; k < 16u; k = k + 1u) {
     let at = attractors[k];
     if (at.str <= 0.02) { continue; }
-    let d = vec2(at.x - uv.x, at.y - uv.y);
-    let dist2 = dot(d, d) + 0.015;
-    if (dist2 < 0.085) {
-      let targetAng = atan2(d.y, d.x) + 0.34;
+    var d = vec2(at.x - uv.x, at.y - uv.y);
+    if (d.x > 0.5) { d.x -= 1.0; } else if (d.x < -0.5) { d.x += 1.0; }
+    if (d.y > 0.5) { d.y -= 1.0; } else if (d.y < -0.5) { d.y += 1.0; }
+    let dist2 = dot(d, d) + 0.03;
+    if (dist2 < 0.18) {
+      let targetAng = atan2(d.y, d.x) + 0.55;
       let diff = atan2(sin(targetAng - a.ang), cos(targetAng - a.ang));
-      a.ang += diff * (at.str * 0.009 / dist2) * 0.026;
+      a.ang += diff * (at.str * 0.012 / dist2) * 0.028;
     }
   }
 
-  let speed = 1.65;
-  a.x += cos(a.ang) * speed;
-  a.y += sin(a.ang) * speed;
-
-  if (a.x < 3.0 || a.x >= u.w - 3.0) {
-    a.ang = 3.1415926 - a.ang;
-    a.x = clamp(a.x, 3.0, u.w - 4.0);
-  }
-  if (a.y < 3.0 || a.y >= u.h - 3.0) {
-    a.ang = -a.ang;
-    a.y = clamp(a.y, 3.0, u.h - 4.0);
-  }
+  let speed = 2.35;
+  a.x = (a.x + cos(a.ang) * speed + u.w) % u.w;
+  a.y = (a.y + sin(a.ang) * speed + u.h) % u.h;
   agents[idx] = a;
 
   let ix = clamp(i32(a.x), 0, iw - 1);
   let iy = clamp(i32(a.y), 0, ih - 1);
   let cell = u32(iy * iw + ix);
-  var dep = vec4(0.055, 0.095, 0.135, 0.0); // human glacier-silver
+  var dep = vec4(0.06, 0.09, 0.12, 0.0);
   if (a.kind > 0.5 && a.kind < 1.5) {
-    dep = vec4(0.145, 0.095, 0.028, 0.0);   // agent 24k gold-leaf
+    dep = vec4(0.14, 0.08, 0.02, 0.0);
   } else if (a.kind >= 1.5) {
-    dep = vec4(0.092, 0.048, 0.148, 0.0);   // private/DM amethyst
+    dep = vec4(0.08, 0.04, 0.15, 0.0);
   }
-  trail[cell] = min(vec4(3.5), trail[cell] + dep);
+  trail[cell] = min(vec4(4.0), trail[cell] + dep);
 }
 `;
 
+// Wide stride-2 diffusion pass to coalesce agents into thick sculptural bands
 const MYC_DIFFUSE_WGSL = /* wgsl */ `
 struct MParams {
   w: f32,
   h: f32,
   time: f32,
   count: f32,
-  palette: f32,
-  _p0: f32,
-  _p1: f32,
-  _p2: f32,
 };
-
 @group(0) @binding(0) var<storage, read> trailIn: array<vec4<f32>>;
 @group(0) @binding(1) var<storage, read_write> trailOut: array<vec4<f32>>;
 @group(0) @binding(2) var<uniform> u: MParams;
@@ -179,66 +169,181 @@ fn cs_main(@builtin(global_invocation_id) gid: vec3<u32>) {
   var sum = vec4(0.0);
   for (var dy: i32 = -1; dy <= 1; dy = dy + 1) {
     for (var dx: i32 = -1; dx <= 1; dx = dx + 1) {
-      let sx = clamp(x + dx, 0, iw - 1);
-      let sy = clamp(y + dy, 0, ih - 1);
-      let wt = select(0.5, 4.0, dx == 0 && dy == 0);
+      let sx = ((x + dx * 2) % iw + iw) % iw;
+      let sy = ((y + dy * 2) % ih + ih) % ih;
+      let wt = select(1.0, 4.0, dx == 0 && dy == 0);
       sum += trailIn[u32(sy * iw + sx)] * wt;
     }
   }
-  trailOut[u32(y * iw + x)] = (sum / 8.0) * 0.942;
+  trailOut[u32(y * iw + x)] = (sum / 12.0) * 0.964;
 }
 `;
 
-const MYC_RENDER_WGSL = FULLSCREEN_VS + /* wgsl */ `
+// Pack storage trail buffer into rgba16float texture for smooth Gaussian glass sculpting
+const PACK_WGSL = FULLSCREEN_VS + /* wgsl */ `
 struct MParams {
   w: f32,
   h: f32,
   time: f32,
   count: f32,
-  palette: f32,
+};
+@group(0) @binding(0) var<storage, read> trail: array<vec4<f32>>;
+@group(0) @binding(1) var<uniform> u: MParams;
+
+@fragment fn fs_main(inp: VSOut) -> @location(0) vec4<f32> {
+  let iw = i32(u.w);
+  let ih = i32(u.h);
+  let x = clamp(i32(inp.uv.x * u.w), 0, iw - 1);
+  let y = clamp(i32(inp.uv.y * u.h), 0, ih - 1);
+  let t = trail[u32(y * iw + x)];
+  let energy = t.r + t.g + t.b;
+  return vec4(energy, t.r, t.g, t.b);
+}
+`;
+
+// Separable 11-tap Gaussian blur to sculpt silky blown-glass elevation with zero grain
+const BLUR_WGSL = FULLSCREEN_VS + /* wgsl */ `
+struct BParams {
+  dx: f32,
+  dy: f32,
+  _a: f32,
+  _b: f32,
+};
+@group(0) @binding(0) var srcTex: texture_2d<f32>;
+@group(0) @binding(1) var lin: sampler;
+@group(0) @binding(2) var<uniform> b: BParams;
+
+@fragment fn fs_main(inp: VSOut) -> @location(0) vec4<f32> {
+  let st = vec2(b.dx, b.dy);
+  var acc = textureSample(srcTex, lin, inp.uv) * 0.16210282;
+  acc += (textureSample(srcTex, lin, inp.uv + st * 1.45) + textureSample(srcTex, lin, inp.uv - st * 1.45)) * 0.148;
+  acc += (textureSample(srcTex, lin, inp.uv + st * 3.25) + textureSample(srcTex, lin, inp.uv - st * 3.25)) * 0.118;
+  acc += (textureSample(srcTex, lin, inp.uv + st * 5.25) + textureSample(srcTex, lin, inp.uv - st * 5.25)) * 0.082;
+  acc += (textureSample(srcTex, lin, inp.uv + st * 7.50) + textureSample(srcTex, lin, inp.uv - st * 7.50)) * 0.048;
+  acc += (textureSample(srcTex, lin, inp.uv + st * 10.0) + textureSample(srcTex, lin, inp.uv - st * 10.0)) * 0.023;
+  return acc;
+}
+`;
+
+// M4 Tandem OLED Sculpted Obsidian Glass & Liquid Chrome Prismatic Dispersion Shader
+const OLED_RELIEF_WGSL = FULLSCREEN_VS + /* wgsl */ `
+struct RParams {
+  tx: f32,
+  ty: f32,
+  time: f32,
+  finishCode: f32,
+  energyLoad: f32,
   _p0: f32,
   _p1: f32,
   _p2: f32,
 };
+@group(0) @binding(0) var fieldTex: texture_2d<f32>;
+@group(0) @binding(1) var lin: sampler;
+@group(0) @binding(2) var<uniform> u: RParams;
 
-@group(0) @binding(0) var<storage, read> trail: array<vec4<f32>>;
-@group(0) @binding(1) var<uniform> u: MParams;
+fn hash21(p: vec2<f32>) -> f32 {
+  let p3 = fract(vec3(p.xyx) * 0.1031);
+  let d = dot(p3, p3.yzx + 33.33);
+  return fract((p3.x + p3.y) * p3.z + d);
+}
+
+// C2-continuous quintic smoothstep eliminates any 1px second-derivative rim seam
+fn quinticStep(edge0: f32, edge1: f32, x: f32) -> f32 {
+  let t = clamp((x - edge0) / (edge1 - edge0), 0.0, 1.0);
+  return t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
+}
+
+fn glassHeight(uv: vec2<f32>) -> f32 {
+  let raw = textureSample(fieldTex, lin, uv).r;
+  let e = 1.0 - exp(-raw * 0.56);
+  return quinticStep(0.06, 0.74, e);
+}
+
+fn studioStrip(val: f32, center: f32, width: f32) -> f32 {
+  return exp(-pow((val - center) / width, 2.0));
+}
+
+// Monotone physical Cauchy dispersion (strictly ordered R/G/B -> zero magenta artifacts!)
+fn dispersedStrip(coord: f32, center: f32, width: f32, disp: f32, finishCode: f32) -> vec3<f32> {
+  if (finishCode > 0.5 && finishCode < 1.5) {
+    // Mercury: pure architectural monochrome liquid-silver chrome on OLED black
+    let m = studioStrip(coord, center, width);
+    return vec3(m * 1.38, m * 1.42, m * 1.50);
+  }
+  let r = studioStrip(coord + disp, center, width);
+  let g = studioStrip(coord, center, width * 0.96);
+  let b = studioStrip(coord - disp, center, width);
+  let white = min(r, min(g, b));
+
+  if (finishCode >= 1.5) {
+    // Ember: volcanic obsidian glass with molten 24k gold, tangerine fire & deep royal indigo
+    let warm = max(0.0, r - b) * vec3(1.85, 0.52, 0.02) + max(0.0, min(r, g) - b) * vec3(1.45, 0.98, 0.08);
+    let deep = max(0.0, b - r) * vec3(0.45, 0.14, 1.35) + max(0.0, min(b, g) - r) * vec3(0.95, 0.42, 0.20);
+    return vec3(white * 1.35, white * 1.18, white * 0.92) + warm * 1.12 + deep * 0.85;
+  }
+
+  // OLED Prism (M4 Pro signature): cobalt blue -> electric cyan -> blinding white -> molten gold -> tangerine
+  let warm = max(0.0, r - b) * vec3(1.58, 0.58, 0.02) + max(0.0, min(r, g) - b) * vec3(1.28, 0.96, 0.08);
+  let cool = max(0.0, b - r) * vec3(0.02, 0.42, 1.88) + max(0.0, min(b, g) - r) * vec3(0.08, 0.94, 1.38);
+  return vec3(white * 1.48) + warm * 1.08 + cool * 1.08;
+}
 
 fn aces(x: vec3<f32>) -> vec3<f32> {
   return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), vec3(0.0), vec3(1.0));
 }
 
 @fragment fn fs_main(inp: VSOut) -> @location(0) vec4<f32> {
-  let iw = i32(u.w);
-  let ih = i32(u.h);
-  let fx = clamp(inp.uv.x * (u.w - 1.0), 0.0, u.w - 1.001);
-  let fy = clamp(inp.uv.y * (u.h - 1.0), 0.0, u.h - 1.001);
-  let x0 = i32(floor(fx));
-  let y0 = i32(floor(fy));
-  let x1 = min(x0 + 1, iw - 1);
-  let y1 = min(y0 + 1, ih - 1);
-  let tx = fx - f32(x0);
-  let ty = fy - f32(y0);
-  let raw = mix(
-    mix(trail[u32(y0 * iw + x0)].rgb, trail[u32(y0 * iw + x1)].rgb, tx),
-    mix(trail[u32(y1 * iw + x0)].rgb, trail[u32(y1 * iw + x1)].rgb, tx),
-    ty
-  );
+  let uv = inp.uv;
+  let ex = vec2(u.tx * 1.7, 0.0);
+  let ey = vec2(0.0, u.ty * 1.7);
 
-  let energy = raw.r + raw.g + raw.b;
-  var hue = raw / max(energy, 0.001);
-  if (u.palette > 0.5 && u.palette < 1.5) {
-    // Biolume: deep ocean cyan, emerald & pearl
-    hue = vec3(hue.g * 0.42 + hue.b * 0.20, hue.b * 0.92 + hue.r * 0.32, hue.r * 0.55 + hue.b * 0.95);
-  } else if (u.palette >= 1.5) {
-    // Alabaster: delicate warm silver-bone filigree
-    hue = vec3(0.95, 0.96, 1.0);
-  }
-  let mappedE = 1.0 - exp(-energy * 0.65);
-  let bg = vec3(0.008, 0.011, 0.018);
-  var col = bg + hue * pow(mappedE, 1.25) * 1.65 + vec3(1.0, 0.96, 0.88) * pow(mappedE, 4.2) * 0.85;
-  let vig = 1.0 - 0.30 * smoothstep(0.58, 1.38, length((inp.uv - 0.5) * 2.0));
-  return vec4(aces(col * vig), 1.0);
+  let hC = glassHeight(uv);
+  let hL = glassHeight(uv - ex);
+  let hR = glassHeight(uv + ex);
+  let hB = glassHeight(uv - ey);
+  let hT = glassHeight(uv + ey);
+
+  let gx = (hR - hL) * 4.6;
+  let gy = (hT - hB) * 4.6;
+  let gMag = length(vec2(gx, gy));
+
+  let N = normalize(vec3(-gx, -gy, 0.28));
+  let V = vec3(0.0, 0.0, 1.0);
+  let R = reflect(-V, N);
+
+  // Obsidian Fresnel: flat voids & flat plateau interiors stay TRUE PITCH-BLACK (#000000)!
+  let fresnel = pow(1.0 - clamp(N.z, 0.0, 1.0), 1.95);
+  let slopeMask = quinticStep(0.03, 0.26, gMag);
+
+  // Subtle slow studio rig rotation + live relay energy shimmer
+  let angT = u.time * 0.11;
+  let ca = cos(angT);
+  let sa = sin(angT);
+  let rx = R.x * ca - R.y * sa;
+  let ry = R.x * sa + R.y * ca;
+
+  let disp = (0.055 + 0.085 * smoothstep(0.24, 0.95, gMag)) * (1.0 + u.energyLoad * 0.22);
+
+  let topBar = dispersedStrip(ry,  0.66, 0.115, disp, u.finishCode) * smoothstep(0.96, 0.12, abs(rx));
+  let botBar = dispersedStrip(-ry, 0.64, 0.115, disp, u.finishCode) * smoothstep(0.96, 0.12, abs(rx));
+  let sideL  = dispersedStrip(-rx, 0.74, 0.095, disp * 1.15, u.finishCode) * smoothstep(0.88, 0.15, abs(ry));
+  let sideR  = dispersedStrip(rx,  0.74, 0.095, disp * 1.15, u.finishCode) * smoothstep(0.88, 0.15, abs(ry));
+
+  // Silky brushed-chrome silver shoulder gradient
+  let shoulder = smoothstep(0.08, 0.42, gMag) * smoothstep(1.38, 0.55, gMag);
+  let chromeSweep = pow(max(0.0, abs(dot(N.xy, normalize(vec2(0.22, 0.97))))), 2.4) * shoulder;
+  let crest = exp(-pow((hC - 0.50) / 0.16, 2.0)) * pow(fresnel, 2.2) * 0.62;
+
+  let boost = 1.0 + u.energyLoad * 0.28;
+  var col = (
+    (topBar * 1.25 + botBar * 1.15 + sideL * 0.92 + sideR * 0.92) * (0.28 + 0.95 * fresnel) * boost
+    + vec3(0.94, 0.96, 1.0) * (chromeSweep * 0.50 + crest)
+  ) * slopeMask;
+
+  var mapped = aces(col * 1.10);
+  mapped = max(vec3(0.0), mapped - vec3(0.004));
+  mapped = clamp(mapped + (hash21(inp.pos.xy) - 0.5) / 255.0, vec3(0.0), vec3(1.0));
+  return vec4(mapped, 1.0);
 }
 `;
 
@@ -253,9 +358,12 @@ export class MyceliumWebGpuEngine {
   private readonly canvas: HTMLCanvasElement;
   private readonly device: GPUDevice;
   private readonly ctx: GPUCanvasContext;
+  private readonly lin: GPUSampler;
 
   private readonly pAgent: GPUComputePipeline;
   private readonly pDiff: GPUComputePipeline;
+  private readonly pPack: GPURenderPipeline;
+  private readonly pBlur: GPURenderPipeline;
   private readonly pRen: GPURenderPipeline;
 
   private readonly agentBuf: GPUBuffer;
@@ -263,25 +371,40 @@ export class MyceliumWebGpuEngine {
   private readonly tBufB: GPUBuffer;
   private readonly uniBuf: GPUBuffer;
   private readonly attBuf: GPUBuffer;
+  private readonly uBH1: GPUBuffer;
+  private readonly uBV1: GPUBuffer;
+  private readonly uBH2: GPUBuffer;
+  private readonly uBV2: GPUBuffer;
+  private readonly uRen: GPUBuffer;
+
+  private readonly fieldA: GPUTexture;
+  private readonly fieldB: GPUTexture;
 
   private readonly bgA_A: GPUBindGroup;
   private readonly bgD_A2B: GPUBindGroup;
   private readonly bgA_B: GPUBindGroup;
   private readonly bgD_B2A: GPUBindGroup;
-  private readonly bgRenA: GPUBindGroup;
-  private readonly bgRenB: GPUBindGroup;
+  private readonly bgPackA: GPUBindGroup;
+  private readonly bgPackB: GPUBindGroup;
+  private readonly bgBH1: GPUBindGroup;
+  private readonly bgBV1: GPUBindGroup;
+  private readonly bgBH2: GPUBindGroup;
+  private readonly bgBV2: GPUBindGroup;
+  private readonly bgRen: GPUBindGroup;
 
   private readonly attractors: AttractorSlot[] = [];
   private readonly attUpload = new Float32Array(ATTRACTOR_SLOTS * 4);
-  private readonly uniUpload = new Float32Array(8);
+  private readonly uniUpload = new Float32Array(4);
+  private readonly renUpload = new Float32Array(8);
 
   private nextAttractor = 1; // slot 0 reserved for live pointer attractor
   private stepParity = 0;
-  private palette: MyceliumPalette = "gilded";
+  private finish: MyceliumFinish = "oled-prism";
   private width = 960;
   private height = 600;
-  private simTime = 0;
+  private simTime = 2.0;
   private lastNow = 0;
+  private energyLoad = 0.12;
   private lastFrameMs = 0;
   private destroyed = false;
 
@@ -295,26 +418,37 @@ export class MyceliumWebGpuEngine {
     this.canvas = canvas;
     this.device = device;
     this.ctx = ctx;
-    this.palette = options.palette ?? "gilded";
+    this.finish = options.finish ?? "oled-prism";
 
-    const agentMod = device.createShaderModule({ code: MYC_AGENT_WGSL });
-    const diffMod = device.createShaderModule({ code: MYC_DIFFUSE_WGSL });
-    const renMod = device.createShaderModule({ code: MYC_RENDER_WGSL });
+    this.lin = device.createSampler({
+      magFilter: "linear",
+      minFilter: "linear",
+      addressModeU: "repeat",
+      addressModeV: "repeat",
+    });
 
     this.pAgent = device.createComputePipeline({
       layout: "auto",
-      compute: { module: agentMod, entryPoint: "cs_main" },
+      compute: { module: device.createShaderModule({ code: MYC_AGENT_WGSL }), entryPoint: "cs_main" },
     });
     this.pDiff = device.createComputePipeline({
       layout: "auto",
-      compute: { module: diffMod, entryPoint: "cs_main" },
+      compute: { module: device.createShaderModule({ code: MYC_DIFFUSE_WGSL }), entryPoint: "cs_main" },
     });
-    this.pRen = device.createRenderPipeline({
-      layout: "auto",
-      vertex: { module: renMod, entryPoint: "vs_main" },
-      fragment: { module: renMod, entryPoint: "fs_main", targets: [{ format }] },
-      primitive: { topology: "triangle-list" },
-    });
+
+    const mkPipe = (code: string, fmt: GPUTextureFormat = "rgba16float") => {
+      const mod = device.createShaderModule({ code });
+      return device.createRenderPipeline({
+        layout: "auto",
+        vertex: { module: mod, entryPoint: "vs_main" },
+        fragment: { module: mod, entryPoint: "fs_main", targets: [{ format: fmt }] },
+        primitive: { topology: "triangle-list" },
+      });
+    };
+
+    this.pPack = mkPipe(PACK_WGSL);
+    this.pBlur = mkPipe(BLUR_WGSL);
+    this.pRen = mkPipe(OLED_RELIEF_WGSL, format);
 
     this.agentBuf = device.createBuffer({
       size: AGENT_COUNT * 4 * 4,
@@ -323,11 +457,31 @@ export class MyceliumWebGpuEngine {
     const trailBytes = MW * MH * 16;
     this.tBufA = device.createBuffer({ size: trailBytes, usage: GPU_BUF_STORAGE | GPU_BUF_COPY_DST });
     this.tBufB = device.createBuffer({ size: trailBytes, usage: GPU_BUF_STORAGE | GPU_BUF_COPY_DST });
-    this.uniBuf = device.createBuffer({ size: 32, usage: GPU_BUF_UNIFORM | GPU_BUF_COPY_DST });
+    this.uniBuf = device.createBuffer({ size: 16, usage: GPU_BUF_UNIFORM | GPU_BUF_COPY_DST });
     this.attBuf = device.createBuffer({
       size: ATTRACTOR_SLOTS * 16,
       usage: GPU_BUF_STORAGE | GPU_BUF_COPY_DST,
     });
+
+    const mkBlurBuf = (dx: number, dy: number) => {
+      const b = device.createBuffer({ size: 16, usage: GPU_BUF_UNIFORM | GPU_BUF_COPY_DST });
+      device.queue.writeBuffer(b, 0, new Float32Array([dx, dy, 0, 0]));
+      return b;
+    };
+    this.uBH1 = mkBlurBuf(1.3 / MW, 0);
+    this.uBV1 = mkBlurBuf(0, 1.3 / MH);
+    this.uBH2 = mkBlurBuf(2.6 / MW, 0);
+    this.uBV2 = mkBlurBuf(0, 2.6 / MH);
+    this.uRen = device.createBuffer({ size: 32, usage: GPU_BUF_UNIFORM | GPU_BUF_COPY_DST });
+
+    const mkField = () =>
+      device.createTexture({
+        size: [MW, MH],
+        format: "rgba16float",
+        usage: GPU_TEX_RENDER_ATTACHMENT | GPU_TEX_TEXTURE_BINDING,
+      });
+    this.fieldA = mkField();
+    this.fieldB = mkField();
 
     this.bgA_A = device.createBindGroup({
       layout: this.pAgent.getBindGroupLayout(0),
@@ -363,31 +517,54 @@ export class MyceliumWebGpuEngine {
         { binding: 2, resource: { buffer: this.uniBuf } },
       ],
     });
-    this.bgRenA = device.createBindGroup({
-      layout: this.pRen.getBindGroupLayout(0),
+
+    this.bgPackA = device.createBindGroup({
+      layout: this.pPack.getBindGroupLayout(0),
       entries: [
         { binding: 0, resource: { buffer: this.tBufA } },
         { binding: 1, resource: { buffer: this.uniBuf } },
       ],
     });
-    this.bgRenB = device.createBindGroup({
-      layout: this.pRen.getBindGroupLayout(0),
+    this.bgPackB = device.createBindGroup({
+      layout: this.pPack.getBindGroupLayout(0),
       entries: [
         { binding: 0, resource: { buffer: this.tBufB } },
         { binding: 1, resource: { buffer: this.uniBuf } },
       ],
     });
 
+    const mkBlurBG = (tex: GPUTexture, buf: GPUBuffer) =>
+      device.createBindGroup({
+        layout: this.pBlur.getBindGroupLayout(0),
+        entries: [
+          { binding: 0, resource: tex.createView() },
+          { binding: 1, resource: this.lin },
+          { binding: 2, resource: { buffer: buf } },
+        ],
+      });
+    this.bgBH1 = mkBlurBG(this.fieldA, this.uBH1);
+    this.bgBV1 = mkBlurBG(this.fieldB, this.uBV1);
+    this.bgBH2 = mkBlurBG(this.fieldA, this.uBH2);
+    this.bgBV2 = mkBlurBG(this.fieldB, this.uBV2);
+
+    this.bgRen = device.createBindGroup({
+      layout: this.pRen.getBindGroupLayout(0),
+      entries: [
+        { binding: 0, resource: this.fieldA.createView() },
+        { binding: 1, resource: this.lin },
+        { binding: 2, resource: { buffer: this.uRen } },
+      ],
+    });
+
     const basePts: Array<[number, number, number, number]> = [
       [0.50, 0.50, 0.0, 0], // slot 0: live pointer attractor
-      [0.22, 0.36, 1.0, 0],
-      [0.50, 0.28, 1.2, 1],
-      [0.78, 0.42, 1.1, 0],
-      [0.38, 0.68, 1.3, 1],
-      [0.66, 0.72, 0.9, 2],
-      [0.26, 0.70, 1.0, 2],
-      [0.52, 0.52, 1.3, 0],
-      [0.70, 0.26, 0.9, 1],
+      [0.24, 0.34, 1.1, 0],
+      [0.72, 0.36, 1.2, 1],
+      [0.34, 0.70, 1.2, 1],
+      [0.70, 0.68, 1.0, 2],
+      [0.50, 0.50, 1.3, 0],
+      [0.18, 0.54, 0.8, 2],
+      [0.82, 0.48, 0.9, 0],
     ];
     for (let i = 0; i < ATTRACTOR_SLOTS; i++) {
       const p = basePts[i];
@@ -399,7 +576,9 @@ export class MyceliumWebGpuEngine {
       });
     }
 
-    this.reseed(2026);
+    this.reseed(8088);
+    // Warm up 45 quick compute steps so the sculpted glass chambers appear formed on frame 1!
+    this.warmup(45);
   }
 
   static async create(
@@ -418,7 +597,7 @@ export class MyceliumWebGpuEngine {
   }
 
   setOptions(next: MyceliumOptions): void {
-    if (next.palette !== undefined) this.palette = next.palette;
+    if (next.finish !== undefined) this.finish = next.finish;
   }
 
   resize(cssW: number, cssH: number, dpr: number): void {
@@ -436,7 +615,7 @@ export class MyceliumWebGpuEngine {
 
   reseed(seedInit = Math.floor(Math.random() * 1_000_000)): void {
     if (this.destroyed) return;
-    let seed = (seedInit >>> 0) || 2026;
+    let seed = (seedInit >>> 0) || 8088;
     const rand = () => {
       seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
       return seed / 4294967296;
@@ -444,36 +623,67 @@ export class MyceliumWebGpuEngine {
     const agentsInit = new Float32Array(AGENT_COUNT * 4);
     for (let i = 0; i < AGENT_COUNT; i++) {
       const o = i * 4;
-      agentsInit[o] = (0.04 + rand() * 0.92) * MW;
-      agentsInit[o + 1] = (0.04 + rand() * 0.92) * MH;
+      agentsInit[o] = rand() * MW;
+      agentsInit[o + 1] = rand() * MH;
       agentsInit[o + 2] = rand() * Math.PI * 2;
       agentsInit[o + 3] = i % 10 < 5 ? 0 : i % 10 < 8 ? 1 : 2;
     }
     this.device.queue.writeBuffer(this.agentBuf, 0, agentsInit);
 
-    // Clear trail buffers cleanly
     const enc = this.device.createCommandEncoder();
     enc.clearBuffer(this.tBufA);
     enc.clearBuffer(this.tBufB);
     this.device.queue.submit([enc.finish()]);
   }
 
+  private warmup(steps: number): void {
+    for (let i = 0; i < ATTRACTOR_SLOTS; i++) {
+      const a = this.attractors[i];
+      const o = i * 4;
+      this.attUpload[o] = a.x;
+      this.attUpload[o + 1] = a.y;
+      this.attUpload[o + 2] = a.str;
+      this.attUpload[o + 3] = a.kind;
+    }
+    this.device.queue.writeBuffer(this.attBuf, 0, this.attUpload);
+    for (let s = 0; s < steps; s++) {
+      this.uniUpload[0] = MW;
+      this.uniUpload[1] = MH;
+      this.uniUpload[2] = s * 0.016;
+      this.uniUpload[3] = AGENT_COUNT;
+      this.device.queue.writeBuffer(this.uniBuf, 0, this.uniUpload);
+      const enc = this.device.createCommandEncoder();
+      const useA = this.stepParity === 0;
+      this.stepParity = 1 - this.stepParity;
+      const c1 = enc.beginComputePass();
+      c1.setPipeline(this.pAgent);
+      c1.setBindGroup(0, useA ? this.bgA_A : this.bgA_B);
+      c1.dispatchWorkgroups(Math.ceil(AGENT_COUNT / 128));
+      c1.end();
+      const c2 = enc.beginComputePass();
+      c2.setPipeline(this.pDiff);
+      c2.setBindGroup(0, useA ? this.bgD_A2B : this.bgD_B2A);
+      c2.dispatchWorkgroups(Math.ceil(MW / 16), Math.ceil(MH / 16));
+      c2.end();
+      this.device.queue.submit([enc.finish()]);
+    }
+  }
+
   setPointerAttractor(u: number, v: number, active: boolean): void {
-    this.attractors[0].x = Math.max(0.03, Math.min(0.97, u));
-    this.attractors[0].y = Math.max(0.03, Math.min(0.97, v));
-    this.attractors[0].str = active ? 2.4 : 0;
+    this.attractors[0].x = Math.max(0.02, Math.min(0.98, u));
+    this.attractors[0].y = Math.max(0.02, Math.min(0.98, v));
+    this.attractors[0].str = active ? 2.6 : 0;
     this.attractors[0].kind = 1;
   }
 
   injectSignal(sig: ClassifiedSignal): void {
     if (this.destroyed) return;
-    // Reuse a nearby attractor if active so busy channels become strong vascular hubs
     let chosen: AttractorSlot | null = null;
     for (let i = 1; i < ATTRACTOR_SLOTS; i++) {
       const a = this.attractors[i];
       const dx = a.x - sig.seedX;
       const dy = a.y - sig.seedY;
-      if (dx * dx + dy * dy < 0.004) {
+      if (dx * dx + dy * dy < 0.005) {
         chosen = a;
         break;
       }
@@ -485,12 +695,35 @@ export class MyceliumWebGpuEngine {
       chosen.x = sig.seedX;
       chosen.y = sig.seedY;
     }
-    chosen.str = Math.min(2.6, Math.max(chosen.str, 0.75) + sig.energy * 0.85);
+    chosen.str = Math.min(2.8, Math.max(chosen.str, 0.8) + sig.energy * 0.9);
     chosen.kind = sig.lane === "agent" ? 1 : sig.lane === "private" ? 2 : 0;
+    this.energyLoad = Math.min(1.0, this.energyLoad + sig.energy * 0.14);
   }
 
   getLastFrameMs(): number {
     return this.lastFrameMs;
+  }
+
+  private drawPass(
+    enc: GPUCommandEncoder,
+    view: GPUTextureView,
+    pipe: GPURenderPipeline,
+    bg: GPUBindGroup,
+  ): void {
+    const pass = enc.beginRenderPass({
+      colorAttachments: [
+        {
+          view,
+          loadOp: "clear",
+          storeOp: "store",
+          clearValue: { r: 0, g: 0, b: 0, a: 1 },
+        },
+      ],
+    });
+    pass.setPipeline(pipe);
+    pass.setBindGroup(0, bg);
+    pass.draw(3);
+    pass.end();
   }
 
   renderFrame(nowMs: number): void {
@@ -499,12 +732,13 @@ export class MyceliumWebGpuEngine {
     const dt = this.lastNow > 0 ? Math.min(0.05, Math.max(0.004, (nowMs - this.lastNow) / 1000)) : 0.016;
     this.lastNow = nowMs;
     this.simTime += dt;
+    this.energyLoad = Math.max(0.05, this.energyLoad * Math.exp(-dt * 0.75));
 
     for (let i = 0; i < ATTRACTOR_SLOTS; i++) {
       const a = this.attractors[i];
       if (i > 0) {
-        const floor = i <= 6 ? 0.65 : 0;
-        a.str = floor + (a.str - floor) * Math.exp(-dt * 0.28);
+        const floor = i <= 6 ? 0.70 : 0;
+        a.str = floor + (a.str - floor) * Math.exp(-dt * 0.25);
       }
       const o = i * 4;
       this.attUpload[o] = a.x;
@@ -513,49 +747,52 @@ export class MyceliumWebGpuEngine {
       this.attUpload[o + 3] = a.kind;
     }
 
-    const palCode = this.palette === "biolume" ? 1 : this.palette === "alabaster" ? 2 : 0;
     this.uniUpload[0] = MW;
     this.uniUpload[1] = MH;
     this.uniUpload[2] = this.simTime;
     this.uniUpload[3] = AGENT_COUNT;
-    this.uniUpload[4] = palCode;
-    this.uniUpload[5] = 0;
-    this.uniUpload[6] = 0;
-    this.uniUpload[7] = 0;
+
+    const finishCode = this.finish === "mercury" ? 1 : this.finish === "ember" ? 2 : 0;
+    this.renUpload[0] = 1 / MW;
+    this.renUpload[1] = 1 / MH;
+    this.renUpload[2] = this.simTime;
+    this.renUpload[3] = finishCode;
+    this.renUpload[4] = this.energyLoad;
+    this.renUpload[5] = 0;
+    this.renUpload[6] = 0;
+    this.renUpload[7] = 0;
 
     this.device.queue.writeBuffer(this.uniBuf, 0, this.uniUpload);
     this.device.queue.writeBuffer(this.attBuf, 0, this.attUpload);
+    this.device.queue.writeBuffer(this.uRen, 0, this.renUpload);
 
     const enc = this.device.createCommandEncoder();
     const useA = this.stepParity === 0;
     this.stepParity = 1 - this.stepParity;
 
+    // 1. Physarum GPU compute step (180k agents)
     const c1 = enc.beginComputePass();
     c1.setPipeline(this.pAgent);
     c1.setBindGroup(0, useA ? this.bgA_A : this.bgA_B);
     c1.dispatchWorkgroups(Math.ceil(AGENT_COUNT / 128));
     c1.end();
 
+    // 2. Wide diffusion/decay compute step
     const c2 = enc.beginComputePass();
     c2.setPipeline(this.pDiff);
     c2.setBindGroup(0, useA ? this.bgD_A2B : this.bgD_B2A);
     c2.dispatchWorkgroups(Math.ceil(MW / 16), Math.ceil(MH / 16));
     c2.end();
 
-    const rp = enc.beginRenderPass({
-      colorAttachments: [
-        {
-          view: this.ctx.getCurrentTexture().createView(),
-          loadOp: "clear",
-          storeOp: "store",
-          clearValue: { r: 0.008, g: 0.011, b: 0.018, a: 1 },
-        },
-      ],
-    });
-    rp.setPipeline(this.pRen);
-    rp.setBindGroup(0, useA ? this.bgRenB : this.bgRenA);
-    rp.draw(3);
-    rp.end();
+    // 3. Pack trail -> rgba16float + 2-pass separable Gaussian sculpting
+    this.drawPass(enc, this.fieldA.createView(), this.pPack, useA ? this.bgPackB : this.bgPackA);
+    this.drawPass(enc, this.fieldB.createView(), this.pBlur, this.bgBH1);
+    this.drawPass(enc, this.fieldA.createView(), this.pBlur, this.bgBV1);
+    this.drawPass(enc, this.fieldB.createView(), this.pBlur, this.bgBH2);
+    this.drawPass(enc, this.fieldA.createView(), this.pBlur, this.bgBV2);
+
+    // 4. M4 Tandem OLED Obsidian Glass & Liquid Chrome Prismatic Dispersion composite
+    this.drawPass(enc, this.ctx.getCurrentTexture().createView(), this.pRen, this.bgRen);
 
     this.device.queue.submit([enc.finish()]);
     this.lastFrameMs = performance.now() - t0;
@@ -565,11 +802,22 @@ export class MyceliumWebGpuEngine {
     if (this.destroyed) return;
     this.destroyed = true;
     try {
-      this.agentBuf.destroy();
-      this.tBufA.destroy();
-      this.tBufB.destroy();
-      this.uniBuf.destroy();
-      this.attBuf.destroy();
+      this.fieldA.destroy();
+      this.fieldB.destroy();
+      for (const buf of [
+        this.agentBuf,
+        this.tBufA,
+        this.tBufB,
+        this.uniBuf,
+        this.attBuf,
+        this.uBH1,
+        this.uBV1,
+        this.uBH2,
+        this.uBV2,
+        this.uRen,
+      ]) {
+        buf.destroy();
+      }
       this.ctx.unconfigure();
     } catch {
       // ignore teardown errors

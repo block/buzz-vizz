@@ -1215,13 +1215,9 @@ describe("xyz.block.buzz-vizz", () => {
       "pulse",
       "galaxy",
       "resonator",
-      "fluid",
-      "prism",
-      "mycelium",
-      "rain",
     ]);
     expect(VIZ_REGISTRY.find((v) => v.id === "galaxy")?.requiresHardware).toBe("webgpu");
-    expect(VIZ_REGISTRY.find((v) => v.id === "rain")?.requiresHardware).toBe("webgpu");
+    expect(VIZ_REGISTRY.find((v) => v.id === "resonator")?.requiresHardware).toBe("webgpu");
     expect(() => validateVizRegistry(VIZ_REGISTRY)).not.toThrow();
 
     // Every home-screen thumbnail declares subtle CSS-only motion and animates cleanly
@@ -3834,21 +3830,17 @@ describe("xyz.block.buzz-vizz", () => {
     const Page = registeredPages[0].component;
 
     try {
-      // Unsupported hardware: Galaxy & Rain must be completely hidden from gallery and nav
+      // Unsupported hardware: Galaxy & Resonator must be completely hidden from gallery and nav
       setWebGpuSupportForTest("unsupported");
       const { rerender } = render(React.createElement(Page));
       expect(screen.queryByRole("button", { name: /Galaxy/i })).toBeNull();
-      expect(screen.queryByRole("button", { name: /Rain/i })).toBeNull();
+      expect(screen.queryByRole("button", { name: /Resonator/i })).toBeNull();
       expect(screen.getByText(/5 views · Local/i)).toBeTruthy();
 
-      // Open Stream and verify Galaxy & Rain are absent from the top viz switcher
+      // Open Stream and verify Galaxy & Resonator are absent from the top viz switcher
       fireEvent.click(screen.getByRole("button", { name: /Stream/i }));
       expect(screen.queryByRole("button", { name: "Galaxy" })).toBeNull();
       expect(screen.queryByRole("button", { name: "Resonator" })).toBeNull();
-      expect(screen.queryByRole("button", { name: "Fluid" })).toBeNull();
-      expect(screen.queryByRole("button", { name: "Prism" })).toBeNull();
-      expect(screen.queryByRole("button", { name: "Mycelium" })).toBeNull();
-      expect(screen.queryByRole("button", { name: "Rain" })).toBeNull();
 
       // Return to gallery and enable hardware WebGPU support
       fireEvent.click(screen.getByRole("button", { name: /Gallery/i }));
@@ -3858,11 +3850,7 @@ describe("xyz.block.buzz-vizz", () => {
       await waitFor(() => {
         expect(screen.getByRole("button", { name: /Galaxy/i })).toBeTruthy();
         expect(screen.getByRole("button", { name: /Resonator/i })).toBeTruthy();
-        expect(screen.getByRole("button", { name: /Fluid WebGPU ink/i })).toBeTruthy();
-        expect(screen.getByRole("button", { name: /Prism/i })).toBeTruthy();
-        expect(screen.getByRole("button", { name: /Mycelium/i })).toBeTruthy();
-        expect(screen.getByRole("button", { name: /Rain/i })).toBeTruthy();
-        expect(screen.getByText(/11 views · Local/i)).toBeTruthy();
+        expect(screen.getByText(/7 views · Local/i)).toBeTruthy();
       });
 
       // Opening Galaxy mounts the WebGPU canvas & contextual controls
@@ -3872,34 +3860,20 @@ describe("xyz.block.buzz-vizz", () => {
         expect(screen.getByRole("group", { name: "Galaxy trace arcs" })).toBeTruthy();
       });
 
-      // Switching to Resonator mounts the Ferrofluid Resonator controls cleanly
+      // Switching to Resonator mounts the unified Ferrofluid | Mycelium controls cleanly
       fireEvent.click(screen.getByRole("button", { name: "Resonator" }));
       await waitFor(() => {
+        expect(screen.getByRole("group", { name: "Resonator form" })).toBeTruthy();
         expect(screen.getByRole("group", { name: "Ferrofluid finish" })).toBeTruthy();
         expect(screen.getByRole("group", { name: "Live aperture" })).toBeTruthy();
         expect(screen.getByRole("button", { name: "Pulse" })).toBeTruthy();
       });
 
-      // Switching to Fluid, Prism, Mycelium mounts each Metal shader's controls
-      fireEvent.click(screen.getByRole("button", { name: "Fluid" }));
-      await waitFor(() => {
-        expect(screen.getByRole("group", { name: "Fluid palette" })).toBeTruthy();
-      });
-      fireEvent.click(screen.getByRole("button", { name: "Prism" }));
-      await waitFor(() => {
-        expect(screen.getByRole("group", { name: "Optical glass" })).toBeTruthy();
-      });
+      // Live toggling inside Resonator switches cleanly to OLED glass Mycelium relief
       fireEvent.click(screen.getByRole("button", { name: "Mycelium" }));
       await waitFor(() => {
-        expect(screen.getByRole("group", { name: "Filament palette" })).toBeTruthy();
-      });
-
-      // Switching to Rain mounts the Rain ephemeral controls cleanly
-      fireEvent.click(screen.getByRole("button", { name: "Rain" }));
-      await waitFor(() => {
-        expect(screen.getByRole("group", { name: "Event scope" })).toBeTruthy();
-        expect(screen.getByRole("group", { name: "Window mood" })).toBeTruthy();
-        expect(screen.getByRole("button", { name: "Wiper" })).toBeTruthy();
+        expect(screen.getByRole("group", { name: "Glass finish" })).toBeTruthy();
+        expect(screen.getByRole("button", { name: "Reseed" })).toBeTruthy();
       });
     } finally {
       setWebGpuSupportForTest("unknown");
@@ -4036,45 +4010,6 @@ describe("xyz.block.buzz-vizz", () => {
     expect(focus!.primaryIndices.has(snap.starByPubkey.get(agentOnline)!.index)).toBe(true);
     expect(focus!.secondaryIndices.has(snap.starByPubkey.get(bob)!.index)).toBe(true);
     expect(focus!.ownedAgents.map((a) => a.pubkey)).toEqual([agentOnline]);
-  });
-
-  it("classifies NIP-01 ephemeral events (20000-29999) into physical Rain droplets", async () => {
-    const { isEphemeralKind, classifyRainEvent, mapEventToRainDrop } = await import("./art-rain");
-    expect(isEphemeralKind(20001)).toBe(true);
-    expect(isEphemeralKind(20002)).toBe(true);
-    expect(isEphemeralKind(24810)).toBe(true);
-    expect(isEphemeralKind(29999)).toBe(true);
-    expect(isEphemeralKind(9)).toBe(false);
-    expect(isEphemeralKind(30000)).toBe(false);
-
-    expect(classifyRainEvent(20002)).toBe("typing");
-    expect(classifyRainEvent(20001)).toBe("presence");
-    expect(classifyRainEvent(20003)).toBe("presence");
-    expect(classifyRainEvent(24810)).toBe("huddle");
-    expect(classifyRainEvent(24245)).toBe("signal");
-    expect(classifyRainEvent(9)).toBe("other");
-
-    const pk = "a".repeat(64);
-    const ch = "ch-metal-rain";
-    const humanDrop = mapEventToRainDrop(
-      { id: "e1", kind: 20002, pubkey: pk, created_at: 1700000000, tags: [["h", ch]], content: "" },
-      false,
-      () => 0.5,
-    );
-    const agentDrop = mapEventToRainDrop(
-      { id: "e2", kind: 20002, pubkey: pk, created_at: 1700000001, tags: [["h", ch]], content: "" },
-      true,
-      () => 0.5,
-    );
-    expect(humanDrop.bucket).toBe("typing");
-    expect(humanDrop.channelId).toBe(ch);
-    // Same channel maps deterministically to the same window rain lane and stays finely scaled
-    expect(humanDrop.drop.u).toBeCloseTo(agentDrop.drop.u, 5);
-    expect(humanDrop.drop.radius).toBeLessThan(0.008);
-    expect(agentDrop.drop.radius).toBeLessThan(0.008);
-    // Human typing is cool cyan (b > r); agent typing is warm gold (r > b)
-    expect(humanDrop.drop.b).toBeGreaterThan(humanDrop.drop.r);
-    expect(agentDrop.drop.r).toBeGreaterThan(agentDrop.drop.b);
   });
 
   it("classifies full-aperture live events (open, private, encrypted DMs, agents) without leaking private channel names", async () => {

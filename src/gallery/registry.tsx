@@ -6,22 +6,12 @@ import { PresenceVignette } from "../art-presence";
 import { TraceVignette } from "../art-trace";
 import { PulsarVignette } from "../art-pulsar";
 import { GalaxyVignette } from "../art-galaxy";
-import { RainVignette } from "../art-rain";
-import {
-  FluidVignette,
-  MyceliumVignette,
-  PrismVignette,
-  ResonatorVignette,
-} from "../art-metal-vignettes";
+import { ResonatorVignette } from "../art-metal-vignettes";
 import {
   CoronagraphThumbnail,
-  FluidThumbnail,
   GalaxyThumbnail,
-  MyceliumThumbnail,
   PresenceThumbnail,
-  PrismThumbnail,
   PulsarThumbnail,
-  RainThumbnail,
   ResonatorThumbnail,
   StreamThumbnail,
   TraceThumbnail,
@@ -157,82 +147,18 @@ export const VIZ_REGISTRY = [
   defineViz({
     id: "resonator",
     title: "Resonator",
-    subtitle: "WebGPU ferrofluid sculpture driven by all live events",
+    subtitle: "WebGPU Ferrofluid & OLED glass Mycelium driven by all live events",
     cadence: "Live stream",
     requires: ["live"],
     requiresHardware: "webgpu",
     thumbnailSpec: {
       motion: "subtle",
       aspectRatio: "1/1",
-      caption: "3D raymarched obsidian ferrofluid sculpture erupting with magnetic spikes on every live open, private, DM, and agent event",
+      caption: "Unified Apple Metal Resonator toggling live between 3D obsidian ferrofluid and sculpted OLED liquid-black glass Mycelium relief",
     },
     Thumbnail: ResonatorThumbnail,
     Component: (props) => <ResonatorVignette {...props} />,
     showLogo: false,
-  }),
-  defineViz({
-    id: "fluid",
-    title: "Fluid",
-    subtitle: "WebGPU ink & gold Navier-Stokes driven by all live events",
-    cadence: "Live stream",
-    requires: ["live"],
-    requiresHardware: "webgpu",
-    thumbnailSpec: {
-      motion: "subtle",
-      aspectRatio: "1/1",
-      caption: "2D Navier-Stokes pressure-projected silk & gold-leaf fluid stirred by every live event on the stream",
-    },
-    Thumbnail: FluidThumbnail,
-    Component: (props) => <FluidVignette {...props} />,
-    showLogo: false,
-  }),
-  defineViz({
-    id: "prism",
-    title: "Prism",
-    subtitle: "WebGPU optical caustics driven by all live events",
-    cadence: "Live stream",
-    requires: ["live"],
-    requiresHardware: "webgpu",
-    thumbnailSpec: {
-      motion: "subtle",
-      aspectRatio: "1/1",
-      caption: "Forward refracted-triangle Cauchy spectral caustics across dark slate perturbed by every live event",
-    },
-    Thumbnail: PrismThumbnail,
-    Component: (props) => <PrismVignette {...props} />,
-    showLogo: false,
-  }),
-  defineViz({
-    id: "mycelium",
-    title: "Mycelium",
-    subtitle: "WebGPU 220k-agent filament network driven by all live events",
-    cadence: "Live stream",
-    requires: ["live"],
-    requiresHardware: "webgpu",
-    thumbnailSpec: {
-      motion: "subtle",
-      aspectRatio: "1/1",
-      caption: "220,000-agent GPU compute Physarum vascular network weaving gold, silver, and amethyst filaments between live relay hubs",
-    },
-    Thumbnail: MyceliumThumbnail,
-    Component: (props) => <MyceliumVignette {...props} />,
-    showLogo: false,
-  }),
-  defineViz({
-    id: "rain",
-    title: "Rain",
-    subtitle: "WebGPU night car window driven by ephemeral events",
-    cadence: "Live stream",
-    requires: ["live", "typing", "presence"],
-    requiresHardware: "webgpu",
-    thumbnailSpec: {
-      motion: "subtle",
-      aspectRatio: "1/1",
-      caption: "Finely scaled raindrops beading and sliding down a cold night car window over glowing city bokeh",
-    },
-    Thumbnail: RainThumbnail,
-    Component: (props) => <RainVignette {...props} />,
-    showLogo: true,
   }),
 ] as const;
 
