@@ -3469,11 +3469,291 @@ const GALLERY_CSS = `
 }
 `;
 
+const PULSAR_CSS = `
+/* Pulsar: Unknown Pleasures (CP 1919) stacked daily ridgeline visualization */
+.buzz-vizz .bv-pul-stage {
+  --pul-bg: #050506;
+  --pul-ink: #f2f2f5;
+  --pul-muted: rgba(182, 184, 192, 0.72);
+  --pul-border: rgba(242, 242, 245, 0.14);
+  --pul-surface: rgba(12, 12, 15, 0.86);
+  --pul-accent: #ffd400;
+  --bg: #050506;
+  --human: #f2f2f5;
+  --agent: #ffd400;
+  background: var(--pul-bg);
+  color: var(--pul-ink);
+}
+.buzz-vizz[data-bv-theme="light"] .bv-pul-stage {
+  --pul-bg: #f8f7f3;
+  --pul-ink: #141416;
+  --pul-muted: rgba(68, 70, 76, 0.78);
+  --pul-border: rgba(20, 20, 22, 0.14);
+  --pul-surface: rgba(248, 247, 243, 0.9);
+  --pul-accent: #b57400;
+  --bg: #f8f7f3;
+  --human: #141416;
+  --agent: #b57400;
+}
+.buzz-vizz .bv-pul-canvas {
+  cursor: crosshair;
+}
+
+/* Subbar controls */
+.buzz-vizz .bv-pul-ctls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.buzz-vizz .bv-pul-slider-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 5px;
+  border: 1px solid var(--border-standard, var(--border));
+  background: var(--surface-inset, var(--bg-raised));
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--muted);
+}
+.buzz-vizz .bv-pul-slider-lbl {
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  font-size: 9.5px;
+}
+.buzz-vizz .bv-pul-slider {
+  width: 68px;
+  accent-color: var(--text);
+  cursor: pointer;
+}
+.buzz-vizz .bv-pul-slider-val {
+  min-width: 28px;
+  text-align: right;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Editorial plate header */
+.buzz-vizz .bv-pul-header {
+  position: absolute;
+  left: 16px;
+  top: 12px;
+  right: 16px;
+  pointer-events: none;
+  z-index: 2;
+}
+.buzz-vizz .bv-pul-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 10px 14px;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--pul-muted);
+  font-variant-numeric: tabular-nums;
+}
+.buzz-vizz .bv-pul-kicker {
+  color: var(--pul-ink);
+  font-weight: 600;
+  letter-spacing: 0.22em;
+  font-size: 11px;
+}
+.buzz-vizz .bv-pul-meta strong {
+  color: var(--pul-ink);
+  font-weight: 600;
+}
+.buzz-vizz .bv-pul-status {
+  color: var(--pul-accent);
+  font-size: 11px;
+}
+.buzz-vizz .bv-pul-status.err {
+  color: var(--bad);
+}
+.buzz-vizz .bv-pul-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+.buzz-vizz .bv-pul-swatch {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10.5px;
+}
+.buzz-vizz .bv-pul-swatch::before {
+  content: "";
+  width: 10px;
+  height: 2px;
+  border-radius: 1px;
+  background: currentColor;
+}
+.buzz-vizz .bv-pul-swatch.human {
+  color: var(--pul-ink);
+}
+.buzz-vizz .bv-pul-swatch.agent {
+  color: var(--pul-accent);
+}
+
+/* Floating day inspector */
+.buzz-vizz .bv-pul-inspector {
+  position: absolute;
+  right: 16px;
+  top: 12px;
+  z-index: 3;
+  pointer-events: none;
+  background: var(--pul-surface);
+  border: 1px solid var(--pul-border);
+  border-radius: 8px;
+  padding: 8px 11px;
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--pul-muted);
+  font-variant-numeric: tabular-nums;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  max-width: min(360px, calc(100% - 32px));
+}
+.buzz-vizz .bv-pul-insp-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 2px;
+}
+.buzz-vizz .bv-pul-insp-date {
+  color: var(--pul-ink);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+.buzz-vizz .bv-pul-insp-pin {
+  font-size: 9.5px;
+  letter-spacing: 0.1em;
+  color: var(--pul-accent);
+}
+.buzz-vizz .bv-pul-insp-slot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: baseline;
+  color: var(--pul-ink);
+}
+.buzz-vizz .bv-pul-insp-time {
+  color: var(--pul-accent);
+  font-weight: 600;
+}
+.buzz-vizz .bv-pul-insp-counts strong,
+.buzz-vizz .bv-pul-insp-day strong {
+  color: var(--pul-ink);
+  font-weight: 600;
+}
+.buzz-vizz .bv-pul-agent-val {
+  color: var(--pul-accent);
+}
+.buzz-vizz .bv-pul-insp-day {
+  margin-top: 2px;
+  font-size: 10.5px;
+  color: var(--pul-muted);
+}
+.buzz-vizz .bv-pul-sep {
+  margin: 0 4px;
+  opacity: 0.5;
+}
+
+.buzz-vizz .bv-pul-hint {
+  position: absolute;
+  right: 16px;
+  top: 13px;
+  z-index: 2;
+  pointer-events: none;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--pul-muted);
+  opacity: 0.72;
+}
+
+/* Empty / loading centered pulse */
+.buzz-vizz .bv-pul-empty {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  pointer-events: none;
+  z-index: 2;
+}
+.buzz-vizz .bv-pul-empty-line {
+  width: 140px;
+  height: 1px;
+  background: var(--pul-ink);
+  opacity: 0.45;
+  animation: bv-pul-scan 1.8s ease-in-out infinite;
+}
+.buzz-vizz .bv-pul-empty-copy {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--pul-muted);
+}
+@keyframes bv-pul-scan {
+  0%, 100% { opacity: 0.25; transform: scaleX(0.86); }
+  50% { opacity: 0.85; transform: scaleX(1.06); }
+}
+
+/* Subtle CSS-only thumbnail motion for PulsarThumbnail */
+.buzz-vizz .bv-gal-pul-a {
+  transform-origin: 60px 70px;
+  animation: bv-gal-pul-wave 5.6s ease-in-out infinite;
+}
+.buzz-vizz .bv-gal-pul-b {
+  transform-origin: 60px 98px;
+  animation: bv-gal-pul-wave 4.2s ease-in-out infinite 0.9s;
+}
+.buzz-vizz .bv-gal-pul-beacon {
+  transform-origin: center;
+  animation: bv-gal-pul-pip 2.8s ease-in-out infinite;
+}
+@keyframes bv-gal-pul-wave {
+  0%, 100% { transform: scaleY(1); }
+  50% { transform: scaleY(1.06); }
+}
+@keyframes bv-gal-pul-pip {
+  0%, 100% { opacity: 0.95; }
+  50% { opacity: 0.35; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .buzz-vizz .bv-pul-empty-line,
+  .buzz-vizz .bv-gal-pul-a,
+  .buzz-vizz .bv-gal-pul-b,
+  .buzz-vizz .bv-gal-pul-beacon {
+    animation: none;
+  }
+}
+
+/* Narrow / compact side-panel layout */
+@container bv-shell (max-width: 640px) {
+  .buzz-vizz .bv-pul-inspector {
+    top: auto;
+    bottom: 42px;
+    left: 12px;
+    right: 12px;
+    max-width: none;
+  }
+  .buzz-vizz .bv-pul-hint {
+    display: none;
+  }
+}
+`;
+
 export function mountStyles(): () => void {
   if (typeof document === "undefined") return () => {};
   const style = document.createElement("style");
   style.setAttribute("data-buzz-vizz", "true");
-  style.textContent = CSS + SHELL_CSS + GALLERY_CSS;
+  style.textContent = CSS + SHELL_CSS + GALLERY_CSS + PULSAR_CSS;
   document.head.appendChild(style);
   return () => {
     style.remove();

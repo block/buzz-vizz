@@ -4,9 +4,11 @@ import { TypingVignette } from "../art-typing";
 import { CoronagraphVignette } from "../art-coronagraph";
 import { PresenceVignette } from "../art-presence";
 import { TraceVignette } from "../art-trace";
+import { PulsarVignette } from "../art-pulsar";
 import {
   CoronagraphThumbnail,
   PresenceThumbnail,
+  PulsarThumbnail,
   StreamThumbnail,
   TraceThumbnail,
   TypingThumbnail,
@@ -105,6 +107,21 @@ export const VIZ_REGISTRY = [
       />
     ),
     showLogo: false,
+  }),
+  defineViz({
+    id: "pulsar",
+    title: "Pulsar",
+    subtitle: "Daily stacked ridgeline of relay pulses",
+    cadence: "Live + 24h",
+    requires: ["live", "dayHistory"],
+    thumbnailSpec: {
+      motion: "subtle",
+      aspectRatio: "1/1",
+      caption: "Stacked Unknown Pleasures ridgelines where each row is a day of quarter-hour relay activity",
+    },
+    Thumbnail: PulsarThumbnail,
+    Component: (props) => <PulsarVignette {...props} />,
+    showLogo: true,
   }),
 ] as const;
 

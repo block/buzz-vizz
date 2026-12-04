@@ -5736,11 +5736,290 @@ var GALLERY_CSS = `
   color: var(--str-muted);
 }
 `;
+var PULSAR_CSS = `
+/* Pulsar: Unknown Pleasures (CP 1919) stacked daily ridgeline visualization */
+.buzz-vizz .bv-pul-stage {
+  --pul-bg: #050506;
+  --pul-ink: #f2f2f5;
+  --pul-muted: rgba(182, 184, 192, 0.72);
+  --pul-border: rgba(242, 242, 245, 0.14);
+  --pul-surface: rgba(12, 12, 15, 0.86);
+  --pul-accent: #ffd400;
+  --bg: #050506;
+  --human: #f2f2f5;
+  --agent: #ffd400;
+  background: var(--pul-bg);
+  color: var(--pul-ink);
+}
+.buzz-vizz[data-bv-theme="light"] .bv-pul-stage {
+  --pul-bg: #f8f7f3;
+  --pul-ink: #141416;
+  --pul-muted: rgba(68, 70, 76, 0.78);
+  --pul-border: rgba(20, 20, 22, 0.14);
+  --pul-surface: rgba(248, 247, 243, 0.9);
+  --pul-accent: #b57400;
+  --bg: #f8f7f3;
+  --human: #141416;
+  --agent: #b57400;
+}
+.buzz-vizz .bv-pul-canvas {
+  cursor: crosshair;
+}
+
+/* Subbar controls */
+.buzz-vizz .bv-pul-ctls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.buzz-vizz .bv-pul-slider-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 5px;
+  border: 1px solid var(--border-standard, var(--border));
+  background: var(--surface-inset, var(--bg-raised));
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--muted);
+}
+.buzz-vizz .bv-pul-slider-lbl {
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  font-size: 9.5px;
+}
+.buzz-vizz .bv-pul-slider {
+  width: 68px;
+  accent-color: var(--text);
+  cursor: pointer;
+}
+.buzz-vizz .bv-pul-slider-val {
+  min-width: 28px;
+  text-align: right;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Editorial plate header */
+.buzz-vizz .bv-pul-header {
+  position: absolute;
+  left: 16px;
+  top: 12px;
+  right: 16px;
+  pointer-events: none;
+  z-index: 2;
+}
+.buzz-vizz .bv-pul-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 10px 14px;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--pul-muted);
+  font-variant-numeric: tabular-nums;
+}
+.buzz-vizz .bv-pul-kicker {
+  color: var(--pul-ink);
+  font-weight: 600;
+  letter-spacing: 0.22em;
+  font-size: 11px;
+}
+.buzz-vizz .bv-pul-meta strong {
+  color: var(--pul-ink);
+  font-weight: 600;
+}
+.buzz-vizz .bv-pul-status {
+  color: var(--pul-accent);
+  font-size: 11px;
+}
+.buzz-vizz .bv-pul-status.err {
+  color: var(--bad);
+}
+.buzz-vizz .bv-pul-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+.buzz-vizz .bv-pul-swatch {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10.5px;
+}
+.buzz-vizz .bv-pul-swatch::before {
+  content: "";
+  width: 10px;
+  height: 2px;
+  border-radius: 1px;
+  background: currentColor;
+}
+.buzz-vizz .bv-pul-swatch.human {
+  color: var(--pul-ink);
+}
+.buzz-vizz .bv-pul-swatch.agent {
+  color: var(--pul-accent);
+}
+
+/* Floating day inspector */
+.buzz-vizz .bv-pul-inspector {
+  position: absolute;
+  right: 16px;
+  top: 12px;
+  z-index: 3;
+  pointer-events: none;
+  background: var(--pul-surface);
+  border: 1px solid var(--pul-border);
+  border-radius: 8px;
+  padding: 8px 11px;
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--pul-muted);
+  font-variant-numeric: tabular-nums;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  max-width: min(360px, calc(100% - 32px));
+}
+.buzz-vizz .bv-pul-insp-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 2px;
+}
+.buzz-vizz .bv-pul-insp-date {
+  color: var(--pul-ink);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+.buzz-vizz .bv-pul-insp-pin {
+  font-size: 9.5px;
+  letter-spacing: 0.1em;
+  color: var(--pul-accent);
+}
+.buzz-vizz .bv-pul-insp-slot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: baseline;
+  color: var(--pul-ink);
+}
+.buzz-vizz .bv-pul-insp-time {
+  color: var(--pul-accent);
+  font-weight: 600;
+}
+.buzz-vizz .bv-pul-insp-counts strong,
+.buzz-vizz .bv-pul-insp-day strong {
+  color: var(--pul-ink);
+  font-weight: 600;
+}
+.buzz-vizz .bv-pul-agent-val {
+  color: var(--pul-accent);
+}
+.buzz-vizz .bv-pul-insp-day {
+  margin-top: 2px;
+  font-size: 10.5px;
+  color: var(--pul-muted);
+}
+.buzz-vizz .bv-pul-sep {
+  margin: 0 4px;
+  opacity: 0.5;
+}
+
+.buzz-vizz .bv-pul-hint {
+  position: absolute;
+  right: 16px;
+  top: 13px;
+  z-index: 2;
+  pointer-events: none;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--pul-muted);
+  opacity: 0.72;
+}
+
+/* Empty / loading centered pulse */
+.buzz-vizz .bv-pul-empty {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  pointer-events: none;
+  z-index: 2;
+}
+.buzz-vizz .bv-pul-empty-line {
+  width: 140px;
+  height: 1px;
+  background: var(--pul-ink);
+  opacity: 0.45;
+  animation: bv-pul-scan 1.8s ease-in-out infinite;
+}
+.buzz-vizz .bv-pul-empty-copy {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--pul-muted);
+}
+@keyframes bv-pul-scan {
+  0%, 100% { opacity: 0.25; transform: scaleX(0.86); }
+  50% { opacity: 0.85; transform: scaleX(1.06); }
+}
+
+/* Subtle CSS-only thumbnail motion for PulsarThumbnail */
+.buzz-vizz .bv-gal-pul-a {
+  transform-origin: 60px 70px;
+  animation: bv-gal-pul-wave 5.6s ease-in-out infinite;
+}
+.buzz-vizz .bv-gal-pul-b {
+  transform-origin: 60px 98px;
+  animation: bv-gal-pul-wave 4.2s ease-in-out infinite 0.9s;
+}
+.buzz-vizz .bv-gal-pul-beacon {
+  transform-origin: center;
+  animation: bv-gal-pul-pip 2.8s ease-in-out infinite;
+}
+@keyframes bv-gal-pul-wave {
+  0%, 100% { transform: scaleY(1); }
+  50% { transform: scaleY(1.06); }
+}
+@keyframes bv-gal-pul-pip {
+  0%, 100% { opacity: 0.95; }
+  50% { opacity: 0.35; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .buzz-vizz .bv-pul-empty-line,
+  .buzz-vizz .bv-gal-pul-a,
+  .buzz-vizz .bv-gal-pul-b,
+  .buzz-vizz .bv-gal-pul-beacon {
+    animation: none;
+  }
+}
+
+/* Narrow / compact side-panel layout */
+@container bv-shell (max-width: 640px) {
+  .buzz-vizz .bv-pul-inspector {
+    top: auto;
+    bottom: 42px;
+    left: 12px;
+    right: 12px;
+    max-width: none;
+  }
+  .buzz-vizz .bv-pul-hint {
+    display: none;
+  }
+}
+`;
 function mountStyles() {
 	if (typeof document === "undefined") return () => {};
 	const style = document.createElement("style");
 	style.setAttribute("data-buzz-vizz", "true");
-	style.textContent = CSS + SHELL_CSS + GALLERY_CSS;
+	style.textContent = CSS + SHELL_CSS + GALLERY_CSS + PULSAR_CSS;
 	document.head.appendChild(style);
 	return () => {
 		style.remove();
@@ -18202,6 +18481,1120 @@ function TraceVignette({ channelId, channelName, focusEventId, compact = false, 
 		onClose: clearPin
 	}));
 }
+// src/art-pulsar-model.ts
+var WEEKDAY_SHORT = [
+	"Sun",
+	"Mon",
+	"Tue",
+	"Wed",
+	"Thu",
+	"Fri",
+	"Sat"
+];
+var MONTH_SHORT = [
+	"Jan",
+	"Feb",
+	"Mar",
+	"Apr",
+	"May",
+	"Jun",
+	"Jul",
+	"Aug",
+	"Sep",
+	"Oct",
+	"Nov",
+	"Dec"
+];
+/** Format a local midnight timestamp as concise month/day (e.g. "Dec 4"). */
+function formatShortDate(startSec, isToday = false) {
+	if (isToday) return "Today";
+	const d = /* @__PURE__ */ new Date(startSec * 1e3);
+	return `${MONTH_SHORT[d.getMonth()]} ${d.getDate()}`;
+}
+/** Format a local midnight timestamp as full weekday + date (e.g. "Fri Dec 4"). */
+function formatFullDate(startSec, isToday = false) {
+	const d = /* @__PURE__ */ new Date(startSec * 1e3);
+	const base = `${WEEKDAY_SHORT[d.getDay()]} ${MONTH_SHORT[d.getMonth()]} ${d.getDate()}`;
+	return isToday ? `Today · ${base}` : base;
+}
+/** Format a quarter-hour slot (0..95) as "HH:MM" (24h local time). */
+function formatSlotTime(slot) {
+	const totalMin = Math.max(0, Math.min(95, Math.floor(slot))) * 15;
+	return `${String(Math.floor(totalMin / 60)).padStart(2, "0")}:${String(totalMin % 60).padStart(2, "0")}`;
+}
+/** Format a quarter-hour slot range as "HH:MM–HH:MM". */
+function formatSlotRange(slot) {
+	const startMin = Math.max(0, Math.min(95, Math.floor(slot))) * 15;
+	const endMin = startMin + 15;
+	return `${String(Math.floor(startMin / 60)).padStart(2, "0")}:${String(startMin % 60).padStart(2, "0")}–${String(Math.floor(endMin / 60)).padStart(2, "0")}:${String(endMin % 60).padStart(2, "0")}`;
+}
+/** Return the current local quarter-hour slot (0..95) for a given Unix timestamp in seconds. */
+function slotForTimestamp(sec, dayStartSec) {
+	const elapsed = Math.max(0, sec - dayStartSec);
+	return Math.max(0, Math.min(95, Math.floor(elapsed / 900)));
+}
+/**
+* Light 3-tap symmetric smoothing `[0.18, 0.64, 0.18]` across the 96 quarter-hour slots.
+* Preserves sharp, craggy pulsar peaks while removing single-bin aliasing.
+* Does NOT wrap midnight so 00:00 and 24:00 edges remain faithful to the day boundary.
+*/
+function sampleRidgeProfile(raw) {
+	const n = raw.length;
+	const out = new Float32Array(n);
+	if (n === 0) return out;
+	for (let i = 0; i < n; i++) {
+		const prev = i > 0 ? raw[i - 1] : 0;
+		const cur = raw[i];
+		const next = i + 1 < n ? raw[i + 1] : 0;
+		out[i] = Math.max(0, .18 * prev + .64 * cur + .18 * next);
+	}
+	return out;
+}
+/**
+* Normalize a non-negative ridge value against `ceiling` into `[0, 1]` using the selected curve.
+* - `sqrt`: balanced alpine relief — quiet days stay readable without clipping big peaks
+* - `linear`: raw proportional height
+* - `log`: high dynamic range — reveals overnight whispers and weekend activity
+*/
+function normalizeAmplitude(value, ceiling, scale) {
+	const v = Math.max(0, value);
+	const top = Math.max(1e-6, ceiling);
+	if (v <= 0) return 0;
+	if (scale === "linear") return Math.min(1, v / top);
+	if (scale === "log") return Math.min(1, Math.log1p(v) / Math.log1p(top));
+	return Math.min(1, Math.sqrt(Math.min(1, v / top)));
+}
+function sumTyped(arr) {
+	let s = 0;
+	for (let i = 0; i < arr.length; i++) s += arr[i];
+	return s;
+}
+function combinedSlots(human, agent) {
+	const out = /* @__PURE__ */ new Float32Array(96);
+	for (let i = 0; i < 96; i++) out[i] = (human[i] ?? 0) + (agent[i] ?? 0);
+	return out;
+}
+/**
+* Merge historical `dayHistory` rows with an optional live Today row, slice to the chosen window,
+* compute smoothed profiles, peak stats, global ceiling, and return the ordered stack ready to render.
+*/
+function buildPulsarSeries(params) {
+	const todayStart = midnight(params.nowSec ?? Math.floor(Date.now() / 1e3));
+	const byStart = /* @__PURE__ */ new Map();
+	for (const row of params.historyDays) byStart.set(row.start, row);
+	if (params.todayRow) byStart.set(params.todayRow.start, params.todayRow);
+	let sorted = [...byStart.values()].sort((a, b) => a.start - b.start);
+	let firstNonEmpty = 0;
+	while (firstNonEmpty < sorted.length - 1 && sorted[firstNonEmpty].total === 0) firstNonEmpty++;
+	if (firstNonEmpty > 0) sorted = sorted.slice(firstNonEmpty);
+	if (params.windowDays > 0 && sorted.length > params.windowDays) sorted = sorted.slice(sorted.length - params.windowDays);
+	let ceiling = 1;
+	let totalMessages = 0;
+	let humanMessages = 0;
+	let agentMessages = 0;
+	let busiestDay = null;
+	let peakSlotOverall = 0;
+	let peakSlotValue = 0;
+	const built = sorted.map((row) => {
+		const weekday = (/* @__PURE__ */ new Date(row.start * 1e3)).getDay();
+		const isWeekend = weekday === 0 || weekday === 6;
+		const isToday = row.start === todayStart;
+		const humanTotal = sumTyped(row.human);
+		const agentTotal = sumTyped(row.agent);
+		const total = humanTotal + agentTotal;
+		let primaryRaw;
+		let secondaryRaw = null;
+		let metricTotal = total;
+		if (params.metric === "humans") {
+			primaryRaw = row.human;
+			metricTotal = humanTotal;
+		} else if (params.metric === "agents") {
+			primaryRaw = row.agent;
+			metricTotal = agentTotal;
+		} else if (params.metric === "split") {
+			primaryRaw = row.human;
+			secondaryRaw = row.agent;
+			metricTotal = total;
+		} else {
+			primaryRaw = combinedSlots(row.human, row.agent);
+			metricTotal = total;
+		}
+		const primaryProfile = sampleRidgeProfile(primaryRaw);
+		const secondaryProfile = secondaryRaw ? sampleRidgeProfile(secondaryRaw) : null;
+		let peakSlot = 0;
+		let peakCount = 0;
+		for (let q = 0; q < 96; q++) {
+			const rawCount = params.metric === "humans" ? row.human[q] ?? 0 : params.metric === "agents" ? row.agent[q] ?? 0 : (row.human[q] ?? 0) + (row.agent[q] ?? 0);
+			if (rawCount > peakCount) {
+				peakCount = rawCount;
+				peakSlot = q;
+			}
+			if (primaryProfile[q] > ceiling) ceiling = primaryProfile[q];
+			if (secondaryProfile && secondaryProfile[q] > ceiling) ceiling = secondaryProfile[q];
+		}
+		if (peakCount > peakSlotValue) {
+			peakSlotValue = peakCount;
+			peakSlotOverall = peakSlot;
+		}
+		totalMessages += total;
+		humanMessages += humanTotal;
+		agentMessages += agentTotal;
+		const item = {
+			start: row.start,
+			isToday,
+			isWeekend,
+			weekday,
+			human: row.human,
+			agent: row.agent,
+			humanTotal,
+			agentTotal,
+			total,
+			humanAuthors: row.humans.length,
+			agentAuthors: row.agents.length,
+			primaryProfile,
+			secondaryProfile,
+			peakSlot,
+			peakCount,
+			metricTotal,
+			labelShort: formatShortDate(row.start, isToday),
+			labelFull: formatFullDate(row.start, isToday)
+		};
+		if (!busiestDay || item.metricTotal > busiestDay.metricTotal) busiestDay = item;
+		return item;
+	});
+	const ordered = params.order === "oldest-front" ? [...built].reverse() : built;
+	const firstDay = built[0];
+	const lastDay = built[built.length - 1];
+	const dateRangeLabel = firstDay && lastDay ? firstDay.start === lastDay.start ? firstDay.labelShort : `${formatShortDate(firstDay.start, false)} – ${lastDay.labelShort}` : "No days yet";
+	return {
+		days: ordered,
+		summary: {
+			dayCount: built.length,
+			totalMessages,
+			humanMessages,
+			agentMessages,
+			avgPerDay: built.length > 0 ? Math.round(totalMessages / built.length) : 0,
+			busiestDay,
+			peakSlotOverall,
+			peakSlotValue,
+			ceiling,
+			dateRangeLabel
+		}
+	};
+}
+/**
+* Determine which row indices should display a quiet date label in the left margin
+* so labels stay evenly spaced and never vertically collide.
+*/
+function pickMarginLabelIndices(days, rowStepPx, minLabelGapPx = 22) {
+	const out = /* @__PURE__ */ new Set();
+	if (days.length === 0) return out;
+	const stride = Math.max(1, Math.ceil(minLabelGapPx / Math.max(1, rowStepPx)));
+	const todayIdx = days.findIndex((d) => d.isToday);
+	if (todayIdx >= 0) out.add(todayIdx);
+	let lastPicked = -1e400;
+	for (let i = 0; i < days.length; i++) {
+		if (todayIdx >= 0 && Math.abs(i - todayIdx) * rowStepPx < minLabelGapPx && i !== todayIdx) continue;
+		const isBoundary = i === 0 || i === days.length - 1;
+		const isMonday = days[i].weekday === 1;
+		const farEnough = (i - lastPicked) * rowStepPx >= minLabelGapPx;
+		if (i === 0) {
+			out.add(i);
+			lastPicked = i;
+		} else if (stride >= 5 && stride <= 9) {
+			if (isMonday && farEnough) {
+				out.add(i);
+				lastPicked = i;
+			}
+		} else if (farEnough && (i % stride === 0 || isBoundary)) {
+			out.add(i);
+			lastPicked = i;
+		}
+	}
+	return out;
+}
+// src/art-pulsar-renderer.ts
+var DARK_PALETTE = {
+	bg: "#050506",
+	ink: "rgba(242, 242, 245, 0.92)",
+	inkDim: "rgba(242, 242, 245, 0.30)",
+	inkMuted: "rgba(182, 184, 192, 0.58)",
+	inkFaint: "rgba(242, 242, 245, 0.14)",
+	accent: "#ffd400",
+	accentSoft: "rgba(255, 212, 0, 0.22)",
+	agent: "#ffd400",
+	agentFill: "rgba(255, 212, 0, 0.10)",
+	grid: "rgba(242, 242, 245, 0.08)",
+	focusFill: "rgba(255, 212, 0, 0.09)",
+	todayInk: "#ffffff"
+};
+var LIGHT_PALETTE = {
+	bg: "#f8f7f3",
+	ink: "rgba(20, 20, 22, 0.88)",
+	inkDim: "rgba(20, 20, 22, 0.24)",
+	inkMuted: "rgba(68, 70, 76, 0.62)",
+	inkFaint: "rgba(20, 20, 22, 0.12)",
+	accent: "#b57400",
+	accentSoft: "rgba(181, 116, 0, 0.20)",
+	agent: "#b57400",
+	agentFill: "rgba(181, 116, 0, 0.09)",
+	grid: "rgba(20, 20, 22, 0.08)",
+	focusFill: "rgba(181, 116, 0, 0.08)",
+	todayInk: "#0c0c0e"
+};
+/** Compute responsive editorial frame geometry for the stacked ridgeline plot. */
+function computePulsarLayout(width, height, dayCount, relief, compact) {
+	const safeW = Math.max(240, width);
+	const safeH = Math.max(220, height);
+	const isNarrow = compact || safeW < 540;
+	const leftGutter = isNarrow ? 50 : 76;
+	const rightPad = isNarrow ? 18 : 44;
+	const bottomPad = isNarrow ? 44 : 52;
+	const topHeaderPad = isNarrow ? 56 : 64;
+	const availW = Math.max(160, safeW - leftGutter - rightPad);
+	const maxPrintW = isNarrow ? availW : Math.min(availW, Math.max(520, Math.min(820, safeH * .94)));
+	const totalBlockW = maxPrintW + leftGutter;
+	const plotLeft = Math.max(12, (safeW - totalBlockW) / 2) + leftGutter;
+	const plotRight = plotLeft + maxPrintW;
+	const shoulder = Math.max(10, Math.min(34, maxPrintW * .048));
+	const dataLeft = plotLeft + shoulder;
+	const dataRight = plotRight - shoulder;
+	const usableH = Math.max(120, safeH - topHeaderPad - bottomPad);
+	const count = Math.max(1, dayCount);
+	const maxPeakCap = Math.min(138, usableH * .24);
+	const rawStep = count > 1 ? (usableH - maxPeakCap) / (count - 1) : 28;
+	const rowStep = Math.max(3.4, Math.min(34, rawStep));
+	const peakHeight = Math.min(maxPeakCap, Math.max(26, rowStep * relief));
+	const stackH = count > 1 ? (count - 1) * rowStep : 0;
+	const slack = Math.max(0, usableH - (stackH + peakHeight));
+	const topY = topHeaderPad + peakHeight + slack * .42;
+	return {
+		width: safeW,
+		height: safeH,
+		compact: isNarrow,
+		plotLeft,
+		plotRight,
+		dataLeft,
+		dataRight,
+		topY,
+		bottomY: topY + stackH,
+		rowStep,
+		peakHeight,
+		labelRightX: plotLeft - (isNarrow ? 8 : 12)
+	};
+}
+/** X coordinate for a slot index `q` in `[0, SLOTS - 1]`. */
+function slotToX(q, layout) {
+	const frac = (q + .5) / 96;
+	return layout.dataLeft + frac * (layout.dataRight - layout.dataLeft);
+}
+/** Map a canvas CSS X coordinate back to the nearest quarter-hour slot `0..95`. */
+function xToSlot(x, layout) {
+	const span = Math.max(1, layout.dataRight - layout.dataLeft);
+	const frac = (x - layout.dataLeft) / span;
+	return Math.max(0, Math.min(95, Math.floor(frac * 96)));
+}
+/**
+* Compute `(x, y)` control vertices for one ridge profile, anchored cleanly on the
+* horizontal baseline at `plotLeft` and `plotRight`.
+*/
+function buildRidgePoints(profile, y0, ceiling, scale, layout) {
+	const len = 100;
+	const xs = new Float64Array(len);
+	const ys = new Float64Array(len);
+	const shoulderW = layout.dataLeft - layout.plotLeft;
+	xs[0] = layout.plotLeft;
+	ys[0] = y0;
+	xs[1] = layout.plotLeft + shoulderW * .65;
+	ys[1] = y0;
+	for (let q = 0; q < 96; q++) {
+		const x = slotToX(q, layout);
+		const amp = normalizeAmplitude(profile[q], ceiling, scale);
+		xs[q + 2] = x;
+		ys[q + 2] = y0 - amp * layout.peakHeight;
+	}
+	xs[98] = layout.plotRight - shoulderW * .65;
+	ys[98] = y0;
+	xs[99] = layout.plotRight;
+	ys[99] = y0;
+	return {
+		xs,
+		ys,
+		len
+	};
+}
+/**
+* Trace a smooth quadratic-midpoint curve through `(xs, ys)` that never overshoots below `y0`
+* and keeps sharp pulsar peaks intact.
+*/
+function traceRidgeCurve(ctx, xs, ys, len) {
+	ctx.beginPath();
+	ctx.moveTo(xs[0], ys[0]);
+	for (let i = 1; i < len - 1; i++) {
+		const midX = (xs[i] + xs[i + 1]) * .5;
+		const midY = (ys[i] + ys[i + 1]) * .5;
+		ctx.quadraticCurveTo(xs[i], ys[i], midX, midY);
+	}
+	ctx.lineTo(xs[len - 1], ys[len - 1]);
+}
+/**
+* Hit-test pointer `(x, y)` against the rendered ridgelines from front to back so pointing at
+* a tall mountain peak intuitively selects the day that owns that peak.
+*/
+function hitTestPulsar(x, y, days, ceiling, scale, layout) {
+	if (days.length === 0) return null;
+	if (x < layout.plotLeft - 72 || x > layout.plotRight + 24) return null;
+	if (y < layout.topY - layout.peakHeight - 16 || y > layout.bottomY + Math.max(20, layout.rowStep)) return null;
+	const slot = xToSlot(x, layout);
+	for (let i = days.length - 1; i >= 0; i--) {
+		const d = days[i];
+		const y0 = layout.topY + i * layout.rowStep;
+		const pAmp = normalizeAmplitude(d.primaryProfile[slot], ceiling, scale);
+		const sAmp = d.secondaryProfile ? normalizeAmplitude(d.secondaryProfile[slot], ceiling, scale) : 0;
+		if (y >= y0 - Math.max(pAmp, sAmp) * layout.peakHeight - 3 && y <= y0 + Math.min(5, layout.rowStep * .45)) return {
+			dayIndex: i,
+			slot
+		};
+	}
+	const rawIdx = Math.round((y - layout.topY) / Math.max(1, layout.rowStep));
+	return {
+		dayIndex: Math.max(0, Math.min(days.length - 1, rawIdx)),
+		slot
+	};
+}
+/** Render the complete Unknown Pleasures / Pulsar frame onto a 2D canvas. */
+function renderPulsarCanvas(params) {
+	const { ctx, width, height, dpr, days, ceiling, metric, scale, relief, light, compact, focusIndex, hoverSlot, nowSlot, livePulse } = params;
+	const palette = light ? LIGHT_PALETTE : DARK_PALETTE;
+	const layout = computePulsarLayout(width, height, days.length, relief, compact);
+	ctx.save();
+	ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+	ctx.fillStyle = palette.bg;
+	ctx.fillRect(0, 0, width, height);
+	if (days.length === 0) {
+		ctx.restore();
+		return layout;
+	}
+	ctx.save();
+	ctx.strokeStyle = palette.grid;
+	ctx.lineWidth = 1;
+	ctx.setLineDash([2, 4]);
+	for (const q of [
+		24,
+		48,
+		72
+	]) {
+		const gx = Math.round(slotToX(q, layout)) + .5;
+		ctx.beginPath();
+		ctx.moveTo(gx, layout.topY - Math.min(28, layout.peakHeight * .45));
+		ctx.lineTo(gx, layout.bottomY + 12);
+		ctx.stroke();
+	}
+	ctx.restore();
+	const labelIndices = pickMarginLabelIndices(days, layout.rowStep, layout.compact ? 20 : 22);
+	const hasFocus = focusIndex !== null && focusIndex >= 0 && focusIndex < days.length;
+	let focusedGeom = null;
+	const monoFont = "ui-monospace, \"SF Mono\", Menlo, monospace";
+	const labelFontSize = layout.compact ? 9 : 10;
+	for (let i = 0; i < days.length; i++) {
+		const day = days[i];
+		const y0 = layout.topY + i * layout.rowStep;
+		const isFocused = focusIndex === i;
+		const geom = buildRidgePoints(day.primaryProfile, y0, ceiling, scale, layout);
+		let secGeom = null;
+		if (metric === "split" && day.secondaryProfile) secGeom = buildRidgePoints(day.secondaryProfile, y0, ceiling, scale, layout);
+		if (isFocused) focusedGeom = {
+			xs: geom.xs,
+			ys: geom.ys,
+			len: geom.len,
+			secXs: secGeom?.xs,
+			secYs: secGeom?.ys,
+			y0,
+			day
+		};
+		if (secGeom) {
+			const envYs = new Float64Array(geom.len);
+			for (let k = 0; k < geom.len; k++) envYs[k] = Math.min(geom.ys[k], secGeom.ys[k]);
+			traceRidgeCurve(ctx, geom.xs, envYs, geom.len);
+			ctx.lineTo(layout.plotRight, y0 + 1.5);
+			ctx.lineTo(layout.plotLeft, y0 + 1.5);
+			ctx.closePath();
+			ctx.fillStyle = palette.bg;
+			ctx.fill();
+		} else {
+			traceRidgeCurve(ctx, geom.xs, geom.ys, geom.len);
+			ctx.lineTo(layout.plotRight, y0 + 1.5);
+			ctx.lineTo(layout.plotLeft, y0 + 1.5);
+			ctx.closePath();
+			ctx.fillStyle = palette.bg;
+			ctx.fill();
+		}
+		if (isFocused) {
+			traceRidgeCurve(ctx, geom.xs, geom.ys, geom.len);
+			ctx.lineTo(layout.plotRight, y0);
+			ctx.lineTo(layout.plotLeft, y0);
+			ctx.closePath();
+			ctx.fillStyle = palette.focusFill;
+			ctx.fill();
+		}
+		traceRidgeCurve(ctx, geom.xs, geom.ys, geom.len);
+		ctx.lineJoin = "round";
+		ctx.lineCap = "round";
+		if (isFocused) {
+			ctx.strokeStyle = metric === "agents" ? palette.agent : palette.todayInk;
+			ctx.lineWidth = 1.9;
+		} else if (hasFocus) {
+			ctx.strokeStyle = palette.inkDim;
+			ctx.lineWidth = 1;
+		} else if (day.isToday) {
+			ctx.strokeStyle = metric === "agents" ? palette.agent : palette.todayInk;
+			ctx.lineWidth = 1.5;
+		} else if (metric === "agents") {
+			ctx.strokeStyle = day.isWeekend ? palette.inkMuted : palette.ink;
+			ctx.lineWidth = day.isWeekend ? .95 : 1.15;
+		} else {
+			ctx.strokeStyle = day.isWeekend ? palette.inkMuted : palette.ink;
+			ctx.lineWidth = day.isWeekend ? .95 : 1.15;
+		}
+		ctx.stroke();
+		if (secGeom) {
+			if (!hasFocus || isFocused) {
+				traceRidgeCurve(ctx, secGeom.xs, secGeom.ys, secGeom.len);
+				ctx.lineTo(layout.plotRight, y0);
+				ctx.lineTo(layout.plotLeft, y0);
+				ctx.closePath();
+				ctx.fillStyle = palette.agentFill;
+				ctx.fill();
+			}
+			traceRidgeCurve(ctx, secGeom.xs, secGeom.ys, secGeom.len);
+			ctx.strokeStyle = isFocused ? palette.agent : hasFocus ? palette.accentSoft : day.isToday ? palette.agent : palette.agent;
+			ctx.globalAlpha = isFocused ? 1 : hasFocus ? .35 : day.isWeekend ? .62 : .88;
+			ctx.lineWidth = isFocused ? 1.8 : day.isToday ? 1.45 : 1.15;
+			ctx.stroke();
+			ctx.globalAlpha = 1;
+		}
+		if (day.isWeekend && !isFocused) {
+			ctx.fillStyle = hasFocus ? palette.inkFaint : palette.inkMuted;
+			ctx.beginPath();
+			ctx.arc(layout.plotLeft - 5, y0, 1.1, 0, Math.PI * 2);
+			ctx.fill();
+		}
+		if (labelIndices.has(i) || isFocused) {
+			ctx.font = `${isFocused || day.isToday ? "600 " : "400 "}${labelFontSize}px ${monoFont}`;
+			ctx.textAlign = "right";
+			ctx.textBaseline = "middle";
+			ctx.fillStyle = isFocused ? palette.accent : day.isToday ? palette.todayInk : hasFocus ? palette.inkFaint : palette.inkMuted;
+			ctx.fillText(day.labelShort.toUpperCase(), layout.labelRightX, y0);
+		}
+		if (day.isToday && nowSlot >= 0 && nowSlot < 96) {
+			const bx = slotToX(nowSlot, layout);
+			const pVal = normalizeAmplitude(day.primaryProfile[nowSlot], ceiling, scale);
+			const sVal = day.secondaryProfile ? normalizeAmplitude(day.secondaryProfile[nowSlot], ceiling, scale) : 0;
+			const by = y0 - Math.max(pVal, sVal) * layout.peakHeight;
+			if (livePulse > .01) {
+				const radius = 3 + (1 - livePulse) * 14;
+				ctx.save();
+				ctx.strokeStyle = palette.accent;
+				ctx.globalAlpha = livePulse * .75;
+				ctx.lineWidth = 1.25;
+				ctx.beginPath();
+				ctx.arc(bx, by, radius, 0, Math.PI * 2);
+				ctx.stroke();
+				ctx.restore();
+			}
+			ctx.save();
+			ctx.fillStyle = palette.accent;
+			ctx.beginPath();
+			ctx.arc(bx, by, 2.7, 0, Math.PI * 2);
+			ctx.fill();
+			ctx.restore();
+		}
+	}
+	if (focusedGeom) {
+		ctx.save();
+		ctx.setLineDash([2.5, 3]);
+		ctx.strokeStyle = palette.accent;
+		ctx.globalAlpha = .5;
+		ctx.lineWidth = 1.1;
+		traceRidgeCurve(ctx, focusedGeom.xs, focusedGeom.ys, focusedGeom.len);
+		ctx.stroke();
+		ctx.restore();
+		const activeSlot = hoverSlot !== null ? hoverSlot : focusedGeom.day.peakSlot;
+		const cx = slotToX(activeSlot, layout);
+		const primaryAmp = normalizeAmplitude(focusedGeom.day.primaryProfile[activeSlot], ceiling, scale);
+		const secAmp = focusedGeom.day.secondaryProfile ? normalizeAmplitude(focusedGeom.day.secondaryProfile[activeSlot], ceiling, scale) : 0;
+		const cy = focusedGeom.y0 - Math.max(primaryAmp, secAmp) * layout.peakHeight;
+		ctx.save();
+		ctx.strokeStyle = palette.accent;
+		ctx.globalAlpha = .34;
+		ctx.lineWidth = 1;
+		ctx.setLineDash([2, 3]);
+		ctx.beginPath();
+		ctx.moveTo(Math.round(cx) + .5, layout.topY - layout.peakHeight * .35);
+		ctx.lineTo(Math.round(cx) + .5, layout.bottomY + 12);
+		ctx.stroke();
+		ctx.restore();
+		ctx.save();
+		ctx.fillStyle = palette.bg;
+		ctx.strokeStyle = palette.accent;
+		ctx.lineWidth = 1.8;
+		ctx.beginPath();
+		ctx.arc(cx, cy, 3.6, 0, Math.PI * 2);
+		ctx.fill();
+		ctx.stroke();
+		ctx.restore();
+	}
+	const axisY = layout.bottomY + 16;
+	const ticks = [
+		[0, "00:00"],
+		[24, "06:00"],
+		[48, "12:00"],
+		[72, "18:00"],
+		[95, "24:00"]
+	];
+	ctx.save();
+	ctx.font = `400 ${labelFontSize}px ${monoFont}`;
+	ctx.fillStyle = palette.inkMuted;
+	ctx.strokeStyle = palette.inkFaint;
+	ctx.lineWidth = 1;
+	ctx.textBaseline = "top";
+	for (const [slot, label] of ticks) {
+		const tx = slot === 0 ? layout.dataLeft : slot === 95 ? layout.dataRight : slotToX(slot, layout);
+		ctx.beginPath();
+		ctx.moveTo(Math.round(tx) + .5, layout.bottomY + 6);
+		ctx.lineTo(Math.round(tx) + .5, layout.bottomY + 11);
+		ctx.stroke();
+		ctx.textAlign = slot === 0 ? "left" : slot === 95 ? "right" : "center";
+		ctx.fillText(label, tx, axisY);
+	}
+	ctx.restore();
+	ctx.restore();
+	return layout;
+}
+// src/art-pulsar.tsx
+var METRIC_OPTIONS = [
+	{
+		id: "all",
+		label: "All",
+		title: "Total kind 9 messages per 15 minutes (1)"
+	},
+	{
+		id: "humans",
+		label: "Humans",
+		title: "Human messages per 15 minutes (2)"
+	},
+	{
+		id: "agents",
+		label: "Agents",
+		title: "Agent messages per 15 minutes (3)"
+	},
+	{
+		id: "split",
+		label: "Split",
+		title: "Overlay human (ink) and agent (gold) ridges (4)"
+	}
+];
+var WINDOW_OPTIONS = [
+	{
+		id: 30,
+		label: "30d",
+		title: "Last 30 days"
+	},
+	{
+		id: 60,
+		label: "60d",
+		title: "Last 60 days"
+	},
+	{
+		id: 80,
+		label: "80d",
+		title: "Last 80 days (classic CP 1919 count)"
+	},
+	{
+		id: 0,
+		label: "All",
+		title: "All observed relay history"
+	}
+];
+var SCALE_OPTIONS = [
+	{
+		id: "sqrt",
+		label: "Sqrt",
+		title: "Square-root amplitude (balanced relief)"
+	},
+	{
+		id: "linear",
+		label: "Linear",
+		title: "Linear raw count amplitude"
+	},
+	{
+		id: "log",
+		label: "Log",
+		title: "Logarithmic amplitude (reveals quiet periods)"
+	}
+];
+function createEmptyTodayRow(dayStart) {
+	return {
+		start: dayStart,
+		human: /* @__PURE__ */ new Uint16Array(96),
+		agent: /* @__PURE__ */ new Uint16Array(96),
+		total: 0,
+		humans: [],
+		agents: []
+	};
+}
+function hashAuthor(pubkey) {
+	let h = 0x811c9dc5;
+	for (let i = 0; i < pubkey.length; i++) h = Math.imul(h ^ pubkey.charCodeAt(i), 16777619);
+	return h >>> 0;
+}
+function PulsarVignette({ observer, compact = false, onControls }) {
+	const wrapRef = React.useRef(null);
+	const canvasRef = React.useRef(null);
+	const layoutRef = React.useRef(null);
+	const [historyDays, setHistoryDays] = React.useState(() => dayHistory.list());
+	const [progress, setProgress] = React.useState(() => ({ ...dayHistory.progress }));
+	const [todayRow, setTodayRow] = React.useState(null);
+	const [todayLoading, setTodayLoading] = React.useState(false);
+	const [metric, setMetric] = React.useState("all");
+	const [windowDays, setWindowDays] = React.useState(80);
+	const [scale, setScale] = React.useState("sqrt");
+	const [relief, setRelief] = React.useState(4.6);
+	const [order, setOrder] = React.useState("newest-front");
+	const [hoverIdx, setHoverIdx] = React.useState(null);
+	const [hoverSlot, setHoverSlot] = React.useState(null);
+	const [pinnedIdx, setPinnedIdx] = React.useState(null);
+	const [size, setSize] = React.useState({
+		w: 800,
+		h: 600
+	});
+	const [isLight, setIsLight] = React.useState(() => isHostLightTheme());
+	const [nowSlot, setNowSlot] = React.useState(() => {
+		const nowSec = Math.floor(Date.now() / 1e3);
+		return slotForTimestamp(nowSec, midnight(nowSec));
+	});
+	const pulseRef = React.useRef(0);
+	const rafRef = React.useRef(0);
+	const reducedMotionRef = React.useRef(false);
+	const todayAccRef = React.useRef(null);
+	const snapshotToday = React.useCallback(() => {
+		const acc = todayAccRef.current;
+		if (!acc) return;
+		setTodayRow({
+			start: acc.start,
+			human: new Uint16Array(acc.human),
+			agent: new Uint16Array(acc.agent),
+			total: acc.total,
+			humans: [...acc.humanSet],
+			agents: [...acc.agentSet]
+		});
+	}, []);
+	const ensureTodayBucket = React.useCallback((nowSec) => {
+		const start = midnight(nowSec);
+		const end = midnight(start + 86400 + 7200);
+		if (!todayAccRef.current || todayAccRef.current.start !== start) todayAccRef.current = {
+			start,
+			end,
+			human: /* @__PURE__ */ new Uint16Array(96),
+			agent: /* @__PURE__ */ new Uint16Array(96),
+			humanSet: /* @__PURE__ */ new Set(),
+			agentSet: /* @__PURE__ */ new Set(),
+			seenIds: /* @__PURE__ */ new Set(),
+			total: 0
+		};
+		return todayAccRef.current;
+	}, []);
+	const foldEventsIntoToday = React.useCallback((events) => {
+		const nowSec = Math.floor(Date.now() / 1e3);
+		const acc = ensureTodayBucket(nowSec);
+		const span = Math.max(1, (acc.end - acc.start) / 96);
+		let added = 0;
+		for (const e of events) {
+			if (e.kind !== 9) continue;
+			if (e.created_at < acc.start || e.created_at >= acc.end) continue;
+			if (acc.seenIds.has(e.id)) continue;
+			acc.seenIds.add(e.id);
+			const slot = Math.min(95, Math.max(0, Math.floor((e.created_at - acc.start) / span)));
+			const isAgent = isAgentEvent(e) || !!peekProfile(e.pubkey)?.bot;
+			const arr = isAgent ? acc.agent : acc.human;
+			arr[slot] = Math.min(65535, arr[slot] + 1);
+			(isAgent ? acc.agentSet : acc.humanSet).add(hashAuthor(e.pubkey));
+			acc.total++;
+			added++;
+		}
+		if (added > 0) {
+			snapshotToday();
+			return true;
+		}
+		return false;
+	}, [ensureTodayBucket, snapshotToday]);
+	React.useEffect(() => {
+		const mq = window.matchMedia?.("(prefers-reduced-motion: reduce)");
+		reducedMotionRef.current = !!mq?.matches;
+		const onChange = () => {
+			reducedMotionRef.current = !!mq?.matches;
+		};
+		mq?.addEventListener?.("change", onChange);
+		return () => mq?.removeEventListener?.("change", onChange);
+	}, []);
+	React.useEffect(() => {
+		const el = wrapRef.current;
+		setIsLight(isHostLightTheme(el));
+		return subscribeHostTheme((nextLight) => setIsLight(nextLight), el);
+	}, []);
+	React.useEffect(() => {
+		const sync = () => {
+			setHistoryDays(dayHistory.list());
+			setProgress({ ...dayHistory.progress });
+		};
+		sync();
+		return dayHistory.subscribe(sync);
+	}, []);
+	React.useEffect(() => {
+		const controller = new AbortController();
+		const nowSec = Math.floor(Date.now() / 1e3);
+		const todayStart = midnight(nowSec);
+		ensureTodayBucket(nowSec);
+		setTodayRow((prev) => prev ?? createEmptyTodayRow(todayStart));
+		setTodayLoading(true);
+		let active = true;
+		observer.queryEventsPaged({
+			kinds: [9],
+			since: todayStart
+		}, {
+			maxEvents: 1e4,
+			timeoutMs: 25e3,
+			signal: controller.signal
+		}).then((events) => {
+			if (!active || controller.signal.aborted) return;
+			foldEventsIntoToday(events);
+		}).catch(() => {}).finally(() => {
+			if (active) setTodayLoading(false);
+		});
+		return () => {
+			active = false;
+			controller.abort();
+		};
+	}, [
+		observer,
+		ensureTodayBucket,
+		foldEventsIntoToday
+	]);
+	React.useEffect(() => {
+		const id = window.setInterval(() => {
+			const nowSec = Math.floor(Date.now() / 1e3);
+			setNowSlot(slotForTimestamp(nowSec, midnight(nowSec)));
+		}, 3e4);
+		return () => window.clearInterval(id);
+	}, []);
+	React.useEffect(() => {
+		const el = wrapRef.current;
+		if (!el) return;
+		const update = () => {
+			const rect = el.getBoundingClientRect();
+			if (rect.width > 0 && rect.height > 0) setSize((prev) => Math.abs(prev.w - rect.width) > .5 || Math.abs(prev.h - rect.height) > .5 ? {
+				w: rect.width,
+				h: rect.height
+			} : prev);
+		};
+		update();
+		if (typeof ResizeObserver === "undefined") return;
+		const ro = new ResizeObserver(update);
+		ro.observe(el);
+		return () => ro.disconnect();
+	}, []);
+	const series = React.useMemo(() => buildPulsarSeries({
+		historyDays,
+		todayRow,
+		metric,
+		windowDays,
+		order
+	}), [
+		historyDays,
+		todayRow,
+		metric,
+		windowDays,
+		order
+	]);
+	React.useEffect(() => {
+		setPinnedIdx((cur) => cur !== null && cur >= series.days.length ? null : cur);
+		setHoverIdx((cur) => cur !== null && cur >= series.days.length ? null : cur);
+	}, [series.days.length]);
+	const activeIndex = hoverIdx !== null ? hoverIdx : pinnedIdx;
+	const focusedDay = activeIndex !== null ? series.days[activeIndex] ?? null : null;
+	const drawFrame = React.useCallback(() => {
+		const cv = canvasRef.current;
+		if (!cv) return;
+		const ctx = cv.getContext("2d");
+		if (!ctx) return;
+		const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+		const pw = Math.max(1, Math.round(size.w * dpr));
+		const ph = Math.max(1, Math.round(size.h * dpr));
+		if (cv.width !== pw || cv.height !== ph) {
+			cv.width = pw;
+			cv.height = ph;
+		}
+		layoutRef.current = renderPulsarCanvas({
+			ctx,
+			width: size.w,
+			height: size.h,
+			dpr,
+			days: series.days,
+			ceiling: series.summary.ceiling,
+			metric,
+			scale,
+			relief,
+			light: isLight,
+			compact,
+			focusIndex: activeIndex,
+			hoverSlot,
+			nowSlot,
+			livePulse: pulseRef.current
+		});
+	}, [
+		size.w,
+		size.h,
+		series.days,
+		series.summary.ceiling,
+		metric,
+		scale,
+		relief,
+		isLight,
+		compact,
+		activeIndex,
+		hoverSlot,
+		nowSlot
+	]);
+	React.useEffect(() => {
+		drawFrame();
+	}, [drawFrame]);
+	const drawFrameRef = React.useRef(drawFrame);
+	drawFrameRef.current = drawFrame;
+	const triggerLivePulse = React.useCallback(() => {
+		if (reducedMotionRef.current) return;
+		pulseRef.current = 1;
+		if (rafRef.current) return;
+		let last = performance.now();
+		const step = (ts) => {
+			const dt = Math.min(.08, Math.max(.008, (ts - last) / 1e3));
+			last = ts;
+			pulseRef.current = Math.max(0, pulseRef.current - dt * 1.65);
+			drawFrameRef.current();
+			if (pulseRef.current > .01) rafRef.current = requestAnimationFrame(step);
+			else {
+				pulseRef.current = 0;
+				rafRef.current = 0;
+			}
+		};
+		rafRef.current = requestAnimationFrame(step);
+	}, []);
+	React.useEffect(() => {
+		return () => {
+			if (rafRef.current) {
+				cancelAnimationFrame(rafRef.current);
+				rafRef.current = 0;
+			}
+		};
+	}, []);
+	React.useEffect(() => {
+		return observer.subscribeLive((events) => {
+			if (foldEventsIntoToday(events)) {
+				const nowSec = Math.floor(Date.now() / 1e3);
+				setNowSlot(slotForTimestamp(nowSec, midnight(nowSec)));
+				triggerLivePulse();
+			}
+		});
+	}, [
+		observer,
+		foldEventsIntoToday,
+		triggerLivePulse
+	]);
+	React.useEffect(() => {
+		const onKeyDown = (e) => {
+			if (e.metaKey || e.ctrlKey || e.altKey) return;
+			if (isEditableTarget(e.target)) return;
+			if (!isEventInPluginScope(e, wrapRef.current)) return;
+			if (e.key === "Escape") {
+				setPinnedIdx(null);
+				setHoverIdx(null);
+				return;
+			}
+			if (e.key === "ArrowDown" || e.key === "j") {
+				if (series.days.length === 0) return;
+				e.preventDefault();
+				setHoverIdx(null);
+				setPinnedIdx((cur) => {
+					if (cur === null) return 0;
+					return Math.min(series.days.length - 1, cur + 1);
+				});
+				return;
+			}
+			if (e.key === "ArrowUp" || e.key === "k") {
+				if (series.days.length === 0) return;
+				e.preventDefault();
+				setHoverIdx(null);
+				setPinnedIdx((cur) => {
+					if (cur === null) return series.days.length - 1;
+					return Math.max(0, cur - 1);
+				});
+				return;
+			}
+			if (e.key === "1") setMetric("all");
+			else if (e.key === "2") setMetric("humans");
+			else if (e.key === "3") setMetric("agents");
+			else if (e.key === "4") setMetric("split");
+		};
+		window.addEventListener("keydown", onKeyDown);
+		return () => window.removeEventListener("keydown", onKeyDown);
+	}, [series.days.length]);
+	React.useEffect(() => {
+		onControls(/* @__PURE__ */ React.createElement("div", { className: "bv-pul-ctls" }, /* @__PURE__ */ React.createElement("div", {
+			className: "bv-str-seg",
+			role: "group",
+			"aria-label": "Metric"
+		}, METRIC_OPTIONS.map((opt) => /* @__PURE__ */ React.createElement("button", {
+			key: opt.id,
+			type: "button",
+			className: `bv-btn${metric === opt.id ? " on" : ""}`,
+			"aria-pressed": metric === opt.id,
+			title: opt.title,
+			onClick: () => setMetric(opt.id)
+		}, opt.label))), /* @__PURE__ */ React.createElement("span", {
+			className: "bv-sub-sep",
+			"aria-hidden": true
+		}), /* @__PURE__ */ React.createElement("div", {
+			className: "bv-str-seg",
+			role: "group",
+			"aria-label": "Day window"
+		}, WINDOW_OPTIONS.map((opt) => /* @__PURE__ */ React.createElement("button", {
+			key: opt.id,
+			type: "button",
+			className: `bv-btn${windowDays === opt.id ? " on" : ""}`,
+			"aria-pressed": windowDays === opt.id,
+			title: opt.title,
+			onClick: () => setWindowDays(opt.id)
+		}, opt.label))), /* @__PURE__ */ React.createElement("span", {
+			className: "bv-sub-sep",
+			"aria-hidden": true
+		}), /* @__PURE__ */ React.createElement("div", {
+			className: "bv-str-seg",
+			role: "group",
+			"aria-label": "Amplitude scale"
+		}, SCALE_OPTIONS.map((opt) => /* @__PURE__ */ React.createElement("button", {
+			key: opt.id,
+			type: "button",
+			className: `bv-btn${scale === opt.id ? " on" : ""}`,
+			"aria-pressed": scale === opt.id,
+			title: opt.title,
+			onClick: () => setScale(opt.id)
+		}, opt.label))), /* @__PURE__ */ React.createElement("span", {
+			className: "bv-sub-sep",
+			"aria-hidden": true
+		}), /* @__PURE__ */ React.createElement("label", {
+			className: "bv-pul-slider-wrap",
+			title: "Adjust mountain peak relief / overlap"
+		}, /* @__PURE__ */ React.createElement("span", { className: "bv-pul-slider-lbl" }, "Relief"), /* @__PURE__ */ React.createElement("input", {
+			type: "range",
+			className: "bv-pul-slider",
+			min: 1.8,
+			max: 8.2,
+			step: .2,
+			value: relief,
+			"aria-label": "Peak relief",
+			onChange: (e) => setRelief(Number(e.target.value))
+		}), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-slider-val" }, relief.toFixed(1), "×")), /* @__PURE__ */ React.createElement("button", {
+			type: "button",
+			className: "bv-btn",
+			title: "Flip chronological stack order",
+			onClick: () => setOrder((cur) => cur === "newest-front" ? "oldest-front" : "newest-front")
+		}, order === "newest-front" ? "Newest ↓" : "Oldest ↓")));
+		return () => onControls(null);
+	}, [
+		onControls,
+		metric,
+		windowDays,
+		scale,
+		relief,
+		order
+	]);
+	const handlePointerMove = (e) => {
+		const cv = canvasRef.current;
+		if (!cv || series.days.length === 0) return;
+		const rect = cv.getBoundingClientRect();
+		const x = e.clientX - rect.left;
+		const y = e.clientY - rect.top;
+		const layout = layoutRef.current ?? computePulsarLayout(size.w, size.h, series.days.length, relief, compact);
+		const hit = hitTestPulsar(x, y, series.days, series.summary.ceiling, scale, layout);
+		if (hit) {
+			setHoverIdx(hit.dayIndex);
+			setHoverSlot(hit.slot);
+		} else {
+			setHoverIdx(null);
+			setHoverSlot(null);
+		}
+	};
+	const handlePointerLeave = () => {
+		setHoverIdx(null);
+		setHoverSlot(null);
+	};
+	const handleClick = (e) => {
+		const cv = canvasRef.current;
+		if (!cv || series.days.length === 0) return;
+		const rect = cv.getBoundingClientRect();
+		const x = e.clientX - rect.left;
+		const y = e.clientY - rect.top;
+		const layout = layoutRef.current ?? computePulsarLayout(size.w, size.h, series.days.length, relief, compact);
+		const hit = hitTestPulsar(x, y, series.days, series.summary.ceiling, scale, layout);
+		if (!hit) {
+			setPinnedIdx(null);
+			return;
+		}
+		setPinnedIdx((cur) => cur === hit.dayIndex ? null : hit.dayIndex);
+		setHoverSlot(hit.slot);
+	};
+	const activeSlot = focusedDay ? hoverSlot !== null ? hoverSlot : focusedDay.peakSlot : null;
+	const slotHuman = focusedDay && activeSlot !== null ? focusedDay.human[activeSlot] ?? 0 : 0;
+	const slotAgent = focusedDay && activeSlot !== null ? focusedDay.agent[activeSlot] ?? 0 : 0;
+	const slotAll = slotHuman + slotAgent;
+	const isLoadingHistory = progress.phase === "loading";
+	const isEmpty = series.days.length === 0 || series.days.length === 1 && series.summary.totalMessages === 0 && (isLoadingHistory || todayLoading);
+	const metricLabel = metric === "all" ? "all messages" : metric === "humans" ? "human messages" : metric === "agents" ? "agent messages" : "humans + agents";
+	return /* @__PURE__ */ React.createElement("div", {
+		className: "art-stage bv-pul-stage",
+		ref: wrapRef
+	}, /* @__PURE__ */ React.createElement("canvas", {
+		ref: canvasRef,
+		className: "art-canvas bv-pul-canvas",
+		role: "img",
+		"aria-label": `Pulsar daily ridgeline of ${metricLabel} across ${series.summary.dayCount} days`,
+		onPointerMove: handlePointerMove,
+		onPointerLeave: handlePointerLeave,
+		onClick: handleClick
+	}), /* @__PURE__ */ React.createElement("div", {
+		className: "bv-pul-header",
+		"aria-live": "off"
+	}, /* @__PURE__ */ React.createElement("div", { className: "bv-pul-title-row" }, /* @__PURE__ */ React.createElement("span", { className: "bv-pul-kicker" }, "PULSAR"), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-meta" }, series.summary.dateRangeLabel), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-meta" }, /* @__PURE__ */ React.createElement("strong", null, series.summary.dayCount), " ", series.summary.dayCount === 1 ? "day" : "days"), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-meta" }, /* @__PURE__ */ React.createElement("strong", null, series.summary.totalMessages.toLocaleString()), " msgs"), metric === "split" && /* @__PURE__ */ React.createElement("span", {
+		className: "bv-pul-legend",
+		"aria-label": "Split legend"
+	}, /* @__PURE__ */ React.createElement("span", { className: "bv-pul-swatch human" }, "Humans"), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-swatch agent" }, "Agents")), isLoadingHistory && /* @__PURE__ */ React.createElement("span", { className: "bv-pul-status" }, "indexing ", progress.daysDone, "/", Math.max(progress.daysDone, progress.daysWanted), "d…"), progress.phase === "failed" && progress.error && /* @__PURE__ */ React.createElement("span", { className: "bv-pul-status err" }, progress.error))), focusedDay && activeSlot !== null ? /* @__PURE__ */ React.createElement("aside", {
+		className: "bv-pul-inspector",
+		"aria-label": "Selected day details"
+	}, /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-top" }, /* @__PURE__ */ React.createElement("strong", { className: "bv-pul-insp-date" }, focusedDay.labelFull), pinnedIdx !== null && hoverIdx === null && /* @__PURE__ */ React.createElement("span", { className: "bv-pul-insp-pin" }, "PINNED · ESC")), /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-slot" }, /* @__PURE__ */ React.createElement("span", { className: "bv-pul-insp-time" }, formatSlotRange(activeSlot)), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-insp-counts" }, /* @__PURE__ */ React.createElement("strong", null, slotAll.toLocaleString()), " msgs", /* @__PURE__ */ React.createElement("span", { className: "bv-pul-sep" }, "·"), slotHuman.toLocaleString(), " human", /* @__PURE__ */ React.createElement("span", { className: "bv-pul-sep" }, "·"), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-agent-val" }, slotAgent.toLocaleString(), " agent"))), /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-day" }, /* @__PURE__ */ React.createElement("span", null, "Day: ", /* @__PURE__ */ React.createElement("strong", null, focusedDay.total.toLocaleString()), " msgs"), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-sep" }, "·"), /* @__PURE__ */ React.createElement("span", null, "Peak ", /* @__PURE__ */ React.createElement("strong", null, focusedDay.peakCount.toLocaleString()), " at ", formatSlotTime(focusedDay.peakSlot)), (focusedDay.humanAuthors > 0 || focusedDay.agentAuthors > 0) && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("span", { className: "bv-pul-sep" }, "·"), /* @__PURE__ */ React.createElement("span", null, focusedDay.humanAuthors, "h / ", focusedDay.agentAuthors, "a")))) : !compact && series.days.length > 0 && /* @__PURE__ */ React.createElement("div", {
+		className: "bv-pul-hint",
+		"aria-hidden": "true"
+	}, "Hover ridge · Click to pin · ↑↓ step"), isEmpty && /* @__PURE__ */ React.createElement("div", {
+		className: "bv-pul-empty",
+		role: "status"
+	}, /* @__PURE__ */ React.createElement("div", { className: "bv-pul-empty-line" }), /* @__PURE__ */ React.createElement("div", { className: "bv-pul-empty-copy" }, isLoadingHistory || todayLoading ? "Reading daily relay pulses…" : "Waiting for kind 9 messages on the relay…")), /* @__PURE__ */ React.createElement(NostrCard, {
+		title: "kind 9 · daily 15m pulse",
+		tag: "kind 9 · daily 15m pulse · stacked ridgeline",
+		kinds: [{
+			kind: 9,
+			name: "Chat messages",
+			note: "96 quarter-hour buckets per day"
+		}]
+	}));
+}
 // src/gallery/thumbnails.tsx
 function animClass(motion, cls) {
 	return motion === "subtle" ? cls : "";
@@ -19248,6 +20641,281 @@ function StreamThumbnail({ active, motion }) {
 		fillOpacity: "0.86"
 	}))));
 }
+/**
+* 06 · Pulsar — Watch-sized gesture
+* Stacked Unknown Pleasures (CP 1919) daily ridgelines with painter's-order opaque
+* occlusion fills and crisp horizontal baseline shoulders.
+*/
+function PulsarThumbnail({ active, motion }) {
+	const breatheA = animClass(motion, "bv-gal-pul-a");
+	const breatheB = animClass(motion, "bv-gal-pul-b");
+	const beaconCls = animClass(motion, "bv-gal-pul-beacon");
+	const ridges = [
+		{
+			y: 28,
+			h: [
+				0,
+				0,
+				1,
+				4,
+				8,
+				12,
+				7,
+				10,
+				5,
+				2,
+				1,
+				0,
+				0
+			]
+		},
+		{
+			y: 35,
+			h: [
+				0,
+				0,
+				2,
+				5,
+				11,
+				15,
+				9,
+				6,
+				8,
+				3,
+				1,
+				0,
+				0
+			]
+		},
+		{
+			y: 42,
+			h: [
+				0,
+				0,
+				1,
+				2,
+				4,
+				3,
+				5,
+				2,
+				1,
+				1,
+				0,
+				0,
+				0
+			],
+			weekend: true
+		},
+		{
+			y: 49,
+			h: [
+				0,
+				0,
+				0,
+				1,
+				3,
+				4,
+				2,
+				3,
+				1,
+				0,
+				0,
+				0,
+				0
+			],
+			weekend: true
+		},
+		{
+			y: 56,
+			h: [
+				0,
+				0,
+				1,
+				6,
+				13,
+				10,
+				16,
+				11,
+				7,
+				3,
+				1,
+				0,
+				0
+			]
+		},
+		{
+			y: 63,
+			h: [
+				0,
+				0,
+				2,
+				8,
+				15,
+				19,
+				12,
+				14,
+				6,
+				3,
+				1,
+				0,
+				0
+			]
+		},
+		{
+			y: 70,
+			h: [
+				0,
+				0,
+				1,
+				5,
+				12,
+				16,
+				20,
+				9,
+				11,
+				4,
+				1,
+				0,
+				0
+			]
+		},
+		{
+			y: 77,
+			h: [
+				0,
+				0,
+				1,
+				7,
+				14,
+				11,
+				15,
+				13,
+				8,
+				3,
+				1,
+				0,
+				0
+			]
+		},
+		{
+			y: 84,
+			h: [
+				0,
+				0,
+				1,
+				2,
+				4,
+				5,
+				3,
+				4,
+				2,
+				1,
+				0,
+				0,
+				0
+			],
+			weekend: true
+		},
+		{
+			y: 91,
+			h: [
+				0,
+				0,
+				1,
+				6,
+				11,
+				14,
+				10,
+				12,
+				7,
+				2,
+				1,
+				0,
+				0
+			]
+		},
+		{
+			y: 98,
+			h: [
+				0,
+				0,
+				2,
+				7,
+				12,
+				16,
+				11,
+				8,
+				4,
+				1,
+				0,
+				0,
+				0
+			]
+		}
+	];
+	const x0 = 16;
+	const x1 = 104;
+	const stepX = 88 / 12;
+	const buildPaths = (yBase, heights) => {
+		const pts = heights.map((h, i) => [x0 + i * stepX, yBase - h]);
+		let d = `M${pts[0][0].toFixed(1)},${pts[0][1].toFixed(1)}`;
+		for (let i = 1; i < pts.length - 1; i++) {
+			const mx = ((pts[i][0] + pts[i + 1][0]) * .5).toFixed(1);
+			const my = ((pts[i][1] + pts[i + 1][1]) * .5).toFixed(1);
+			d += ` Q${pts[i][0].toFixed(1)},${pts[i][1].toFixed(1)} ${mx},${my}`;
+		}
+		const last = pts[pts.length - 1];
+		d += ` L${last[0].toFixed(1)},${last[1].toFixed(1)}`;
+		const fill = `${d} L${x1.toFixed(1)},${(yBase + 2).toFixed(1)} L${x0.toFixed(1)},${(yBase + 2).toFixed(1)} Z`;
+		return {
+			stroke: d,
+			fill
+		};
+	};
+	return /* @__PURE__ */ React.createElement("svg", {
+		className: "bv-gal-svg",
+		viewBox: "0 0 120 120",
+		"data-active": active ? "true" : "false",
+		role: "img",
+		"aria-label": "Pulsar miniature: stacked daily ridgelines with hidden-line occlusion"
+	}, /* @__PURE__ */ React.createElement("line", {
+		x1: "60",
+		y1: "16",
+		x2: "60",
+		y2: "104",
+		stroke: "var(--gal-ink)",
+		strokeOpacity: "0.1",
+		strokeWidth: "0.6",
+		strokeDasharray: "1.5 2.5"
+	}), ridges.map((r, idx) => {
+		const { stroke, fill } = buildPaths(r.y, r.h);
+		const isFront = idx === ridges.length - 1;
+		const motionCls = idx === 6 ? breatheA : isFront ? breatheB : "";
+		return /* @__PURE__ */ React.createElement("g", {
+			key: r.y,
+			className: motionCls
+		}, /* @__PURE__ */ React.createElement("path", {
+			d: fill,
+			fill: "var(--gal-face)",
+			stroke: "none"
+		}), /* @__PURE__ */ React.createElement("path", {
+			d: stroke,
+			fill: "none",
+			stroke: "var(--gal-ink)",
+			strokeOpacity: isFront ? .96 : r.weekend ? .52 : .84,
+			strokeWidth: isFront ? 1.2 : r.weekend ? .85 : 1,
+			strokeLinejoin: "round",
+			strokeLinecap: "round"
+		}));
+	}), /* @__PURE__ */ React.createElement("circle", {
+		cx: 67.33333333333333.toFixed(1),
+		cy: 90 .toFixed(1),
+		r: "2.1",
+		fill: "var(--gal-agent)",
+		fillOpacity: active ? .95 : .45,
+		className: beaconCls
+	}));
+}
 // src/gallery/types.ts
 /** Identity helper that preserves literal types while enforcing VizDefinition. */
 function defineViz(viz) {
@@ -19365,6 +21033,21 @@ var VIZ_REGISTRY = [
 			onControls
 		}),
 		showLogo: false
+	}),
+	defineViz({
+		id: "pulsar",
+		title: "Pulsar",
+		subtitle: "Daily stacked ridgeline of relay pulses",
+		cadence: "Live + 24h",
+		requires: ["live", "dayHistory"],
+		thumbnailSpec: {
+			motion: "subtle",
+			aspectRatio: "1/1",
+			caption: "Stacked Unknown Pleasures ridgelines where each row is a day of quarter-hour relay activity"
+		},
+		Thumbnail: PulsarThumbnail,
+		Component: (props) => /* @__PURE__ */ React.createElement(PulsarVignette, props),
+		showLogo: true
 	})
 ];
 function getVizById(id) {
