@@ -1,7 +1,6 @@
-// Pulsar: Joy Division "Unknown Pleasures" (CP 1919) stacked daily ridgeline visualization.
-// Each horizontal ridge is one calendar day (00:00 -> 24:00 local time); vertical amplitude
-// shows quarter-hour relay chat activity (All, Humans, Agents, or Split overlay), with
-// painter's-algorithm hidden-line occlusion and Today's live pulsing ridge in front.
+// Pulsar: Joy Division "Unknown Pleasures" (CP 1919) stacked daily ridgeline visualization
+// with a seamless 3D Stack <-> Profile Lines transformation inspired by the Visualized story
+// of Peter Saville's sleeve and Harold Craft's pulsar diagram.
 import { React } from "./react";
 import { dayHistory, SLOTS, type DayRow, type HistoryProgress } from "./art-drafting-history";
 import { midnight } from "./art-drafting-lib";
@@ -18,6 +17,8 @@ import {
 } from "./art-pulsar-model";
 import {
   computePulsarLayout,
+  DEFAULT_3D_PITCH,
+  DEFAULT_3D_YAW,
   hitTestPulsar,
   renderPulsarCanvas,
   type PulsarLayout,
@@ -66,6 +67,10 @@ function hashAuthor(pubkey: string): number {
   return h >>> 0;
 }
 
+function easeInOutCubic(t: number): number {
+  return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+}
+
 export function PulsarVignette({ observer, compact = false, onControls }: VizComponentProps) {
   const wrapRef = React.useRef<HTMLDivElement>(null);
   const canvasRef = React.useRef<HTMLCanvasElement>(null);
@@ -82,6 +87,14 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
   const [relief, setRelief] = React.useState<number>(4.6);
   const [order, setOrder] = React.useState<PulsarOrder>("newest-front");
 
+  // 3D Stack (0) <-> Profile Lines (1) morph state + interactive 3D orbit camera.
+  const prefersReduced =
+    typeof window !== "undefined" && Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches);
+  const [morph, setMorph] = React.useState<number>(() => (prefersReduced ? 1 : 0));
+  const [yaw, setYaw] = React.useState<number>(DEFAULT_3D_YAW);
+  const [pitch, setPitch] = React.useState<number>(DEFAULT_3D_PITCH);
+  const [dragging, setDragging] = React.useState<boolean>(false);
+
   const [hoverIdx, setHoverIdx] = React.useState<number | null>(null);
   const [hoverSlot, setHoverSlot] = React.useState<number | null>(null);
   const [pinnedIdx, setPinnedIdx] = React.useState<number | null>(null);
@@ -92,10 +105,26 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
     return slotForTimestamp(nowSec, midnight(nowSec));
   });
 
-  // Live pulse animation state for Today's ridge beacon.
+  // Animation refs (live pulse ripple + smooth 3D <-> Lines morph).
   const pulseRef = React.useRef<number>(0);
-  const rafRef = React.useRef<number>(0);
-  const reducedMotionRef = React.useRef<boolean>(false);
+  const pulseRafRef = React.useRef<number>(0);
+  const morphRef = React.useRef<number>(morph);
+  morphRef.current = morph;
+  const morphRafRef = React.useRef<number>(0);
+  const introTimerRef = React.useRef<number>(0);
+  const introPlayedRef = React.useRef<boolean>(prefersReduced);
+  const userTouchedMorphRef = React.useRef<boolean>(false);
+  const reducedMotionRef = React.useRef<boolean>(prefersReduced);
+
+  // Drag-to-orbit pointer gesture ref.
+  const dragRef = React.useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    startYaw: number;
+    startPitch: number;
+    moved: boolean;
+  } | null>(null);
 
   // Mutable accumulator for Today's live kind 9 events so query + live stream dedupe cleanly.
   const todayAccRef = React.useRef<{
@@ -108,6 +137,47 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
     seenIds: Set<string>;
     total: number;
   } | null>(null);
+
+  const stopMorphAnim = React.useCallback(() => {
+    if (morphRafRef.current) {
+      cancelAnimationFrame(morphRafRef.current);
+      morphRafRef.current = 0;
+    }
+    if (introTimerRef.current) {
+      window.clearTimeout(introTimerRef.current);
+      introTimerRef.current = 0;
+    }
+  }, []);
+
+  const animateMorphTo = React.useCallback(
+    (target: number, durationMs = 2100) => {
+      stopMorphAnim();
+      const clampedTarget = Math.max(0, Math.min(1, target));
+      if (reducedMotionRef.current || durationMs <= 0) {
+        setMorph(clampedTarget);
+        return;
+      }
+      const from = morphRef.current;
+      if (Math.abs(clampedTarget - from) < 0.002) {
+        setMorph(clampedTarget);
+        return;
+      }
+      const startTime = performance.now();
+      const tick = (now: number) => {
+        const elapsed = now - startTime;
+        const t = Math.max(0, Math.min(1, elapsed / durationMs));
+        const val = from + (clampedTarget - from) * easeInOutCubic(t);
+        setMorph(val);
+        if (t < 1) {
+          morphRafRef.current = requestAnimationFrame(tick);
+        } else {
+          morphRafRef.current = 0;
+        }
+      };
+      morphRafRef.current = requestAnimationFrame(tick);
+    },
+    [stopMorphAnim],
+  );
 
   const snapshotToday = React.useCallback(() => {
     const acc = todayAccRef.current;
@@ -207,13 +277,16 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
 
     let active = true;
     void observer
-      .queryEventsPaged({ kinds: [9], since: todayStart }, { maxEvents: 10_000, timeoutMs: 25_000, signal: controller.signal })
+      .queryEventsPaged(
+        { kinds: [9], since: todayStart },
+        { maxEvents: 10_000, timeoutMs: 25_000, signal: controller.signal },
+      )
       .then((events) => {
         if (!active || controller.signal.aborted) return;
         foldEventsIntoToday(events);
       })
       .catch(() => {
-        // Silently keep whatever partial/live events we have if relay is still warming up.
+        // Keep partial/live events if relay is still warming up.
       })
       .finally(() => {
         if (active) setTodayLoading(false);
@@ -268,6 +341,20 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
     [historyDays, todayRow, metric, windowDays, order],
   );
 
+  // Opening choreography: pause briefly in sculpted 3D Stack once data arrives, then sweep
+  // smoothly into the flat Unknown Pleasures profile lines (unless user interacts first).
+  React.useEffect(() => {
+    if (introPlayedRef.current || userTouchedMorphRef.current || reducedMotionRef.current) return;
+    if (series.days.length < 3 || series.summary.totalMessages === 0) return;
+    introPlayedRef.current = true;
+    introTimerRef.current = window.setTimeout(() => {
+      introTimerRef.current = 0;
+      if (!userTouchedMorphRef.current) {
+        animateMorphTo(1, 2600);
+      }
+    }, 1100);
+  }, [series.days.length, series.summary.totalMessages, animateMorphTo]);
+
   // Clamp pinned/hover index whenever window or order changes.
   React.useEffect(() => {
     setPinnedIdx((cur) => (cur !== null && cur >= series.days.length ? null : cur));
@@ -277,7 +364,7 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
   const activeIndex = hoverIdx !== null ? hoverIdx : pinnedIdx;
   const focusedDay = activeIndex !== null ? series.days[activeIndex] ?? null : null;
 
-  // Draw function invoked on state changes or during brief live pulse ripples.
+  // Render canvas frame.
   const drawFrame = React.useCallback(() => {
     const cv = canvasRef.current;
     if (!cv) return;
@@ -302,6 +389,9 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
       metric,
       scale,
       relief,
+      morph,
+      yaw,
+      pitch,
       light: isLight,
       compact,
       focusIndex: activeIndex,
@@ -309,20 +399,36 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
       nowSlot,
       livePulse: pulseRef.current,
     });
-  }, [size.w, size.h, series.days, series.summary.ceiling, metric, scale, relief, isLight, compact, activeIndex, hoverSlot, nowSlot]);
+  }, [
+    size.w,
+    size.h,
+    series.days,
+    series.summary.ceiling,
+    metric,
+    scale,
+    relief,
+    morph,
+    yaw,
+    pitch,
+    isLight,
+    compact,
+    activeIndex,
+    hoverSlot,
+    nowSlot,
+  ]);
 
   React.useEffect(() => {
     drawFrame();
   }, [drawFrame]);
 
-  // Trigger a short, bounded pulse ripple animation on Today's ridge when live events arrive.
+  // Trigger a bounded live pulse ripple on Today's ridge when new messages arrive.
   const drawFrameRef = React.useRef(drawFrame);
   drawFrameRef.current = drawFrame;
 
   const triggerLivePulse = React.useCallback(() => {
     if (reducedMotionRef.current) return;
     pulseRef.current = 1;
-    if (rafRef.current) return;
+    if (pulseRafRef.current) return;
     let last = performance.now();
     const step = (ts: number) => {
       const dt = Math.min(0.08, Math.max(0.008, (ts - last) / 1000));
@@ -330,23 +436,24 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
       pulseRef.current = Math.max(0, pulseRef.current - dt * 1.65);
       drawFrameRef.current();
       if (pulseRef.current > 0.01) {
-        rafRef.current = requestAnimationFrame(step);
+        pulseRafRef.current = requestAnimationFrame(step);
       } else {
         pulseRef.current = 0;
-        rafRef.current = 0;
+        pulseRafRef.current = 0;
       }
     };
-    rafRef.current = requestAnimationFrame(step);
+    pulseRafRef.current = requestAnimationFrame(step);
   }, []);
 
   React.useEffect(() => {
     return () => {
-      if (rafRef.current) {
-        cancelAnimationFrame(rafRef.current);
-        rafRef.current = 0;
+      stopMorphAnim();
+      if (pulseRafRef.current) {
+        cancelAnimationFrame(pulseRafRef.current);
+        pulseRafRef.current = 0;
       }
     };
-  }, []);
+  }, [stopMorphAnim]);
 
   // Subscribe to live kind 9 stream so Today's ridge rises in real time.
   React.useEffect(() => {
@@ -360,7 +467,7 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
     });
   }, [observer, foldEventsIntoToday, triggerLivePulse]);
 
-  // Scoped keyboard navigation (only when focus/target is inside Buzz Vizz and not in an input).
+  // Scoped keyboard shortcuts (only when focus/target is inside Buzz Vizz and not in an input).
   React.useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
@@ -370,6 +477,12 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
       if (e.key === "Escape") {
         setPinnedIdx(null);
         setHoverIdx(null);
+        return;
+      }
+      if (e.key === " ") {
+        e.preventDefault();
+        userTouchedMorphRef.current = true;
+        animateMorphTo(morphRef.current < 0.5 ? 1 : 0, 2200);
         return;
       }
       if (e.key === "ArrowDown" || e.key === "j") {
@@ -399,12 +512,61 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [series.days.length]);
+  }, [series.days.length, animateMorphTo]);
 
   // Register subbar controls with BuzzVizzPage.
   React.useEffect(() => {
+    const is3DActive = morph < 0.5;
     onControls(
       <div className="bv-pul-ctls">
+        <div className="bv-str-seg" role="group" aria-label="Projection mode">
+          <button
+            type="button"
+            className={`bv-btn${is3DActive ? " on" : ""}`}
+            aria-pressed={is3DActive}
+            title="Sculpted 3D profile stacks (Space to morph)"
+            onClick={() => {
+              userTouchedMorphRef.current = true;
+              animateMorphTo(0, 2000);
+            }}
+          >
+            3D Stack
+          </button>
+          <button
+            type="button"
+            className={`bv-btn${!is3DActive ? " on" : ""}`}
+            aria-pressed={!is3DActive}
+            title="Flat Unknown Pleasures profile lines (Space to morph)"
+            onClick={() => {
+              userTouchedMorphRef.current = true;
+              animateMorphTo(1, 2200);
+            }}
+          >
+            Lines
+          </button>
+        </div>
+
+        <label className="bv-pul-slider-wrap" title="Scrub smoothly between 3D Stack and Profile Lines">
+          <span className="bv-pul-slider-lbl">Morph</span>
+          <input
+            type="range"
+            className="bv-pul-slider"
+            min={0}
+            max={100}
+            step={1}
+            value={Math.round(morph * 100)}
+            aria-label="Morph from 3D stacks to profile lines"
+            onChange={(e) => {
+              userTouchedMorphRef.current = true;
+              stopMorphAnim();
+              setMorph(Number(e.target.value) / 100);
+            }}
+          />
+          <span className="bv-pul-slider-val">{Math.round(morph * 100)}%</span>
+        </label>
+
+        <span className="bv-sub-sep" aria-hidden />
+
         <div className="bv-str-seg" role="group" aria-label="Metric">
           {METRIC_OPTIONS.map((opt) => (
             <button
@@ -454,8 +616,6 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
           ))}
         </div>
 
-        <span className="bv-sub-sep" aria-hidden />
-
         <label className="bv-pul-slider-wrap" title="Adjust mountain peak relief / overlap">
           <span className="bv-pul-slider-lbl">Relief</span>
           <input
@@ -482,16 +642,51 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
       </div>,
     );
     return () => onControls(null);
-  }, [onControls, metric, windowDays, scale, relief, order]);
+  }, [onControls, morph, metric, windowDays, scale, relief, order, animateMorphTo, stopMorphAnim]);
+
+  const canOrbit = morph < 0.92;
+
+  const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (e.button !== 0) return;
+    if (canOrbit) {
+      userTouchedMorphRef.current = true;
+      dragRef.current = {
+        pointerId: e.pointerId,
+        startX: e.clientX,
+        startY: e.clientY,
+        startYaw: yaw,
+        startPitch: pitch,
+        moved: false,
+      };
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+    }
+  };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const cv = canvasRef.current;
     if (!cv || series.days.length === 0) return;
+
+    const drag = dragRef.current;
+    if (drag && drag.pointerId === e.pointerId) {
+      const dx = e.clientX - drag.startX;
+      const dy = e.clientY - drag.startY;
+      if (!drag.moved && Math.hypot(dx, dy) > 4) {
+        drag.moved = true;
+        setDragging(true);
+        setHoverIdx(null);
+      }
+      if (drag.moved) {
+        setYaw(Math.max(-0.95, Math.min(0.95, drag.startYaw + dx * 0.0055)));
+        setPitch(Math.max(0.16, Math.min(1.18, drag.startPitch + dy * 0.0045)));
+        return;
+      }
+    }
+
     const rect = cv.getBoundingClientRect();
     const x = e.clientX - rect.left;
     const y = e.clientY - rect.top;
     const layout = layoutRef.current ?? computePulsarLayout(size.w, size.h, series.days.length, relief, compact);
-    const hit = hitTestPulsar(x, y, series.days, series.summary.ceiling, scale, layout);
+    const hit = hitTestPulsar(x, y, series.days, series.summary.ceiling, scale, layout, morph, yaw, pitch);
     if (hit) {
       setHoverIdx(hit.dayIndex);
       setHoverSlot(hit.slot);
@@ -501,19 +696,23 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
     }
   };
 
-  const handlePointerLeave = () => {
-    setHoverIdx(null);
-    setHoverSlot(null);
-  };
+  const handlePointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const drag = dragRef.current;
+    if (drag && drag.pointerId === e.pointerId) {
+      const wasDrag = drag.moved;
+      dragRef.current = null;
+      setDragging(false);
+      e.currentTarget.releasePointerCapture?.(e.pointerId);
+      if (wasDrag) return;
+    }
 
-  const handleClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
     const cv = canvasRef.current;
     if (!cv || series.days.length === 0) return;
     const rect = cv.getBoundingClientRect();
     const x = e.clientX - rect.left;
     const y = e.clientY - rect.top;
     const layout = layoutRef.current ?? computePulsarLayout(size.w, size.h, series.days.length, relief, compact);
-    const hit = hitTestPulsar(x, y, series.days, series.summary.ceiling, scale, layout);
+    const hit = hitTestPulsar(x, y, series.days, series.summary.ceiling, scale, layout, morph, yaw, pitch);
     if (!hit) {
       setPinnedIdx(null);
       return;
@@ -522,13 +721,27 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
     setHoverSlot(hit.slot);
   };
 
+  const handlePointerLeave = () => {
+    if (dragRef.current) return;
+    setHoverIdx(null);
+    setHoverSlot(null);
+  };
+
+  const handleDoubleClick = () => {
+    if (!canOrbit) return;
+    setYaw(DEFAULT_3D_YAW);
+    setPitch(DEFAULT_3D_PITCH);
+  };
+
   const activeSlot = focusedDay ? (hoverSlot !== null ? hoverSlot : focusedDay.peakSlot) : null;
   const slotHuman = focusedDay && activeSlot !== null ? (focusedDay.human[activeSlot] ?? 0) : 0;
   const slotAgent = focusedDay && activeSlot !== null ? (focusedDay.agent[activeSlot] ?? 0) : 0;
   const slotAll = slotHuman + slotAgent;
 
   const isLoadingHistory = progress.phase === "loading";
-  const isEmpty = series.days.length === 0 || (series.days.length === 1 && series.summary.totalMessages === 0 && (isLoadingHistory || todayLoading));
+  const isEmpty =
+    series.days.length === 0 ||
+    (series.days.length === 1 && series.summary.totalMessages === 0 && (isLoadingHistory || todayLoading));
 
   const metricLabel =
     metric === "all"
@@ -539,16 +752,21 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
           ? "agent messages"
           : "humans + agents";
 
+  const canvasClass = `art-canvas bv-pul-canvas${canOrbit ? (dragging ? " grabbing" : " grabbable") : ""}`;
+
   return (
     <div className="art-stage bv-pul-stage" ref={wrapRef}>
       <canvas
         ref={canvasRef}
-        className="art-canvas bv-pul-canvas"
+        className={canvasClass}
         role="img"
         aria-label={`Pulsar daily ridgeline of ${metricLabel} across ${series.summary.dayCount} days`}
+        onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerUp}
+        onPointerCancel={handlePointerUp}
         onPointerLeave={handlePointerLeave}
-        onClick={handleClick}
+        onDoubleClick={handleDoubleClick}
       />
 
       {/* Quiet top-left editorial plate header */}
@@ -620,7 +838,9 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
         !compact &&
         series.days.length > 0 && (
           <div className="bv-pul-hint" aria-hidden="true">
-            Hover ridge · Click to pin · ↑↓ step
+            {canOrbit
+              ? "Drag to orbit · Space morph to lines · Double-click reset"
+              : "Space morph to 3D · Hover ridge · Click to pin"}
           </div>
         )
       )}
@@ -638,7 +858,7 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
 
       <NostrCard
         title="kind 9 · daily 15m pulse"
-        tag="kind 9 · daily 15m pulse · stacked ridgeline"
+        tag="kind 9 · daily 15m pulse · 3D stack ↔ ridgeline"
         kinds={[{ kind: 9, name: "Chat messages", note: "96 quarter-hour buckets per day" }]}
       />
     </div>

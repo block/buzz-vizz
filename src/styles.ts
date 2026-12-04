@@ -3498,6 +3498,12 @@ const PULSAR_CSS = `
 .buzz-vizz .bv-pul-canvas {
   cursor: crosshair;
 }
+.buzz-vizz .bv-pul-canvas.grabbable {
+  cursor: grab;
+}
+.buzz-vizz .bv-pul-canvas.grabbing {
+  cursor: grabbing;
+}
 
 /* Subbar controls */
 .buzz-vizz .bv-pul-ctls {

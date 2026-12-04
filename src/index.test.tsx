@@ -2729,9 +2729,16 @@ describe("xyz.block.buzz-vizz", () => {
       pickMarginLabelIndices,
       sampleRidgeProfile,
     } = await import("./art-pulsar-model");
-    const { computePulsarLayout, hitTestPulsar, renderPulsarCanvas, slotToX } = await import(
-      "./art-pulsar-renderer"
-    );
+    const {
+      computePulsarLayout,
+      computeRowLineProgress,
+      DEFAULT_3D_PITCH,
+      DEFAULT_3D_YAW,
+      hitTestPulsar,
+      projectPulsarPoint,
+      renderPulsarCanvas,
+      slotToX,
+    } = await import("./art-pulsar-renderer");
     const { midnight } = await import("./art-drafting-lib");
     const { SLOTS } = await import("./art-drafting-history");
 
@@ -2810,7 +2817,12 @@ describe("xyz.block.buzz-vizz", () => {
     expect(labels.has(s30.days.length - 1)).toBe(true);
     expect(labels.size).toBeGreaterThan(2);
 
-    // 4. Canvas rendering (dark & light, monochrome & split) + front-to-back peak hit-testing
+    // 4. Canvas rendering across 3D Stack (morph=0), mid-sweep hybrid (morph=0.45), and flat 2D Lines (morph=1)
+    expect(computeRowLineProgress(1, 0)).toBe(0);
+    expect(computeRowLineProgress(0, 1)).toBe(1);
+    // Mid-sweep: front row (u=1) resolves to a profile line before the back row (u=0)
+    expect(computeRowLineProgress(1, 0.45)).toBeGreaterThan(computeRowLineProgress(0, 0.45));
+
     const ctx = makeCanvasCtxMock() as unknown as CanvasRenderingContext2D;
     const layout = renderPulsarCanvas({
       ctx,
@@ -2822,6 +2834,9 @@ describe("xyz.block.buzz-vizz", () => {
       metric: "all",
       scale: "sqrt",
       relief: 4.6,
+      morph: 1,
+      yaw: DEFAULT_3D_YAW,
+      pitch: DEFAULT_3D_PITCH,
       light: false,
       compact: false,
       focusIndex: 29,
@@ -2830,6 +2845,27 @@ describe("xyz.block.buzz-vizz", () => {
       livePulse: 0.6,
     });
     expect(layout.plotRight).toBeGreaterThan(layout.plotLeft);
+    // 3D Stack (morph=0) & mid-sweep hybrid (morph=0.45) in both dark & light palettes
+    renderPulsarCanvas({
+      ctx,
+      width: 900,
+      height: 680,
+      dpr: 2,
+      days: s30.days,
+      ceiling: s30.summary.ceiling,
+      metric: "all",
+      scale: "sqrt",
+      relief: 4.6,
+      morph: 0,
+      yaw: DEFAULT_3D_YAW,
+      pitch: DEFAULT_3D_PITCH,
+      light: false,
+      compact: false,
+      focusIndex: null,
+      hoverSlot: null,
+      nowSlot: 56,
+      livePulse: 0,
+    });
     renderPulsarCanvas({
       ctx,
       width: 380,
@@ -2840,6 +2876,9 @@ describe("xyz.block.buzz-vizz", () => {
       metric: "split",
       scale: "log",
       relief: 5.0,
+      morph: 0.45,
+      yaw: DEFAULT_3D_YAW,
+      pitch: DEFAULT_3D_PITCH,
       light: true,
       compact: true,
       focusIndex: 0,
@@ -2847,6 +2886,10 @@ describe("xyz.block.buzz-vizz", () => {
       nowSlot: 56,
       livePulse: 0,
     });
+
+    const p2d = projectPulsarPoint(slotToX(48, layout), 0, 0, layout, 1, DEFAULT_3D_YAW, DEFAULT_3D_PITCH);
+    expect(p2d.x).toBeCloseTo(slotToX(48, layout), 4);
+    expect(p2d.y).toBeCloseTo(layout.topY, 4);
 
     const todayIdx = s30.days.length - 1;
     const todayBaseY = layout.topY + todayIdx * layout.rowStep;
@@ -2857,6 +2900,9 @@ describe("xyz.block.buzz-vizz", () => {
       s30.summary.ceiling,
       "sqrt",
       layout,
+      1,
+      DEFAULT_3D_YAW,
+      DEFAULT_3D_PITCH,
     );
     expect(hitToday).not.toBeNull();
     expect(hitToday!.dayIndex).toBe(todayIdx);
