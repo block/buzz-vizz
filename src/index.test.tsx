@@ -3864,7 +3864,8 @@ describe("xyz.block.buzz-vizz", () => {
       fireEvent.click(screen.getByRole("button", { name: "Rain" }));
       await waitFor(() => {
         expect(screen.getByRole("group", { name: "Event scope" })).toBeTruthy();
-        expect(screen.getByRole("group", { name: "Pond atmosphere" })).toBeTruthy();
+        expect(screen.getByRole("group", { name: "Window mood" })).toBeTruthy();
+        expect(screen.getByRole("button", { name: "Wiper" })).toBeTruthy();
       });
     } finally {
       setWebGpuSupportForTest("unknown");
@@ -4033,9 +4034,10 @@ describe("xyz.block.buzz-vizz", () => {
     );
     expect(humanDrop.bucket).toBe("typing");
     expect(humanDrop.channelId).toBe(ch);
-    // Same channel maps deterministically to the same pond rain zone
+    // Same channel maps deterministically to the same window rain lane and stays finely scaled
     expect(humanDrop.drop.u).toBeCloseTo(agentDrop.drop.u, 5);
-    expect(humanDrop.drop.v).toBeCloseTo(agentDrop.drop.v, 5);
+    expect(humanDrop.drop.radius).toBeLessThan(0.008);
+    expect(agentDrop.drop.radius).toBeLessThan(0.008);
     // Human typing is cool cyan (b > r); agent typing is warm gold (r > b)
     expect(humanDrop.drop.b).toBeGreaterThan(humanDrop.drop.r);
     expect(agentDrop.drop.r).toBeGreaterThan(agentDrop.drop.b);

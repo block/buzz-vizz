@@ -1,7 +1,9 @@
 // Rain vignette for Buzz Vizz:
-// Real-time Apple Metal / WebGPU shallow-water wave simulation driven by live Nostr
-// ephemeral events (NIP-01 kinds 20000–29999: typing 20002, presence 20001/20003,
-// huddle bursts 24810, pairing & relay signals).
+// Real-time Apple Metal / WebGPU cold night car-window rain simulation driven by
+// live Nostr ephemeral events (NIP-01 kinds 20000–29999: typing 20002, presence
+// 20001/20003, huddle bursts 24810, pairing & relay signals).
+// Finely scaled glass droplets coalesce gracefully under noisy relay traffic and
+// slide down the cold foggy glass, carving clear refracted tracks through condensation.
 // Zero React re-renders inside requestAnimationFrame or live event ingestion.
 
 import { React } from "./react";
@@ -43,7 +45,7 @@ function bucketLabel(b: EphemeralBucket, kind: number): string {
   return "Live event";
 }
 
-/** Fast deterministic FNV-1a hash in [0, 1) so each channel/author forms its own rain zone. */
+/** Fast deterministic FNV-1a hash in [0, 1) so each channel/author forms its own rain lane. */
 function hashUnit(seed: string): number {
   let h = 2166136261 >>> 0;
   for (let i = 0; i < seed.length; i++) {
@@ -60,6 +62,12 @@ function eventChannelId(e: NostrEvent): string | null {
   return null;
 }
 
+function normalizeSavedMood(raw: string): RainMood {
+  if (raw === "tokyo" || raw === "neon") return "tokyo";
+  if (raw === "cold" || raw === "zen") return "cold";
+  return "city";
+}
+
 export function mapEventToRainDrop(
   e: NostrEvent,
   isAgent: boolean,
@@ -68,15 +76,16 @@ export function mapEventToRainDrop(
   const bucket = classifyRainEvent(e.kind);
   const channelId = eventChannelId(e);
 
-  // Cluster drops organically by channel (when present) or author, with gentle scatter
-  const zoneKey = channelId ?? e.pubkey ?? e.id ?? "pond";
-  const baseU = 0.14 + hashUnit(`u:${zoneKey}`) * 0.72;
-  const baseV = 0.16 + hashUnit(`v:${zoneKey}`) * 0.68;
-  const scatter = channelId ? 0.14 : 0.08;
-  const u = Math.max(0.08, Math.min(0.92, baseU + (jitterFn() - 0.5) * scatter));
-  const v = Math.max(0.08, Math.min(0.92, baseV + (jitterFn() - 0.5) * scatter));
+  // Horizontal window lane by channel (when present) or author, distributed naturally vertically
+  // so noisy channels bead, coalesce, and form organic vertical rivulets down the glass.
+  const laneKey = channelId ?? e.pubkey ?? e.id ?? "glass";
+  const baseU = 0.08 + hashUnit(`u:${laneKey}`) * 0.84;
+  const uScatter = channelId ? 0.16 : 0.10;
+  const u = Math.max(0.03, Math.min(0.97, baseU + (jitterFn() - 0.5) * uScatter));
+  // Bias slightly toward upper & mid pane so heavier drops have room to glide down
+  const v = Math.max(0.03, Math.min(0.92, 0.04 + Math.pow(jitterFn(), 0.88) * 0.86));
 
-  // Color + physical splash profile tuned per ephemeral kind (and human vs agent)
+  // Fine physical glass-droplet scale (2px–7px): handles high-rate noisy relays gracefully!
   if (bucket === "typing") {
     return {
       bucket,
@@ -84,27 +93,29 @@ export function mapEventToRainDrop(
       drop: {
         u,
         v,
-        radius: isAgent ? 0.013 : 0.011,
-        strength: isAgent ? 0.92 : 0.80,
-        r: isAgent ? 1.15 : 0.16,
-        g: isAgent ? 0.78 : 0.92,
-        b: isAgent ? 0.24 : 1.15,
+        radius: isAgent ? 0.0046 : 0.0040,
+        strength: isAgent ? 1.0 : 0.90,
+        r: isAgent ? 1.15 : 0.22,
+        g: isAgent ? 0.82 : 0.90,
+        b: isAgent ? 0.28 : 1.15,
         kindCode: 0,
       },
     };
   }
   if (bucket === "presence") {
+    // Presence heartbeats are the noisiest ephemeral stream: tiny delicate condensation beads
+    // that cling to the glass and slowly coalesce into sliding drops under traffic.
     return {
       bucket,
       channelId,
       drop: {
         u,
         v,
-        radius: 0.018,
-        strength: 0.58,
-        r: isAgent ? 1.05 : 0.30,
-        g: isAgent ? 0.72 : 0.58,
-        b: isAgent ? 0.32 : 1.18,
+        radius: 0.0028,
+        strength: 0.55,
+        r: isAgent ? 1.08 : 0.35,
+        g: isAgent ? 0.78 : 0.65,
+        b: isAgent ? 0.34 : 1.15,
         kindCode: 1,
       },
     };
@@ -116,11 +127,11 @@ export function mapEventToRainDrop(
       drop: {
         u,
         v,
-        radius: 0.016,
+        radius: 0.0060,
         strength: 1.18,
-        r: 1.25,
-        g: 0.34,
-        b: 0.62,
+        r: 1.22,
+        g: 0.36,
+        b: 0.56,
         kindCode: 2,
       },
     };
@@ -132,11 +143,11 @@ export function mapEventToRainDrop(
       drop: {
         u,
         v,
-        radius: 0.012,
-        strength: 0.76,
-        r: 0.78,
-        g: 0.48,
-        b: 1.22,
+        radius: 0.0034,
+        strength: 0.72,
+        r: 0.74,
+        g: 0.52,
+        b: 1.18,
         kindCode: 3,
       },
     };
@@ -149,8 +160,8 @@ export function mapEventToRainDrop(
     drop: {
       u,
       v,
-      radius: heavy ? 0.017 : 0.011,
-      strength: heavy ? 1.08 : 0.68,
+      radius: heavy ? 0.0058 : 0.0036,
+      strength: heavy ? 1.12 : 0.75,
       r: isAgent ? 1.15 : 0.52,
       g: isAgent ? 0.82 : 0.95,
       b: isAgent ? 0.32 : 0.85,
@@ -176,10 +187,9 @@ export function RainVignette({ observer, compact = false, onControls }: VizCompo
   const whisperElRef = React.useRef<HTMLDivElement>(null);
   const fpsElRef = React.useRef<HTMLSpanElement>(null);
 
-  const [mood, setMood] = React.useState<RainMood>(() => {
-    const saved = artPref.get("rain-mood", "midnight");
-    return saved === "neon" || saved === "zen" ? saved : "midnight";
-  });
+  const [mood, setMood] = React.useState<RainMood>(() =>
+    normalizeSavedMood(artPref.get("rain-mood", "city")),
+  );
   const [scope, setScope] = React.useState<RainScope>(() =>
     artPref.get("rain-scope", "ephemeral") === "all" ? "all" : "ephemeral",
   );
@@ -202,11 +212,11 @@ export function RainVignette({ observer, compact = false, onControls }: VizCompo
     huddle: 0,
     signal: 0,
     timestamps: [] as number[],
-    lastWhisper: "Listening for ephemeral events (kinds 20000–29999) · click pond to ripple",
+    lastWhisper: "Listening for ephemeral events (20000–29999) · drag to wipe fog",
     dirty: true,
   });
 
-  const dragRef = React.useRef({ active: false, lastDropMs: 0 });
+  const dragRef = React.useRef({ active: false, lastU: 0, lastV: 0 });
   const showerTimersRef = React.useRef<number[]>([]);
 
   // Follow Buzz host light/dark theme
@@ -230,32 +240,33 @@ export function RainVignette({ observer, compact = false, onControls }: VizCompo
     artPref.set("rain-scope", next);
   }, []);
 
-  const clearPond = React.useCallback(() => {
-    engineRef.current?.clearPond();
+  const sweepWiper = React.useCallback(() => {
+    engineRef.current?.triggerWiper();
   }, []);
 
-  // Local test shower burst (clearly does NOT increment honest relay event counters)
+  // Local test rain gust on the glass (does NOT increment honest relay event counters)
   const triggerTestShower = React.useCallback(() => {
     for (const id of showerTimersRef.current) clearTimeout(id);
     showerTimersRef.current = [];
     const palette: Array<[number, number, number, number]> = [
-      [0.16, 0.92, 1.15, 0], // typing human cyan
-      [1.15, 0.78, 0.24, 0], // typing agent gold
-      [0.30, 0.58, 1.18, 1], // presence sapphire
-      [1.25, 0.34, 0.62, 2], // huddle coral
-      [0.78, 0.48, 1.22, 3], // ephemeral violet
+      [0.22, 0.90, 1.15, 0], // typing human
+      [1.15, 0.82, 0.28, 0], // typing agent
+      [0.35, 0.65, 1.15, 1], // presence
+      [1.22, 0.36, 0.56, 2], // huddle
+      [0.74, 0.52, 1.18, 3], // signal
     ];
-    for (let i = 0; i < 14; i++) {
-      const delay = i * 95 + Math.floor(Math.random() * 65);
+    for (let i = 0; i < 36; i++) {
+      const delay = i * 42 + Math.floor(Math.random() * 35);
       const id = window.setTimeout(() => {
         const eng = engineRef.current;
         if (!eng) return;
         const p = palette[i % palette.length];
+        const heavy = i % 5 === 0;
         eng.enqueueDrop({
-          u: 0.14 + Math.random() * 0.72,
-          v: 0.16 + Math.random() * 0.68,
-          radius: 0.010 + Math.random() * 0.009,
-          strength: 0.72 + Math.random() * 0.48,
+          u: 0.06 + Math.random() * 0.88,
+          v: 0.04 + Math.random() * (heavy ? 0.42 : 0.84),
+          radius: heavy ? 0.0054 + Math.random() * 0.0018 : 0.0024 + Math.random() * 0.0022,
+          strength: heavy ? 1.15 : 0.72,
           r: p[0],
           g: p[1],
           b: p[2],
@@ -316,17 +327,25 @@ export function RainVignette({ observer, compact = false, onControls }: VizCompo
           window.addEventListener("resize", syncSize);
         }
 
-        // One welcoming surface ripple on mount so the water's optics are immediately visible
-        created.enqueueDrop({
-          u: 0.5,
-          v: 0.5,
-          radius: 0.016,
-          strength: 0.75,
-          r: 0.22,
-          g: 0.85,
-          b: 1.15,
-          kindCode: 0,
-        });
+        // Seed a light mist of ambient starter beads on the cold glass (never increments relay counts)
+        let seed = 918273;
+        const rnd = () => {
+          seed = (seed * 1664525 + 1013904223) >>> 0;
+          return seed / 4294967296;
+        };
+        for (let i = 0; i < 28; i++) {
+          const heavy = i < 4;
+          created.enqueueDrop({
+            u: 0.06 + rnd() * 0.88,
+            v: heavy ? 0.08 + rnd() * 0.25 : 0.05 + rnd() * 0.86,
+            radius: heavy ? 0.0056 + rnd() * 0.0010 : 0.0024 + rnd() * 0.0020,
+            strength: heavy ? 1.0 : 0.55,
+            r: 0.45,
+            g: 0.72,
+            b: 1.05,
+            kindCode: 1,
+          });
+        }
 
         const tick = (now: number) => {
           if (cancelled) return;
@@ -358,12 +377,12 @@ export function RainVignette({ observer, compact = false, onControls }: VizCompo
       engine?.destroy();
     };
     // Mount WebGPU once; mood/theme updates flow via setOptions
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Subscribe directly to live relay events -> enqueue straight to GPU with ZERO React renders
+  // Subscribe directly to live relay events -> GPU drop queue (zero React setState!)
   React.useEffect(() => {
-    const stopLive = observer.subscribeLive((batch) => {
+    if (!observer) return;
+    const unsubscribe = observer.subscribeLive((batch) => {
       const eng = engineRef.current;
       const st = statsRef.current;
       const now = Date.now();
@@ -384,216 +403,229 @@ export function RainVignette({ observer, compact = false, onControls }: VizCompo
         else if (bucket === "signal") st.signal++;
 
         st.timestamps.push(now);
-        const ch = channelId ? observer.getChannelName(channelId) : null;
         const who = profile.name || e.pubkey.slice(0, 8);
         const role = profile.isAgent ? " · agent" : "";
+        const ch = channelId ? observer.getChannelName(channelId) : null;
         const place = ch ? ` · #${ch}` : "";
         st.lastWhisper = `kind ${e.kind} · ${bucketLabel(bucket, e.kind)} · ${who}${role}${place}`;
         st.dirty = true;
       }
-    });
-
-    // Periodic DOM-ref flush (every 350 ms) so telemetry stays fresh with zero React reconciliation
-    const hudTimer = window.setInterval(() => {
-      const st = statsRef.current;
-      const cutoff = Date.now() - 60_000;
-      while (st.timestamps.length > 0 && st.timestamps[0] < cutoff) {
-        st.timestamps.shift();
+      if (st.timestamps.length > 480) {
+        st.timestamps.splice(0, st.timestamps.length - 480);
       }
+    });
+    return unsubscribe;
+  }, [observer]);
+
+  // Low-frequency DOM-ref telemetry refresh (every 350ms, zero React re-renders)
+  React.useEffect(() => {
+    const flush = () => {
+      const st = statsRef.current;
+      const cutoff = Date.now() - 10_000;
+      let i = 0;
+      while (i < st.timestamps.length && st.timestamps[i] < cutoff) i++;
+      if (i > 0) st.timestamps.splice(0, i);
+
+      const ratePerSec = st.timestamps.length / 10;
       if (countElRef.current) {
-        countElRef.current.textContent = `${st.total} drops`;
+        countElRef.current.textContent =
+          st.total === 1 ? "1 drop" : `${st.total.toLocaleString()} drops`;
       }
       if (rateElRef.current) {
-        rateElRef.current.textContent = `${st.timestamps.length}/min`;
+        rateElRef.current.textContent =
+          ratePerSec >= 10
+            ? `${Math.round(ratePerSec)}/s`
+            : ratePerSec > 0
+              ? `${ratePerSec.toFixed(1)}/s`
+              : "quiet";
       }
       if (st.dirty && whisperElRef.current) {
         whisperElRef.current.textContent = st.lastWhisper;
         st.dirty = false;
       }
-    }, 350);
-
-    return () => {
-      stopLive();
-      clearInterval(hudTimer);
     };
-  }, [observer]);
+    flush();
+    const timer = window.setInterval(flush, 350);
+    return () => window.clearInterval(timer);
+  }, []);
 
-  // Contextual Buzz Vizz top subbar controls
+  // Keyboard shortcuts: W = wiper sweep, Space = test shower
   React.useEffect(() => {
-    onControls(
-      <>
-        <div className="bv-trace-seg" role="group" aria-label="Event scope">
-          {(
-            [
-              ["ephemeral", "Ephemeral"],
-              ["all", "+ All live"],
-            ] as const
-          ).map(([id, label]) => (
-            <button
-              key={id}
-              type="button"
-              className={`bv-trace-seg-btn${scope === id ? " on" : ""}`}
-              aria-pressed={scope === id}
-              onClick={() => changeScope(id)}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
+      if (!isEventInPluginScope(ev, stageRef.current)) return;
+      if (isEditableTarget(ev.target)) return;
+      if (ev.key === " " || ev.code === "Space") {
+        ev.preventDefault();
+        triggerTestShower();
+      } else if (ev.key === "w" || ev.key === "W") {
+        ev.preventDefault();
+        sweepWiper();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [triggerTestShower, sweepWiper]);
 
-        <div className="bv-trace-seg" role="group" aria-label="Pond atmosphere">
+  // Publish compact controls into Buzz Vizz's top header bar
+  React.useEffect(() => {
+    if (!onControls) return;
+    onControls(
+      <div className="bv-rain-controls">
+        <div className="bv-seg" role="group" aria-label="Window mood">
           {(
             [
-              ["midnight", "Midnight"],
-              ["neon", "Neon"],
-              ["zen", "Zen"],
+              ["city", "City Night"],
+              ["tokyo", "Tokyo Rain"],
+              ["cold", "Cold Fog"],
             ] as const
           ).map(([id, label]) => (
             <button
               key={id}
               type="button"
-              className={`bv-trace-seg-btn${mood === id ? " on" : ""}`}
-              aria-pressed={mood === id}
+              className={`bv-seg-btn${mood === id ? " is-active" : ""}`}
               onClick={() => changeMood(id)}
             >
               {label}
             </button>
           ))}
         </div>
-
+        <div className="bv-seg" role="group" aria-label="Event scope">
+          <button
+            type="button"
+            className={`bv-seg-btn${scope === "ephemeral" ? " is-active" : ""}`}
+            title="Show only NIP-01 ephemeral events (kinds 20000–29999)"
+            onClick={() => changeScope("ephemeral")}
+          >
+            Ephemeral
+          </button>
+          <button
+            type="button"
+            className={`bv-seg-btn${scope === "all" ? " is-active" : ""}`}
+            title="Also drop stored live relay events (messages, reactions)"
+            onClick={() => changeScope("all")}
+          >
+            + All live
+          </button>
+        </div>
         <button
           type="button"
-          className="bv-trace-action"
+          className="bv-btn"
+          onClick={sweepWiper}
+          title="Sweep the windshield wiper across the cold foggy glass (W)"
+        >
+          Wiper
+        </button>
+        <button
+          type="button"
+          className="bv-btn"
           onClick={triggerTestShower}
-          title="Drop a local preview shower onto the pond (S)"
+          title="Drop a local rain gust on the glass without affecting relay counts (Space)"
         >
           Shower
         </button>
-
-        <button
-          type="button"
-          className="bv-trace-action"
-          onClick={clearPond}
-          title="Calm the water surface (C)"
-        >
-          Calm
-        </button>
-      </>,
+      </div>,
     );
-  }, [onControls, scope, mood, changeScope, changeMood, triggerTestShower, clearPond]);
-
-  React.useEffect(() => {
     return () => onControls(null);
-  }, [onControls]);
+  }, [onControls, mood, scope, changeMood, changeScope, triggerTestShower, sweepWiper]);
 
-  // Scoped keyboard shortcuts (S = test shower, C = calm pond)
-  React.useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (!isEventInPluginScope(e, stageRef.current)) return;
-      if (e.metaKey || e.ctrlKey || e.altKey || isEditableTarget(e.target) || e.repeat) return;
-      const k = e.key.toLowerCase();
-      if (k === "s") triggerTestShower();
-      else if (k === "c") clearPond();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [triggerTestShower, clearPond]);
-
-  const dropAtPointer = (clientX: number, clientY: number, dragWake: boolean) => {
+  // Pointer interaction: click drops a rain bead; drag wipes a clear streak through the cold fog
+  const pointerToUv = React.useCallback((ev: React.PointerEvent<HTMLCanvasElement>): [number, number] | null => {
     const eng = engineRef.current;
-    if (!eng) return;
-    const r = rectRef.current;
-    const [u, v] = eng.cssToPondUv(clientX - r.left, clientY - r.top);
-    eng.enqueueDrop({
-      u,
-      v,
-      radius: dragWake ? 0.009 : 0.015,
-      strength: dragWake ? 0.52 : 1.05,
-      r: 0.42,
-      g: 0.92,
-      b: 1.25,
-      kindCode: 4,
-    });
-  };
+    if (!eng) return null;
+    const rect = rectRef.current;
+    return eng.cssToWindowUv(ev.clientX - rect.left, ev.clientY - rect.top);
+  }, []);
 
-  const onPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (e.button !== 0) return;
-    dragRef.current.active = true;
-    dragRef.current.lastDropMs = performance.now();
-    try {
-      e.currentTarget.setPointerCapture(e.pointerId);
-    } catch {
-      // ignore synthetic events
-    }
-    dropAtPointer(e.clientX, e.clientY, false);
-  };
+  const onPointerDown = React.useCallback(
+    (ev: React.PointerEvent<HTMLCanvasElement>) => {
+      const uv = pointerToUv(ev);
+      if (!uv) return;
+      dragRef.current = { active: true, lastU: uv[0], lastV: uv[1] };
+      // Place a plump drop right where clicked so it beads or glides down the window
+      engineRef.current?.enqueueDrop({
+        u: uv[0],
+        v: uv[1],
+        radius: 0.0062,
+        strength: 1.05,
+        r: 0.45,
+        g: 0.85,
+        b: 1.15,
+        kindCode: 0,
+      });
+    },
+    [pointerToUv],
+  );
 
-  const onPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (!dragRef.current.active) return;
-    const now = performance.now();
-    if (now - dragRef.current.lastDropMs < 24) return;
-    dragRef.current.lastDropMs = now;
-    dropAtPointer(e.clientX, e.clientY, true);
-  };
+  const onPointerMove = React.useCallback(
+    (ev: React.PointerEvent<HTMLCanvasElement>) => {
+      if (!dragRef.current.active) return;
+      const uv = pointerToUv(ev);
+      if (!uv) return;
+      const prevU = dragRef.current.lastU;
+      const prevV = dragRef.current.lastV;
+      if (Math.hypot(uv[0] - prevU, uv[1] - prevV) < 0.004) return;
+      engineRef.current?.wipeSegment(prevU, prevV, uv[0], uv[1], 0.026);
+      dragRef.current.lastU = uv[0];
+      dragRef.current.lastV = uv[1];
+    },
+    [pointerToUv],
+  );
 
-  const onPointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+  const onPointerUp = React.useCallback(() => {
     dragRef.current.active = false;
-    try {
-      e.currentTarget.releasePointerCapture(e.pointerId);
-    } catch {
-      // ignore
-    }
-  };
+  }, []);
 
   const adapterLabel = getWebGpuAdapterLabel() ?? "Metal WebGPU";
-  const isZenLight = mood === "zen" && isLight;
 
   return (
-    <div className={`bv-rain${isZenLight ? " light" : " dark"}`} ref={stageRef}>
+    <div
+      ref={stageRef}
+      className={`bv-rain-stage${compact ? " is-compact" : ""}`}
+      tabIndex={0}
+      aria-label="Rain visualization — cold night car window driven by live Nostr ephemeral events"
+    >
       <canvas
         ref={canvasRef}
         className="bv-rain-canvas"
-        aria-label="Real-time WebGPU raindrop ripples driven by live Nostr ephemeral events"
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
-        onPointerCancel={onPointerUp}
+        onPointerLeave={onPointerUp}
       />
 
-      {gpuError && (
-        <div className="bv-rain-error" role="alert">
-          <strong>WebGPU unavailable</strong>
-          <span>{gpuError}</span>
-        </div>
-      )}
+      {gpuError ? (
+        <div className="bv-rain-error">{gpuError}</div>
+      ) : (
+        <>
+          <div className="bv-rain-hud bv-rain-hud-tl" aria-live="off">
+            <div ref={whisperElRef} className="bv-rain-whisper">
+              Listening for ephemeral events (20000–29999) · drag to wipe fog
+            </div>
+            {!compact && (
+              <div className="bv-rain-legend">
+                <span><i className="bv-rain-dot is-typing" />Typing</span>
+                <span><i className="bv-rain-dot is-agent" />Agent</span>
+                <span><i className="bv-rain-dot is-presence" />Presence</span>
+                <span><i className="bv-rain-dot is-huddle" />Huddle</span>
+              </div>
+            )}
+          </div>
 
-      {!compact && (
-        <div className="bv-rain-hud" aria-live="polite">
-          <div className="bv-rain-whisper" ref={whisperElRef}>
-            {statsRef.current.lastWhisper}
-          </div>
-          <div className="bv-rain-meta">
-            <span className="bv-rain-legend">
-              <i className="dot typing" /> 20002 Typing
-            </span>
-            <span className="bv-rain-legend">
-              <i className="dot agent" /> Agent
-            </span>
-            <span className="bv-rain-legend">
-              <i className="dot presence" /> 20001 Presence
-            </span>
-            <span className="bv-rain-legend">
-              <i className="dot huddle" /> 24810 Huddle
-            </span>
-            <span className="bv-rain-sep" />
+          <div className="bv-rain-hud bv-rain-hud-br" aria-live="off">
             <span ref={countElRef}>0 drops</span>
-            <span ref={rateElRef}>0/min</span>
-            <span ref={fpsElRef} className="bv-rain-fps">
-              -- FPS
-            </span>
-            <span className="bv-rain-gpu">{adapterLabel}</span>
+            <span className="bv-rain-sep">·</span>
+            <span ref={rateElRef}>quiet</span>
+            {!compact && (
+              <>
+                <span className="bv-rain-sep">·</span>
+                <span ref={fpsElRef}>-- FPS</span>
+                <span className="bv-rain-sep">·</span>
+                <span className="bv-rain-hw">{adapterLabel}</span>
+              </>
+            )}
           </div>
-        </div>
+        </>
       )}
     </div>
   );

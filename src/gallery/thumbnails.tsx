@@ -880,19 +880,33 @@ export function GalaxyThumbnail({ active, motion }: VizThumbnailProps) {
 
 /**
  * 07 · Rain — Watch-sized gesture
- * Mimics art-rain: concentric interfering raindrop ripples from ephemeral
- * Nostr events (human cyan/ink rings + agent amber rings).
+ * Mimics art-rain: finely scaled raindrops beading and sliding vertically down
+ * a cold night car window over soft street bokeh.
  */
 export function RainThumbnail({ active, motion }: VizThumbnailProps) {
   const pulseA = animClass(motion, "bv-gal-pin-a");
   const pulseB = animClass(motion, "bv-gal-pin-b");
 
-  // Concentric raindrop ripple centers: [cx, cy, rings[], isAgent]
-  const drops: ReadonlyArray<readonly [number, number, readonly number[], boolean]> = [
-    [46, 52, [5, 11, 18, 26], false],
-    [76, 68, [4, 10, 17, 25], true],
-    [68, 34, [4, 9, 15], false],
-    [34, 82, [3, 8, 13], true],
+  // Vertical raindrop streaks: [x, yTop, yBot, r, isAgent]
+  const streaks: ReadonlyArray<readonly [number, number, number, number, boolean]> = [
+    [30, 18, 62, 2.3, false],
+    [52, 28, 86, 2.7, true],
+    [74, 14, 54, 2.1, false],
+    [92, 34, 92, 2.5, true],
+    [40, 60, 102, 1.9, false],
+    [66, 56, 98, 2.0, false],
+  ];
+
+  // Static tiny condensation beads: [cx, cy, r, isAgent]
+  const beads: ReadonlyArray<readonly [number, number, number, boolean]> = [
+    [22, 36, 1.3, false],
+    [44, 22, 1.2, false],
+    [60, 42, 1.4, true],
+    [82, 26, 1.3, false],
+    [100, 56, 1.2, false],
+    [26, 84, 1.4, true],
+    [80, 78, 1.3, false],
+    [58, 74, 1.1, false],
   ];
 
   return (
@@ -901,7 +915,7 @@ export function RainThumbnail({ active, motion }: VizThumbnailProps) {
       viewBox="0 0 120 120"
       data-active={active ? "true" : "false"}
       role="img"
-      aria-label="Rain miniature: concentric interfering raindrop ripples driven by live ephemeral events"
+      aria-label="Rain miniature: cold night car window with finely scaled raindrops and sliding tracks"
     >
       <defs>
         <clipPath id="gal-rain-clip">
@@ -909,29 +923,50 @@ export function RainThumbnail({ active, motion }: VizThumbnailProps) {
         </clipPath>
       </defs>
       <g clipPath="url(#gal-rain-clip)">
-        {drops.map(([cx, cy, rings, isAgent], dIdx) => (
-          <g key={`${cx}-${cy}`}>
-            {rings.map((r, rIdx) => (
-              <circle
-                key={r}
-                cx={cx}
-                cy={cy}
-                r={r}
-                fill="none"
-                stroke={isAgent ? "var(--gal-agent)" : "var(--gal-ink)"}
-                strokeWidth={rIdx === 0 ? "1.15" : "0.75"}
-                strokeOpacity={Math.max(0.14, 0.72 - rIdx * 0.17)}
-                className={rIdx === 0 ? (dIdx % 2 === 0 ? pulseA : pulseB) : ""}
-              />
-            ))}
+        {/* Soft out-of-focus city street bokeh circles behind the cold glass */}
+        <circle cx="32" cy="48" r="14" fill="var(--gal-ink)" fillOpacity="0.06" />
+        <circle cx="84" cy="44" r="16" fill="var(--gal-agent)" fillOpacity="0.09" />
+        <circle cx="64" cy="70" r="12" fill="var(--gal-ink)" fillOpacity="0.06" />
+        {/* Vertical sliding raindrop tracks + teardrop heads */}
+        {streaks.map(([x, y1, y2, r, isAgent], idx) => (
+          <g key={`${x}-${y1}`}>
+            <line
+              x1={x}
+              y1={y1}
+              x2={x}
+              y2={y2 - r}
+              stroke={isAgent ? "var(--gal-agent)" : "var(--gal-ink)"}
+              strokeWidth="0.7"
+              strokeOpacity="0.32"
+              strokeLinecap="round"
+            />
             <circle
-              cx={cx}
-              cy={cy}
-              r="1.7"
+              cx={x}
+              cy={y2}
+              r={r}
               fill={isAgent ? "var(--gal-agent)" : "var(--gal-ink)"}
-              fillOpacity="0.92"
+              fillOpacity="0.88"
+              className={idx % 2 === 0 ? pulseA : pulseB}
+            />
+            <circle
+              cx={x - r * 0.28}
+              cy={y2 - r * 0.28}
+              r={r * 0.3}
+              fill="#ffffff"
+              fillOpacity="0.65"
             />
           </g>
+        ))}
+        {/* Fine stationary condensation micro-beads */}
+        {beads.map(([cx, cy, r, isAgent]) => (
+          <circle
+            key={`${cx}-${cy}`}
+            cx={cx}
+            cy={cy}
+            r={r}
+            fill={isAgent ? "var(--gal-agent)" : "var(--gal-ink)"}
+            fillOpacity="0.48"
+          />
         ))}
       </g>
     </svg>

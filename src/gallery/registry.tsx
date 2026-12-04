@@ -147,14 +147,14 @@ export const VIZ_REGISTRY = [
   defineViz({
     id: "rain",
     title: "Rain",
-    subtitle: "WebGPU ripples driven by live ephemeral events",
+    subtitle: "WebGPU night car window driven by ephemeral events",
     cadence: "Live stream",
     requires: ["live", "typing", "presence"],
     requiresHardware: "webgpu",
     thumbnailSpec: {
       motion: "subtle",
       aspectRatio: "1/1",
-      caption: "Concentric interfering raindrop ripples from ephemeral Nostr typing, presence, and huddle bursts",
+      caption: "Finely scaled raindrops beading and sliding down a cold night car window over glowing city bokeh",
     },
     Thumbnail: RainThumbnail,
     Component: (props) => <RainVignette {...props} />,
