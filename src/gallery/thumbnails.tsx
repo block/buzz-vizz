@@ -877,3 +877,63 @@ export function GalaxyThumbnail({ active, motion }: VizThumbnailProps) {
     </svg>
   );
 }
+
+/**
+ * 07 · Rain — Watch-sized gesture
+ * Mimics art-rain: concentric interfering raindrop ripples from ephemeral
+ * Nostr events (human cyan/ink rings + agent amber rings).
+ */
+export function RainThumbnail({ active, motion }: VizThumbnailProps) {
+  const pulseA = animClass(motion, "bv-gal-pin-a");
+  const pulseB = animClass(motion, "bv-gal-pin-b");
+
+  // Concentric raindrop ripple centers: [cx, cy, rings[], isAgent]
+  const drops: ReadonlyArray<readonly [number, number, readonly number[], boolean]> = [
+    [46, 52, [5, 11, 18, 26], false],
+    [76, 68, [4, 10, 17, 25], true],
+    [68, 34, [4, 9, 15], false],
+    [34, 82, [3, 8, 13], true],
+  ];
+
+  return (
+    <svg
+      className="bv-gal-svg"
+      viewBox="0 0 120 120"
+      data-active={active ? "true" : "false"}
+      role="img"
+      aria-label="Rain miniature: concentric interfering raindrop ripples driven by live ephemeral events"
+    >
+      <defs>
+        <clipPath id="gal-rain-clip">
+          <rect x="0" y="0" width="120" height="120" rx="6" />
+        </clipPath>
+      </defs>
+      <g clipPath="url(#gal-rain-clip)">
+        {drops.map(([cx, cy, rings, isAgent], dIdx) => (
+          <g key={`${cx}-${cy}`}>
+            {rings.map((r, rIdx) => (
+              <circle
+                key={r}
+                cx={cx}
+                cy={cy}
+                r={r}
+                fill="none"
+                stroke={isAgent ? "var(--gal-agent)" : "var(--gal-ink)"}
+                strokeWidth={rIdx === 0 ? "1.15" : "0.75"}
+                strokeOpacity={Math.max(0.14, 0.72 - rIdx * 0.17)}
+                className={rIdx === 0 ? (dIdx % 2 === 0 ? pulseA : pulseB) : ""}
+              />
+            ))}
+            <circle
+              cx={cx}
+              cy={cy}
+              r="1.7"
+              fill={isAgent ? "var(--gal-agent)" : "var(--gal-ink)"}
+              fillOpacity="0.92"
+            />
+          </g>
+        ))}
+      </g>
+    </svg>
+  );
+}

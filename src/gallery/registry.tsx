@@ -6,11 +6,13 @@ import { PresenceVignette } from "../art-presence";
 import { TraceVignette } from "../art-trace";
 import { PulsarVignette } from "../art-pulsar";
 import { GalaxyVignette } from "../art-galaxy";
+import { RainVignette } from "../art-rain";
 import {
   CoronagraphThumbnail,
   GalaxyThumbnail,
   PresenceThumbnail,
   PulsarThumbnail,
+  RainThumbnail,
   StreamThumbnail,
   TraceThumbnail,
   TypingThumbnail,
@@ -140,6 +142,22 @@ export const VIZ_REGISTRY = [
     },
     Thumbnail: GalaxyThumbnail,
     Component: (props) => <GalaxyVignette {...props} />,
+    showLogo: true,
+  }),
+  defineViz({
+    id: "rain",
+    title: "Rain",
+    subtitle: "WebGPU ripples driven by live ephemeral events",
+    cadence: "Live stream",
+    requires: ["live", "typing", "presence"],
+    requiresHardware: "webgpu",
+    thumbnailSpec: {
+      motion: "subtle",
+      aspectRatio: "1/1",
+      caption: "Concentric interfering raindrop ripples from ephemeral Nostr typing, presence, and huddle bursts",
+    },
+    Thumbnail: RainThumbnail,
+    Component: (props) => <RainVignette {...props} />,
     showLogo: true,
   }),
 ] as const;

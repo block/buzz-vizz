@@ -1214,8 +1214,10 @@ describe("xyz.block.buzz-vizz", () => {
       "trace",
       "pulse",
       "galaxy",
+      "rain",
     ]);
     expect(VIZ_REGISTRY.find((v) => v.id === "galaxy")?.requiresHardware).toBe("webgpu");
+    expect(VIZ_REGISTRY.find((v) => v.id === "rain")?.requiresHardware).toBe("webgpu");
     expect(() => validateVizRegistry(VIZ_REGISTRY)).not.toThrow();
 
     // Every home-screen thumbnail declares subtle CSS-only motion and animates cleanly
@@ -3828,15 +3830,17 @@ describe("xyz.block.buzz-vizz", () => {
     const Page = registeredPages[0].component;
 
     try {
-      // Unsupported hardware: Galaxy must be completely hidden from gallery and nav
+      // Unsupported hardware: Galaxy & Rain must be completely hidden from gallery and nav
       setWebGpuSupportForTest("unsupported");
       const { rerender } = render(React.createElement(Page));
       expect(screen.queryByRole("button", { name: /Galaxy/i })).toBeNull();
+      expect(screen.queryByRole("button", { name: /Rain/i })).toBeNull();
       expect(screen.getByText(/5 views · Local/i)).toBeTruthy();
 
-      // Open Stream and verify Galaxy is absent from the top viz switcher
+      // Open Stream and verify Galaxy & Rain are absent from the top viz switcher
       fireEvent.click(screen.getByRole("button", { name: /Stream/i }));
       expect(screen.queryByRole("button", { name: "Galaxy" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "Rain" })).toBeNull();
 
       // Return to gallery and enable hardware WebGPU support
       fireEvent.click(screen.getByRole("button", { name: /Gallery/i }));
@@ -3845,7 +3849,8 @@ describe("xyz.block.buzz-vizz", () => {
 
       await waitFor(() => {
         expect(screen.getByRole("button", { name: /Galaxy/i })).toBeTruthy();
-        expect(screen.getByText(/6 views · Local/i)).toBeTruthy();
+        expect(screen.getByRole("button", { name: /Rain/i })).toBeTruthy();
+        expect(screen.getByText(/7 views · Local/i)).toBeTruthy();
       });
 
       // Opening Galaxy mounts the WebGPU canvas & contextual controls
@@ -3853,6 +3858,13 @@ describe("xyz.block.buzz-vizz", () => {
       await waitFor(() => {
         expect(screen.getByRole("group", { name: "Galaxy stars" })).toBeTruthy();
         expect(screen.getByRole("group", { name: "Galaxy trace arcs" })).toBeTruthy();
+      });
+
+      // Switching to Rain mounts the Rain ephemeral controls cleanly
+      fireEvent.click(screen.getByRole("button", { name: "Rain" }));
+      await waitFor(() => {
+        expect(screen.getByRole("group", { name: "Event scope" })).toBeTruthy();
+        expect(screen.getByRole("group", { name: "Pond atmosphere" })).toBeTruthy();
       });
     } finally {
       setWebGpuSupportForTest("unknown");
@@ -3989,5 +4001,43 @@ describe("xyz.block.buzz-vizz", () => {
     expect(focus!.primaryIndices.has(snap.starByPubkey.get(agentOnline)!.index)).toBe(true);
     expect(focus!.secondaryIndices.has(snap.starByPubkey.get(bob)!.index)).toBe(true);
     expect(focus!.ownedAgents.map((a) => a.pubkey)).toEqual([agentOnline]);
+  });
+
+  it("classifies NIP-01 ephemeral events (20000-29999) into physical Rain droplets", async () => {
+    const { isEphemeralKind, classifyRainEvent, mapEventToRainDrop } = await import("./art-rain");
+    expect(isEphemeralKind(20001)).toBe(true);
+    expect(isEphemeralKind(20002)).toBe(true);
+    expect(isEphemeralKind(24810)).toBe(true);
+    expect(isEphemeralKind(29999)).toBe(true);
+    expect(isEphemeralKind(9)).toBe(false);
+    expect(isEphemeralKind(30000)).toBe(false);
+
+    expect(classifyRainEvent(20002)).toBe("typing");
+    expect(classifyRainEvent(20001)).toBe("presence");
+    expect(classifyRainEvent(20003)).toBe("presence");
+    expect(classifyRainEvent(24810)).toBe("huddle");
+    expect(classifyRainEvent(24245)).toBe("signal");
+    expect(classifyRainEvent(9)).toBe("other");
+
+    const pk = "a".repeat(64);
+    const ch = "ch-metal-rain";
+    const humanDrop = mapEventToRainDrop(
+      { id: "e1", kind: 20002, pubkey: pk, created_at: 1700000000, tags: [["h", ch]], content: "" },
+      false,
+      () => 0.5,
+    );
+    const agentDrop = mapEventToRainDrop(
+      { id: "e2", kind: 20002, pubkey: pk, created_at: 1700000001, tags: [["h", ch]], content: "" },
+      true,
+      () => 0.5,
+    );
+    expect(humanDrop.bucket).toBe("typing");
+    expect(humanDrop.channelId).toBe(ch);
+    // Same channel maps deterministically to the same pond rain zone
+    expect(humanDrop.drop.u).toBeCloseTo(agentDrop.drop.u, 5);
+    expect(humanDrop.drop.v).toBeCloseTo(agentDrop.drop.v, 5);
+    // Human typing is cool cyan (b > r); agent typing is warm gold (r > b)
+    expect(humanDrop.drop.b).toBeGreaterThan(humanDrop.drop.r);
+    expect(agentDrop.drop.r).toBeGreaterThan(agentDrop.drop.b);
   });
 });
