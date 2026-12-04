@@ -3875,6 +3875,16 @@ describe("xyz.block.buzz-vizz", () => {
         expect(screen.getByRole("group", { name: "Mycelium palette" })).toBeTruthy();
         expect(screen.queryByRole("button", { name: "Reseed" })).toBeNull();
       });
+
+      // Architectural Field Guide overlay opens and closes cleanly
+      fireEvent.click(screen.getByRole("button", { name: /Field Guide/i }));
+      await waitFor(() => {
+        expect(screen.getByRole("dialog", { name: "Resonator Field Guide" })).toBeTruthy();
+      });
+      fireEvent.click(screen.getByRole("button", { name: /Close/i }));
+      await waitFor(() => {
+        expect(screen.queryByRole("dialog", { name: "Resonator Field Guide" })).toBeNull();
+      });
     } finally {
       setWebGpuSupportForTest("unknown");
       cleanups.forEach((fn) => fn());
