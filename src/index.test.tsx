@@ -4099,5 +4099,41 @@ describe("xyz.block.buzz-vizz", () => {
     );
     expect(status.lane).toBe("status");
     expect(status.priority).toBe("hero");
+
+    const canvas = classifyLiveSignal(
+      { id: "cv1", kind: 40100, pubkey: "a".repeat(64), created_at: 1700000008, tags: [["h", "ch-open"]], content: "" },
+      mockObserver,
+      () => 0.5,
+    );
+    expect(canvas.lane).toBe("artifact");
+    expect(canvas.priority).toBe("hero");
+    expect(canvas.label).toContain("Canvas");
+
+    const addMember = classifyLiveSignal(
+      { id: "am1", kind: 9000, pubkey: "a".repeat(64), created_at: 1700000009, tags: [["h", "ch-open"]], content: "" },
+      mockObserver,
+      () => 0.5,
+    );
+    expect(addMember.lane).toBe("status");
+    expect(addMember.priority).toBe("hero");
+    expect(addMember.label).toContain("Add member");
+
+    const edit = classifyLiveSignal(
+      { id: "ed1", kind: 40003, pubkey: "a".repeat(64), created_at: 1700000010, tags: [["h", "ch-open"]], content: "" },
+      mockObserver,
+      () => 0.5,
+    );
+    expect(edit.lane).toBe("message");
+    expect(edit.priority).toBe("hero");
+    expect(edit.label).toContain("Edit");
+
+    const managedAgent = classifyLiveSignal(
+      { id: "ma1", kind: 30177, pubkey: "b".repeat(64), created_at: 1700000011, tags: [], content: "" },
+      mockObserver,
+      () => 0.5,
+    );
+    expect(managedAgent.lane).toBe("agent");
+    expect(managedAgent.priority).toBe("hero");
+    expect(managedAgent.label).toBe("Managed agent");
   });
 });

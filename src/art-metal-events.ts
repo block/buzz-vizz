@@ -60,36 +60,81 @@ const PRIVATE_ONLY_KINDS = new Set([
 ]);
 
 const ARTIFACT_KINDS = new Set([
-  1617, 1618, 1619, 1621, 1630, 1631, 1632, 1633, // git patches / issues / PRs
+  1063,                                            // file metadata
+  1617, 1618, 1619, 1621, 1630, 1631, 1632, 1633,  // git patches / issues / PRs
   30023,                                           // long-form note / doc
-  30617, 30618, 30620, 30621,                      // repo / canvas / shared artifacts
-  45001, 45002, 45003, 45010, 45011,               // Buzz artifacts & canvases
-  48001, 48100, 48101, 48102, 48103, 48104, 48106, // structured channel artifacts
+  30617, 30618, 30620, 30621, 30623,               // repo / workflow / pin list
+  40100,                                           // Buzz channel Canvas
+  45001, 45002, 45003, 45010, 45011,               // Buzz artifacts & forum items
+  48001, 48100, 48101, 48102, 48103, 48104, 48106, // structured channel artifacts / huddles
 ]);
 
 const MESSAGE_KINDS = new Set([
   1,
-  9,
-  1111,
+  5,     // delete
+  9,     // channel message
+  1111,  // thread reply
   24810, // huddle burst
+  40002, 40003, 40004, 40005, 40006, 40007, 40008, 40010, 40011, 40099, // edit, pin, system message, stream v2
 ]);
 
 const STATUS_KINDS = new Set([
+  0,     // Profile metadata
+  3,     // Contacts
+  8000, 8001, 8002, 8003, // NIP-43 membership
+  9000, 9001, 9002, 9005, 9007, 9008, 9009, 9021, 9022, // NIP-29 channel membership & metadata
+  9030, 9031, 9032, 9033, 9035, 9036, 9040, 9041, 9042, 9043, 9044, 9050,
   30315, // NIP-38 user status
-  30382, // status / badge
+  30382, // verified profile / status
+  39000, 39001, 39002, 39003, 39005, 39006, 39007, 39008, 39009, // channel directory & group state
 ]);
 
 const AGENT_TELEMETRY_KINDS = new Set([
+  10100, // agent profile
   24200, // observer frame
   30174, // agent engram
   30175,
   30176,
-  30177,
+  30177, // managed agent
   30178,
   30180,
+  43001, 43002, 43003, 43004, 43005, 43006, // agent jobs
   44200, // turn metrics
-  46001, 46002, 46003, 46004, 46005, 46006, 46007, 46010, 46011, 46012, // jobs/workflows
+  46001, 46002, 46003, 46004, 46005, 46006, 46007,
+  46010, 46011, 46012, 46020, 46030, 46031, // workflows
 ]);
+
+const KIND_LABELS: Record<number, string> = {
+  0: "Profile",
+  1: "Note",
+  3: "Contacts",
+  5: "Delete",
+  7: "Reaction",
+  9: "Message",
+  1059: "Encrypted DM",
+  1063: "File",
+  1111: "Reply",
+  9000: "Add member",
+  9001: "Remove member",
+  9002: "Channel update",
+  9007: "Create channel",
+  10100: "Agent profile",
+  20001: "Presence",
+  20002: "Typing",
+  20003: "Agent online",
+  24810: "Huddle",
+  30023: "Note",
+  30177: "Managed agent",
+  30315: "User status",
+  30382: "Status",
+  40003: "Edit",
+  40004: "Pin",
+  40099: "System message",
+  40100: "Canvas",
+  44200: "Agent turn",
+  45010: "Artifact",
+  45011: "Artifact update",
+};
 
 /** Fast deterministic FNV-1a hash in [0, 1). */
 export function hashUnit(seed: string): number {
@@ -266,32 +311,29 @@ export function classifyLiveSignal(
     else label = "Private signal";
   } else {
     const chName = ch ? observer.getChannelName(ch) : null;
+    const named = KIND_LABELS[e.kind];
     const kindWord =
-      lane === "message"
-        ? e.kind === 24810
-          ? "Huddle"
-          : isAgent
+      named
+        ? e.kind === 9 && isAgent
+          ? "Agent message"
+          : e.kind === 45010 && isAgent
+            ? "Agent artifact"
+            : named
+        : lane === "message"
+          ? isAgent
             ? "Agent message"
             : "Message"
-        : lane === "artifact"
-          ? isAgent
-            ? "Agent artifact"
-            : "Artifact"
-          : lane === "reaction"
-            ? "Reaction"
-            : lane === "status"
-              ? "User status"
-              : lane === "agent"
-                ? e.kind === 44200
-                  ? "Agent turn"
-                  : "Agent signal"
-                : e.kind === 20002
-                  ? "Typing"
-                  : e.kind === 20001
-                    ? "Presence"
-                    : e.kind === 20003
-                      ? "Agent online"
-                      : `Kind ${e.kind}`;
+          : lane === "artifact"
+            ? isAgent
+              ? "Agent artifact"
+              : "Artifact"
+            : lane === "reaction"
+              ? "Reaction"
+              : lane === "status"
+                ? "Status / Membership"
+                : lane === "agent"
+                  ? "Agent signal"
+                  : `Kind ${e.kind}`;
     label = chName ? `${kindWord} · #${chName}` : kindWord;
   }
 
