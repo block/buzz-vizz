@@ -972,3 +972,247 @@ export function RainThumbnail({ active, motion }: VizThumbnailProps) {
     </svg>
   );
 }
+
+/**
+ * 08 · Resonator — Watch-sized gesture
+ * Mimics art-resonator: 3D obsidian ferrofluid sculpture bristling with
+ * Rosensweig magnetic spikes and razor studio rim highlights.
+ */
+export function ResonatorThumbnail({ active, motion }: VizThumbnailProps) {
+  const pulseA = animClass(motion, "bv-gal-pin-a");
+  const pulseB = animClass(motion, "bv-gal-pin-b");
+
+  // 11 sculpted magnetic spikes radiating around the obsidian core
+  const pts: string[] = [];
+  const spikes = 11;
+  for (let i = 0; i < spikes * 2; i++) {
+    const ang = (i / (spikes * 2)) * Math.PI * 2 - Math.PI / 2;
+    const isPeak = i % 2 === 0;
+    const mod = isPeak ? 42 + ((i * 7) % 10) - 4 : 23 + ((i * 3) % 4);
+    const x = (60 + Math.cos(ang) * mod).toFixed(1);
+    const y = (58 + Math.sin(ang) * mod).toFixed(1);
+    pts.push(`${i === 0 ? "M" : "L"}${x},${y}`);
+  }
+  const crownPath = `${pts.join(" ")} Z`;
+
+  return (
+    <svg
+      className="bv-gal-svg"
+      viewBox="0 0 120 120"
+      data-active={active ? "true" : "false"}
+      role="img"
+      aria-label="Resonator miniature: sculpted ferrofluid crown with magnetic spikes"
+    >
+      {/* Subtle studio shadow ellipse */}
+      <ellipse cx="60" cy="105" rx="28" ry="4.5" fill="var(--gal-ink)" fillOpacity="0.14" />
+      {/* Outer Rosensweig magnetic crown */}
+      <path
+        d={crownPath}
+        fill="var(--gal-ink)"
+        fillOpacity="0.88"
+        stroke="var(--gal-ink)"
+        strokeWidth="0.9"
+        strokeLinejoin="round"
+        className={pulseA}
+      />
+      {/* Sculpted specular rim arcs (studio softbox reflections) */}
+      <path
+        d="M42,36 Q60,26 78,38"
+        fill="none"
+        stroke="#ffffff"
+        strokeWidth="1.6"
+        strokeOpacity="0.62"
+        strokeLinecap="round"
+      />
+      <path
+        d="M36,68 Q45,82 62,84"
+        fill="none"
+        stroke="var(--gal-agent)"
+        strokeWidth="1.4"
+        strokeOpacity="0.72"
+        strokeLinecap="round"
+        className={pulseB}
+      />
+      <circle cx="60" cy="58" r="14" fill="#000000" fillOpacity="0.34" />
+    </svg>
+  );
+}
+
+/**
+ * 09 · Fluid — Watch-sized gesture
+ * Mimics art-fluid: incompressible Navier-Stokes swirling ink & gold-leaf ribbons.
+ */
+export function FluidThumbnail({ active, motion }: VizThumbnailProps) {
+  const pulseA = animClass(motion, "bv-gal-pin-a");
+  const pulseB = animClass(motion, "bv-gal-pin-b");
+
+  return (
+    <svg
+      className="bv-gal-svg"
+      viewBox="0 0 120 120"
+      data-active={active ? "true" : "false"}
+      role="img"
+      aria-label="Fluid miniature: swirling Navier-Stokes silk ribbons"
+    >
+      <path
+        d="M16,74 C28,28 62,22 72,56 C80,82 98,74 106,42"
+        fill="none"
+        stroke="var(--gal-agent)"
+        strokeWidth="3.2"
+        strokeOpacity="0.78"
+        strokeLinecap="round"
+        className={pulseA}
+      />
+      <path
+        d="M14,52 C34,88 64,92 80,58 C92,34 104,40 108,64"
+        fill="none"
+        stroke="var(--gal-ink)"
+        strokeWidth="2.4"
+        strokeOpacity="0.68"
+        strokeLinecap="round"
+        className={pulseB}
+      />
+      <path
+        d="M24,92 C44,62 66,42 98,28"
+        fill="none"
+        stroke="var(--gal-ink)"
+        strokeWidth="1.2"
+        strokeOpacity="0.38"
+        strokeLinecap="round"
+      />
+      <path
+        d="M22,32 C48,40 58,76 92,88"
+        fill="none"
+        stroke="var(--gal-agent)"
+        strokeWidth="1.2"
+        strokeOpacity="0.45"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
+
+/**
+ * 10 · Prism — Watch-sized gesture
+ * Mimics art-prism: optical refracted caustic cusps across dark slate.
+ */
+export function PrismThumbnail({ active, motion }: VizThumbnailProps) {
+  const pulseA = animClass(motion, "bv-gal-pin-a");
+  const pulseB = animClass(motion, "bv-gal-pin-b");
+
+  return (
+    <svg
+      className="bv-gal-svg"
+      viewBox="0 0 120 120"
+      data-active={active ? "true" : "false"}
+      role="img"
+      aria-label="Prism miniature: optical caustic interference ribbons"
+    >
+      <path
+        d="M14,68 Q46,24 66,62 T108,48"
+        fill="none"
+        stroke="var(--gal-agent)"
+        strokeWidth="1.9"
+        strokeOpacity="0.82"
+        strokeLinecap="round"
+        className={pulseA}
+      />
+      <path
+        d="M14,72 Q48,28 68,66 T108,52"
+        fill="none"
+        stroke="var(--gal-ink)"
+        strokeWidth="1.3"
+        strokeOpacity="0.65"
+        strokeLinecap="round"
+      />
+      <path
+        d="M22,26 Q58,64 38,98"
+        fill="none"
+        stroke="var(--gal-ink)"
+        strokeWidth="1.5"
+        strokeOpacity="0.58"
+        strokeLinecap="round"
+        className={pulseB}
+      />
+      <path
+        d="M84,18 Q62,56 96,96"
+        fill="none"
+        stroke="var(--gal-agent)"
+        strokeWidth="1.3"
+        strokeOpacity="0.62"
+        strokeLinecap="round"
+      />
+      <circle cx="56" cy="54" r="3.4" fill="var(--gal-agent)" fillOpacity="0.9" />
+      <circle cx="78" cy="64" r="2.4" fill="var(--gal-ink)" fillOpacity="0.8" />
+    </svg>
+  );
+}
+
+/**
+ * 11 · Mycelium — Watch-sized gesture
+ * Mimics art-mycelium: branching 220k-agent vascular filament network.
+ */
+export function MyceliumThumbnail({ active, motion }: VizThumbnailProps) {
+  const pulseA = animClass(motion, "bv-gal-pin-a");
+  const pulseB = animClass(motion, "bv-gal-pin-b");
+
+  const nodes: ReadonlyArray<readonly [number, number, boolean]> = [
+    [28, 38, false],
+    [60, 26, true],
+    [90, 44, false],
+    [42, 76, true],
+    [76, 82, false],
+    [60, 56, false],
+  ];
+
+  const edges: ReadonlyArray<readonly [number, number, boolean]> = [
+    [0, 5, false],
+    [1, 5, true],
+    [2, 5, false],
+    [3, 5, true],
+    [4, 5, false],
+    [0, 1, false],
+    [1, 2, true],
+    [0, 3, false],
+    [3, 4, true],
+    [2, 4, false],
+  ];
+
+  return (
+    <svg
+      className="bv-gal-svg"
+      viewBox="0 0 120 120"
+      data-active={active ? "true" : "false"}
+      role="img"
+      aria-label="Mycelium miniature: vascular filament lattice between relay nodes"
+    >
+      {edges.map(([a, b, isAgent], idx) => {
+        const [x1, y1] = nodes[a];
+        const [x2, y2] = nodes[b];
+        const mx = (x1 + x2) * 0.5 + (idx % 2 === 0 ? 5 : -5);
+        const my = (y1 + y2) * 0.5 + (idx % 3 === 0 ? -5 : 4);
+        return (
+          <path
+            key={`${a}-${b}`}
+            d={`M${x1},${y1} Q${mx},${my} ${x2},${y2}`}
+            fill="none"
+            stroke={isAgent ? "var(--gal-agent)" : "var(--gal-ink)"}
+            strokeWidth={isAgent ? "1.2" : "0.9"}
+            strokeOpacity={isAgent ? "0.68" : "0.48"}
+          />
+        );
+      })}
+      {nodes.map(([cx, cy, isAgent], idx) => (
+        <circle
+          key={`${cx}-${cy}`}
+          cx={cx}
+          cy={cy}
+          r={isAgent ? 3.2 : 2.5}
+          fill={isAgent ? "var(--gal-agent)" : "var(--gal-ink)"}
+          fillOpacity="0.9"
+          className={idx % 2 === 0 ? pulseA : pulseB}
+        />
+      ))}
+    </svg>
+  );
+}

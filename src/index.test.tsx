@@ -1214,6 +1214,10 @@ describe("xyz.block.buzz-vizz", () => {
       "trace",
       "pulse",
       "galaxy",
+      "resonator",
+      "fluid",
+      "prism",
+      "mycelium",
       "rain",
     ]);
     expect(VIZ_REGISTRY.find((v) => v.id === "galaxy")?.requiresHardware).toBe("webgpu");
@@ -3840,6 +3844,10 @@ describe("xyz.block.buzz-vizz", () => {
       // Open Stream and verify Galaxy & Rain are absent from the top viz switcher
       fireEvent.click(screen.getByRole("button", { name: /Stream/i }));
       expect(screen.queryByRole("button", { name: "Galaxy" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "Resonator" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "Fluid" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "Prism" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "Mycelium" })).toBeNull();
       expect(screen.queryByRole("button", { name: "Rain" })).toBeNull();
 
       // Return to gallery and enable hardware WebGPU support
@@ -3849,8 +3857,12 @@ describe("xyz.block.buzz-vizz", () => {
 
       await waitFor(() => {
         expect(screen.getByRole("button", { name: /Galaxy/i })).toBeTruthy();
+        expect(screen.getByRole("button", { name: /Resonator/i })).toBeTruthy();
+        expect(screen.getByRole("button", { name: /Fluid WebGPU ink/i })).toBeTruthy();
+        expect(screen.getByRole("button", { name: /Prism/i })).toBeTruthy();
+        expect(screen.getByRole("button", { name: /Mycelium/i })).toBeTruthy();
         expect(screen.getByRole("button", { name: /Rain/i })).toBeTruthy();
-        expect(screen.getByText(/7 views · Local/i)).toBeTruthy();
+        expect(screen.getByText(/11 views · Local/i)).toBeTruthy();
       });
 
       // Opening Galaxy mounts the WebGPU canvas & contextual controls
@@ -3858,6 +3870,28 @@ describe("xyz.block.buzz-vizz", () => {
       await waitFor(() => {
         expect(screen.getByRole("group", { name: "Galaxy stars" })).toBeTruthy();
         expect(screen.getByRole("group", { name: "Galaxy trace arcs" })).toBeTruthy();
+      });
+
+      // Switching to Resonator mounts the Ferrofluid Resonator controls cleanly
+      fireEvent.click(screen.getByRole("button", { name: "Resonator" }));
+      await waitFor(() => {
+        expect(screen.getByRole("group", { name: "Ferrofluid finish" })).toBeTruthy();
+        expect(screen.getByRole("group", { name: "Live aperture" })).toBeTruthy();
+        expect(screen.getByRole("button", { name: "Pulse" })).toBeTruthy();
+      });
+
+      // Switching to Fluid, Prism, Mycelium mounts each Metal shader's controls
+      fireEvent.click(screen.getByRole("button", { name: "Fluid" }));
+      await waitFor(() => {
+        expect(screen.getByRole("group", { name: "Fluid palette" })).toBeTruthy();
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Prism" }));
+      await waitFor(() => {
+        expect(screen.getByRole("group", { name: "Optical glass" })).toBeTruthy();
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Mycelium" }));
+      await waitFor(() => {
+        expect(screen.getByRole("group", { name: "Filament palette" })).toBeTruthy();
       });
 
       // Switching to Rain mounts the Rain ephemeral controls cleanly
@@ -4041,5 +4075,60 @@ describe("xyz.block.buzz-vizz", () => {
     // Human typing is cool cyan (b > r); agent typing is warm gold (r > b)
     expect(humanDrop.drop.b).toBeGreaterThan(humanDrop.drop.r);
     expect(agentDrop.drop.r).toBeGreaterThan(agentDrop.drop.b);
+  });
+
+  it("classifies full-aperture live events (open, private, encrypted DMs, agents) without leaking private channel names", async () => {
+    const { classifyLiveSignal, passesMetalAperture } = await import("./art-metal-events");
+    const mockObserver = {
+      getProfileSummary: (pk: string) => ({
+        pubkey: pk,
+        name: pk.startsWith("b") ? "Atlas" : "Alice",
+        isAgent: pk.startsWith("b"),
+      }),
+      getChannelMeta: (id: string) =>
+        id === "ch-secret"
+          ? { id, name: "top-secret-board", visibility: "private" as const }
+          : { id, name: "general", visibility: "public" as const },
+      getChannelName: (id: string) => (id === "ch-secret" ? "top-secret-board" : "general"),
+    } as unknown as import("./observer").RelayObserver;
+
+    const dm = classifyLiveSignal(
+      { id: "dm1", kind: 1059, pubkey: "a".repeat(64), created_at: 1700000000, tags: [], content: "ciphertext" },
+      mockObserver,
+      () => 0.5,
+    );
+    expect(dm.lane).toBe("private");
+    expect(dm.isPrivate).toBe(true);
+    expect(dm.label).toBe("Encrypted DM");
+
+    const privPost = classifyLiveSignal(
+      { id: "p1", kind: 9, pubkey: "a".repeat(64), created_at: 1700000001, tags: [["h", "ch-secret"]], content: "secret" },
+      mockObserver,
+      () => 0.5,
+    );
+    expect(privPost.lane).toBe("private");
+    expect(privPost.isPrivate).toBe(true);
+    expect(privPost.label).not.toContain("top-secret-board");
+
+    const agentTurn = classifyLiveSignal(
+      { id: "a1", kind: 44200, pubkey: "b".repeat(64), created_at: 1700000002, tags: [["h", "ch-open"]], content: "" },
+      mockObserver,
+      () => 0.5,
+    );
+    expect(agentTurn.lane).toBe("agent");
+    expect(agentTurn.isAgent).toBe(true);
+    expect(agentTurn.r).toBeGreaterThan(agentTurn.b); // gold accent
+
+    const presence = classifyLiveSignal(
+      { id: "pr1", kind: 20001, pubkey: "a".repeat(64), created_at: 1700000003, tags: [], content: "" },
+      mockObserver,
+      () => 0.5,
+    );
+    expect(presence.lane).toBe("pulse");
+    expect(passesMetalAperture(presence, "all")).toBe(true);
+    expect(passesMetalAperture(presence, "active")).toBe(false);
+    expect(passesMetalAperture(dm, "private-agents")).toBe(true);
+    expect(passesMetalAperture(agentTurn, "private-agents")).toBe(true);
+    expect(passesMetalAperture(presence, "private-agents")).toBe(false);
   });
 });
