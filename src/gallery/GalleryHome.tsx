@@ -1,11 +1,15 @@
 import { React } from "../react";
 import type { ObserverState } from "../observer";
-import { VIZ_REGISTRY, type VizId } from "./registry";
+import { getSupportedVizzes, type VizId } from "./registry";
+import type { VizDefinition } from "./types";
+import { useWebGpuSupport } from "../webgpu-support";
 
 export type GalleryHomeProps = {
   observerState: ObserverState;
   compact?: boolean;
   cacheState: "idle" | "clearing" | "cleared";
+  /** Optional pre-filtered list of supported visualizations. */
+  vizzes?: readonly VizDefinition<VizId>[];
   onOpenViz: (id: VizId) => void;
   onStartObserving: () => void;
   onPauseObserving: () => void;
@@ -120,6 +124,7 @@ export function GalleryHome({
   observerState,
   compact = false,
   cacheState,
+  vizzes,
   onOpenViz,
   onStartObserving,
   onPauseObserving,
@@ -129,6 +134,8 @@ export function GalleryHome({
   onOpenFullPage,
   onCloseFullPage,
 }: GalleryHomeProps) {
+  const webgpuState = useWebGpuSupport();
+  const visibleVizzes = vizzes ?? getSupportedVizzes(webgpuState);
   const obs = describeObservation(observerState);
   const relayHost = formatRelayHost(observerState.relayUrl);
   const canPair =
@@ -241,7 +248,7 @@ export function GalleryHome({
 
         <main className="bv-gal-wall">
           <section className="bv-gal-grid" aria-label="Visualization gallery">
-            {VIZ_REGISTRY.map((viz) => {
+            {visibleVizzes.map((viz) => {
               const Thumb = viz.Thumbnail;
               return (
                 <button
@@ -267,7 +274,7 @@ export function GalleryHome({
         <footer className="bv-gal-colophon" aria-label="Observer details">
           <span className="bv-gal-colophon-left">
             <span className="bv-gal-colophon-tag">
-              {VIZ_REGISTRY.length} views · Local
+              {visibleVizzes.length} views · Local
             </span>
             {relayHost && (
               <>

@@ -34,6 +34,7 @@ export type VizComponentProps = {
 };
 
 export type VizCadence = "Live stream" | "Live + 24h" | "24h archive";
+export type VizHardwareRequirement = "webgpu";
 
 /**
  * Strongly-typed registration entry for a Buzz Vizz visualization.
@@ -46,6 +47,8 @@ export type VizDefinition<Id extends string = string> = {
   readonly subtitle: string;
   readonly cadence: VizCadence;
   readonly requires: readonly ObserverCapability[];
+  /** Optional hardware requirement — hidden from gallery & navigation when unsupported on this machine. */
+  readonly requiresHardware?: VizHardwareRequirement;
   readonly thumbnailSpec: VizThumbnailSpec;
   readonly Thumbnail: (props: VizThumbnailProps) => ReactElement;
   readonly Component: (props: VizComponentProps) => ReactElement;

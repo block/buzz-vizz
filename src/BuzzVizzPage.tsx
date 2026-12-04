@@ -2,8 +2,9 @@
 import type { ReactNode } from "react";
 import { React } from "./react";
 import { BuzzLogo } from "./art-logo";
-import { GalleryHome, getVizById, VIZ_REGISTRY, type VizId } from "./gallery";
+import { GalleryHome, getSupportedVizzes, getVizById, isVizSupported, type VizId } from "./gallery";
 import { isHostLightTheme, subscribeHostTheme } from "./host-theme";
+import { useWebGpuSupport } from "./webgpu-support";
 import {
   clearAllCaches,
   mountObserverSurface,
@@ -94,6 +95,8 @@ export function BuzzVizzPage({
 
   const observerState = useObserverState();
   const firehose = observerState.firehose;
+  const webgpuState = useWebGpuSupport();
+  const availableVizzes = React.useMemo(() => getSupportedVizzes(webgpuState), [webgpuState]);
 
   // Track mounted surface so closing Buzz Vizz auto-suspends observation after idle grace.
   React.useEffect(() => mountObserverSurface(), []);
@@ -159,7 +162,8 @@ export function BuzzVizzPage({
     };
   }, []);
 
-  const activeViz = getVizById(activeVizId);
+  const rawActiveViz = getVizById(activeVizId);
+  const activeViz = rawActiveViz && isVizSupported(rawActiveViz, webgpuState) ? rawActiveViz : undefined;
 
   const openViz = (id: VizId) => {
     startObserving();
@@ -306,7 +310,7 @@ export function BuzzVizzPage({
               </button>
               <span className="bv-bar-sep" aria-hidden />
               <nav className="bv-nav" aria-label="Switch visualization">
-                {VIZ_REGISTRY.map((item) => (
+                {availableVizzes.map((item) => (
                   <button
                     key={item.id}
                     type="button"
@@ -496,6 +500,7 @@ export function BuzzVizzPage({
             observerState={observerState}
             compact={compact}
             cacheState={cacheState}
+            vizzes={availableVizzes}
             onOpenViz={openViz}
             onStartObserving={onStartObserving}
             onPauseObserving={onPauseObserving}

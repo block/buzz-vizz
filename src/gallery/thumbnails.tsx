@@ -742,3 +742,138 @@ export function PulsarThumbnail({ active, motion }: VizThumbnailProps) {
     </svg>
   );
 }
+
+/**
+ * 06 · Galaxy — Watch-sized gesture
+ * Mimics art-galaxy: a logarithmic spiral galaxy of every person (round stars,
+ * including quiet offline stars) and agents (4-point amber stars), linked by
+ * delicate curved causal trace arcs.
+ */
+export function GalaxyThumbnail({ active, motion }: VizThumbnailProps) {
+  const spinSlow = animClass(motion, "bv-gal-spin-slow");
+  const pulseA = animClass(motion, "bv-gal-pin-a");
+  const pulseB = animClass(motion, "bv-gal-pin-b");
+
+  // Deterministic logarithmic spiral human stars [cx, cy, r, opacity]
+  const stars: readonly [number, number, number, number][] = [
+    [60, 60, 2.5, 0.95],
+    [66, 56, 1.9, 0.85],
+    [54, 64, 1.8, 0.82],
+    [73, 52, 1.7, 0.78],
+    [47, 68, 1.6, 0.72],
+    [82, 54, 1.5, 0.62],
+    [38, 66, 1.5, 0.58],
+    [90, 63, 1.2, 0.36],
+    [30, 57, 1.2, 0.34],
+    [64, 46, 1.8, 0.80],
+    [56, 74, 1.7, 0.76],
+    [59, 36, 1.5, 0.62],
+    [61, 84, 1.5, 0.58],
+    [48, 30, 1.2, 0.34],
+    [72, 90, 1.2, 0.34],
+    [38, 42, 1.3, 0.44],
+    [82, 78, 1.3, 0.44],
+    [28, 72, 1.1, 0.28],
+    [92, 48, 1.1, 0.28],
+    [44, 84, 1.1, 0.30],
+    [76, 36, 1.1, 0.30],
+    [25, 44, 1.0, 0.24],
+    [95, 76, 1.0, 0.24],
+  ];
+
+  // Agent 4-point diamond stars [cx, cy, size, opacity]
+  const agents: readonly [number, number, number, number][] = [
+    [69, 51, 2.6, 0.92],
+    [51, 69, 2.4, 0.88],
+    [77, 60, 2.2, 0.80],
+    [43, 58, 2.0, 0.72],
+    [61, 41, 2.1, 0.76],
+    [58, 79, 1.8, 0.54],
+  ];
+
+  return (
+    <svg
+      className="bv-gal-svg"
+      viewBox="0 0 120 120"
+      data-active={active ? "true" : "false"}
+      role="img"
+      aria-label="Galaxy miniature: logarithmic spiral galaxy of people and agents connected by causal trace arcs"
+    >
+      {/* Subtle concentric astrometric rings */}
+      <circle cx="60" cy="60" r="24" fill="none" stroke="var(--gal-ink)" strokeOpacity="0.10" strokeWidth="0.6" />
+      <circle cx="60" cy="60" r="44" fill="none" stroke="var(--gal-ink)" strokeOpacity="0.12" strokeWidth="0.6" strokeDasharray="2 3" />
+
+      <g className={spinSlow} style={{ transformOrigin: "60px 60px" }}>
+        {/* Spiral arm guide hints */}
+        <path
+          d="M 60 60 Q 72 48 86 56 T 94 74"
+          fill="none"
+          stroke="var(--gal-ink)"
+          strokeOpacity="0.12"
+          strokeWidth="0.8"
+        />
+        <path
+          d="M 60 60 Q 48 72 34 64 T 26 46"
+          fill="none"
+          stroke="var(--gal-ink)"
+          strokeOpacity="0.12"
+          strokeWidth="0.8"
+        />
+
+        {/* Curved causal trace arcs linking stars across spiral arms */}
+        <path
+          d="M 66 56 Q 62 38 73 52"
+          fill="none"
+          stroke="var(--gal-ink)"
+          strokeOpacity="0.46"
+          strokeWidth="0.9"
+        />
+        <path
+          d="M 54 64 Q 36 52 59 36"
+          fill="none"
+          stroke="var(--gal-ink)"
+          strokeOpacity="0.38"
+          strokeWidth="0.85"
+        />
+        <path
+          d="M 60 60 Q 82 44 82 78"
+          fill="none"
+          stroke="var(--gal-ink)"
+          strokeOpacity="0.34"
+          strokeWidth="0.8"
+          strokeDasharray="2.2 1.8"
+        />
+        <path
+          d="M 47 68 Q 62 88 77 60"
+          fill="none"
+          stroke="var(--gal-agent)"
+          strokeOpacity="0.52"
+          strokeWidth="0.85"
+        />
+
+        {/* Human stars (round — bright active core to dim offline outer rim) */}
+        {stars.map(([cx, cy, r, op], i) => (
+          <circle
+            key={`${cx}-${cy}`}
+            cx={cx}
+            cy={cy}
+            r={r}
+            fill="var(--gal-ink)"
+            fillOpacity={op}
+            className={i === 1 || i === 9 ? pulseA : i === 2 || i === 10 ? pulseB : ""}
+          />
+        ))}
+
+        {/* Agent stars (4-point diamond stars in amber) */}
+        {agents.map(([cx, cy, s, op]) => (
+          <path
+            key={`a-${cx}-${cy}`}
+            d={`M ${cx} ${cy - s} L ${cx + s * 0.42} ${cy - s * 0.42} L ${cx + s} ${cy} L ${cx + s * 0.42} ${cy + s * 0.42} L ${cx} ${cy + s} L ${cx - s * 0.42} ${cy + s * 0.42} L ${cx - s} ${cy} L ${cx - s * 0.42} ${cy - s * 0.42} Z`}
+            fill="var(--gal-agent)"
+            fillOpacity={op}
+          />
+        ))}
+      </g>
+    </svg>
+  );
+}

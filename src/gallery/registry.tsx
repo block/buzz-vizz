@@ -5,8 +5,10 @@ import { CoronagraphVignette } from "../art-coronagraph";
 import { PresenceVignette } from "../art-presence";
 import { TraceVignette } from "../art-trace";
 import { PulsarVignette } from "../art-pulsar";
+import { GalaxyVignette } from "../art-galaxy";
 import {
   CoronagraphThumbnail,
+  GalaxyThumbnail,
   PresenceThumbnail,
   PulsarThumbnail,
   StreamThumbnail,
@@ -14,6 +16,7 @@ import {
   TypingThumbnail,
 } from "./thumbnails";
 import { defineViz, type VizDefinition, validateVizRegistry } from "./types";
+import type { WebGpuSupportState } from "../webgpu-support";
 
 /**
  * Single registry for all visualizations in Buzz Vizz.
@@ -123,9 +126,38 @@ export const VIZ_REGISTRY = [
     Component: (props) => <PulsarVignette {...props} />,
     showLogo: true,
   }),
+  defineViz({
+    id: "galaxy",
+    title: "Galaxy",
+    subtitle: "WebGPU cosmos of all people, agents & traces",
+    cadence: "Live + 24h",
+    requires: ["live", "presence", "neighborhoods", "dayEvents"],
+    requiresHardware: "webgpu",
+    thumbnailSpec: {
+      motion: "subtle",
+      aspectRatio: "1/1",
+      caption: "Logarithmic spiral galaxy of every person and agent linked by glowing causal trace arcs",
+    },
+    Thumbnail: GalaxyThumbnail,
+    Component: (props) => <GalaxyVignette {...props} />,
+    showLogo: true,
+  }),
 ] as const;
 
 export type VizId = (typeof VIZ_REGISTRY)[number]["id"];
+
+export function isVizSupported(
+  viz: Pick<VizDefinition, "requiresHardware">,
+  webgpuState: WebGpuSupportState,
+): boolean {
+  if (!viz.requiresHardware) return true;
+  if (viz.requiresHardware === "webgpu") return webgpuState === "supported";
+  return true;
+}
+
+export function getSupportedVizzes(webgpuState: WebGpuSupportState): readonly VizDefinition<VizId>[] {
+  return VIZ_REGISTRY.filter((viz) => isVizSupported(viz, webgpuState));
+}
 
 export function getVizById(id: string | null | undefined): VizDefinition<VizId> | undefined {
   if (!id) return undefined;
