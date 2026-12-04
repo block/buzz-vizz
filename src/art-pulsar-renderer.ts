@@ -1,12 +1,13 @@
 // High-DPI Canvas 2D renderer for Pulsar — seamlessly morphs between a sculpted
-// 3D perspective stack of daily profile slabs (frosted alabaster / museum paper)
+// 3D perspective stack of profile slabs (frosted alabaster / museum paper)
 // and the iconic 2D Joy Division "Unknown Pleasures" (CP 1919) hidden-line plot.
-import { SLOTS } from "./art-drafting-history";
 import {
+  getAxisSpec,
   normalizeAmplitude,
   pickMarginLabelIndices,
-  type PulsarDay,
+  type PulsarGrain,
   type PulsarMetric,
+  type PulsarRow,
   type PulsarScale,
 } from "./art-pulsar-model";
 
@@ -65,14 +66,14 @@ export type PulsarLayout = {
   /** Full horizontal span of the 2D horizontal baseline (including calm lead-in/lead-out). */
   plotLeft: number;
   plotRight: number;
-  /** Inner horizontal span corresponding strictly to 00:00 .. 24:00 (slots 0..95). */
+  /** Inner horizontal span corresponding strictly to the row's time buckets (0..slotCount-1). */
   dataLeft: number;
   dataRight: number;
   /** 2D baseline Y coordinate of row 0. */
   topY: number;
   /** 2D baseline Y coordinate of the last row. */
   bottomY: number;
-  /** 2D vertical spacing between adjacent day baselines. */
+  /** 2D vertical spacing between adjacent baselines. */
   rowStep: number;
   /** 2D maximum vertical upward displacement of a normalized amplitude 1.0 peak. */
   peakHeight: number;
@@ -92,8 +93,9 @@ export type PulsarRenderParams = {
   width: number;
   height: number;
   dpr: number;
-  days: readonly PulsarDay[];
+  days: readonly PulsarRow[];
   ceiling: number;
+  grain?: PulsarGrain;
   metric: PulsarMetric;
   scale: PulsarScale;
   relief: number;
@@ -108,7 +110,7 @@ export type PulsarRenderParams = {
   focusIndex: number | null;
   hoverSlot: number | null;
   nowSlot: number;
-  /** 0..1 expanding pulse animation progress when a live message arrives on Today. */
+  /** 0..1 expanding pulse animation progress when a live message arrives on the current row. */
   livePulse: number;
 };
 
@@ -139,7 +141,6 @@ export function computeRowLineProgress(u: number, morph: number): number {
   const m = clamp01(morph);
   if (m <= 0.001) return 0;
   if (m >= 0.999) return 1;
-  // Sweep wave travels from front (u=1) to back (u=0) across the morph interval.
   const wave = 1.16 - m * 1.32;
   return smoothstep(wave - 0.15, wave + 0.15, u);
 }
@@ -148,7 +149,7 @@ export function computeRowLineProgress(u: number, morph: number): number {
 export function computePulsarLayout(
   width: number,
   height: number,
-  dayCount: number,
+  rowCount: number,
   relief: number,
   compact: boolean,
 ): PulsarLayout {
@@ -156,31 +157,31 @@ export function computePulsarLayout(
   const safeH = Math.max(220, height);
   const isNarrow = compact || safeW < 540;
 
-  const leftGutter = isNarrow ? 50 : 76;
+  const leftGutter = isNarrow ? 54 : 80;
   const rightPad = isNarrow ? 18 : 44;
   const bottomPad = isNarrow ? 44 : 52;
   const topHeaderPad = isNarrow ? 56 : 64;
 
   const availW = Math.max(160, safeW - leftGutter - rightPad);
-  // Preserve the iconic tall portrait print proportion on wide screens instead of stretching flat.
-  const maxPrintW = isNarrow ? availW : Math.min(availW, Math.max(520, Math.min(820, safeH * 0.94)));
+  // Preserve a balanced editorial print proportion on wide monitors.
+  const maxPrintW = isNarrow ? availW : Math.min(availW, Math.max(560, Math.min(880, safeH * 1.05)));
   const totalBlockW = maxPrintW + leftGutter;
   const blockLeft = Math.max(12, (safeW - totalBlockW) / 2);
 
   const plotLeft = blockLeft + leftGutter;
   const plotRight = plotLeft + maxPrintW;
-  const shoulder = Math.max(10, Math.min(34, maxPrintW * 0.048));
+  const shoulder = Math.max(10, Math.min(34, maxPrintW * 0.042));
   const dataLeft = plotLeft + shoulder;
   const dataRight = plotRight - shoulder;
 
   const usableH = Math.max(120, safeH - topHeaderPad - bottomPad);
-  const count = Math.max(1, dayCount);
+  const count = Math.max(1, rowCount);
 
   // Reserve generous headroom above row 0 so the topmost peaks never clip.
-  const maxPeakCap = Math.min(138, usableH * 0.24);
+  const maxPeakCap = Math.min(176, usableH * 0.29);
   const rawStep = count > 1 ? (usableH - maxPeakCap) / (count - 1) : 28;
   const rowStep = Math.max(3.4, Math.min(34, rawStep));
-  const peakHeight = Math.min(maxPeakCap, Math.max(26, rowStep * relief));
+  const peakHeight = Math.min(maxPeakCap, Math.max(30, rowStep * relief));
 
   const stackH = count > 1 ? (count - 1) * rowStep : 0;
   const slack = Math.max(0, usableH - (stackH + peakHeight));
@@ -189,10 +190,10 @@ export function computePulsarLayout(
 
   // 3D hero stage centered generously in the viewport.
   const cx3D = safeW * 0.5;
-  const cy3D = topHeaderPad + usableH * 0.58;
+  const cy3D = topHeaderPad + usableH * 0.59;
   const scale3D = Math.min(safeW * 0.41, usableH * 0.58);
-  const worldPeakH = 0.48 * Math.max(0.55, Math.min(1.65, relief / 4.6));
-  const worldDepth = Math.min(1.75, 0.55 + Math.min(count, 80) * 0.015);
+  const worldPeakH = 0.56 * Math.max(0.55, Math.min(1.65, relief / 4.6));
+  const worldDepth = Math.min(1.75, 0.72 + Math.min(count, 40) * 0.025);
 
   return {
     width: safeW,
@@ -216,17 +217,17 @@ export function computePulsarLayout(
   };
 }
 
-/** 2D orthographic X coordinate for a slot index `q` in `[0, SLOTS - 1]`. */
-export function slotToX(q: number, layout: PulsarLayout): number {
-  const frac = (q + 0.5) / SLOTS;
+/** 2D orthographic X coordinate for a slot index `q` in `[0, slotCount - 1]`. */
+export function slotToX(q: number, layout: PulsarLayout, slotCount = 96): number {
+  const frac = (q + 0.5) / Math.max(1, slotCount);
   return layout.dataLeft + frac * (layout.dataRight - layout.dataLeft);
 }
 
-/** Map a 2D canvas CSS X coordinate back to the nearest quarter-hour slot `0..95`. */
-export function xToSlot(x: number, layout: PulsarLayout): number {
+/** Map a 2D canvas CSS X coordinate back to the nearest bucket index `0..slotCount-1`. */
+export function xToSlot(x: number, layout: PulsarLayout, slotCount = 96): number {
   const span = Math.max(1, layout.dataRight - layout.dataLeft);
   const frac = (x - layout.dataLeft) / span;
-  return Math.max(0, Math.min(SLOTS - 1, Math.floor(frac * SLOTS)));
+  return Math.max(0, Math.min(slotCount - 1, Math.floor(frac * slotCount)));
 }
 
 /**
@@ -249,14 +250,13 @@ export function projectPulsarPoint(
   }
 
   const plotSpan = Math.max(1, layout.plotRight - layout.plotLeft);
-  const s = ((x2D - layout.plotLeft) / plotSpan) * 2 - 1; // -1 .. +1
-  const u = layout.dayCount > 1 ? rowIdx / (layout.dayCount - 1) : 1; // 0 (back) .. 1 (front)
+  const s = ((x2D - layout.plotLeft) / plotSpan) * 2 - 1;
+  const u = layout.dayCount > 1 ? rowIdx / (layout.dayCount - 1) : 1;
 
   const wx = s;
   const wz = (u - 0.5) * layout.worldDepth;
   const wy = amp * layout.worldPeakH;
 
-  // Gentle camera un-rotation toward head-on as camT approaches 1.
   const effYaw = yaw * (1 - camT * 0.85);
   const cosY = Math.cos(effYaw);
   const sinY = Math.sin(effYaw);
@@ -295,7 +295,7 @@ type RidgeGeometry = {
   len: number;
 };
 
-/** Build projected control vertices for one day ridge across `[plotLeft .. plotRight]`. */
+/** Build projected control vertices for one row across `[plotLeft .. plotRight]`. */
 function buildRidgePoints(
   profile: Float32Array,
   rowIdx: number,
@@ -306,7 +306,8 @@ function buildRidgePoints(
   yaw: number,
   pitch: number,
 ): RidgeGeometry {
-  const len = SLOTS + 4;
+  const slotCount = profile.length;
+  const len = slotCount + 4;
   const xs = new Float64Array(len);
   const ys = new Float64Array(len);
 
@@ -321,8 +322,8 @@ function buildRidgePoints(
   let minY = Math.min(p0.y, p1.y);
   let maxY = Math.max(p0.y, p1.y);
 
-  for (let q = 0; q < SLOTS; q++) {
-    const x2D = slotToX(q, layout);
+  for (let q = 0; q < slotCount; q++) {
+    const x2D = slotToX(q, layout, slotCount);
     const amp = normalizeAmplitude(profile[q], ceiling, scale);
     const pt = projectPulsarPoint(x2D, rowIdx, amp, layout, morph, yaw, pitch);
     xs[q + 2] = pt.x;
@@ -392,7 +393,7 @@ function closeRidgeToBaseline(
 export function hitTestPulsar(
   x: number,
   y: number,
-  days: readonly PulsarDay[],
+  rows: readonly PulsarRow[],
   ceiling: number,
   scale: PulsarScale,
   layout: PulsarLayout,
@@ -400,13 +401,13 @@ export function hitTestPulsar(
   yaw = DEFAULT_3D_YAW,
   pitch = DEFAULT_3D_PITCH,
 ): PulsarHit | null {
-  if (days.length === 0) return null;
+  if (rows.length === 0) return null;
 
-  // Front-to-back occlusion hit-test so pointing at any 3D slab or 2D peak selects its owning day.
   let bestFallback: { dayIndex: number; slot: number; dist: number } | null = null;
 
-  for (let i = days.length - 1; i >= 0; i--) {
-    const d = days[i];
+  for (let i = rows.length - 1; i >= 0; i--) {
+    const d = rows[i];
+    const slotCount = d.slotCount;
     const pL = projectPulsarPoint(layout.dataLeft, i, 0, layout, morph, yaw, pitch);
     const pR = projectPulsarPoint(layout.dataRight, i, 0, layout, morph, yaw, pitch);
     const pPlotL = projectPulsarPoint(layout.plotLeft, i, 0, layout, morph, yaw, pitch);
@@ -418,8 +419,8 @@ export function hitTestPulsar(
 
     const spanX = pR.x - pL.x;
     const frac = Math.abs(spanX) > 1e-3 ? clamp01((x - pL.x) / spanX) : 0.5;
-    const slot = Math.max(0, Math.min(SLOTS - 1, Math.floor(frac * SLOTS)));
-    const x2D = slotToX(slot, layout);
+    const slot = Math.max(0, Math.min(slotCount - 1, Math.floor(frac * slotCount)));
+    const x2D = slotToX(slot, layout, slotCount);
 
     const pAmp = normalizeAmplitude(d.primaryProfile[slot], ceiling, scale);
     const sAmp = d.secondaryProfile ? normalizeAmplitude(d.secondaryProfile[slot], ceiling, scale) : 0;
@@ -469,6 +470,10 @@ export function renderPulsarCanvas(params: PulsarRenderParams): PulsarLayout {
     livePulse,
   } = params;
 
+  const grain: PulsarGrain = params.grain ?? (days[0]?.slotCount === 168 ? "week" : "day");
+  const axisSpec = getAxisSpec(grain);
+  const slotCount = days[0]?.slotCount ?? axisSpec.slotCount;
+
   const m = clamp01(morph);
   const camT = smoothstep(0.0, 0.78, m);
   const palette = light ? LIGHT_PALETTE : DARK_PALETTE;
@@ -513,7 +518,7 @@ export function renderPulsarCanvas(params: PulsarRenderParams): PulsarLayout {
     ctx.restore();
   }
 
-  // 2. Whisper-quiet vertical 2D time guides (emerge smoothly as view flattens into lines).
+  // 2. Whisper-quiet vertical boundary guides (midnight boundaries in Week mode; 06/12/18 in Day mode).
   if (camT > 0.35) {
     const guideAlpha = smoothstep(0.35, 0.92, camT);
     ctx.save();
@@ -521,8 +526,8 @@ export function renderPulsarCanvas(params: PulsarRenderParams): PulsarLayout {
     ctx.strokeStyle = palette.grid;
     ctx.lineWidth = 1;
     ctx.setLineDash([2, 4]);
-    for (const q of [24, 48, 72] as const) {
-      const gx = Math.round(slotToX(q, layout)) + 0.5;
+    for (const q of axisSpec.guideSlots) {
+      const gx = Math.round(slotToX(q, layout, slotCount)) + 0.5;
       ctx.beginPath();
       ctx.moveTo(gx, layout.topY - Math.min(28, layout.peakHeight * 0.45));
       ctx.lineTo(gx, layout.bottomY + 12);
@@ -538,7 +543,7 @@ export function renderPulsarCanvas(params: PulsarRenderParams): PulsarLayout {
     geom: RidgeGeometry;
     secGeom: RidgeGeometry | null;
     rowIdx: number;
-    day: PulsarDay;
+    day: PulsarRow;
   } | null = null;
 
   const monoFont = 'ui-monospace, "SF Mono", Menlo, monospace';
@@ -562,8 +567,7 @@ export function renderPulsarCanvas(params: PulsarRenderParams): PulsarLayout {
       focusedGeom = { geom, secGeom, rowIdx: i, day };
     }
 
-    // Build combined upper envelope in Split mode so hidden-line occlusion covers both traces.
-    let envXs = geom.xs;
+    const envXs = geom.xs;
     let envYs = geom.ys;
     if (secGeom) {
       envYs = new Float64Array(geom.len);
@@ -573,9 +577,6 @@ export function renderPulsarCanvas(params: PulsarRenderParams): PulsarLayout {
     }
 
     // 3a. Opaque/frosted hidden-line occlusion base mask.
-    // In 3D Stack mode (slabAlpha=1), dark-mode occlusion is ~0.58 so frosted white mountain layers
-    // glow softly through one another like translucent acrylic/vellum (matching the Visualized film);
-    // as lineT -> 1, mask becomes 100% opaque for razor-sharp Unknown Pleasures line occlusion.
     const maskAlpha = light ? lerp(0.86, 1.0, lineT) : lerp(0.56, 1.0, lineT);
     ctx.save();
     traceRidgeCurve(ctx, envXs, envYs, geom.len);
@@ -590,8 +591,7 @@ export function renderPulsarCanvas(params: PulsarRenderParams): PulsarLayout {
       const depthShade = 0.56 + 0.44 * u;
       const dimFactor = hasFocus && !isFocused ? 0.42 : 1.0;
 
-      // Subtle 3D extruded bevel/thickness edge along the ridge summit.
-      const thickPx = Math.max(1.2, Math.min(4.5, (layout.scale3D * 0.009) * geom.persp)) * slabAlpha;
+      const thickPx = Math.max(1.2, Math.min(4.5, layout.scale3D * 0.009 * geom.persp)) * slabAlpha;
       const bevelDx = -Math.sin(yaw) * thickPx * 0.55;
       const bevelDy = -thickPx * 0.85;
 
@@ -608,12 +608,10 @@ export function renderPulsarCanvas(params: PulsarRenderParams): PulsarLayout {
       ctx.fill();
       ctx.restore();
 
-      // Sculpted vertical gradient across the physical slab front face (sunlit peak -> shaded valley).
       const gradTop = Math.min(geom.minY, geom.baseLeftY - 12);
       const gradBot = Math.max(geom.maxY, geom.baseLeftY + 2);
       const grad = ctx.createLinearGradient(0, gradTop, 0, gradBot);
       if (light) {
-        // Warm museum-paper / plaster relief in light mode.
         const aTop = (0.94 * slabAlpha * dimFactor).toFixed(3);
         const aMid = (0.86 * slabAlpha * dimFactor).toFixed(3);
         const aBot = (0.78 * slabAlpha * dimFactor).toFixed(3);
@@ -621,7 +619,6 @@ export function renderPulsarCanvas(params: PulsarRenderParams): PulsarLayout {
         grad.addColorStop(0.55, `rgba(232, 229, 221, ${aMid})`);
         grad.addColorStop(1, `rgba(202, 198, 189, ${aBot})`);
       } else {
-        // Luminous frosted alabaster slabs against obsidian black (matching sb0_4 / sb0_5!).
         const aTop = (0.88 * depthShade * slabAlpha * dimFactor).toFixed(3);
         const aMid = (0.64 * depthShade * slabAlpha * dimFactor).toFixed(3);
         const aBot = (0.36 * depthShade * slabAlpha * dimFactor).toFixed(3);
@@ -637,7 +634,6 @@ export function renderPulsarCanvas(params: PulsarRenderParams): PulsarLayout {
       ctx.fill();
       ctx.restore();
 
-      // Subtle dark grounding shadow right along the front seam so adjacent slabs separate crisply.
       ctx.save();
       ctx.beginPath();
       ctx.moveTo(geom.baseLeftX, geom.baseLeftY + 0.6);
@@ -660,8 +656,7 @@ export function renderPulsarCanvas(params: PulsarRenderParams): PulsarLayout {
       ctx.restore();
     }
 
-    // 3d. Primary profile hairline stroke (soft architectural rim in 3D -> razor-crisp Unknown Pleasures line).
-    // Right along the sweeping transition frontier (0.08 < lineT < 0.92), boost crest brightness slightly!
+    // 3d. Primary profile hairline stroke.
     const sweepBoost = lineT > 0.05 && lineT < 0.95 ? Math.sin(lineT * Math.PI) * 0.35 : 0;
 
     ctx.save();
@@ -675,7 +670,7 @@ export function renderPulsarCanvas(params: PulsarRenderParams): PulsarLayout {
     } else if (hasFocus) {
       ctx.strokeStyle = palette.inkDim;
       ctx.lineWidth = 0.95;
-    } else if (day.isToday) {
+    } else if (day.isCurrent) {
       ctx.strokeStyle = metric === "agents" ? palette.agent : palette.todayInk;
       ctx.lineWidth = lerp(1.65, 1.5, lineT);
     } else {
@@ -690,7 +685,7 @@ export function renderPulsarCanvas(params: PulsarRenderParams): PulsarLayout {
     ctx.stroke();
     ctx.restore();
 
-    // 3e. Secondary agent ridge in Split mode (bee-gold ink layered cleanly on the same day).
+    // 3e. Secondary agent ridge in Split mode.
     if (secGeom) {
       ctx.save();
       if (!hasFocus || isFocused) {
@@ -707,12 +702,12 @@ export function renderPulsarCanvas(params: PulsarRenderParams): PulsarLayout {
           ? palette.accentSoft
           : palette.agent;
       ctx.globalAlpha = isFocused ? 1 : hasFocus ? 0.35 : day.isWeekend ? 0.62 : 0.9;
-      ctx.lineWidth = isFocused ? 1.85 : day.isToday ? 1.45 : 1.15;
+      ctx.lineWidth = isFocused ? 1.85 : day.isCurrent ? 1.45 : 1.15;
       ctx.stroke();
       ctx.restore();
     }
 
-    // 3f. Quiet left-margin date labels & weekend ticks (anchored to the row's projected left baseline!).
+    // 3f. Quiet left-margin date labels & weekend micro-ticks (day grain only).
     const labelAlpha = isFocused ? 1 : lerp(0.55, 1.0, camT);
     if (day.isWeekend && !isFocused && camT > 0.35) {
       ctx.save();
@@ -727,12 +722,12 @@ export function renderPulsarCanvas(params: PulsarRenderParams): PulsarLayout {
     if (labelIndices.has(i) || isFocused) {
       ctx.save();
       ctx.globalAlpha = labelAlpha;
-      ctx.font = `${isFocused || day.isToday ? "600 " : "400 "}${labelFontSize}px ${monoFont}`;
+      ctx.font = `${isFocused || day.isCurrent ? "600 " : "400 "}${labelFontSize}px ${monoFont}`;
       ctx.textAlign = "right";
       ctx.textBaseline = "middle";
       ctx.fillStyle = isFocused
         ? palette.accent
-        : day.isToday
+        : day.isCurrent
           ? palette.todayInk
           : hasFocus
             ? palette.inkFaint
@@ -741,9 +736,9 @@ export function renderPulsarCanvas(params: PulsarRenderParams): PulsarLayout {
       ctx.restore();
     }
 
-    // 3g. Live pulse beacon on Today's ridge at the current time of day.
-    if (day.isToday && nowSlot >= 0 && nowSlot < SLOTS) {
-      const bx2D = slotToX(nowSlot, layout);
+    // 3g. Live pulse beacon on the current week/day ridge at the current local slot.
+    if (day.isCurrent && nowSlot >= 0 && nowSlot < day.slotCount) {
+      const bx2D = slotToX(nowSlot, layout, day.slotCount);
       const pVal = normalizeAmplitude(day.primaryProfile[nowSlot], ceiling, scale);
       const sVal = day.secondaryProfile ? normalizeAmplitude(day.secondaryProfile[nowSlot], ceiling, scale) : 0;
       const bPt = projectPulsarPoint(bx2D, i, Math.max(pVal, sVal), layout, m, yaw, pitch);
@@ -769,7 +764,7 @@ export function renderPulsarCanvas(params: PulsarRenderParams): PulsarLayout {
     }
   }
 
-  // 4. Focused day X-ray ghost contour + time crosshair so occluded peaks remain readable on hover/pin.
+  // 4. Focused row X-ray ghost contour + time crosshair.
   if (focusedGeom) {
     ctx.save();
     ctx.setLineDash([2.5, 3]);
@@ -780,8 +775,9 @@ export function renderPulsarCanvas(params: PulsarRenderParams): PulsarLayout {
     ctx.stroke();
     ctx.restore();
 
-    const activeSlot = hoverSlot !== null ? hoverSlot : focusedGeom.day.peakSlot;
-    const cx2D = slotToX(activeSlot, layout);
+    const fSlots = focusedGeom.day.slotCount;
+    const activeSlot = Math.max(0, Math.min(fSlots - 1, hoverSlot !== null ? hoverSlot : focusedGeom.day.peakSlot));
+    const cx2D = slotToX(activeSlot, layout, fSlots);
     const primaryAmp = normalizeAmplitude(focusedGeom.day.primaryProfile[activeSlot], ceiling, scale);
     const secAmp = focusedGeom.day.secondaryProfile
       ? normalizeAmplitude(focusedGeom.day.secondaryProfile[activeSlot], ceiling, scale)
@@ -797,7 +793,6 @@ export function renderPulsarCanvas(params: PulsarRenderParams): PulsarLayout {
     );
     const basePt = projectPulsarPoint(cx2D, focusedGeom.rowIdx, 0, layout, m, yaw, pitch);
 
-    // Delicate vertical hairline at hovered quarter-hour.
     ctx.save();
     ctx.strokeStyle = palette.accent;
     ctx.globalAlpha = 0.36;
@@ -814,7 +809,6 @@ export function renderPulsarCanvas(params: PulsarRenderParams): PulsarLayout {
     ctx.stroke();
     ctx.restore();
 
-    // Crisp beacon dot on the focused ridge at the active slot.
     ctx.save();
     ctx.fillStyle = palette.bg;
     ctx.strokeStyle = palette.accent;
@@ -826,30 +820,28 @@ export function renderPulsarCanvas(params: PulsarRenderParams): PulsarLayout {
     ctx.restore();
   }
 
-  // 5. Quiet 24-hour front axis (tracks the frontmost row seamlessly across both 3D Stack & 2D Lines!).
+  // 5. Quiet horizontal front axis (SUN..SAT in Week mode; 00:00..24:00 in Day mode).
   const frontIdx = days.length - 1;
-  const ticks: readonly [number, string][] = [
-    [0, "00:00"],
-    [24, "06:00"],
-    [48, "12:00"],
-    [72, "18:00"],
-    [95, "24:00"],
-  ];
   ctx.save();
   ctx.font = `400 ${labelFontSize}px ${monoFont}`;
   ctx.fillStyle = palette.inkMuted;
   ctx.strokeStyle = palette.inkFaint;
   ctx.lineWidth = 1;
   ctx.textBaseline = "top";
-  for (const [slot, label] of ticks) {
-    const tx2D = slot === 0 ? layout.dataLeft : slot === 95 ? layout.dataRight : slotToX(slot, layout);
+  for (const tick of axisSpec.ticks) {
+    const tx2D =
+      grain === "day" && tick.slot === 0
+        ? layout.dataLeft
+        : grain === "day" && tick.slot === slotCount - 1
+          ? layout.dataRight
+          : slotToX(tick.slot, layout, slotCount);
     const pt = projectPulsarPoint(tx2D, frontIdx, 0, layout, m, yaw, pitch);
     ctx.beginPath();
     ctx.moveTo(pt.x, pt.y + 6);
     ctx.lineTo(pt.x, pt.y + 11);
     ctx.stroke();
-    ctx.textAlign = slot === 0 ? "left" : slot === 95 ? "right" : "center";
-    ctx.fillText(label, pt.x, pt.y + 15);
+    ctx.textAlign = tick.align;
+    ctx.fillText(tick.label, pt.x, pt.y + 15);
   }
   ctx.restore();
 

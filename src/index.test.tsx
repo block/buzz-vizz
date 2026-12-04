@@ -2720,7 +2720,7 @@ describe("xyz.block.buzz-vizz", () => {
     }
   });
 
-  it("22. Pulsar model & renderer compute Unknown Pleasures ridgelines, scaling, occlusion hit-testing, and live Today updates", async () => {
+  it("22. Pulsar model & renderer compute Unknown Pleasures weekly/daily ridgelines, scaling, occlusion hit-testing, and 3D-to-2D morph", async () => {
     setupDomMocks();
     const {
       buildPulsarSeries,
@@ -2728,6 +2728,7 @@ describe("xyz.block.buzz-vizz", () => {
       normalizeAmplitude,
       pickMarginLabelIndices,
       sampleRidgeProfile,
+      WEEK_SLOTS,
     } = await import("./art-pulsar-model");
     const {
       computePulsarLayout,
@@ -2742,21 +2743,27 @@ describe("xyz.block.buzz-vizz", () => {
     const { midnight } = await import("./art-drafting-lib");
     const { SLOTS } = await import("./art-drafting-history");
 
-    // 1. Smoothing & normalization invariants
+    // 1. Gaussian smoothing & normalization invariants
     const spike = new Uint16Array(SLOTS);
     spike[48] = 100;
-    const smoothed = sampleRidgeProfile(spike);
-    expect(smoothed[48]).toBeCloseTo(64, 3);
-    expect(smoothed[47]).toBeCloseTo(18, 3);
-    expect(smoothed[49]).toBeCloseTo(18, 3);
+    const smoothed = sampleRidgeProfile(spike, 1.5);
+    expect(smoothed[48]).toBeGreaterThan(smoothed[47]);
+    expect(smoothed[47]).toBeCloseTo(smoothed[49], 4);
+    expect(smoothed[47]).toBeGreaterThan(smoothed[46]);
     expect(smoothed[0]).toBe(0);
+    const totalMass = Array.from(smoothed).reduce((acc, v) => acc + v, 0);
+    expect(totalMass).toBeCloseTo(100, 1);
+
     expect(normalizeAmplitude(0, 100, "sqrt")).toBe(0);
     expect(normalizeAmplitude(25, 100, "sqrt")).toBeCloseTo(0.5, 4);
     expect(normalizeAmplitude(25, 100, "linear")).toBeCloseTo(0.25, 4);
+    expect(normalizeAmplitude(25, 100, "peak")).toBeLessThan(0.25);
+    expect(normalizeAmplitude(100, 100, "peak")).toBeCloseTo(1, 4);
     expect(normalizeAmplitude(25, 100, "log")).toBeGreaterThan(0.25);
-    expect(formatSlotRange(48)).toBe("12:00–12:15");
+    expect(formatSlotRange(48, "day")).toBe("12:00–12:15");
+    expect(formatSlotRange(3 * 24 + 12, "week")).toBe("Wed 12:00–13:00");
 
-    // 2. Build series with 40 historical days + Today, slice to 30d window, and flip order
+    // 2. Build series with 40 historical days + Today across both Week (default) and Day grains
     const nowSec = Math.floor(new Date(2026, 11, 4, 14, 20, 0).getTime() / 1000);
     const todayStart = midnight(nowSec);
     const historyDays = Array.from({ length: 40 }, (_, i) => {
@@ -2787,16 +2794,35 @@ describe("xyz.block.buzz-vizz", () => {
       agents: [2, 3],
     };
 
+    // Default week grain: Sun -> Sat, 168 hourly buckets, This Week at front
+    const sWeek = buildPulsarSeries({
+      historyDays,
+      todayRow,
+      nowSec,
+      grain: "week",
+      metric: "all",
+      windowCount: 0,
+      order: "newest-front",
+    });
+    expect(sWeek.days.length).toBeGreaterThanOrEqual(6);
+    expect(sWeek.days[0].slotCount).toBe(WEEK_SLOTS);
+    expect(sWeek.days[sWeek.days.length - 1].isCurrent).toBe(true);
+    expect(sWeek.days[0].start).toBeLessThan(sWeek.days[sWeek.days.length - 1].start);
+    expect(sWeek.summary.grain).toBe("week");
+    expect(sWeek.summary.rowCount).toBe(sWeek.days.length);
+
+    // Day grain: slice to 30d window and flip order
     const s30 = buildPulsarSeries({
       historyDays,
       todayRow,
       nowSec,
+      grain: "day",
       metric: "all",
       windowDays: 30,
       order: "newest-front",
     });
     expect(s30.days).toHaveLength(30);
-    expect(s30.days[s30.days.length - 1].isToday).toBe(true);
+    expect(s30.days[s30.days.length - 1].isCurrent).toBe(true);
     expect(s30.days[0].start).toBeLessThan(s30.days[s30.days.length - 1].start);
     expect(s30.summary.dayCount).toBe(30);
     expect(s30.summary.ceiling).toBeGreaterThan(0);
@@ -2805,14 +2831,15 @@ describe("xyz.block.buzz-vizz", () => {
       historyDays,
       todayRow,
       nowSec,
+      grain: "day",
       metric: "split",
       windowDays: 30,
       order: "oldest-front",
     });
-    expect(sOldest.days[0].isToday).toBe(true);
+    expect(sOldest.days[0].isCurrent).toBe(true);
     expect(sOldest.days[0].secondaryProfile).not.toBeNull();
 
-    // 3. Margin labels never crowd and always preserve Today
+    // 3. Margin labels never crowd and always preserve current row
     const labels = pickMarginLabelIndices(s30.days, 12, 22);
     expect(labels.has(s30.days.length - 1)).toBe(true);
     expect(labels.size).toBeGreaterThan(2);
@@ -2824,6 +2851,30 @@ describe("xyz.block.buzz-vizz", () => {
     expect(computeRowLineProgress(1, 0.45)).toBeGreaterThan(computeRowLineProgress(0, 0.45));
 
     const ctx = makeCanvasCtxMock() as unknown as CanvasRenderingContext2D;
+    // Weekly render (168 hourly buckets, linear scale)
+    const weekLayout = renderPulsarCanvas({
+      ctx,
+      width: 900,
+      height: 680,
+      dpr: 2,
+      days: sWeek.days,
+      ceiling: sWeek.summary.ceiling,
+      grain: "week",
+      metric: "all",
+      scale: "linear",
+      relief: 4.6,
+      morph: 1,
+      yaw: DEFAULT_3D_YAW,
+      pitch: DEFAULT_3D_PITCH,
+      light: false,
+      compact: false,
+      focusIndex: sWeek.days.length - 1,
+      hoverSlot: 5 * 24 + 14,
+      nowSlot: 5 * 24 + 14,
+      livePulse: 0.6,
+    });
+    expect(weekLayout.plotRight).toBeGreaterThan(weekLayout.plotLeft);
+
     const layout = renderPulsarCanvas({
       ctx,
       width: 900,
@@ -2831,8 +2882,9 @@ describe("xyz.block.buzz-vizz", () => {
       dpr: 2,
       days: s30.days,
       ceiling: s30.summary.ceiling,
+      grain: "day",
       metric: "all",
-      scale: "sqrt",
+      scale: "peak",
       relief: 4.6,
       morph: 1,
       yaw: DEFAULT_3D_YAW,
@@ -2851,10 +2903,11 @@ describe("xyz.block.buzz-vizz", () => {
       width: 900,
       height: 680,
       dpr: 2,
-      days: s30.days,
-      ceiling: s30.summary.ceiling,
+      days: sWeek.days,
+      ceiling: sWeek.summary.ceiling,
+      grain: "week",
       metric: "all",
-      scale: "sqrt",
+      scale: "linear",
       relief: 4.6,
       morph: 0,
       yaw: DEFAULT_3D_YAW,
@@ -2863,7 +2916,7 @@ describe("xyz.block.buzz-vizz", () => {
       compact: false,
       focusIndex: null,
       hoverSlot: null,
-      nowSlot: 56,
+      nowSlot: 5 * 24 + 14,
       livePulse: 0,
     });
     renderPulsarCanvas({
@@ -2873,6 +2926,7 @@ describe("xyz.block.buzz-vizz", () => {
       dpr: 1,
       days: sOldest.days,
       ceiling: sOldest.summary.ceiling,
+      grain: "day",
       metric: "split",
       scale: "log",
       relief: 5.0,
@@ -2887,18 +2941,18 @@ describe("xyz.block.buzz-vizz", () => {
       livePulse: 0,
     });
 
-    const p2d = projectPulsarPoint(slotToX(48, layout), 0, 0, layout, 1, DEFAULT_3D_YAW, DEFAULT_3D_PITCH);
-    expect(p2d.x).toBeCloseTo(slotToX(48, layout), 4);
+    const p2d = projectPulsarPoint(slotToX(48, layout, SLOTS), 0, 0, layout, 1, DEFAULT_3D_YAW, DEFAULT_3D_PITCH);
+    expect(p2d.x).toBeCloseTo(slotToX(48, layout, SLOTS), 4);
     expect(p2d.y).toBeCloseTo(layout.topY, 4);
 
     const todayIdx = s30.days.length - 1;
     const todayBaseY = layout.topY + todayIdx * layout.rowStep;
     const hitToday = hitTestPulsar(
-      slotToX(56, layout),
+      slotToX(56, layout, SLOTS),
       todayBaseY - 4,
       s30.days,
       s30.summary.ceiling,
-      "sqrt",
+      "linear",
       layout,
       1,
       DEFAULT_3D_YAW,
@@ -2977,8 +3031,18 @@ describe("xyz.block.buzz-vizz", () => {
 
     const view = render(React.createElement(Harness));
     await waitFor(() => expect(view.container.textContent).toContain("PULSAR"));
+    expect(view.container.textContent).toContain("Week");
+    expect(view.container.textContent).toContain("Day");
+    expect(view.container.textContent).toContain("Peak");
     expect(view.container.textContent).toContain("Split");
-    expect(view.container.textContent).toContain("80d");
+    expect(view.container.textContent).toContain("16w");
+
+    // Switching to Day grain exposes daily window presets (80d)
+    const dayBtn = Array.from(view.container.querySelectorAll("button")).find(
+      (b) => b.textContent === "Day",
+    )!;
+    fireEvent.click(dayBtn);
+    await waitFor(() => expect(view.container.textContent).toContain("80d"));
 
     // Emit a live agent message and confirm Today's message count updates immediately
     await act(async () => {

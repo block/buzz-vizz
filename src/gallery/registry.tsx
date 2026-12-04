@@ -111,13 +111,13 @@ export const VIZ_REGISTRY = [
   defineViz({
     id: "pulsar",
     title: "Pulsar",
-    subtitle: "Daily stacked ridgeline of relay pulses",
+    subtitle: "Weekly stacked ridgeline of relay pulses",
     cadence: "Live + 24h",
     requires: ["live", "dayHistory"],
     thumbnailSpec: {
       motion: "subtle",
       aspectRatio: "1/1",
-      caption: "Stacked Unknown Pleasures ridgelines where each row is a day of quarter-hour relay activity",
+      caption: "Stacked Unknown Pleasures ridgelines where each row is a week (Sun–Sat) of hourly relay activity",
     },
     Thumbnail: PulsarThumbnail,
     Component: (props) => <PulsarVignette {...props} />,

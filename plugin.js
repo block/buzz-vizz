@@ -18487,7 +18487,6 @@ function TraceVignette({ channelId, channelName, focusEventId, compact = false, 
 		onClose: clearPin
 	}));
 }
-// src/art-pulsar-model.ts
 var WEEKDAY_SHORT = [
 	"Sun",
 	"Mon",
@@ -18496,6 +18495,15 @@ var WEEKDAY_SHORT = [
 	"Thu",
 	"Fri",
 	"Sat"
+];
+var WEEKDAY_CAPS = [
+	"SUN",
+	"MON",
+	"TUE",
+	"WED",
+	"THU",
+	"FRI",
+	"SAT"
 ];
 var MONTH_SHORT = [
 	"Jan",
@@ -18511,100 +18519,260 @@ var MONTH_SHORT = [
 	"Nov",
 	"Dec"
 ];
+/** Local Sunday 00:00 midnight (seconds) for the calendar week containing `sec`. */
+function weekStartSunday(sec) {
+	const d = /* @__PURE__ */ new Date(sec * 1e3);
+	d.setHours(0, 0, 0, 0);
+	d.setDate(d.getDate() - d.getDay());
+	return Math.floor(d.getTime() / 1e3);
+}
 /** Format a local midnight timestamp as concise month/day (e.g. "Dec 4"). */
-function formatShortDate(startSec, isToday = false) {
-	if (isToday) return "Today";
+function formatShortDate(startSec, isCurrent = false, grain = "day") {
+	if (isCurrent) return grain === "week" ? "This wk" : "Today";
 	const d = /* @__PURE__ */ new Date(startSec * 1e3);
 	return `${MONTH_SHORT[d.getMonth()]} ${d.getDate()}`;
 }
-/** Format a local midnight timestamp as full weekday + date (e.g. "Fri Dec 4"). */
-function formatFullDate(startSec, isToday = false) {
-	const d = /* @__PURE__ */ new Date(startSec * 1e3);
-	const base = `${WEEKDAY_SHORT[d.getDay()]} ${MONTH_SHORT[d.getMonth()]} ${d.getDate()}`;
-	return isToday ? `Today · ${base}` : base;
+/** Format a local midnight timestamp as full label for a week or day. */
+function formatFullRowLabel(startSec, isCurrent, grain) {
+	const d0 = /* @__PURE__ */ new Date(startSec * 1e3);
+	if (grain === "week") {
+		const d1 = new Date(d0.getFullYear(), d0.getMonth(), d0.getDate() + 6);
+		const left = `${MONTH_SHORT[d0.getMonth()]} ${d0.getDate()}`;
+		const right = d1.getMonth() === d0.getMonth() ? `${d1.getDate()}` : `${MONTH_SHORT[d1.getMonth()]} ${d1.getDate()}`;
+		return isCurrent ? `This week · ${left} – ${right}` : `Week of ${left} – ${right}`;
+	}
+	const base = `${WEEKDAY_SHORT[d0.getDay()]} ${MONTH_SHORT[d0.getMonth()]} ${d0.getDate()}`;
+	return isCurrent ? `Today · ${base}` : base;
 }
 /** Format a quarter-hour slot (0..95) as "HH:MM" (24h local time). */
-function formatSlotTime(slot) {
+function formatSlotTime(slot, grain = "day") {
+	if (grain === "week") {
+		const clamped = Math.max(0, Math.min(167, Math.floor(slot)));
+		const dayIdx = Math.floor(clamped / 24);
+		const hr = clamped % 24;
+		return `${WEEKDAY_SHORT[dayIdx]} ${String(hr).padStart(2, "0")}:00`;
+	}
 	const totalMin = Math.max(0, Math.min(95, Math.floor(slot))) * 15;
 	return `${String(Math.floor(totalMin / 60)).padStart(2, "0")}:${String(totalMin % 60).padStart(2, "0")}`;
 }
-/** Format a quarter-hour slot range as "HH:MM–HH:MM". */
-function formatSlotRange(slot) {
+/** Format a bucket range for the inspector ("Thu Dec 3 · 14:00–15:00" for week, "14:15–14:30" for day). */
+function formatSlotRange(slot, grain = "day", rowStartSec) {
+	if (grain === "week") {
+		const clamped = Math.max(0, Math.min(167, Math.floor(slot)));
+		const dayIdx = Math.floor(clamped / 24);
+		const hr = clamped % 24;
+		const h0 = String(hr).padStart(2, "0");
+		const h1 = String(hr + 1).padStart(2, "0");
+		if (typeof rowStartSec === "number") {
+			const d = /* @__PURE__ */ new Date(rowStartSec * 1e3);
+			d.setHours(0, 0, 0, 0);
+			d.setDate(d.getDate() + dayIdx);
+			return `${WEEKDAY_SHORT[d.getDay()]} ${MONTH_SHORT[d.getMonth()]} ${d.getDate()} · ${h0}:00–${h1}:00`;
+		}
+		return `${WEEKDAY_SHORT[dayIdx]} ${h0}:00–${h1}:00`;
+	}
 	const startMin = Math.max(0, Math.min(95, Math.floor(slot))) * 15;
 	const endMin = startMin + 15;
 	return `${String(Math.floor(startMin / 60)).padStart(2, "0")}:${String(startMin % 60).padStart(2, "0")}–${String(Math.floor(endMin / 60)).padStart(2, "0")}:${String(endMin % 60).padStart(2, "0")}`;
+}
+/** Return the current local slot index for the active grain. */
+function currentSlotForGrain(nowSec, grain) {
+	const d = /* @__PURE__ */ new Date(nowSec * 1e3);
+	if (grain === "week") return Math.max(0, Math.min(167, d.getDay() * 24 + d.getHours()));
+	return slotForTimestamp(nowSec, midnight(nowSec));
 }
 /** Return the current local quarter-hour slot (0..95) for a given Unix timestamp in seconds. */
 function slotForTimestamp(sec, dayStartSec) {
 	const elapsed = Math.max(0, sec - dayStartSec);
 	return Math.max(0, Math.min(95, Math.floor(elapsed / 900)));
 }
+/** Axis ticks and subtle vertical guide slots for the chosen grain. */
+function getAxisSpec(grain) {
+	if (grain === "week") return {
+		slotCount: 168,
+		ticks: WEEKDAY_CAPS.map((label, dayIdx) => ({
+			slot: dayIdx * 24 + 12,
+			label,
+			align: "center"
+		})),
+		guideSlots: [
+			24,
+			48,
+			72,
+			96,
+			120,
+			144
+		]
+	};
+	return {
+		slotCount: 96,
+		ticks: [
+			{
+				slot: 0,
+				label: "00:00",
+				align: "left"
+			},
+			{
+				slot: 24,
+				label: "06:00",
+				align: "center"
+			},
+			{
+				slot: 48,
+				label: "12:00",
+				align: "center"
+			},
+			{
+				slot: 72,
+				label: "18:00",
+				align: "center"
+			},
+			{
+				slot: 95,
+				label: "24:00",
+				align: "right"
+			}
+		],
+		guideSlots: [
+			24,
+			48,
+			72
+		]
+	};
+}
 /**
-* Light 3-tap symmetric smoothing `[0.18, 0.64, 0.18]` across the 96 quarter-hour slots.
-* Preserves sharp, craggy pulsar peaks while removing single-bin aliasing.
-* Does NOT wrap midnight so 00:00 and 24:00 edges remain faithful to the day boundary.
+* Gaussian KDE-like smoothing kernel across horizontal buckets.
+* Removes high-frequency bin jitter so peaks rise as clean, sculptural mountain silhouettes
+* out of calm baselines rather than choppy static.
 */
-function sampleRidgeProfile(raw) {
+function sampleRidgeProfile(raw, sigma = 1.6) {
 	const n = raw.length;
 	const out = new Float32Array(n);
 	if (n === 0) return out;
+	const radius = Math.max(1, Math.ceil(sigma * 2.8));
+	const weights = new Float64Array(radius * 2 + 1);
+	let wSum = 0;
+	for (let k = -radius; k <= radius; k++) {
+		const w = Math.exp(-(k * k) / (2 * sigma * sigma));
+		weights[k + radius] = w;
+		wSum += w;
+	}
 	for (let i = 0; i < n; i++) {
-		const prev = i > 0 ? raw[i - 1] : 0;
-		const cur = raw[i];
-		const next = i + 1 < n ? raw[i + 1] : 0;
-		out[i] = Math.max(0, .18 * prev + .64 * cur + .18 * next);
+		let acc = 0;
+		for (let k = -radius; k <= radius; k++) {
+			const idx = i + k;
+			if (idx >= 0 && idx < n) acc += raw[idx] * weights[k + radius];
+		}
+		out[i] = Math.max(0, acc / wSum);
 	}
 	return out;
 }
 /**
 * Normalize a non-negative ridge value against `ceiling` into `[0, 1]` using the selected curve.
-* - `sqrt`: balanced alpine relief — quiet days stay readable without clipping big peaks
-* - `linear`: raw proportional height
-* - `log`: high dynamic range — reveals overnight whispers and weekend activity
+* - `linear`: honest proportional peaks with calm quiet baselines (default)
+* - `peak`: power curve (`v^1.38`) suppressing background hum so dramatic bursts tower cleanly
+* - `sqrt`: balanced lift for quiet periods
+* - `log`: high dynamic range for sparse overnight signals
 */
 function normalizeAmplitude(value, ceiling, scale) {
 	const v = Math.max(0, value);
 	const top = Math.max(1e-6, ceiling);
 	if (v <= 0) return 0;
-	if (scale === "linear") return Math.min(1, v / top);
+	const ratio = Math.min(1, v / top);
+	if (scale === "linear") return ratio;
+	if (scale === "peak") return Math.pow(ratio, 1.38);
 	if (scale === "log") return Math.min(1, Math.log1p(v) / Math.log1p(top));
-	return Math.min(1, Math.sqrt(Math.min(1, v / top)));
+	return Math.sqrt(ratio);
 }
 function sumTyped(arr) {
 	let s = 0;
 	for (let i = 0; i < arr.length; i++) s += arr[i];
 	return s;
 }
-function combinedSlots(human, agent) {
-	const out = /* @__PURE__ */ new Float32Array(96);
-	for (let i = 0; i < 96; i++) out[i] = (human[i] ?? 0) + (agent[i] ?? 0);
+function combinedTyped(a, b) {
+	const out = new Float32Array(a.length);
+	for (let i = 0; i < a.length; i++) out[i] = (a[i] ?? 0) + (b[i] ?? 0);
 	return out;
 }
 /**
-* Merge historical `dayHistory` rows with an optional live Today row, slice to the chosen window,
-* compute smoothed profiles, peak stats, global ceiling, and return the ordered stack ready to render.
+* Merge historical `dayHistory` rows with an optional live Today row, aggregate into either
+* Sunday-anchored calendar weeks (168 hourly buckets) or individual days (96 quarter-hour buckets),
+* smooth with a Gaussian kernel, slice to the chosen window, and compute global ceiling & summary.
 */
 function buildPulsarSeries(params) {
-	const todayStart = midnight(params.nowSec ?? Math.floor(Date.now() / 1e3));
+	const grain = params.grain ?? "week";
+	const nowSec = params.nowSec ?? Math.floor(Date.now() / 1e3);
+	const todayStart = midnight(nowSec);
+	const thisWeekStart = weekStartSunday(nowSec);
+	const maxRows = params.windowCount ?? params.windowDays ?? 0;
 	const byStart = /* @__PURE__ */ new Map();
 	for (const row of params.historyDays) byStart.set(row.start, row);
 	if (params.todayRow) byStart.set(params.todayRow.start, params.todayRow);
-	let sorted = [...byStart.values()].sort((a, b) => a.start - b.start);
+	let sortedDays = [...byStart.values()].sort((a, b) => a.start - b.start);
 	let firstNonEmpty = 0;
-	while (firstNonEmpty < sorted.length - 1 && sorted[firstNonEmpty].total === 0) firstNonEmpty++;
-	if (firstNonEmpty > 0) sorted = sorted.slice(firstNonEmpty);
-	if (params.windowDays > 0 && sorted.length > params.windowDays) sorted = sorted.slice(sorted.length - params.windowDays);
+	while (firstNonEmpty < sortedDays.length - 1 && sortedDays[firstNonEmpty].total === 0) firstNonEmpty++;
+	if (firstNonEmpty > 0) sortedDays = sortedDays.slice(firstNonEmpty);
+	let rawRows;
+	if (grain === "week") {
+		const weeks = /* @__PURE__ */ new Map();
+		for (const dRow of sortedDays) {
+			const ws = weekStartSunday(dRow.start);
+			let wk = weeks.get(ws);
+			if (!wk) {
+				wk = {
+					start: ws,
+					human: /* @__PURE__ */ new Uint32Array(168),
+					agent: /* @__PURE__ */ new Uint32Array(168),
+					humanAuthors: /* @__PURE__ */ new Set(),
+					agentAuthors: /* @__PURE__ */ new Set()
+				};
+				weeks.set(ws, wk);
+			}
+			const dow = (/* @__PURE__ */ new Date(dRow.start * 1e3)).getDay();
+			for (let hr = 0; hr < 24; hr++) {
+				const dst = dow * 24 + hr;
+				const q0 = hr * 4;
+				wk.human[dst] += (dRow.human[q0] ?? 0) + (dRow.human[q0 + 1] ?? 0) + (dRow.human[q0 + 2] ?? 0) + (dRow.human[q0 + 3] ?? 0);
+				wk.agent[dst] += (dRow.agent[q0] ?? 0) + (dRow.agent[q0 + 1] ?? 0) + (dRow.agent[q0 + 2] ?? 0) + (dRow.agent[q0 + 3] ?? 0);
+			}
+			for (const h of dRow.humans) wk.humanAuthors.add(h);
+			for (const a of dRow.agents) wk.agentAuthors.add(a);
+		}
+		rawRows = [...weeks.values()].sort((a, b) => a.start - b.start).map((wk) => ({
+			start: wk.start,
+			slotCount: 168,
+			isCurrent: wk.start === thisWeekStart,
+			isWeekend: false,
+			weekday: 0,
+			human: wk.human,
+			agent: wk.agent,
+			humanAuthors: wk.humanAuthors.size,
+			agentAuthors: wk.agentAuthors.size
+		}));
+	} else rawRows = sortedDays.map((row) => {
+		const weekday = (/* @__PURE__ */ new Date(row.start * 1e3)).getDay();
+		return {
+			start: row.start,
+			slotCount: 96,
+			isCurrent: row.start === todayStart,
+			isWeekend: weekday === 0 || weekday === 6,
+			weekday,
+			human: Uint32Array.from(row.human),
+			agent: Uint32Array.from(row.agent),
+			humanAuthors: row.humans.length,
+			agentAuthors: row.agents.length
+		};
+	});
+	if (maxRows > 0 && rawRows.length > maxRows) rawRows = rawRows.slice(rawRows.length - maxRows);
+	const smoothSigma = grain === "week" ? 1.45 : 2;
 	let ceiling = 1;
 	let totalMessages = 0;
 	let humanMessages = 0;
 	let agentMessages = 0;
-	let busiestDay = null;
+	let busiestRow = null;
 	let peakSlotOverall = 0;
 	let peakSlotValue = 0;
-	const built = sorted.map((row) => {
-		const weekday = (/* @__PURE__ */ new Date(row.start * 1e3)).getDay();
-		const isWeekend = weekday === 0 || weekday === 6;
-		const isToday = row.start === todayStart;
+	const built = rawRows.map((row) => {
 		const humanTotal = sumTyped(row.human);
 		const agentTotal = sumTyped(row.agent);
 		const total = humanTotal + agentTotal;
@@ -18622,14 +18790,14 @@ function buildPulsarSeries(params) {
 			secondaryRaw = row.agent;
 			metricTotal = total;
 		} else {
-			primaryRaw = combinedSlots(row.human, row.agent);
+			primaryRaw = combinedTyped(row.human, row.agent);
 			metricTotal = total;
 		}
-		const primaryProfile = sampleRidgeProfile(primaryRaw);
-		const secondaryProfile = secondaryRaw ? sampleRidgeProfile(secondaryRaw) : null;
+		const primaryProfile = sampleRidgeProfile(primaryRaw, smoothSigma);
+		const secondaryProfile = secondaryRaw ? sampleRidgeProfile(secondaryRaw, smoothSigma) : null;
 		let peakSlot = 0;
 		let peakCount = 0;
-		for (let q = 0; q < 96; q++) {
+		for (let q = 0; q < row.slotCount; q++) {
 			const rawCount = params.metric === "humans" ? row.human[q] ?? 0 : params.metric === "agents" ? row.agent[q] ?? 0 : (row.human[q] ?? 0) + (row.agent[q] ?? 0);
 			if (rawCount > peakCount) {
 				peakCount = rawCount;
@@ -18647,40 +18815,44 @@ function buildPulsarSeries(params) {
 		agentMessages += agentTotal;
 		const item = {
 			start: row.start,
-			isToday,
-			isWeekend,
-			weekday,
+			slotCount: row.slotCount,
+			isCurrent: row.isCurrent,
+			isWeekend: row.isWeekend,
+			weekday: row.weekday,
 			human: row.human,
 			agent: row.agent,
 			humanTotal,
 			agentTotal,
 			total,
-			humanAuthors: row.humans.length,
-			agentAuthors: row.agents.length,
+			humanAuthors: row.humanAuthors,
+			agentAuthors: row.agentAuthors,
 			primaryProfile,
 			secondaryProfile,
 			peakSlot,
 			peakCount,
 			metricTotal,
-			labelShort: formatShortDate(row.start, isToday),
-			labelFull: formatFullDate(row.start, isToday)
+			labelShort: formatShortDate(row.start, row.isCurrent, grain),
+			labelFull: formatFullRowLabel(row.start, row.isCurrent, grain)
 		};
-		if (!busiestDay || item.metricTotal > busiestDay.metricTotal) busiestDay = item;
+		if (!busiestRow || item.metricTotal > busiestRow.metricTotal) busiestRow = item;
 		return item;
 	});
 	const ordered = params.order === "oldest-front" ? [...built].reverse() : built;
-	const firstDay = built[0];
-	const lastDay = built[built.length - 1];
-	const dateRangeLabel = firstDay && lastDay ? firstDay.start === lastDay.start ? firstDay.labelShort : `${formatShortDate(firstDay.start, false)} – ${lastDay.labelShort}` : "No days yet";
+	const firstRow = built[0];
+	const lastRow = built[built.length - 1];
+	const dateRangeLabel = firstRow && lastRow ? firstRow.start === lastRow.start ? firstRow.labelShort : `${formatShortDate(firstRow.start, false, grain)} – ${lastRow.labelShort}` : "No data yet";
 	return {
 		days: ordered,
+		rows: ordered,
 		summary: {
+			grain,
+			rowCount: built.length,
 			dayCount: built.length,
 			totalMessages,
 			humanMessages,
 			agentMessages,
-			avgPerDay: built.length > 0 ? Math.round(totalMessages / built.length) : 0,
-			busiestDay,
+			avgPerRow: built.length > 0 ? Math.round(totalMessages / built.length) : 0,
+			busiestRow,
 			peakSlotOverall,
 			peakSlotValue,
 			ceiling,
@@ -18692,22 +18864,22 @@ function buildPulsarSeries(params) {
 * Determine which row indices should display a quiet date label in the left margin
 * so labels stay evenly spaced and never vertically collide.
 */
-function pickMarginLabelIndices(days, rowStepPx, minLabelGapPx = 22) {
+function pickMarginLabelIndices(rows, rowStepPx, minLabelGapPx = 22) {
 	const out = /* @__PURE__ */ new Set();
-	if (days.length === 0) return out;
+	if (rows.length === 0) return out;
 	const stride = Math.max(1, Math.ceil(minLabelGapPx / Math.max(1, rowStepPx)));
-	const todayIdx = days.findIndex((d) => d.isToday);
-	if (todayIdx >= 0) out.add(todayIdx);
+	const currentIdx = rows.findIndex((r) => r.isCurrent);
+	if (currentIdx >= 0) out.add(currentIdx);
 	let lastPicked = -1e400;
-	for (let i = 0; i < days.length; i++) {
-		if (todayIdx >= 0 && Math.abs(i - todayIdx) * rowStepPx < minLabelGapPx && i !== todayIdx) continue;
-		const isBoundary = i === 0 || i === days.length - 1;
-		const isMonday = days[i].weekday === 1;
+	for (let i = 0; i < rows.length; i++) {
+		if (currentIdx >= 0 && Math.abs(i - currentIdx) * rowStepPx < minLabelGapPx && i !== currentIdx) continue;
+		const isBoundary = i === 0 || i === rows.length - 1;
+		const isMonday = rows[i].weekday === 1;
 		const farEnough = (i - lastPicked) * rowStepPx >= minLabelGapPx;
 		if (i === 0) {
 			out.add(i);
 			lastPicked = i;
-		} else if (stride >= 5 && stride <= 9) {
+		} else if (stride >= 5 && stride <= 9 && rows[i].slotCount === 96) {
 			if (isMonday && farEnough) {
 				out.add(i);
 				lastPicked = i;
@@ -18773,37 +18945,37 @@ function computeRowLineProgress(u, morph) {
 	return smoothstep(wave - .15, wave + .15, u);
 }
 /** Compute responsive editorial frame & 3D stage geometry for the stacked ridgeline plot. */
-function computePulsarLayout(width, height, dayCount, relief, compact) {
+function computePulsarLayout(width, height, rowCount, relief, compact) {
 	const safeW = Math.max(240, width);
 	const safeH = Math.max(220, height);
 	const isNarrow = compact || safeW < 540;
-	const leftGutter = isNarrow ? 50 : 76;
+	const leftGutter = isNarrow ? 54 : 80;
 	const rightPad = isNarrow ? 18 : 44;
 	const bottomPad = isNarrow ? 44 : 52;
 	const topHeaderPad = isNarrow ? 56 : 64;
 	const availW = Math.max(160, safeW - leftGutter - rightPad);
-	const maxPrintW = isNarrow ? availW : Math.min(availW, Math.max(520, Math.min(820, safeH * .94)));
+	const maxPrintW = isNarrow ? availW : Math.min(availW, Math.max(560, Math.min(880, safeH * 1.05)));
 	const totalBlockW = maxPrintW + leftGutter;
 	const plotLeft = Math.max(12, (safeW - totalBlockW) / 2) + leftGutter;
 	const plotRight = plotLeft + maxPrintW;
-	const shoulder = Math.max(10, Math.min(34, maxPrintW * .048));
+	const shoulder = Math.max(10, Math.min(34, maxPrintW * .042));
 	const dataLeft = plotLeft + shoulder;
 	const dataRight = plotRight - shoulder;
 	const usableH = Math.max(120, safeH - topHeaderPad - bottomPad);
-	const count = Math.max(1, dayCount);
-	const maxPeakCap = Math.min(138, usableH * .24);
+	const count = Math.max(1, rowCount);
+	const maxPeakCap = Math.min(176, usableH * .29);
 	const rawStep = count > 1 ? (usableH - maxPeakCap) / (count - 1) : 28;
 	const rowStep = Math.max(3.4, Math.min(34, rawStep));
-	const peakHeight = Math.min(maxPeakCap, Math.max(26, rowStep * relief));
+	const peakHeight = Math.min(maxPeakCap, Math.max(30, rowStep * relief));
 	const stackH = count > 1 ? (count - 1) * rowStep : 0;
 	const slack = Math.max(0, usableH - (stackH + peakHeight));
 	const topY = topHeaderPad + peakHeight + slack * .42;
 	const bottomY = topY + stackH;
 	const cx3D = safeW * .5;
-	const cy3D = topHeaderPad + usableH * .58;
+	const cy3D = topHeaderPad + usableH * .59;
 	const scale3D = Math.min(safeW * .41, usableH * .58);
-	const worldPeakH = .48 * Math.max(.55, Math.min(1.65, relief / 4.6));
-	const worldDepth = Math.min(1.75, .55 + Math.min(count, 80) * .015);
+	const worldPeakH = .56 * Math.max(.55, Math.min(1.65, relief / 4.6));
+	const worldDepth = Math.min(1.75, .72 + Math.min(count, 40) * .025);
 	return {
 		width: safeW,
 		height: safeH,
@@ -18825,9 +18997,9 @@ function computePulsarLayout(width, height, dayCount, relief, compact) {
 		dayCount: count
 	};
 }
-/** 2D orthographic X coordinate for a slot index `q` in `[0, SLOTS - 1]`. */
-function slotToX(q, layout) {
-	const frac = (q + .5) / 96;
+/** 2D orthographic X coordinate for a slot index `q` in `[0, slotCount - 1]`. */
+function slotToX(q, layout, slotCount = 96) {
+	const frac = (q + .5) / Math.max(1, slotCount);
 	return layout.dataLeft + frac * (layout.dataRight - layout.dataLeft);
 }
 /**
@@ -18866,9 +19038,10 @@ function projectPulsarPoint(x2D, rowIdx, amp, layout, morph, yaw, pitch) {
 		persp: lerp(persp, 1, camT)
 	};
 }
-/** Build projected control vertices for one day ridge across `[plotLeft .. plotRight]`. */
+/** Build projected control vertices for one row across `[plotLeft .. plotRight]`. */
 function buildRidgePoints(profile, rowIdx, ceiling, scale, layout, morph, yaw, pitch) {
-	const len = 100;
+	const slotCount = profile.length;
+	const len = slotCount + 4;
 	const xs = new Float64Array(len);
 	const ys = new Float64Array(len);
 	const shoulderW = layout.dataLeft - layout.plotLeft;
@@ -18880,8 +19053,8 @@ function buildRidgePoints(profile, rowIdx, ceiling, scale, layout, morph, yaw, p
 	ys[1] = p1.y;
 	let minY = Math.min(p0.y, p1.y);
 	let maxY = Math.max(p0.y, p1.y);
-	for (let q = 0; q < 96; q++) {
-		const pt = projectPulsarPoint(slotToX(q, layout), rowIdx, normalizeAmplitude(profile[q], ceiling, scale), layout, morph, yaw, pitch);
+	for (let q = 0; q < slotCount; q++) {
+		const pt = projectPulsarPoint(slotToX(q, layout, slotCount), rowIdx, normalizeAmplitude(profile[q], ceiling, scale), layout, morph, yaw, pitch);
 		xs[q + 2] = pt.x;
 		ys[q + 2] = pt.y;
 		if (pt.y < minY) minY = pt.y;
@@ -18889,10 +19062,10 @@ function buildRidgePoints(profile, rowIdx, ceiling, scale, layout, morph, yaw, p
 	}
 	const pEnd1 = projectPulsarPoint(layout.plotRight - shoulderW * .65, rowIdx, 0, layout, morph, yaw, pitch);
 	const pEnd2 = projectPulsarPoint(layout.plotRight, rowIdx, 0, layout, morph, yaw, pitch);
-	xs[98] = pEnd1.x;
-	ys[98] = pEnd1.y;
-	xs[99] = pEnd2.x;
-	ys[99] = pEnd2.y;
+	xs[len - 2] = pEnd1.x;
+	ys[len - 2] = pEnd1.y;
+	xs[len - 1] = pEnd2.x;
+	ys[len - 1] = pEnd2.y;
 	if (pEnd2.y < minY) minY = pEnd2.y;
 	if (pEnd2.y > maxY) maxY = pEnd2.y;
 	return {
@@ -18929,11 +19102,12 @@ function closeRidgeToBaseline(ctx, geom, skirtPx = 1.5) {
 * Hit-test pointer `(x, y)` against the rendered ridgelines from front to back across
 * both 3D Stack, mid-morph, and flat 2D Lines views.
 */
-function hitTestPulsar(x, y, days, ceiling, scale, layout, morph = 1, yaw = DEFAULT_3D_YAW, pitch = DEFAULT_3D_PITCH) {
-	if (days.length === 0) return null;
+function hitTestPulsar(x, y, rows, ceiling, scale, layout, morph = 1, yaw = DEFAULT_3D_YAW, pitch = DEFAULT_3D_PITCH) {
+	if (rows.length === 0) return null;
 	let bestFallback = null;
-	for (let i = days.length - 1; i >= 0; i--) {
-		const d = days[i];
+	for (let i = rows.length - 1; i >= 0; i--) {
+		const d = rows[i];
+		const slotCount = d.slotCount;
 		const pL = projectPulsarPoint(layout.dataLeft, i, 0, layout, morph, yaw, pitch);
 		const pR = projectPulsarPoint(layout.dataRight, i, 0, layout, morph, yaw, pitch);
 		const pPlotL = projectPulsarPoint(layout.plotLeft, i, 0, layout, morph, yaw, pitch);
@@ -18943,8 +19117,8 @@ function hitTestPulsar(x, y, days, ceiling, scale, layout, morph = 1, yaw = DEFA
 		if (x < minX || x > maxX) continue;
 		const spanX = pR.x - pL.x;
 		const frac = Math.abs(spanX) > .001 ? clamp01((x - pL.x) / spanX) : .5;
-		const slot = Math.max(0, Math.min(95, Math.floor(frac * 96)));
-		const x2D = slotToX(slot, layout);
+		const slot = Math.max(0, Math.min(slotCount - 1, Math.floor(frac * slotCount)));
+		const x2D = slotToX(slot, layout, slotCount);
 		const pAmp = normalizeAmplitude(d.primaryProfile[slot], ceiling, scale);
 		const sAmp = d.secondaryProfile ? normalizeAmplitude(d.secondaryProfile[slot], ceiling, scale) : 0;
 		const basePt = projectPulsarPoint(x2D, i, 0, layout, morph, yaw, pitch);
@@ -18972,6 +19146,9 @@ function hitTestPulsar(x, y, days, ceiling, scale, layout, morph = 1, yaw = DEFA
 /** Render the complete Pulsar frame (3D Stack, sweeping morph, or 2D Unknown Pleasures lines). */
 function renderPulsarCanvas(params) {
 	const { ctx, width, height, dpr, days, ceiling, metric, scale, relief, morph, yaw, pitch, light, compact, focusIndex, hoverSlot, nowSlot, livePulse } = params;
+	const grain = params.grain ?? (days[0]?.slotCount === 168 ? "week" : "day");
+	const axisSpec = getAxisSpec(grain);
+	const slotCount = days[0]?.slotCount ?? axisSpec.slotCount;
 	const m = clamp01(morph);
 	const camT = smoothstep(0, .78, m);
 	const palette = light ? LIGHT_PALETTE : DARK_PALETTE;
@@ -19011,12 +19188,8 @@ function renderPulsarCanvas(params) {
 		ctx.strokeStyle = palette.grid;
 		ctx.lineWidth = 1;
 		ctx.setLineDash([2, 4]);
-		for (const q of [
-			24,
-			48,
-			72
-		]) {
-			const gx = Math.round(slotToX(q, layout)) + .5;
+		for (const q of axisSpec.guideSlots) {
+			const gx = Math.round(slotToX(q, layout, slotCount)) + .5;
 			ctx.beginPath();
 			ctx.moveTo(gx, layout.topY - Math.min(28, layout.peakHeight * .45));
 			ctx.lineTo(gx, layout.bottomY + 12);
@@ -19043,7 +19216,7 @@ function renderPulsarCanvas(params) {
 			rowIdx: i,
 			day
 		};
-		let envXs = geom.xs;
+		const envXs = geom.xs;
 		let envYs = geom.ys;
 		if (secGeom) {
 			envYs = new Float64Array(geom.len);
@@ -19123,7 +19296,7 @@ function renderPulsarCanvas(params) {
 		} else if (hasFocus) {
 			ctx.strokeStyle = palette.inkDim;
 			ctx.lineWidth = .95;
-		} else if (day.isToday) {
+		} else if (day.isCurrent) {
 			ctx.strokeStyle = metric === "agents" ? palette.agent : palette.todayInk;
 			ctx.lineWidth = lerp(1.65, 1.5, lineT);
 		} else {
@@ -19145,7 +19318,7 @@ function renderPulsarCanvas(params) {
 			traceRidgeCurve(ctx, secGeom.xs, secGeom.ys, secGeom.len);
 			ctx.strokeStyle = isFocused ? palette.agent : hasFocus ? palette.accentSoft : palette.agent;
 			ctx.globalAlpha = isFocused ? 1 : hasFocus ? .35 : day.isWeekend ? .62 : .9;
-			ctx.lineWidth = isFocused ? 1.85 : day.isToday ? 1.45 : 1.15;
+			ctx.lineWidth = isFocused ? 1.85 : day.isCurrent ? 1.45 : 1.15;
 			ctx.stroke();
 			ctx.restore();
 		}
@@ -19162,15 +19335,15 @@ function renderPulsarCanvas(params) {
 		if (labelIndices.has(i) || isFocused) {
 			ctx.save();
 			ctx.globalAlpha = labelAlpha;
-			ctx.font = `${isFocused || day.isToday ? "600 " : "400 "}${labelFontSize}px ${monoFont}`;
+			ctx.font = `${isFocused || day.isCurrent ? "600 " : "400 "}${labelFontSize}px ${monoFont}`;
 			ctx.textAlign = "right";
 			ctx.textBaseline = "middle";
-			ctx.fillStyle = isFocused ? palette.accent : day.isToday ? palette.todayInk : hasFocus ? palette.inkFaint : palette.inkMuted;
+			ctx.fillStyle = isFocused ? palette.accent : day.isCurrent ? palette.todayInk : hasFocus ? palette.inkFaint : palette.inkMuted;
 			ctx.fillText(day.labelShort.toUpperCase(), geom.baseLeftX - (layout.compact ? 8 : 12), geom.baseLeftY);
 			ctx.restore();
 		}
-		if (day.isToday && nowSlot >= 0 && nowSlot < 96) {
-			const bx2D = slotToX(nowSlot, layout);
+		if (day.isCurrent && nowSlot >= 0 && nowSlot < day.slotCount) {
+			const bx2D = slotToX(nowSlot, layout, day.slotCount);
 			const pVal = normalizeAmplitude(day.primaryProfile[nowSlot], ceiling, scale);
 			const sVal = day.secondaryProfile ? normalizeAmplitude(day.secondaryProfile[nowSlot], ceiling, scale) : 0;
 			const bPt = projectPulsarPoint(bx2D, i, Math.max(pVal, sVal), layout, m, yaw, pitch);
@@ -19202,8 +19375,9 @@ function renderPulsarCanvas(params) {
 		traceRidgeCurve(ctx, focusedGeom.geom.xs, focusedGeom.geom.ys, focusedGeom.geom.len);
 		ctx.stroke();
 		ctx.restore();
-		const activeSlot = hoverSlot !== null ? hoverSlot : focusedGeom.day.peakSlot;
-		const cx2D = slotToX(activeSlot, layout);
+		const fSlots = focusedGeom.day.slotCount;
+		const activeSlot = Math.max(0, Math.min(fSlots - 1, hoverSlot !== null ? hoverSlot : focusedGeom.day.peakSlot));
+		const cx2D = slotToX(activeSlot, layout, fSlots);
 		const primaryAmp = normalizeAmplitude(focusedGeom.day.primaryProfile[activeSlot], ceiling, scale);
 		const secAmp = focusedGeom.day.secondaryProfile ? normalizeAmplitude(focusedGeom.day.secondaryProfile[activeSlot], ceiling, scale) : 0;
 		const peakPt = projectPulsarPoint(cx2D, focusedGeom.rowIdx, Math.max(primaryAmp, secAmp), layout, m, yaw, pitch);
@@ -19234,48 +19408,50 @@ function renderPulsarCanvas(params) {
 		ctx.restore();
 	}
 	const frontIdx = days.length - 1;
-	const ticks = [
-		[0, "00:00"],
-		[24, "06:00"],
-		[48, "12:00"],
-		[72, "18:00"],
-		[95, "24:00"]
-	];
 	ctx.save();
 	ctx.font = `400 ${labelFontSize}px ${monoFont}`;
 	ctx.fillStyle = palette.inkMuted;
 	ctx.strokeStyle = palette.inkFaint;
 	ctx.lineWidth = 1;
 	ctx.textBaseline = "top";
-	for (const [slot, label] of ticks) {
-		const pt = projectPulsarPoint(slot === 0 ? layout.dataLeft : slot === 95 ? layout.dataRight : slotToX(slot, layout), frontIdx, 0, layout, m, yaw, pitch);
+	for (const tick of axisSpec.ticks) {
+		const pt = projectPulsarPoint(grain === "day" && tick.slot === 0 ? layout.dataLeft : grain === "day" && tick.slot === slotCount - 1 ? layout.dataRight : slotToX(tick.slot, layout, slotCount), frontIdx, 0, layout, m, yaw, pitch);
 		ctx.beginPath();
 		ctx.moveTo(pt.x, pt.y + 6);
 		ctx.lineTo(pt.x, pt.y + 11);
 		ctx.stroke();
-		ctx.textAlign = slot === 0 ? "left" : slot === 95 ? "right" : "center";
-		ctx.fillText(label, pt.x, pt.y + 15);
+		ctx.textAlign = tick.align;
+		ctx.fillText(tick.label, pt.x, pt.y + 15);
 	}
 	ctx.restore();
 	ctx.restore();
 	return layout;
 }
 // src/art-pulsar.tsx
+var GRAIN_OPTIONS = [{
+	id: "week",
+	label: "Week",
+	title: "One line per calendar week (Sun → Sat, hourly) (w)"
+}, {
+	id: "day",
+	label: "Day",
+	title: "One line per day (00:00 → 24:00, 15m) (w)"
+}];
 var METRIC_OPTIONS = [
 	{
 		id: "all",
 		label: "All",
-		title: "Total kind 9 messages per 15 minutes (1)"
+		title: "Total kind 9 messages (1)"
 	},
 	{
 		id: "humans",
 		label: "Humans",
-		title: "Human messages per 15 minutes (2)"
+		title: "Human messages (2)"
 	},
 	{
 		id: "agents",
 		label: "Agents",
-		title: "Agent messages per 15 minutes (3)"
+		title: "Agent messages (3)"
 	},
 	{
 		id: "split",
@@ -19283,7 +19459,24 @@ var METRIC_OPTIONS = [
 		title: "Overlay human (ink) and agent (gold) ridges (4)"
 	}
 ];
-var WINDOW_OPTIONS = [
+var WEEK_WINDOW_OPTIONS = [
+	{
+		id: 8,
+		label: "8w",
+		title: "Last 8 weeks"
+	},
+	{
+		id: 16,
+		label: "16w",
+		title: "Last 16 weeks"
+	},
+	{
+		id: 0,
+		label: "All",
+		title: "All observed relay weeks"
+	}
+];
+var DAY_WINDOW_OPTIONS = [
 	{
 		id: 30,
 		label: "30d",
@@ -19302,19 +19495,24 @@ var WINDOW_OPTIONS = [
 	{
 		id: 0,
 		label: "All",
-		title: "All observed relay history"
+		title: "All observed relay days"
 	}
 ];
 var SCALE_OPTIONS = [
 	{
-		id: "sqrt",
-		label: "Sqrt",
-		title: "Square-root amplitude (balanced relief)"
-	},
-	{
 		id: "linear",
 		label: "Linear",
-		title: "Linear raw count amplitude"
+		title: "Linear amplitude (sharp natural peaks)"
+	},
+	{
+		id: "peak",
+		label: "Peak",
+		title: "Exaggerated peaks (suppresses low background noise)"
+	},
+	{
+		id: "sqrt",
+		label: "Sqrt",
+		title: "Square-root amplitude (balanced lift)"
 	},
 	{
 		id: "log",
@@ -19348,11 +19546,23 @@ function PulsarVignette({ observer, compact = false, onControls }) {
 	const [progress, setProgress] = React.useState(() => ({ ...dayHistory.progress }));
 	const [todayRow, setTodayRow] = React.useState(null);
 	const [todayLoading, setTodayLoading] = React.useState(false);
+	const [grain, setGrain] = React.useState("week");
 	const [metric, setMetric] = React.useState("all");
-	const [windowDays, setWindowDays] = React.useState(80);
-	const [scale, setScale] = React.useState("sqrt");
+	const [windowCount, setWindowCount] = React.useState(0);
+	const [scale, setScale] = React.useState("linear");
 	const [relief, setRelief] = React.useState(4.6);
 	const [order, setOrder] = React.useState("newest-front");
+	const selectGrain = React.useCallback((next) => {
+		setGrain((cur) => {
+			if (cur === next) return cur;
+			setWindowCount(next === "week" ? 0 : 80);
+			setPinnedIdx(null);
+			setHoverIdx(null);
+			setHoverSlot(null);
+			setNowSlot(currentSlotForGrain(Math.floor(Date.now() / 1e3), next));
+			return next;
+		});
+	}, []);
 	const prefersReduced = typeof window !== "undefined" && Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches);
 	const [morph, setMorph] = React.useState(() => prefersReduced ? 1 : 0);
 	const [yaw, setYaw] = React.useState(DEFAULT_3D_YAW);
@@ -19367,8 +19577,7 @@ function PulsarVignette({ observer, compact = false, onControls }) {
 	});
 	const [isLight, setIsLight] = React.useState(() => isHostLightTheme());
 	const [nowSlot, setNowSlot] = React.useState(() => {
-		const nowSec = Math.floor(Date.now() / 1e3);
-		return slotForTimestamp(nowSec, midnight(nowSec));
+		return currentSlotForGrain(Math.floor(Date.now() / 1e3), "week");
 	});
 	const pulseRef = React.useRef(0);
 	const pulseRafRef = React.useRef(0);
@@ -19518,12 +19727,14 @@ function PulsarVignette({ observer, compact = false, onControls }) {
 		foldEventsIntoToday
 	]);
 	React.useEffect(() => {
-		const id = window.setInterval(() => {
+		const updateNow = () => {
 			const nowSec = Math.floor(Date.now() / 1e3);
-			setNowSlot(slotForTimestamp(nowSec, midnight(nowSec)));
-		}, 3e4);
+			setNowSlot(currentSlotForGrain(nowSec, grain));
+		};
+		updateNow();
+		const id = window.setInterval(updateNow, 3e4);
 		return () => window.clearInterval(id);
-	}, []);
+	}, [grain]);
 	React.useEffect(() => {
 		const el = wrapRef.current;
 		if (!el) return;
@@ -19543,19 +19754,21 @@ function PulsarVignette({ observer, compact = false, onControls }) {
 	const series = React.useMemo(() => buildPulsarSeries({
 		historyDays,
 		todayRow,
+		grain,
 		metric,
-		windowDays,
+		windowCount,
 		order
 	}), [
 		historyDays,
 		todayRow,
+		grain,
 		metric,
-		windowDays,
+		windowCount,
 		order
 	]);
 	React.useEffect(() => {
 		if (introPlayedRef.current || userTouchedMorphRef.current || reducedMotionRef.current) return;
-		if (series.days.length < 3 || series.summary.totalMessages === 0) return;
+		if (series.days.length < 2 || series.summary.totalMessages === 0) return;
 		introPlayedRef.current = true;
 		introTimerRef.current = window.setTimeout(() => {
 			introTimerRef.current = 0;
@@ -19591,6 +19804,7 @@ function PulsarVignette({ observer, compact = false, onControls }) {
 			dpr,
 			days: series.days,
 			ceiling: series.summary.ceiling,
+			grain,
 			metric,
 			scale,
 			relief,
@@ -19609,6 +19823,7 @@ function PulsarVignette({ observer, compact = false, onControls }) {
 		size.h,
 		series.days,
 		series.summary.ceiling,
+		grain,
 		metric,
 		scale,
 		relief,
@@ -19657,12 +19872,13 @@ function PulsarVignette({ observer, compact = false, onControls }) {
 		return observer.subscribeLive((events) => {
 			if (foldEventsIntoToday(events)) {
 				const nowSec = Math.floor(Date.now() / 1e3);
-				setNowSlot(slotForTimestamp(nowSec, midnight(nowSec)));
+				setNowSlot(currentSlotForGrain(nowSec, grain));
 				triggerLivePulse();
 			}
 		});
 	}, [
 		observer,
+		grain,
 		foldEventsIntoToday,
 		triggerLivePulse
 	]);
@@ -19702,6 +19918,10 @@ function PulsarVignette({ observer, compact = false, onControls }) {
 				});
 				return;
 			}
+			if (e.key === "w") {
+				selectGrain(grain === "week" ? "day" : "week");
+				return;
+			}
 			if (e.key === "1") setMetric("all");
 			else if (e.key === "2") setMetric("humans");
 			else if (e.key === "3") setMetric("agents");
@@ -19709,9 +19929,15 @@ function PulsarVignette({ observer, compact = false, onControls }) {
 		};
 		window.addEventListener("keydown", onKeyDown);
 		return () => window.removeEventListener("keydown", onKeyDown);
-	}, [series.days.length, animateMorphTo]);
+	}, [
+		series.days.length,
+		grain,
+		selectGrain,
+		animateMorphTo
+	]);
 	React.useEffect(() => {
 		const is3DActive = morph < .5;
+		const windowOptions = grain === "week" ? WEEK_WINDOW_OPTIONS : DAY_WINDOW_OPTIONS;
 		onControls(/* @__PURE__ */ React.createElement("div", { className: "bv-pul-ctls" }, /* @__PURE__ */ React.createElement("div", {
 			className: "bv-str-seg",
 			role: "group",
@@ -19756,6 +19982,20 @@ function PulsarVignette({ observer, compact = false, onControls }) {
 		}), /* @__PURE__ */ React.createElement("div", {
 			className: "bv-str-seg",
 			role: "group",
+			"aria-label": "Line granularity"
+		}, GRAIN_OPTIONS.map((opt) => /* @__PURE__ */ React.createElement("button", {
+			key: opt.id,
+			type: "button",
+			className: `bv-btn${grain === opt.id ? " on" : ""}`,
+			"aria-pressed": grain === opt.id,
+			title: opt.title,
+			onClick: () => selectGrain(opt.id)
+		}, opt.label))), /* @__PURE__ */ React.createElement("span", {
+			className: "bv-sub-sep",
+			"aria-hidden": true
+		}), /* @__PURE__ */ React.createElement("div", {
+			className: "bv-str-seg",
+			role: "group",
 			"aria-label": "Metric"
 		}, METRIC_OPTIONS.map((opt) => /* @__PURE__ */ React.createElement("button", {
 			key: opt.id,
@@ -19770,14 +20010,14 @@ function PulsarVignette({ observer, compact = false, onControls }) {
 		}), /* @__PURE__ */ React.createElement("div", {
 			className: "bv-str-seg",
 			role: "group",
-			"aria-label": "Day window"
-		}, WINDOW_OPTIONS.map((opt) => /* @__PURE__ */ React.createElement("button", {
+			"aria-label": grain === "week" ? "Week window" : "Day window"
+		}, windowOptions.map((opt) => /* @__PURE__ */ React.createElement("button", {
 			key: opt.id,
 			type: "button",
-			className: `bv-btn${windowDays === opt.id ? " on" : ""}`,
-			"aria-pressed": windowDays === opt.id,
+			className: `bv-btn${windowCount === opt.id ? " on" : ""}`,
+			"aria-pressed": windowCount === opt.id,
 			title: opt.title,
-			onClick: () => setWindowDays(opt.id)
+			onClick: () => setWindowCount(opt.id)
 		}, opt.label))), /* @__PURE__ */ React.createElement("span", {
 			className: "bv-sub-sep",
 			"aria-hidden": true
@@ -19814,8 +20054,10 @@ function PulsarVignette({ observer, compact = false, onControls }) {
 	}, [
 		onControls,
 		morph,
+		grain,
+		selectGrain,
 		metric,
-		windowDays,
+		windowCount,
 		scale,
 		relief,
 		order,
@@ -19909,6 +20151,7 @@ function PulsarVignette({ observer, compact = false, onControls }) {
 	const isLoadingHistory = progress.phase === "loading";
 	const isEmpty = series.days.length === 0 || series.days.length === 1 && series.summary.totalMessages === 0 && (isLoadingHistory || todayLoading);
 	const metricLabel = metric === "all" ? "all messages" : metric === "humans" ? "human messages" : metric === "agents" ? "agent messages" : "humans + agents";
+	const unitLabel = grain === "week" ? series.summary.rowCount === 1 ? "week" : "weeks" : series.summary.rowCount === 1 ? "day" : "days";
 	const canvasClass = `art-canvas bv-pul-canvas${canOrbit ? dragging ? " grabbing" : " grabbable" : ""}`;
 	return /* @__PURE__ */ React.createElement("div", {
 		className: "art-stage bv-pul-stage",
@@ -19917,7 +20160,7 @@ function PulsarVignette({ observer, compact = false, onControls }) {
 		ref: canvasRef,
 		className: canvasClass,
 		role: "img",
-		"aria-label": `Pulsar daily ridgeline of ${metricLabel} across ${series.summary.dayCount} days`,
+		"aria-label": `Pulsar ${grain === "week" ? "weekly" : "daily"} ridgeline of ${metricLabel} across ${series.summary.rowCount} ${unitLabel}`,
 		onPointerDown: handlePointerDown,
 		onPointerMove: handlePointerMove,
 		onPointerUp: handlePointerUp,
@@ -19927,25 +20170,25 @@ function PulsarVignette({ observer, compact = false, onControls }) {
 	}), /* @__PURE__ */ React.createElement("div", {
 		className: "bv-pul-header",
 		"aria-live": "off"
-	}, /* @__PURE__ */ React.createElement("div", { className: "bv-pul-title-row" }, /* @__PURE__ */ React.createElement("span", { className: "bv-pul-kicker" }, "PULSAR"), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-meta" }, series.summary.dateRangeLabel), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-meta" }, /* @__PURE__ */ React.createElement("strong", null, series.summary.dayCount), " ", series.summary.dayCount === 1 ? "day" : "days"), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-meta" }, /* @__PURE__ */ React.createElement("strong", null, series.summary.totalMessages.toLocaleString()), " msgs"), metric === "split" && /* @__PURE__ */ React.createElement("span", {
+	}, /* @__PURE__ */ React.createElement("div", { className: "bv-pul-title-row" }, /* @__PURE__ */ React.createElement("span", { className: "bv-pul-kicker" }, "PULSAR"), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-meta" }, series.summary.dateRangeLabel), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-meta" }, /* @__PURE__ */ React.createElement("strong", null, series.summary.rowCount), " ", unitLabel), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-meta" }, /* @__PURE__ */ React.createElement("strong", null, series.summary.totalMessages.toLocaleString()), " msgs"), metric === "split" && /* @__PURE__ */ React.createElement("span", {
 		className: "bv-pul-legend",
 		"aria-label": "Split legend"
 	}, /* @__PURE__ */ React.createElement("span", { className: "bv-pul-swatch human" }, "Humans"), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-swatch agent" }, "Agents")), isLoadingHistory && /* @__PURE__ */ React.createElement("span", { className: "bv-pul-status" }, "indexing ", progress.daysDone, "/", Math.max(progress.daysDone, progress.daysWanted), "d…"), progress.phase === "failed" && progress.error && /* @__PURE__ */ React.createElement("span", { className: "bv-pul-status err" }, progress.error))), focusedDay && activeSlot !== null ? /* @__PURE__ */ React.createElement("aside", {
 		className: "bv-pul-inspector",
-		"aria-label": "Selected day details"
-	}, /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-top" }, /* @__PURE__ */ React.createElement("strong", { className: "bv-pul-insp-date" }, focusedDay.labelFull), pinnedIdx !== null && hoverIdx === null && /* @__PURE__ */ React.createElement("span", { className: "bv-pul-insp-pin" }, "PINNED · ESC")), /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-slot" }, /* @__PURE__ */ React.createElement("span", { className: "bv-pul-insp-time" }, formatSlotRange(activeSlot)), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-insp-counts" }, /* @__PURE__ */ React.createElement("strong", null, slotAll.toLocaleString()), " msgs", /* @__PURE__ */ React.createElement("span", { className: "bv-pul-sep" }, "·"), slotHuman.toLocaleString(), " human", /* @__PURE__ */ React.createElement("span", { className: "bv-pul-sep" }, "·"), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-agent-val" }, slotAgent.toLocaleString(), " agent"))), /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-day" }, /* @__PURE__ */ React.createElement("span", null, "Day: ", /* @__PURE__ */ React.createElement("strong", null, focusedDay.total.toLocaleString()), " msgs"), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-sep" }, "·"), /* @__PURE__ */ React.createElement("span", null, "Peak ", /* @__PURE__ */ React.createElement("strong", null, focusedDay.peakCount.toLocaleString()), " at ", formatSlotTime(focusedDay.peakSlot)), (focusedDay.humanAuthors > 0 || focusedDay.agentAuthors > 0) && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("span", { className: "bv-pul-sep" }, "·"), /* @__PURE__ */ React.createElement("span", null, focusedDay.humanAuthors, "h / ", focusedDay.agentAuthors, "a")))) : !compact && series.days.length > 0 && /* @__PURE__ */ React.createElement("div", {
+		"aria-label": grain === "week" ? "Selected week details" : "Selected day details"
+	}, /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-top" }, /* @__PURE__ */ React.createElement("strong", { className: "bv-pul-insp-date" }, focusedDay.labelFull), pinnedIdx !== null && hoverIdx === null && /* @__PURE__ */ React.createElement("span", { className: "bv-pul-insp-pin" }, "PINNED · ESC")), /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-slot" }, /* @__PURE__ */ React.createElement("span", { className: "bv-pul-insp-time" }, formatSlotRange(activeSlot, grain, focusedDay.start)), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-insp-counts" }, /* @__PURE__ */ React.createElement("strong", null, slotAll.toLocaleString()), " msgs", /* @__PURE__ */ React.createElement("span", { className: "bv-pul-sep" }, "·"), slotHuman.toLocaleString(), " human", /* @__PURE__ */ React.createElement("span", { className: "bv-pul-sep" }, "·"), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-agent-val" }, slotAgent.toLocaleString(), " agent"))), /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-day" }, /* @__PURE__ */ React.createElement("span", null, grain === "week" ? "Week" : "Day", ": ", /* @__PURE__ */ React.createElement("strong", null, focusedDay.total.toLocaleString()), " msgs"), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-sep" }, "·"), /* @__PURE__ */ React.createElement("span", null, "Peak ", /* @__PURE__ */ React.createElement("strong", null, focusedDay.peakCount.toLocaleString()), " at", " ", formatSlotTime(focusedDay.peakSlot, grain)), (focusedDay.humanAuthors > 0 || focusedDay.agentAuthors > 0) && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("span", { className: "bv-pul-sep" }, "·"), /* @__PURE__ */ React.createElement("span", null, focusedDay.humanAuthors, "h / ", focusedDay.agentAuthors, "a")))) : !compact && series.days.length > 0 && /* @__PURE__ */ React.createElement("div", {
 		className: "bv-pul-hint",
 		"aria-hidden": "true"
 	}, canOrbit ? "Drag to orbit · Space morph to lines · Double-click reset" : "Space morph to 3D · Hover ridge · Click to pin"), isEmpty && /* @__PURE__ */ React.createElement("div", {
 		className: "bv-pul-empty",
 		role: "status"
-	}, /* @__PURE__ */ React.createElement("div", { className: "bv-pul-empty-line" }), /* @__PURE__ */ React.createElement("div", { className: "bv-pul-empty-copy" }, isLoadingHistory || todayLoading ? "Reading daily relay pulses…" : "Waiting for kind 9 messages on the relay…")), /* @__PURE__ */ React.createElement(NostrCard, {
-		title: "kind 9 · daily 15m pulse",
-		tag: "kind 9 · daily 15m pulse · 3D stack ↔ ridgeline",
+	}, /* @__PURE__ */ React.createElement("div", { className: "bv-pul-empty-line" }), /* @__PURE__ */ React.createElement("div", { className: "bv-pul-empty-copy" }, isLoadingHistory || todayLoading ? grain === "week" ? "Reading weekly relay pulses…" : "Reading daily relay pulses…" : "Waiting for kind 9 messages on the relay…")), /* @__PURE__ */ React.createElement(NostrCard, {
+		title: grain === "week" ? "kind 9 · weekly 1h pulse" : "kind 9 · daily 15m pulse",
+		tag: grain === "week" ? "kind 9 · 1 week / line (Sun–Sat) · 3D stack ↔ ridgeline" : "kind 9 · 1 day / line (15m) · 3D stack ↔ ridgeline",
 		kinds: [{
 			kind: 9,
 			name: "Chat messages",
-			note: "96 quarter-hour buckets per day"
+			note: grain === "week" ? "168 hourly buckets per calendar week (Sun → Sat)" : "96 quarter-hour buckets per day"
 		}]
 	}));
 }
@@ -21391,13 +21634,13 @@ var VIZ_REGISTRY = [
 	defineViz({
 		id: "pulsar",
 		title: "Pulsar",
-		subtitle: "Daily stacked ridgeline of relay pulses",
+		subtitle: "Weekly stacked ridgeline of relay pulses",
 		cadence: "Live + 24h",
 		requires: ["live", "dayHistory"],
 		thumbnailSpec: {
 			motion: "subtle",
 			aspectRatio: "1/1",
-			caption: "Stacked Unknown Pleasures ridgelines where each row is a day of quarter-hour relay activity"
+			caption: "Stacked Unknown Pleasures ridgelines where each row is a week (Sun–Sat) of hourly relay activity"
 		},
 		Thumbnail: PulsarThumbnail,
 		Component: (props) => /* @__PURE__ */ React.createElement(PulsarVignette, props),
