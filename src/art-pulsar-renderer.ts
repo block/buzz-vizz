@@ -218,13 +218,13 @@ export function computePulsarLayout(
 }
 
 /** 2D orthographic X coordinate for a slot index `q` in `[0, slotCount - 1]`. */
-export function slotToX(q: number, layout: PulsarLayout, slotCount = 96): number {
+export function slotToX(q: number, layout: PulsarLayout, slotCount = 288): number {
   const frac = (q + 0.5) / Math.max(1, slotCount);
   return layout.dataLeft + frac * (layout.dataRight - layout.dataLeft);
 }
 
 /** Map a 2D canvas CSS X coordinate back to the nearest bucket index `0..slotCount-1`. */
-export function xToSlot(x: number, layout: PulsarLayout, slotCount = 96): number {
+export function xToSlot(x: number, layout: PulsarLayout, slotCount = 288): number {
   const span = Math.max(1, layout.dataRight - layout.dataLeft);
   const frac = (x - layout.dataLeft) / span;
   return Math.max(0, Math.min(slotCount - 1, Math.floor(frac * slotCount)));
@@ -295,7 +295,7 @@ type RidgeGeometry = {
   len: number;
 };
 
-/** Build projected control vertices for one row across `[plotLeft .. plotRight]`. */
+/** Build projected control vertices for one row across `[plotLeft .. plotRight]` with hoisted trig. */
 function buildRidgePoints(
   profile: Float32Array,
   rowIdx: number,
@@ -311,52 +311,118 @@ function buildRidgePoints(
   const xs = new Float64Array(len);
   const ys = new Float64Array(len);
 
+  const camT = smoothstep(0.0, 0.78, clamp01(morph));
+  const isPure2D = camT >= 0.9999;
+  const baseY2D = layout.topY + rowIdx * layout.rowStep;
+  const peakH = layout.peakHeight;
   const shoulderW = layout.dataLeft - layout.plotLeft;
-  const p0 = projectPulsarPoint(layout.plotLeft, rowIdx, 0, layout, morph, yaw, pitch);
-  const p1 = projectPulsarPoint(layout.plotLeft + shoulderW * 0.65, rowIdx, 0, layout, morph, yaw, pitch);
-  xs[0] = p0.x;
-  ys[0] = p0.y;
-  xs[1] = p1.x;
-  ys[1] = p1.y;
+  const dataSpan = layout.dataRight - layout.dataLeft;
+  const invSlotCount = 1 / Math.max(1, slotCount);
 
-  let minY = Math.min(p0.y, p1.y);
-  let maxY = Math.max(p0.y, p1.y);
+  if (isPure2D) {
+    xs[0] = layout.plotLeft;
+    ys[0] = baseY2D;
+    xs[1] = layout.plotLeft + shoulderW * 0.65;
+    ys[1] = baseY2D;
 
-  for (let q = 0; q < slotCount; q++) {
-    const x2D = slotToX(q, layout, slotCount);
-    const amp = normalizeAmplitude(profile[q], ceiling, scale);
-    const pt = projectPulsarPoint(x2D, rowIdx, amp, layout, morph, yaw, pitch);
-    xs[q + 2] = pt.x;
-    ys[q + 2] = pt.y;
-    if (pt.y < minY) minY = pt.y;
-    if (pt.y > maxY) maxY = pt.y;
+    let minY = baseY2D;
+    for (let q = 0; q < slotCount; q++) {
+      const x2D = layout.dataLeft + (q + 0.5) * invSlotCount * dataSpan;
+      const amp = normalizeAmplitude(profile[q], ceiling, scale);
+      const y2D = baseY2D - amp * peakH;
+      xs[q + 2] = x2D;
+      ys[q + 2] = y2D;
+      if (y2D < minY) minY = y2D;
+    }
+
+    xs[len - 2] = layout.plotRight - shoulderW * 0.65;
+    ys[len - 2] = baseY2D;
+    xs[len - 1] = layout.plotRight;
+    ys[len - 1] = baseY2D;
+
+    return {
+      xs,
+      ys,
+      baseLeftX: xs[0],
+      baseLeftY: baseY2D,
+      baseRightX: xs[len - 1],
+      baseRightY: baseY2D,
+      minY,
+      maxY: baseY2D,
+      persp: 1,
+      len,
+    };
   }
 
-  const pEnd1 = projectPulsarPoint(layout.plotRight - shoulderW * 0.65, rowIdx, 0, layout, morph, yaw, pitch);
-  const pEnd2 = projectPulsarPoint(layout.plotRight, rowIdx, 0, layout, morph, yaw, pitch);
-  xs[len - 2] = pEnd1.x;
-  ys[len - 2] = pEnd1.y;
-  xs[len - 1] = pEnd2.x;
-  ys[len - 1] = pEnd2.y;
+  // Hoist camera & row constants once per row so 2,016-point 3D projection stays 60fps.
+  const invPlotSpan = 1 / Math.max(1, layout.plotRight - layout.plotLeft);
+  const u = layout.dayCount > 1 ? rowIdx / (layout.dayCount - 1) : 1;
+  const wz = (u - 0.5) * layout.worldDepth;
+  const effYaw = yaw * (1 - camT * 0.85);
+  const cosY = Math.cos(effYaw);
+  const sinY = Math.sin(effYaw);
+  const cosP = Math.cos(pitch);
+  const sinP = Math.sin(pitch);
+  const wzSinY = wz * sinY;
+  const wzCosY = wz * cosY;
+  const camDist = 3.25;
+  const fov = 3.05;
+  const oneMinusT = 1 - camT;
+  const cx3D = layout.cx3D;
+  const cy3D = layout.cy3D;
+  const scale3D = layout.scale3D;
+  const worldPeakH = layout.worldPeakH;
 
-  if (pEnd2.y < minY) minY = pEnd2.y;
-  if (pEnd2.y > maxY) maxY = pEnd2.y;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  let perspLeft = 1;
+  let perspRight = 1;
+
+  const writePt = (idx: number, x2D: number, amp: number): number => {
+    const y2D = baseY2D - amp * peakH;
+    const wx = (x2D - layout.plotLeft) * invPlotSpan * 2 - 1;
+    const wy = amp * worldPeakH;
+    const rx = wx * cosY + wzSinY;
+    const rz1 = -wx * sinY + wzCosY;
+    const ry = wy * cosP - rz1 * sinP;
+    const rz = wy * sinP + rz1 * cosP;
+    const p = fov / Math.max(0.75, camDist - rz);
+    const px = (cx3D + rx * p * scale3D) * oneMinusT + x2D * camT;
+    const py = (cy3D - ry * p * scale3D) * oneMinusT + y2D * camT;
+    xs[idx] = px;
+    ys[idx] = py;
+    if (py < minY) minY = py;
+    if (py > maxY) maxY = py;
+    return p * oneMinusT + camT;
+  };
+
+  perspLeft = writePt(0, layout.plotLeft, 0);
+  writePt(1, layout.plotLeft + shoulderW * 0.65, 0);
+
+  for (let q = 0; q < slotCount; q++) {
+    const x2D = layout.dataLeft + (q + 0.5) * invSlotCount * dataSpan;
+    const amp = normalizeAmplitude(profile[q], ceiling, scale);
+    writePt(q + 2, x2D, amp);
+  }
+
+  writePt(len - 2, layout.plotRight - shoulderW * 0.65, 0);
+  perspRight = writePt(len - 1, layout.plotRight, 0);
 
   return {
     xs,
     ys,
-    baseLeftX: p0.x,
-    baseLeftY: p0.y,
-    baseRightX: pEnd2.x,
-    baseRightY: pEnd2.y,
+    baseLeftX: xs[0],
+    baseLeftY: ys[0],
+    baseRightX: xs[len - 1],
+    baseRightY: ys[len - 1],
     minY,
     maxY,
-    persp: (p0.persp + pEnd2.persp) * 0.5,
+    persp: (perspLeft + perspRight) * 0.5,
     len,
   };
 }
 
-/** Trace a smooth quadratic-midpoint curve through `(xs, ys)`. */
+/** Trace a crisp jagged polyline through `(xs, ys)` so 5-minute spikes stay needle-sharp. */
 function traceRidgeCurve(
   ctx: CanvasRenderingContext2D,
   xs: Float64Array,
@@ -367,12 +433,9 @@ function traceRidgeCurve(
 ): void {
   ctx.beginPath();
   ctx.moveTo(xs[0] + dx, ys[0] + dy);
-  for (let i = 1; i < len - 1; i++) {
-    const midX = (xs[i] + xs[i + 1]) * 0.5 + dx;
-    const midY = (ys[i] + ys[i + 1]) * 0.5 + dy;
-    ctx.quadraticCurveTo(xs[i] + dx, ys[i] + dy, midX, midY);
+  for (let i = 1; i < len; i++) {
+    ctx.lineTo(xs[i] + dx, ys[i] + dy);
   }
-  ctx.lineTo(xs[len - 1] + dx, ys[len - 1] + dy);
 }
 
 /** Close a ridge curve down to its projected baseline endpoints for filling/occlusion. */
@@ -661,18 +724,19 @@ export function renderPulsarCanvas(params: PulsarRenderParams): PulsarLayout {
 
     ctx.save();
     traceRidgeCurve(ctx, geom.xs, geom.ys, geom.len);
-    ctx.lineJoin = "round";
-    ctx.lineCap = "round";
+    ctx.lineJoin = "miter";
+    ctx.miterLimit = 2.4;
+    ctx.lineCap = "butt";
 
     if (isFocused) {
       ctx.strokeStyle = metric === "agents" ? palette.agent : palette.accent;
-      ctx.lineWidth = lerp(2.1, 1.9, lineT);
+      ctx.lineWidth = lerp(2.0, 1.75, lineT);
     } else if (hasFocus) {
       ctx.strokeStyle = palette.inkDim;
-      ctx.lineWidth = 0.95;
+      ctx.lineWidth = 0.9;
     } else if (day.isCurrent) {
       ctx.strokeStyle = metric === "agents" ? palette.agent : palette.todayInk;
-      ctx.lineWidth = lerp(1.65, 1.5, lineT);
+      ctx.lineWidth = lerp(1.55, 1.35, lineT);
     } else {
       const strokeAlpha = clamp01(
         lerp(light ? 0.34 : 0.56, day.isWeekend ? 0.58 : 0.94, lineT) + sweepBoost,
@@ -680,7 +744,7 @@ export function renderPulsarCanvas(params: PulsarRenderParams): PulsarLayout {
       ctx.strokeStyle = light
         ? `rgba(20, 20, 22, ${strokeAlpha.toFixed(3)})`
         : `rgba(244, 244, 248, ${strokeAlpha.toFixed(3)})`;
-      ctx.lineWidth = lerp(0.95, day.isWeekend ? 0.95 : 1.18, lineT) + sweepBoost * 0.35;
+      ctx.lineWidth = lerp(0.95, day.isWeekend ? 0.9 : 1.08, lineT) + sweepBoost * 0.3;
     }
     ctx.stroke();
     ctx.restore();
@@ -696,13 +760,15 @@ export function renderPulsarCanvas(params: PulsarRenderParams): PulsarLayout {
         ctx.fill();
       }
       traceRidgeCurve(ctx, secGeom.xs, secGeom.ys, secGeom.len);
+      ctx.lineJoin = "miter";
+      ctx.miterLimit = 2.4;
       ctx.strokeStyle = isFocused
         ? palette.agent
         : hasFocus
           ? palette.accentSoft
           : palette.agent;
       ctx.globalAlpha = isFocused ? 1 : hasFocus ? 0.35 : day.isWeekend ? 0.62 : 0.9;
-      ctx.lineWidth = isFocused ? 1.85 : day.isCurrent ? 1.45 : 1.15;
+      ctx.lineWidth = isFocused ? 1.75 : day.isCurrent ? 1.35 : 1.05;
       ctx.stroke();
       ctx.restore();
     }

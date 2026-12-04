@@ -2720,10 +2720,11 @@ describe("xyz.block.buzz-vizz", () => {
     }
   });
 
-  it("22. Pulsar model & renderer compute Unknown Pleasures weekly/daily ridgelines, scaling, occlusion hit-testing, and 3D-to-2D morph", async () => {
+  it("22. Pulsar model & renderer compute Unknown Pleasures weekly/daily 5m ridgelines, scaling, occlusion hit-testing, and 3D-to-2D morph", async () => {
     setupDomMocks();
     const {
       buildPulsarSeries,
+      DAY_SLOTS,
       formatSlotRange,
       normalizeAmplitude,
       pickMarginLabelIndices,
@@ -2741,15 +2742,20 @@ describe("xyz.block.buzz-vizz", () => {
       slotToX,
     } = await import("./art-pulsar-renderer");
     const { midnight } = await import("./art-drafting-lib");
-    const { SLOTS } = await import("./art-drafting-history");
+    const { FINE_SLOTS, SLOTS } = await import("./art-drafting-history");
 
-    // 1. Gaussian smoothing & normalization invariants
-    const spike = new Uint16Array(SLOTS);
-    spike[48] = 100;
+    // 1. Raw jagged profile (sigma=0) & optional Gaussian smoothing + normalization invariants
+    const spike = new Uint16Array(FINE_SLOTS);
+    spike[144] = 100;
+    const rawProfile = sampleRidgeProfile(spike, 0);
+    expect(rawProfile[144]).toBe(100);
+    expect(rawProfile[143]).toBe(0);
+    expect(rawProfile[145]).toBe(0);
+
     const smoothed = sampleRidgeProfile(spike, 1.5);
-    expect(smoothed[48]).toBeGreaterThan(smoothed[47]);
-    expect(smoothed[47]).toBeCloseTo(smoothed[49], 4);
-    expect(smoothed[47]).toBeGreaterThan(smoothed[46]);
+    expect(smoothed[144]).toBeGreaterThan(smoothed[143]);
+    expect(smoothed[143]).toBeCloseTo(smoothed[145], 4);
+    expect(smoothed[143]).toBeGreaterThan(smoothed[142]);
     expect(smoothed[0]).toBe(0);
     const totalMass = Array.from(smoothed).reduce((acc, v) => acc + v, 0);
     expect(totalMass).toBeCloseTo(100, 1);
@@ -2760,22 +2766,28 @@ describe("xyz.block.buzz-vizz", () => {
     expect(normalizeAmplitude(25, 100, "peak")).toBeLessThan(0.25);
     expect(normalizeAmplitude(100, 100, "peak")).toBeCloseTo(1, 4);
     expect(normalizeAmplitude(25, 100, "log")).toBeGreaterThan(0.25);
-    expect(formatSlotRange(48, "day")).toBe("12:00–12:15");
-    expect(formatSlotRange(3 * 24 + 12, "week")).toBe("Wed 12:00–13:00");
+    expect(formatSlotRange(144, "day")).toBe("12:00–12:05");
+    expect(formatSlotRange(3 * DAY_SLOTS + 144, "week")).toBe("Wed 12:00–12:05");
 
-    // 2. Build series with 40 historical days + Today across both Week (default) and Day grains
+    // 2. Build series with 40 historical days + Today across both Week (default, 2016 5m buckets) and Day (288 5m buckets)
     const nowSec = Math.floor(new Date(2026, 11, 4, 14, 20, 0).getTime() / 1000);
     const todayStart = midnight(nowSec);
     const historyDays = Array.from({ length: 40 }, (_, i) => {
       const start = midnight(nowSec, 40 - i);
       const human = new Uint16Array(SLOTS);
       const agent = new Uint16Array(SLOTS);
+      const human5m = new Uint16Array(FINE_SLOTS);
+      const agent5m = new Uint16Array(FINE_SLOTS);
       human[40 + (i % 12)] = 10 + i;
       agent[52] = 20 + i * 2;
+      human5m[(40 + (i % 12)) * 3 + 1] = 10 + i;
+      agent5m[52 * 3 + 2] = 20 + i * 2;
       return {
         start,
         human,
         agent,
+        human5m,
+        agent5m,
         total: 30 + i * 3,
         humans: [1, 2],
         agents: [3],
@@ -2783,18 +2795,24 @@ describe("xyz.block.buzz-vizz", () => {
     });
     const todayHuman = new Uint16Array(SLOTS);
     const todayAgent = new Uint16Array(SLOTS);
+    const todayHuman5m = new Uint16Array(FINE_SLOTS);
+    const todayAgent5m = new Uint16Array(FINE_SLOTS);
     todayHuman[56] = 15;
     todayAgent[56] = 45;
+    todayHuman5m[169] = 15;
+    todayAgent5m[169] = 45;
     const todayRow = {
       start: todayStart,
       human: todayHuman,
       agent: todayAgent,
+      human5m: todayHuman5m,
+      agent5m: todayAgent5m,
       total: 60,
       humans: [1],
       agents: [2, 3],
     };
 
-    // Default week grain: Sun -> Sat, 168 hourly buckets, This Week at front
+    // Default week grain: Sun -> Sat, 2,016 five-minute buckets, This Week at front
     const sWeek = buildPulsarSeries({
       historyDays,
       todayRow,
@@ -2806,12 +2824,13 @@ describe("xyz.block.buzz-vizz", () => {
     });
     expect(sWeek.days.length).toBeGreaterThanOrEqual(6);
     expect(sWeek.days[0].slotCount).toBe(WEEK_SLOTS);
+    expect(WEEK_SLOTS).toBe(2016);
     expect(sWeek.days[sWeek.days.length - 1].isCurrent).toBe(true);
     expect(sWeek.days[0].start).toBeLessThan(sWeek.days[sWeek.days.length - 1].start);
     expect(sWeek.summary.grain).toBe("week");
     expect(sWeek.summary.rowCount).toBe(sWeek.days.length);
 
-    // Day grain: slice to 30d window and flip order
+    // Day grain: 288 five-minute buckets, slice to 30d window and flip order
     const s30 = buildPulsarSeries({
       historyDays,
       todayRow,
@@ -2822,7 +2841,9 @@ describe("xyz.block.buzz-vizz", () => {
       order: "newest-front",
     });
     expect(s30.days).toHaveLength(30);
+    expect(s30.days[0].slotCount).toBe(DAY_SLOTS);
     expect(s30.days[s30.days.length - 1].isCurrent).toBe(true);
+    expect(s30.days[s30.days.length - 1].primaryProfile[169]).toBe(60);
     expect(s30.days[0].start).toBeLessThan(s30.days[s30.days.length - 1].start);
     expect(s30.summary.dayCount).toBe(30);
     expect(s30.summary.ceiling).toBeGreaterThan(0);
@@ -2851,7 +2872,7 @@ describe("xyz.block.buzz-vizz", () => {
     expect(computeRowLineProgress(1, 0.45)).toBeGreaterThan(computeRowLineProgress(0, 0.45));
 
     const ctx = makeCanvasCtxMock() as unknown as CanvasRenderingContext2D;
-    // Weekly render (168 hourly buckets, linear scale)
+    // Weekly render (2,016 five-minute buckets, linear scale)
     const weekLayout = renderPulsarCanvas({
       ctx,
       width: 900,
@@ -2869,8 +2890,8 @@ describe("xyz.block.buzz-vizz", () => {
       light: false,
       compact: false,
       focusIndex: sWeek.days.length - 1,
-      hoverSlot: 5 * 24 + 14,
-      nowSlot: 5 * 24 + 14,
+      hoverSlot: 5 * DAY_SLOTS + 169,
+      nowSlot: 5 * DAY_SLOTS + 169,
       livePulse: 0.6,
     });
     expect(weekLayout.plotRight).toBeGreaterThan(weekLayout.plotLeft);
@@ -2892,8 +2913,8 @@ describe("xyz.block.buzz-vizz", () => {
       light: false,
       compact: false,
       focusIndex: 29,
-      hoverSlot: 56,
-      nowSlot: 56,
+      hoverSlot: 169,
+      nowSlot: 169,
       livePulse: 0.6,
     });
     expect(layout.plotRight).toBeGreaterThan(layout.plotLeft);
@@ -2916,7 +2937,7 @@ describe("xyz.block.buzz-vizz", () => {
       compact: false,
       focusIndex: null,
       hoverSlot: null,
-      nowSlot: 5 * 24 + 14,
+      nowSlot: 5 * DAY_SLOTS + 169,
       livePulse: 0,
     });
     renderPulsarCanvas({
@@ -2936,19 +2957,19 @@ describe("xyz.block.buzz-vizz", () => {
       light: true,
       compact: true,
       focusIndex: 0,
-      hoverSlot: 48,
-      nowSlot: 56,
+      hoverSlot: 144,
+      nowSlot: 169,
       livePulse: 0,
     });
 
-    const p2d = projectPulsarPoint(slotToX(48, layout, SLOTS), 0, 0, layout, 1, DEFAULT_3D_YAW, DEFAULT_3D_PITCH);
-    expect(p2d.x).toBeCloseTo(slotToX(48, layout, SLOTS), 4);
+    const p2d = projectPulsarPoint(slotToX(144, layout, DAY_SLOTS), 0, 0, layout, 1, DEFAULT_3D_YAW, DEFAULT_3D_PITCH);
+    expect(p2d.x).toBeCloseTo(slotToX(144, layout, DAY_SLOTS), 4);
     expect(p2d.y).toBeCloseTo(layout.topY, 4);
 
     const todayIdx = s30.days.length - 1;
     const todayBaseY = layout.topY + todayIdx * layout.rowStep;
     const hitToday = hitTestPulsar(
-      slotToX(56, layout, SLOTS),
+      slotToX(169, layout, DAY_SLOTS),
       todayBaseY - 4,
       s30.days,
       s30.summary.ceiling,
@@ -2960,7 +2981,7 @@ describe("xyz.block.buzz-vizz", () => {
     );
     expect(hitToday).not.toBeNull();
     expect(hitToday!.dayIndex).toBe(todayIdx);
-    expect(hitToday!.slot).toBe(56);
+    expect(hitToday!.slot).toBe(169);
     expect(computePulsarLayout(380, 500, 80, 4.6, true).compact).toBe(true);
   });
 

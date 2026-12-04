@@ -1,7 +1,7 @@
 // Pure data & geometry model for Pulsar — a Joy Division "Unknown Pleasures" (CP 1919)
-// stacked ridgeline visualization of relay activity, supporting 1 Week / line (Sun -> Sat,
-// 168 hourly buckets) and 1 Day / line (00:00 -> 24:00, 96 quarter-hour buckets).
-import { SLOTS, type DayRow } from "./art-drafting-history";
+// stacked ridgeline visualization of relay activity at 5-minute fidelity, supporting
+// 1 Week / line (Sun -> Sat, 2,016 five-minute buckets) and 1 Day / line (00:00 -> 24:00, 288 buckets).
+import { FINE_SLOTS, SLOTS, type DayRow } from "./art-drafting-history";
 import { midnight } from "./art-drafting-lib";
 
 export type PulsarGrain = "week" | "day";
@@ -9,7 +9,8 @@ export type PulsarMetric = "all" | "humans" | "agents" | "split";
 export type PulsarScale = "linear" | "peak" | "sqrt" | "log";
 export type PulsarOrder = "newest-front" | "oldest-front";
 
-export const WEEK_SLOTS = 7 * 24; // 168 hourly buckets (Sun 00:00 -> Sat 24:00)
+export const DAY_SLOTS = FINE_SLOTS; // 288 five-minute buckets per day
+export const WEEK_SLOTS = 7 * FINE_SLOTS; // 2,016 five-minute buckets per week (Sun 00:00 -> Sat 24:00)
 
 export type PulsarRow = {
   /** Local midnight Unix timestamp (seconds) of the start of the week (Sunday) or day. */
@@ -106,40 +107,45 @@ export function formatFullRowLabel(startSec: number, isCurrent: boolean, grain: 
   return isCurrent ? `Today · ${base}` : base;
 }
 
-/** Format a quarter-hour slot (0..95) as "HH:MM" (24h local time). */
+/** Format a 5-minute slot as "Wed 14:25" (week) or "14:25" (day) in 24h local time. */
 export function formatSlotTime(slot: number, grain: PulsarGrain = "day"): string {
   if (grain === "week") {
     const clamped = Math.max(0, Math.min(WEEK_SLOTS - 1, Math.floor(slot)));
-    const dayIdx = Math.floor(clamped / 24);
-    const hr = clamped % 24;
-    return `${WEEKDAY_SHORT[dayIdx]} ${String(hr).padStart(2, "0")}:00`;
+    const dayIdx = Math.floor(clamped / DAY_SLOTS);
+    const totalMin = (clamped % DAY_SLOTS) * 5;
+    const hh = String(Math.floor(totalMin / 60)).padStart(2, "0");
+    const mm = String(totalMin % 60).padStart(2, "0");
+    return `${WEEKDAY_SHORT[dayIdx]} ${hh}:${mm}`;
   }
-  const clamped = Math.max(0, Math.min(SLOTS - 1, Math.floor(slot)));
-  const totalMin = clamped * 15;
+  const clamped = Math.max(0, Math.min(DAY_SLOTS - 1, Math.floor(slot)));
+  const totalMin = clamped * 5;
   const hh = String(Math.floor(totalMin / 60)).padStart(2, "0");
   const mm = String(totalMin % 60).padStart(2, "0");
   return `${hh}:${mm}`;
 }
 
-/** Format a bucket range for the inspector ("Thu Dec 3 · 14:00–15:00" for week, "14:15–14:30" for day). */
+/** Format a 5-minute bucket range for the inspector ("Thu Dec 3 · 14:25–14:30" for week, "14:25–14:30" for day). */
 export function formatSlotRange(slot: number, grain: PulsarGrain = "day", rowStartSec?: number): string {
   if (grain === "week") {
     const clamped = Math.max(0, Math.min(WEEK_SLOTS - 1, Math.floor(slot)));
-    const dayIdx = Math.floor(clamped / 24);
-    const hr = clamped % 24;
-    const h0 = String(hr).padStart(2, "0");
-    const h1 = String(hr + 1).padStart(2, "0");
+    const dayIdx = Math.floor(clamped / DAY_SLOTS);
+    const startMin = (clamped % DAY_SLOTS) * 5;
+    const endMin = startMin + 5;
+    const h0 = String(Math.floor(startMin / 60)).padStart(2, "0");
+    const m0 = String(startMin % 60).padStart(2, "0");
+    const h1 = String(Math.floor(endMin / 60)).padStart(2, "0");
+    const m1 = String(endMin % 60).padStart(2, "0");
     if (typeof rowStartSec === "number") {
       const d = new Date(rowStartSec * 1000);
       d.setHours(0, 0, 0, 0);
       d.setDate(d.getDate() + dayIdx);
-      return `${WEEKDAY_SHORT[d.getDay()]} ${MONTH_SHORT[d.getMonth()]} ${d.getDate()} · ${h0}:00–${h1}:00`;
+      return `${WEEKDAY_SHORT[d.getDay()]} ${MONTH_SHORT[d.getMonth()]} ${d.getDate()} · ${h0}:${m0}–${h1}:${m1}`;
     }
-    return `${WEEKDAY_SHORT[dayIdx]} ${h0}:00–${h1}:00`;
+    return `${WEEKDAY_SHORT[dayIdx]} ${h0}:${m0}–${h1}:${m1}`;
   }
-  const clamped = Math.max(0, Math.min(SLOTS - 1, Math.floor(slot)));
-  const startMin = clamped * 15;
-  const endMin = startMin + 15;
+  const clamped = Math.max(0, Math.min(DAY_SLOTS - 1, Math.floor(slot)));
+  const startMin = clamped * 5;
+  const endMin = startMin + 5;
   const h0 = String(Math.floor(startMin / 60)).padStart(2, "0");
   const m0 = String(startMin % 60).padStart(2, "0");
   const h1 = String(Math.floor(endMin / 60)).padStart(2, "0");
@@ -147,22 +153,23 @@ export function formatSlotRange(slot: number, grain: PulsarGrain = "day", rowSta
   return `${h0}:${m0}–${h1}:${m1}`;
 }
 
-/** Return the current local slot index for the active grain. */
+/** Return the current local 5-minute slot index for the active grain. */
 export function currentSlotForGrain(nowSec: number, grain: PulsarGrain): number {
   const d = new Date(nowSec * 1000);
+  const slotOfDay = Math.max(0, Math.min(DAY_SLOTS - 1, Math.floor((d.getHours() * 60 + d.getMinutes()) / 5)));
   if (grain === "week") {
-    return Math.max(0, Math.min(WEEK_SLOTS - 1, d.getDay() * 24 + d.getHours()));
+    return Math.max(0, Math.min(WEEK_SLOTS - 1, d.getDay() * DAY_SLOTS + slotOfDay));
   }
-  return slotForTimestamp(nowSec, midnight(nowSec));
+  return slotOfDay;
 }
 
-/** Return the current local quarter-hour slot (0..95) for a given Unix timestamp in seconds. */
+/** Return the local 5-minute slot (0..287) for a given Unix timestamp in seconds. */
 export function slotForTimestamp(sec: number, dayStartSec: number): number {
   const elapsed = Math.max(0, sec - dayStartSec);
-  return Math.max(0, Math.min(SLOTS - 1, Math.floor(elapsed / 900)));
+  return Math.max(0, Math.min(DAY_SLOTS - 1, Math.floor(elapsed / 300)));
 }
 
-/** Axis ticks and subtle vertical guide slots for the chosen grain. */
+/** Axis ticks and subtle vertical guide slots for the chosen grain (5-minute buckets). */
 export function getAxisSpec(grain: PulsarGrain): {
   slotCount: number;
   ticks: readonly AxisTick[];
@@ -172,36 +179,48 @@ export function getAxisSpec(grain: PulsarGrain): {
     return {
       slotCount: WEEK_SLOTS,
       ticks: WEEKDAY_CAPS.map((label, dayIdx) => ({
-        slot: dayIdx * 24 + 12,
+        slot: dayIdx * DAY_SLOTS + DAY_SLOTS / 2,
         label,
         align: "center" as const,
       })),
       // Midnight boundaries between Sun|Mon|Tue|Wed|Thu|Fri|Sat
-      guideSlots: [24, 48, 72, 96, 120, 144],
+      guideSlots: [
+        DAY_SLOTS,
+        DAY_SLOTS * 2,
+        DAY_SLOTS * 3,
+        DAY_SLOTS * 4,
+        DAY_SLOTS * 5,
+        DAY_SLOTS * 6,
+      ],
     };
   }
   return {
-    slotCount: SLOTS,
+    slotCount: DAY_SLOTS,
     ticks: [
       { slot: 0, label: "00:00", align: "left" },
-      { slot: 24, label: "06:00", align: "center" },
-      { slot: 48, label: "12:00", align: "center" },
-      { slot: 72, label: "18:00", align: "center" },
-      { slot: 95, label: "24:00", align: "right" },
+      { slot: 72, label: "06:00", align: "center" },
+      { slot: 144, label: "12:00", align: "center" },
+      { slot: 216, label: "18:00", align: "center" },
+      { slot: DAY_SLOTS - 1, label: "24:00", align: "right" },
     ],
-    guideSlots: [24, 48, 72],
+    guideSlots: [72, 144, 216],
   };
 }
 
 /**
- * Gaussian KDE-like smoothing kernel across horizontal buckets.
- * Removes high-frequency bin jitter so peaks rise as clean, sculptural mountain silhouettes
- * out of calm baselines rather than choppy static.
+ * Optional Gaussian smoothing kernel across horizontal buckets.
+ * Pass `sigma <= 0` for raw, unblurred jagged pulsar spikes.
  */
-export function sampleRidgeProfile(raw: ArrayLike<number>, sigma = 1.6): Float32Array {
+export function sampleRidgeProfile(raw: ArrayLike<number>, sigma = 0): Float32Array {
   const n = raw.length;
   const out = new Float32Array(n);
   if (n === 0) return out;
+  if (sigma <= 0) {
+    for (let i = 0; i < n; i++) {
+      out[i] = Math.max(0, raw[i] ?? 0);
+    }
+    return out;
+  }
   const radius = Math.max(1, Math.ceil(sigma * 2.8));
   const weights = new Float64Array(radius * 2 + 1);
   let wSum = 0;
@@ -268,9 +287,40 @@ type RawBucketRow = {
 };
 
 /**
+ * Extract 5-minute counts (288 buckets/day) from a DayRow.
+ * Uses native `human5m`/`agent5m` when available; falls back to an exact-sum split of legacy
+ * 15-minute `human`/`agent` buckets while v7 history backfills.
+ */
+function expand15mTo5m(arr15m: Uint16Array): Uint16Array {
+  const out = new Uint16Array(DAY_SLOTS);
+  const len = Math.min(SLOTS, arr15m.length);
+  for (let q = 0; q < len; q++) {
+    const v = arr15m[q] ?? 0;
+    if (v === 0) continue;
+    const base = Math.floor(v / 3);
+    const rem = v - base * 3;
+    const dst = q * 3;
+    out[dst] = base;
+    out[dst + 1] = base + rem;
+    out[dst + 2] = base;
+  }
+  return out;
+}
+
+function getDay5m(row: DayRow): { human: Uint16Array; agent: Uint16Array } {
+  if (row.human5m && row.human5m.length === DAY_SLOTS && row.agent5m && row.agent5m.length === DAY_SLOTS) {
+    return { human: row.human5m, agent: row.agent5m };
+  }
+  return {
+    human: expand15mTo5m(row.human),
+    agent: expand15mTo5m(row.agent),
+  };
+}
+
+/**
  * Merge historical `dayHistory` rows with an optional live Today row, aggregate into either
- * Sunday-anchored calendar weeks (168 hourly buckets) or individual days (96 quarter-hour buckets),
- * smooth with a Gaussian kernel, slice to the chosen window, and compute global ceiling & summary.
+ * Sunday-anchored calendar weeks (2,016 five-minute buckets) or individual days (288 five-minute buckets),
+ * preserve sharp jagged 5-minute peaks, slice to the chosen window, and compute global ceiling & summary.
  */
 export function buildPulsarSeries(params: {
   historyDays: readonly DayRow[];
@@ -312,7 +362,7 @@ export function buildPulsarSeries(params: {
   let rawRows: RawBucketRow[];
 
   if (grain === "week") {
-    // Aggregate daily 96 quarter-hours into Sunday-anchored 168 hourly buckets (Sun 00:00 -> Sat 24:00).
+    // Aggregate daily 288 five-minute buckets into Sunday-anchored 2,016-bucket weeks (Sun 00:00 -> Sat 24:00).
     const weeks = new Map<
       number,
       {
@@ -338,19 +388,11 @@ export function buildPulsarSeries(params: {
         weeks.set(ws, wk);
       }
       const dow = new Date(dRow.start * 1000).getDay(); // 0=Sun .. 6=Sat
-      for (let hr = 0; hr < 24; hr++) {
-        const dst = dow * 24 + hr;
-        const q0 = hr * 4;
-        wk.human[dst] +=
-          (dRow.human[q0] ?? 0) +
-          (dRow.human[q0 + 1] ?? 0) +
-          (dRow.human[q0 + 2] ?? 0) +
-          (dRow.human[q0 + 3] ?? 0);
-        wk.agent[dst] +=
-          (dRow.agent[q0] ?? 0) +
-          (dRow.agent[q0 + 1] ?? 0) +
-          (dRow.agent[q0 + 2] ?? 0) +
-          (dRow.agent[q0 + 3] ?? 0);
+      const fine = getDay5m(dRow);
+      const offset = dow * DAY_SLOTS;
+      for (let s = 0; s < DAY_SLOTS; s++) {
+        wk.human[offset + s] += fine.human[s] ?? 0;
+        wk.agent[offset + s] += fine.agent[s] ?? 0;
       }
       for (const h of dRow.humans) wk.humanAuthors.add(h);
       for (const a of dRow.agents) wk.agentAuthors.add(a);
@@ -372,14 +414,15 @@ export function buildPulsarSeries(params: {
   } else {
     rawRows = sortedDays.map((row) => {
       const weekday = new Date(row.start * 1000).getDay();
+      const fine = getDay5m(row);
       return {
         start: row.start,
-        slotCount: SLOTS,
+        slotCount: DAY_SLOTS,
         isCurrent: row.start === todayStart,
         isWeekend: weekday === 0 || weekday === 6,
         weekday,
-        human: Uint32Array.from(row.human),
-        agent: Uint32Array.from(row.agent),
+        human: Uint32Array.from(fine.human),
+        agent: Uint32Array.from(fine.agent),
         humanAuthors: row.humans.length,
         agentAuthors: row.agents.length,
       };
@@ -390,9 +433,8 @@ export function buildPulsarSeries(params: {
     rawRows = rawRows.slice(rawRows.length - maxRows);
   }
 
-  // Gaussian bandwidth tuned per grain: 1.45h for weekly peaks (distinct Mon-Fri mountains),
-  // 2.0 quarter-hours (30 min) for daily circadian peaks.
-  const smoothSigma = grain === "week" ? 1.45 : 2.0;
+  // Zero blur: preserve raw 5-minute spikes so every burst renders as a jagged CP 1919 peak.
+  const smoothSigma = 0;
 
   let ceiling = 1;
   let totalMessages = 0;
@@ -541,7 +583,7 @@ export function pickMarginLabelIndices(
     if (i === 0) {
       out.add(i);
       lastPicked = i;
-    } else if (stride >= 5 && stride <= 9 && rows[i].slotCount === SLOTS) {
+    } else if (stride >= 5 && stride <= 9 && rows[i].slotCount === DAY_SLOTS) {
       if (isMonday && farEnough) {
         out.add(i);
         lastPicked = i;

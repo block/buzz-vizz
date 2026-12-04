@@ -117,7 +117,7 @@ export const VIZ_REGISTRY = [
     thumbnailSpec: {
       motion: "subtle",
       aspectRatio: "1/1",
-      caption: "Stacked Unknown Pleasures ridgelines where each row is a week (Sun–Sat) of hourly relay activity",
+      caption: "Stacked Unknown Pleasures ridgelines where each row is a week (Sun–Sat) of 5-minute relay activity",
     },
     Thumbnail: PulsarThumbnail,
     Component: (props) => <PulsarVignette {...props} />,

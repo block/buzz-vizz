@@ -2,7 +2,7 @@
 // with a seamless 3D Stack <-> Profile Lines transformation inspired by the Visualized story
 // of Peter Saville's sleeve and Harold Craft's pulsar diagram.
 import { React } from "./react";
-import { dayHistory, SLOTS, type DayRow, type HistoryProgress } from "./art-drafting-history";
+import { dayHistory, FINE_SLOTS, SLOTS, type DayRow, type HistoryProgress } from "./art-drafting-history";
 import { midnight } from "./art-drafting-lib";
 import { NostrCard } from "./art-nostr";
 import {
@@ -29,8 +29,8 @@ import { isEditableTarget, isEventInPluginScope } from "./keyboard-scope";
 import { isAgentEvent, peekProfile, type NostrEvent } from "./relay-bridge";
 
 const GRAIN_OPTIONS: readonly { id: PulsarGrain; label: string; title: string }[] = [
-  { id: "week", label: "Week", title: "One line per calendar week (Sun → Sat, hourly) (w)" },
-  { id: "day", label: "Day", title: "One line per day (00:00 → 24:00, 15m) (w)" },
+  { id: "week", label: "Week", title: "One line per calendar week (Sun → Sat, 5m buckets) (w)" },
+  { id: "day", label: "Day", title: "One line per day (00:00 → 24:00, 5m buckets) (w)" },
 ];
 
 const METRIC_OPTIONS: readonly { id: PulsarMetric; label: string; title: string }[] = [
@@ -65,6 +65,8 @@ function createEmptyTodayRow(dayStart: number): DayRow {
     start: dayStart,
     human: new Uint16Array(SLOTS),
     agent: new Uint16Array(SLOTS),
+    human5m: new Uint16Array(FINE_SLOTS),
+    agent5m: new Uint16Array(FINE_SLOTS),
     total: 0,
     humans: [],
     agents: [],
@@ -157,6 +159,8 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
     end: number;
     human: Uint16Array;
     agent: Uint16Array;
+    human5m: Uint16Array;
+    agent5m: Uint16Array;
     humanSet: Set<number>;
     agentSet: Set<number>;
     seenIds: Set<string>;
@@ -211,6 +215,8 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
       start: acc.start,
       human: new Uint16Array(acc.human),
       agent: new Uint16Array(acc.agent),
+      human5m: new Uint16Array(acc.human5m),
+      agent5m: new Uint16Array(acc.agent5m),
       total: acc.total,
       humans: [...acc.humanSet],
       agents: [...acc.agentSet],
@@ -226,6 +232,8 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
         end,
         human: new Uint16Array(SLOTS),
         agent: new Uint16Array(SLOTS),
+        human5m: new Uint16Array(FINE_SLOTS),
+        agent5m: new Uint16Array(FINE_SLOTS),
         humanSet: new Set<number>(),
         agentSet: new Set<number>(),
         seenIds: new Set<string>(),
@@ -240,6 +248,7 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
       const nowSec = Math.floor(Date.now() / 1000);
       const acc = ensureTodayBucket(nowSec);
       const span = Math.max(1, (acc.end - acc.start) / SLOTS);
+      const span5m = Math.max(1, (acc.end - acc.start) / FINE_SLOTS);
       let added = 0;
       for (const e of events) {
         if (e.kind !== 9) continue;
@@ -247,9 +256,12 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
         if (acc.seenIds.has(e.id)) continue;
         acc.seenIds.add(e.id);
         const slot = Math.min(SLOTS - 1, Math.max(0, Math.floor((e.created_at - acc.start) / span)));
+        const slot5m = Math.min(FINE_SLOTS - 1, Math.max(0, Math.floor((e.created_at - acc.start) / span5m)));
         const isAgent = isAgentEvent(e) || !!peekProfile(e.pubkey)?.bot;
         const arr = isAgent ? acc.agent : acc.human;
+        const arr5m = isAgent ? acc.agent5m : acc.human5m;
         arr[slot] = Math.min(65535, arr[slot] + 1);
+        arr5m[slot5m] = Math.min(65535, arr5m[slot5m] + 1);
         (isAgent ? acc.agentSet : acc.humanSet).add(hashAuthor(e.pubkey));
         acc.total++;
         added++;
@@ -921,11 +933,11 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
       )}
 
       <NostrCard
-        title={grain === "week" ? "kind 9 · weekly 1h pulse" : "kind 9 · daily 15m pulse"}
+        title={grain === "week" ? "kind 9 · weekly 5m pulse" : "kind 9 · daily 5m pulse"}
         tag={
           grain === "week"
-            ? "kind 9 · 1 week / line (Sun–Sat) · 3D stack ↔ ridgeline"
-            : "kind 9 · 1 day / line (15m) · 3D stack ↔ ridgeline"
+            ? "kind 9 · 1 week / line (5m buckets, Sun–Sat) · 3D stack ↔ ridgeline"
+            : "kind 9 · 1 day / line (5m buckets) · 3D stack ↔ ridgeline"
         }
         kinds={[
           {
@@ -933,8 +945,8 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
             name: "Chat messages",
             note:
               grain === "week"
-                ? "168 hourly buckets per calendar week (Sun → Sat)"
-                : "96 quarter-hour buckets per day",
+                ? "2,016 five-minute buckets per calendar week (Sun → Sat)"
+                : "288 five-minute buckets per day",
           },
         ]}
       />

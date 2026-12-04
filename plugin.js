@@ -1350,9 +1350,18 @@ function localDayKeyFromSec(startSec) {
 	return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 var LEGACY_CACHE = "buzz-vizz:drafting-days:v5";
-var CACHE_PREFIX = "buzz-vizz:drafting-days:v6:";
-function cacheKeyForScope(scopeKey) {
-	return scopeKey ? `${CACHE_PREFIX}${scopeKey}` : null;
+var PREV_CACHE_PREFIX = "buzz-vizz:drafting-days:v6:";
+var CACHE_PREFIX = "buzz-vizz:drafting-days:v7:";
+function downsample5mTo15m(arr5m) {
+	const out = /* @__PURE__ */ new Uint16Array(96);
+	for (let i = 0; i < 96; i++) {
+		const base = i * 3;
+		out[i] = Math.min(65535, (arr5m[base] ?? 0) + (arr5m[base + 1] ?? 0) + (arr5m[base + 2] ?? 0));
+	}
+	return out;
+}
+function cacheKeyForScope(scopeKey, prefix = CACHE_PREFIX) {
+	return scopeKey ? `${prefix}${scopeKey}` : null;
 }
 /** This Mac's salt for author tags, made once. */
 function salt() {
@@ -1421,45 +1430,77 @@ var History = class {
 		}
 		this.loaded = true;
 		this.loadedScopeKey = scopeKey;
-		const storageKey = cacheKeyForScope(scopeKey);
+		const storageKey = cacheKeyForScope(scopeKey, CACHE_PREFIX);
 		if (!storageKey) return;
+		const prevKey = cacheKeyForScope(scopeKey, PREV_CACHE_PREFIX);
+		if (prevKey) try {
+			const rawPrev = localStorage.getItem(prevKey);
+			if (rawPrev) {
+				const parsedPrev = JSON.parse(rawPrev);
+				if (typeof parsedPrev.first === "number") this.first = parsedPrev.first;
+				for (const [k, v] of Object.entries(parsedPrev.days ?? {})) {
+					const start = Number(k);
+					if (!Number.isFinite(start) || !Array.isArray(v.h) || !Array.isArray(v.a)) continue;
+					const human = new Uint16Array(v.h);
+					const agent = new Uint16Array(v.a);
+					let total = 0;
+					for (let i = 0; i < human.length; i++) total += human[i] + agent[i];
+					this.days.set(start, {
+						start,
+						human,
+						agent,
+						total,
+						humans: Array.isArray(v.hp) ? v.hp : [],
+						agents: Array.isArray(v.ap) ? v.ap : []
+					});
+				}
+			}
+		} catch {}
 		try {
 			const raw = localStorage.getItem(storageKey);
-			if (!raw) return;
-			const parsed = JSON.parse(raw);
-			if (typeof parsed.first === "number") this.first = parsed.first;
-			for (const [k, v] of Object.entries(parsed.days ?? {})) {
-				const start = Number(k);
-				if (!Number.isFinite(start) || !Array.isArray(v.h) || !Array.isArray(v.a)) continue;
-				const human = new Uint16Array(v.h);
-				const agent = new Uint16Array(v.a);
-				let total = 0;
-				for (let i = 0; i < human.length; i++) total += human[i] + agent[i];
-				const row = {
-					start,
-					human,
-					agent,
-					total,
-					humans: Array.isArray(v.hp) ? v.hp : [],
-					agents: Array.isArray(v.ap) ? v.ap : []
-				};
-				this.cached.set(start, row);
-				this.days.set(start, row);
+			if (raw) {
+				const parsed = JSON.parse(raw);
+				if (typeof parsed.first === "number") this.first = parsed.first;
+				for (const [k, v] of Object.entries(parsed.days ?? {})) {
+					const start = Number(k);
+					if (!Number.isFinite(start) || !Array.isArray(v.h5) || !Array.isArray(v.a5)) continue;
+					const human5m = new Uint16Array(v.h5);
+					const agent5m = new Uint16Array(v.a5);
+					const human = downsample5mTo15m(human5m);
+					const agent = downsample5mTo15m(agent5m);
+					let total = 0;
+					for (let i = 0; i < human5m.length; i++) total += human5m[i] + agent5m[i];
+					const row = {
+						start,
+						human,
+						agent,
+						human5m,
+						agent5m,
+						total,
+						humans: Array.isArray(v.hp) ? v.hp : [],
+						agents: Array.isArray(v.ap) ? v.ap : []
+					};
+					this.cached.set(start, row);
+					this.days.set(start, row);
+				}
 			}
 			this.progress.first = this.first;
 		} catch {}
 	}
 	save(scopeKey) {
-		const storageKey = cacheKeyForScope(scopeKey);
+		const storageKey = cacheKeyForScope(scopeKey, CACHE_PREFIX);
 		if (!storageKey) return;
 		try {
 			const days = {};
-			for (const [k, v] of this.cached) days[String(k)] = {
-				h: Array.from(v.human),
-				a: Array.from(v.agent),
-				hp: v.humans,
-				ap: v.agents
-			};
+			for (const [k, v] of this.cached) {
+				if (!v.human5m || !v.agent5m) continue;
+				days[String(k)] = {
+					h5: Array.from(v.human5m),
+					a5: Array.from(v.agent5m),
+					hp: v.humans,
+					ap: v.agents
+				};
+			}
 			localStorage.setItem(storageKey, JSON.stringify({
 				first: this.first,
 				days
@@ -1637,14 +1678,14 @@ var History = class {
 		this.emit();
 	}
 	async fetchSlice(dayStart, dayEnd, sliceStart, sliceEnd, s, signal) {
-		const human = /* @__PURE__ */ new Uint16Array(96);
-		const agent = /* @__PURE__ */ new Uint16Array(96);
+		const human5m = /* @__PURE__ */ new Uint16Array(288);
+		const agent5m = /* @__PURE__ */ new Uint16Array(288);
 		const humans = /* @__PURE__ */ new Set();
 		const agents = /* @__PURE__ */ new Set();
 		let total = 0;
 		let until = sliceEnd;
 		const seen = /* @__PURE__ */ new Set();
-		const span = (dayEnd - dayStart) / 96;
+		const span5m = (dayEnd - dayStart) / 288;
 		for (;;) {
 			if (signal.aborted) throw new Error("Aborted");
 			const pageLimit = isFirehoseLive() ? FIREHOSE_READ_LIMIT : 500;
@@ -1665,9 +1706,9 @@ var History = class {
 				if (e.created_at < oldest) oldest = e.created_at;
 				if (seen.has(e.id)) continue;
 				fresh++;
-				const slot = Math.min(95, Math.max(0, Math.floor((e.created_at - dayStart) / span)));
+				const slot5m = Math.min(287, Math.max(0, Math.floor((e.created_at - dayStart) / span5m)));
 				const a = isAgentEvent(e) || !!peekProfile(e.pubkey)?.bot;
-				(a ? agent : human)[slot] = Math.min(65535, (a ? agent : human)[slot] + 1);
+				(a ? agent5m : human5m)[slot5m] = Math.min(65535, (a ? agent5m : human5m)[slot5m] + 1);
 				(a ? agents : humans).add(tag(e.pubkey, s));
 				total++;
 			}
@@ -1678,8 +1719,8 @@ var History = class {
 			if (until < sliceStart) break;
 		}
 		return {
-			human,
-			agent,
+			human5m,
+			agent5m,
 			humans,
 			agents,
 			total
@@ -1692,7 +1733,7 @@ var History = class {
 			const keysToRemove = [];
 			for (let i = 0; i < localStorage.length; i++) {
 				const k = localStorage.key(i);
-				if (k && k.startsWith(CACHE_PREFIX)) keysToRemove.push(k);
+				if (k && (k.startsWith(CACHE_PREFIX) || k.startsWith(PREV_CACHE_PREFIX))) keysToRemove.push(k);
 			}
 			for (const k of keysToRemove) localStorage.removeItem(k);
 		} catch {}
@@ -1715,27 +1756,29 @@ var History = class {
 			const traceCached = await readCachedDay(localDayKeyFromSec(start), scopeKey);
 			if (signal.aborted) throw new Error("Aborted");
 			if (traceCached && traceCached.events.length > 0) {
-				const human = /* @__PURE__ */ new Uint16Array(96);
-				const agent = /* @__PURE__ */ new Uint16Array(96);
+				const human5m = /* @__PURE__ */ new Uint16Array(288);
+				const agent5m = /* @__PURE__ */ new Uint16Array(288);
 				const humans = /* @__PURE__ */ new Set();
 				const agents = /* @__PURE__ */ new Set();
 				const seen = /* @__PURE__ */ new Set();
-				const span = (end - start) / 96;
+				const span5m = (end - start) / 288;
 				let total = 0;
 				for (const e of traceCached.events) {
 					if (e.kind !== 9 || seen.has(e.id)) continue;
 					if (e.created_at < start || e.created_at >= end) continue;
 					seen.add(e.id);
-					const slot = Math.min(95, Math.max(0, Math.floor((e.created_at - start) / span)));
+					const slot5m = Math.min(287, Math.max(0, Math.floor((e.created_at - start) / span5m)));
 					const a = isAgentEvent(e) || !!peekProfile(e.pubkey)?.bot;
-					(a ? agent : human)[slot] = Math.min(65535, (a ? agent : human)[slot] + 1);
+					(a ? agent5m : human5m)[slot5m] = Math.min(65535, (a ? agent5m : human5m)[slot5m] + 1);
 					(a ? agents : humans).add(tag(e.pubkey, s));
 					total++;
 				}
 				return {
 					start,
-					human,
-					agent,
+					human: downsample5mTo15m(human5m),
+					agent: downsample5mTo15m(agent5m),
+					human5m,
+					agent5m,
 					total,
 					humans: [...humans],
 					agents: [...agents]
@@ -1751,25 +1794,27 @@ var History = class {
 			const s1 = Math.min(end - 1, start + (i + 1) * step - 1);
 			return s0 <= s1 ? this.fetchSlice(start, end, s0, s1, s, signal) : null;
 		}));
-		const human = /* @__PURE__ */ new Uint16Array(96);
-		const agent = /* @__PURE__ */ new Uint16Array(96);
+		const human5m = /* @__PURE__ */ new Uint16Array(288);
+		const agent5m = /* @__PURE__ */ new Uint16Array(288);
 		const humans = /* @__PURE__ */ new Set();
 		const agents = /* @__PURE__ */ new Set();
 		let total = 0;
 		for (const sl of slices) {
 			if (!sl) continue;
 			total += sl.total;
-			for (let i = 0; i < 96; i++) {
-				human[i] = Math.min(65535, human[i] + sl.human[i]);
-				agent[i] = Math.min(65535, agent[i] + sl.agent[i]);
+			for (let i = 0; i < 288; i++) {
+				human5m[i] = Math.min(65535, human5m[i] + sl.human5m[i]);
+				agent5m[i] = Math.min(65535, agent5m[i] + sl.agent5m[i]);
 			}
 			sl.humans.forEach((h) => humans.add(h));
 			sl.agents.forEach((a) => agents.add(a));
 		}
 		return {
 			start,
-			human,
-			agent,
+			human: downsample5mTo15m(human5m),
+			agent: downsample5mTo15m(agent5m),
+			human5m,
+			agent5m,
 			total,
 			humans: [...humans],
 			agents: [...agents]
@@ -18487,6 +18532,9 @@ function TraceVignette({ channelId, channelName, focusEventId, compact = false, 
 		onClose: clearPin
 	}));
 }
+// src/art-pulsar-model.ts
+var DAY_SLOTS = 288;
+var WEEK_SLOTS = 2016;
 var WEEKDAY_SHORT = [
 	"Sun",
 	"Mon",
@@ -18544,68 +18592,69 @@ function formatFullRowLabel(startSec, isCurrent, grain) {
 	const base = `${WEEKDAY_SHORT[d0.getDay()]} ${MONTH_SHORT[d0.getMonth()]} ${d0.getDate()}`;
 	return isCurrent ? `Today · ${base}` : base;
 }
-/** Format a quarter-hour slot (0..95) as "HH:MM" (24h local time). */
+/** Format a 5-minute slot as "Wed 14:25" (week) or "14:25" (day) in 24h local time. */
 function formatSlotTime(slot, grain = "day") {
 	if (grain === "week") {
-		const clamped = Math.max(0, Math.min(167, Math.floor(slot)));
-		const dayIdx = Math.floor(clamped / 24);
-		const hr = clamped % 24;
-		return `${WEEKDAY_SHORT[dayIdx]} ${String(hr).padStart(2, "0")}:00`;
+		const clamped = Math.max(0, Math.min(WEEK_SLOTS - 1, Math.floor(slot)));
+		const dayIdx = Math.floor(clamped / DAY_SLOTS);
+		const totalMin = clamped % DAY_SLOTS * 5;
+		const hh = String(Math.floor(totalMin / 60)).padStart(2, "0");
+		const mm = String(totalMin % 60).padStart(2, "0");
+		return `${WEEKDAY_SHORT[dayIdx]} ${hh}:${mm}`;
 	}
-	const totalMin = Math.max(0, Math.min(95, Math.floor(slot))) * 15;
+	const totalMin = Math.max(0, Math.min(DAY_SLOTS - 1, Math.floor(slot))) * 5;
 	return `${String(Math.floor(totalMin / 60)).padStart(2, "0")}:${String(totalMin % 60).padStart(2, "0")}`;
 }
-/** Format a bucket range for the inspector ("Thu Dec 3 · 14:00–15:00" for week, "14:15–14:30" for day). */
+/** Format a 5-minute bucket range for the inspector ("Thu Dec 3 · 14:25–14:30" for week, "14:25–14:30" for day). */
 function formatSlotRange(slot, grain = "day", rowStartSec) {
 	if (grain === "week") {
-		const clamped = Math.max(0, Math.min(167, Math.floor(slot)));
-		const dayIdx = Math.floor(clamped / 24);
-		const hr = clamped % 24;
-		const h0 = String(hr).padStart(2, "0");
-		const h1 = String(hr + 1).padStart(2, "0");
+		const clamped = Math.max(0, Math.min(WEEK_SLOTS - 1, Math.floor(slot)));
+		const dayIdx = Math.floor(clamped / DAY_SLOTS);
+		const startMin = clamped % DAY_SLOTS * 5;
+		const endMin = startMin + 5;
+		const h0 = String(Math.floor(startMin / 60)).padStart(2, "0");
+		const m0 = String(startMin % 60).padStart(2, "0");
+		const h1 = String(Math.floor(endMin / 60)).padStart(2, "0");
+		const m1 = String(endMin % 60).padStart(2, "0");
 		if (typeof rowStartSec === "number") {
 			const d = /* @__PURE__ */ new Date(rowStartSec * 1e3);
 			d.setHours(0, 0, 0, 0);
 			d.setDate(d.getDate() + dayIdx);
-			return `${WEEKDAY_SHORT[d.getDay()]} ${MONTH_SHORT[d.getMonth()]} ${d.getDate()} · ${h0}:00–${h1}:00`;
+			return `${WEEKDAY_SHORT[d.getDay()]} ${MONTH_SHORT[d.getMonth()]} ${d.getDate()} · ${h0}:${m0}–${h1}:${m1}`;
 		}
-		return `${WEEKDAY_SHORT[dayIdx]} ${h0}:00–${h1}:00`;
+		return `${WEEKDAY_SHORT[dayIdx]} ${h0}:${m0}–${h1}:${m1}`;
 	}
-	const startMin = Math.max(0, Math.min(95, Math.floor(slot))) * 15;
-	const endMin = startMin + 15;
+	const startMin = Math.max(0, Math.min(DAY_SLOTS - 1, Math.floor(slot))) * 5;
+	const endMin = startMin + 5;
 	return `${String(Math.floor(startMin / 60)).padStart(2, "0")}:${String(startMin % 60).padStart(2, "0")}–${String(Math.floor(endMin / 60)).padStart(2, "0")}:${String(endMin % 60).padStart(2, "0")}`;
 }
-/** Return the current local slot index for the active grain. */
+/** Return the current local 5-minute slot index for the active grain. */
 function currentSlotForGrain(nowSec, grain) {
 	const d = /* @__PURE__ */ new Date(nowSec * 1e3);
-	if (grain === "week") return Math.max(0, Math.min(167, d.getDay() * 24 + d.getHours()));
-	return slotForTimestamp(nowSec, midnight(nowSec));
+	const slotOfDay = Math.max(0, Math.min(DAY_SLOTS - 1, Math.floor((d.getHours() * 60 + d.getMinutes()) / 5)));
+	if (grain === "week") return Math.max(0, Math.min(WEEK_SLOTS - 1, d.getDay() * DAY_SLOTS + slotOfDay));
+	return slotOfDay;
 }
-/** Return the current local quarter-hour slot (0..95) for a given Unix timestamp in seconds. */
-function slotForTimestamp(sec, dayStartSec) {
-	const elapsed = Math.max(0, sec - dayStartSec);
-	return Math.max(0, Math.min(95, Math.floor(elapsed / 900)));
-}
-/** Axis ticks and subtle vertical guide slots for the chosen grain. */
+/** Axis ticks and subtle vertical guide slots for the chosen grain (5-minute buckets). */
 function getAxisSpec(grain) {
 	if (grain === "week") return {
-		slotCount: 168,
+		slotCount: WEEK_SLOTS,
 		ticks: WEEKDAY_CAPS.map((label, dayIdx) => ({
-			slot: dayIdx * 24 + 12,
+			slot: dayIdx * DAY_SLOTS + DAY_SLOTS / 2,
 			label,
 			align: "center"
 		})),
 		guideSlots: [
-			24,
-			48,
-			72,
-			96,
-			120,
-			144
+			DAY_SLOTS,
+			DAY_SLOTS * 2,
+			DAY_SLOTS * 3,
+			DAY_SLOTS * 4,
+			DAY_SLOTS * 5,
+			DAY_SLOTS * 6
 		]
 	};
 	return {
-		slotCount: 96,
+		slotCount: DAY_SLOTS,
 		ticks: [
 			{
 				slot: 0,
@@ -18613,42 +18662,45 @@ function getAxisSpec(grain) {
 				align: "left"
 			},
 			{
-				slot: 24,
+				slot: 72,
 				label: "06:00",
 				align: "center"
 			},
 			{
-				slot: 48,
+				slot: 144,
 				label: "12:00",
 				align: "center"
 			},
 			{
-				slot: 72,
+				slot: 216,
 				label: "18:00",
 				align: "center"
 			},
 			{
-				slot: 95,
+				slot: DAY_SLOTS - 1,
 				label: "24:00",
 				align: "right"
 			}
 		],
 		guideSlots: [
-			24,
-			48,
-			72
+			72,
+			144,
+			216
 		]
 	};
 }
 /**
-* Gaussian KDE-like smoothing kernel across horizontal buckets.
-* Removes high-frequency bin jitter so peaks rise as clean, sculptural mountain silhouettes
-* out of calm baselines rather than choppy static.
+* Optional Gaussian smoothing kernel across horizontal buckets.
+* Pass `sigma <= 0` for raw, unblurred jagged pulsar spikes.
 */
-function sampleRidgeProfile(raw, sigma = 1.6) {
+function sampleRidgeProfile(raw, sigma = 0) {
 	const n = raw.length;
 	const out = new Float32Array(n);
 	if (n === 0) return out;
+	if (sigma <= 0) {
+		for (let i = 0; i < n; i++) out[i] = Math.max(0, raw[i] ?? 0);
+		return out;
+	}
 	const radius = Math.max(1, Math.ceil(sigma * 2.8));
 	const weights = new Float64Array(radius * 2 + 1);
 	let wSum = 0;
@@ -18695,9 +18747,39 @@ function combinedTyped(a, b) {
 	return out;
 }
 /**
+* Extract 5-minute counts (288 buckets/day) from a DayRow.
+* Uses native `human5m`/`agent5m` when available; falls back to an exact-sum split of legacy
+* 15-minute `human`/`agent` buckets while v7 history backfills.
+*/
+function expand15mTo5m(arr15m) {
+	const out = new Uint16Array(DAY_SLOTS);
+	const len = Math.min(96, arr15m.length);
+	for (let q = 0; q < len; q++) {
+		const v = arr15m[q] ?? 0;
+		if (v === 0) continue;
+		const base = Math.floor(v / 3);
+		const rem = v - base * 3;
+		const dst = q * 3;
+		out[dst] = base;
+		out[dst + 1] = base + rem;
+		out[dst + 2] = base;
+	}
+	return out;
+}
+function getDay5m(row) {
+	if (row.human5m && row.human5m.length === DAY_SLOTS && row.agent5m && row.agent5m.length === DAY_SLOTS) return {
+		human: row.human5m,
+		agent: row.agent5m
+	};
+	return {
+		human: expand15mTo5m(row.human),
+		agent: expand15mTo5m(row.agent)
+	};
+}
+/**
 * Merge historical `dayHistory` rows with an optional live Today row, aggregate into either
-* Sunday-anchored calendar weeks (168 hourly buckets) or individual days (96 quarter-hour buckets),
-* smooth with a Gaussian kernel, slice to the chosen window, and compute global ceiling & summary.
+* Sunday-anchored calendar weeks (2,016 five-minute buckets) or individual days (288 five-minute buckets),
+* preserve sharp jagged 5-minute peaks, slice to the chosen window, and compute global ceiling & summary.
 */
 function buildPulsarSeries(params) {
 	const grain = params.grain ?? "week";
@@ -18721,26 +18803,26 @@ function buildPulsarSeries(params) {
 			if (!wk) {
 				wk = {
 					start: ws,
-					human: /* @__PURE__ */ new Uint32Array(168),
-					agent: /* @__PURE__ */ new Uint32Array(168),
+					human: new Uint32Array(WEEK_SLOTS),
+					agent: new Uint32Array(WEEK_SLOTS),
 					humanAuthors: /* @__PURE__ */ new Set(),
 					agentAuthors: /* @__PURE__ */ new Set()
 				};
 				weeks.set(ws, wk);
 			}
 			const dow = (/* @__PURE__ */ new Date(dRow.start * 1e3)).getDay();
-			for (let hr = 0; hr < 24; hr++) {
-				const dst = dow * 24 + hr;
-				const q0 = hr * 4;
-				wk.human[dst] += (dRow.human[q0] ?? 0) + (dRow.human[q0 + 1] ?? 0) + (dRow.human[q0 + 2] ?? 0) + (dRow.human[q0 + 3] ?? 0);
-				wk.agent[dst] += (dRow.agent[q0] ?? 0) + (dRow.agent[q0 + 1] ?? 0) + (dRow.agent[q0 + 2] ?? 0) + (dRow.agent[q0 + 3] ?? 0);
+			const fine = getDay5m(dRow);
+			const offset = dow * DAY_SLOTS;
+			for (let s = 0; s < DAY_SLOTS; s++) {
+				wk.human[offset + s] += fine.human[s] ?? 0;
+				wk.agent[offset + s] += fine.agent[s] ?? 0;
 			}
 			for (const h of dRow.humans) wk.humanAuthors.add(h);
 			for (const a of dRow.agents) wk.agentAuthors.add(a);
 		}
 		rawRows = [...weeks.values()].sort((a, b) => a.start - b.start).map((wk) => ({
 			start: wk.start,
-			slotCount: 168,
+			slotCount: WEEK_SLOTS,
 			isCurrent: wk.start === thisWeekStart,
 			isWeekend: false,
 			weekday: 0,
@@ -18751,20 +18833,21 @@ function buildPulsarSeries(params) {
 		}));
 	} else rawRows = sortedDays.map((row) => {
 		const weekday = (/* @__PURE__ */ new Date(row.start * 1e3)).getDay();
+		const fine = getDay5m(row);
 		return {
 			start: row.start,
-			slotCount: 96,
+			slotCount: DAY_SLOTS,
 			isCurrent: row.start === todayStart,
 			isWeekend: weekday === 0 || weekday === 6,
 			weekday,
-			human: Uint32Array.from(row.human),
-			agent: Uint32Array.from(row.agent),
+			human: Uint32Array.from(fine.human),
+			agent: Uint32Array.from(fine.agent),
 			humanAuthors: row.humans.length,
 			agentAuthors: row.agents.length
 		};
 	});
 	if (maxRows > 0 && rawRows.length > maxRows) rawRows = rawRows.slice(rawRows.length - maxRows);
-	const smoothSigma = grain === "week" ? 1.45 : 2;
+	const smoothSigma = 0;
 	let ceiling = 1;
 	let totalMessages = 0;
 	let humanMessages = 0;
@@ -18879,7 +18962,7 @@ function pickMarginLabelIndices(rows, rowStepPx, minLabelGapPx = 22) {
 		if (i === 0) {
 			out.add(i);
 			lastPicked = i;
-		} else if (stride >= 5 && stride <= 9 && rows[i].slotCount === 96) {
+		} else if (stride >= 5 && stride <= 9 && rows[i].slotCount === DAY_SLOTS) {
 			if (isMonday && farEnough) {
 				out.add(i);
 				lastPicked = i;
@@ -18998,7 +19081,7 @@ function computePulsarLayout(width, height, rowCount, relief, compact) {
 	};
 }
 /** 2D orthographic X coordinate for a slot index `q` in `[0, slotCount - 1]`. */
-function slotToX(q, layout, slotCount = 96) {
+function slotToX(q, layout, slotCount = 288) {
 	const frac = (q + .5) / Math.max(1, slotCount);
 	return layout.dataLeft + frac * (layout.dataRight - layout.dataLeft);
 }
@@ -19038,59 +19121,113 @@ function projectPulsarPoint(x2D, rowIdx, amp, layout, morph, yaw, pitch) {
 		persp: lerp(persp, 1, camT)
 	};
 }
-/** Build projected control vertices for one row across `[plotLeft .. plotRight]`. */
+/** Build projected control vertices for one row across `[plotLeft .. plotRight]` with hoisted trig. */
 function buildRidgePoints(profile, rowIdx, ceiling, scale, layout, morph, yaw, pitch) {
 	const slotCount = profile.length;
 	const len = slotCount + 4;
 	const xs = new Float64Array(len);
 	const ys = new Float64Array(len);
+	const camT = smoothstep(0, .78, clamp01(morph));
+	const isPure2D = camT >= .9999;
+	const baseY2D = layout.topY + rowIdx * layout.rowStep;
+	const peakH = layout.peakHeight;
 	const shoulderW = layout.dataLeft - layout.plotLeft;
-	const p0 = projectPulsarPoint(layout.plotLeft, rowIdx, 0, layout, morph, yaw, pitch);
-	const p1 = projectPulsarPoint(layout.plotLeft + shoulderW * .65, rowIdx, 0, layout, morph, yaw, pitch);
-	xs[0] = p0.x;
-	ys[0] = p0.y;
-	xs[1] = p1.x;
-	ys[1] = p1.y;
-	let minY = Math.min(p0.y, p1.y);
-	let maxY = Math.max(p0.y, p1.y);
-	for (let q = 0; q < slotCount; q++) {
-		const pt = projectPulsarPoint(slotToX(q, layout, slotCount), rowIdx, normalizeAmplitude(profile[q], ceiling, scale), layout, morph, yaw, pitch);
-		xs[q + 2] = pt.x;
-		ys[q + 2] = pt.y;
-		if (pt.y < minY) minY = pt.y;
-		if (pt.y > maxY) maxY = pt.y;
+	const dataSpan = layout.dataRight - layout.dataLeft;
+	const invSlotCount = 1 / Math.max(1, slotCount);
+	if (isPure2D) {
+		xs[0] = layout.plotLeft;
+		ys[0] = baseY2D;
+		xs[1] = layout.plotLeft + shoulderW * .65;
+		ys[1] = baseY2D;
+		let minY = baseY2D;
+		for (let q = 0; q < slotCount; q++) {
+			const x2D = layout.dataLeft + (q + .5) * invSlotCount * dataSpan;
+			const y2D = baseY2D - normalizeAmplitude(profile[q], ceiling, scale) * peakH;
+			xs[q + 2] = x2D;
+			ys[q + 2] = y2D;
+			if (y2D < minY) minY = y2D;
+		}
+		xs[len - 2] = layout.plotRight - shoulderW * .65;
+		ys[len - 2] = baseY2D;
+		xs[len - 1] = layout.plotRight;
+		ys[len - 1] = baseY2D;
+		return {
+			xs,
+			ys,
+			baseLeftX: xs[0],
+			baseLeftY: baseY2D,
+			baseRightX: xs[len - 1],
+			baseRightY: baseY2D,
+			minY,
+			maxY: baseY2D,
+			persp: 1,
+			len
+		};
 	}
-	const pEnd1 = projectPulsarPoint(layout.plotRight - shoulderW * .65, rowIdx, 0, layout, morph, yaw, pitch);
-	const pEnd2 = projectPulsarPoint(layout.plotRight, rowIdx, 0, layout, morph, yaw, pitch);
-	xs[len - 2] = pEnd1.x;
-	ys[len - 2] = pEnd1.y;
-	xs[len - 1] = pEnd2.x;
-	ys[len - 1] = pEnd2.y;
-	if (pEnd2.y < minY) minY = pEnd2.y;
-	if (pEnd2.y > maxY) maxY = pEnd2.y;
+	const invPlotSpan = 1 / Math.max(1, layout.plotRight - layout.plotLeft);
+	const wz = ((layout.dayCount > 1 ? rowIdx / (layout.dayCount - 1) : 1) - .5) * layout.worldDepth;
+	const effYaw = yaw * (1 - camT * .85);
+	const cosY = Math.cos(effYaw);
+	const sinY = Math.sin(effYaw);
+	const cosP = Math.cos(pitch);
+	const sinP = Math.sin(pitch);
+	const wzSinY = wz * sinY;
+	const wzCosY = wz * cosY;
+	const camDist = 3.25;
+	const fov = 3.05;
+	const oneMinusT = 1 - camT;
+	const cx3D = layout.cx3D;
+	const cy3D = layout.cy3D;
+	const scale3D = layout.scale3D;
+	const worldPeakH = layout.worldPeakH;
+	let minY = 1e400;
+	let maxY = -1e400;
+	let perspLeft = 1;
+	let perspRight = 1;
+	const writePt = (idx, x2D, amp) => {
+		const y2D = baseY2D - amp * peakH;
+		const wx = (x2D - layout.plotLeft) * invPlotSpan * 2 - 1;
+		const wy = amp * worldPeakH;
+		const rx = wx * cosY + wzSinY;
+		const rz1 = -wx * sinY + wzCosY;
+		const ry = wy * cosP - rz1 * sinP;
+		const rz = wy * sinP + rz1 * cosP;
+		const p = fov / Math.max(.75, camDist - rz);
+		const px = (cx3D + rx * p * scale3D) * oneMinusT + x2D * camT;
+		const py = (cy3D - ry * p * scale3D) * oneMinusT + y2D * camT;
+		xs[idx] = px;
+		ys[idx] = py;
+		if (py < minY) minY = py;
+		if (py > maxY) maxY = py;
+		return p * oneMinusT + camT;
+	};
+	perspLeft = writePt(0, layout.plotLeft, 0);
+	writePt(1, layout.plotLeft + shoulderW * .65, 0);
+	for (let q = 0; q < slotCount; q++) {
+		const x2D = layout.dataLeft + (q + .5) * invSlotCount * dataSpan;
+		const amp = normalizeAmplitude(profile[q], ceiling, scale);
+		writePt(q + 2, x2D, amp);
+	}
+	writePt(len - 2, layout.plotRight - shoulderW * .65, 0);
+	perspRight = writePt(len - 1, layout.plotRight, 0);
 	return {
 		xs,
 		ys,
-		baseLeftX: p0.x,
-		baseLeftY: p0.y,
-		baseRightX: pEnd2.x,
-		baseRightY: pEnd2.y,
+		baseLeftX: xs[0],
+		baseLeftY: ys[0],
+		baseRightX: xs[len - 1],
+		baseRightY: ys[len - 1],
 		minY,
 		maxY,
-		persp: (p0.persp + pEnd2.persp) * .5,
+		persp: (perspLeft + perspRight) * .5,
 		len
 	};
 }
-/** Trace a smooth quadratic-midpoint curve through `(xs, ys)`. */
+/** Trace a crisp jagged polyline through `(xs, ys)` so 5-minute spikes stay needle-sharp. */
 function traceRidgeCurve(ctx, xs, ys, len, dx = 0, dy = 0) {
 	ctx.beginPath();
 	ctx.moveTo(xs[0] + dx, ys[0] + dy);
-	for (let i = 1; i < len - 1; i++) {
-		const midX = (xs[i] + xs[i + 1]) * .5 + dx;
-		const midY = (ys[i] + ys[i + 1]) * .5 + dy;
-		ctx.quadraticCurveTo(xs[i] + dx, ys[i] + dy, midX, midY);
-	}
-	ctx.lineTo(xs[len - 1] + dx, ys[len - 1] + dy);
+	for (let i = 1; i < len; i++) ctx.lineTo(xs[i] + dx, ys[i] + dy);
 }
 /** Close a ridge curve down to its projected baseline endpoints for filling/occlusion. */
 function closeRidgeToBaseline(ctx, geom, skirtPx = 1.5) {
@@ -19288,21 +19425,22 @@ function renderPulsarCanvas(params) {
 		const sweepBoost = lineT > .05 && lineT < .95 ? Math.sin(lineT * Math.PI) * .35 : 0;
 		ctx.save();
 		traceRidgeCurve(ctx, geom.xs, geom.ys, geom.len);
-		ctx.lineJoin = "round";
-		ctx.lineCap = "round";
+		ctx.lineJoin = "miter";
+		ctx.miterLimit = 2.4;
+		ctx.lineCap = "butt";
 		if (isFocused) {
 			ctx.strokeStyle = metric === "agents" ? palette.agent : palette.accent;
-			ctx.lineWidth = lerp(2.1, 1.9, lineT);
+			ctx.lineWidth = lerp(2, 1.75, lineT);
 		} else if (hasFocus) {
 			ctx.strokeStyle = palette.inkDim;
-			ctx.lineWidth = .95;
+			ctx.lineWidth = .9;
 		} else if (day.isCurrent) {
 			ctx.strokeStyle = metric === "agents" ? palette.agent : palette.todayInk;
-			ctx.lineWidth = lerp(1.65, 1.5, lineT);
+			ctx.lineWidth = lerp(1.55, 1.35, lineT);
 		} else {
 			const strokeAlpha = clamp01(lerp(light ? .34 : .56, day.isWeekend ? .58 : .94, lineT) + sweepBoost);
 			ctx.strokeStyle = light ? `rgba(20, 20, 22, ${strokeAlpha.toFixed(3)})` : `rgba(244, 244, 248, ${strokeAlpha.toFixed(3)})`;
-			ctx.lineWidth = lerp(.95, day.isWeekend ? .95 : 1.18, lineT) + sweepBoost * .35;
+			ctx.lineWidth = lerp(.95, day.isWeekend ? .9 : 1.08, lineT) + sweepBoost * .3;
 		}
 		ctx.stroke();
 		ctx.restore();
@@ -19316,9 +19454,11 @@ function renderPulsarCanvas(params) {
 				ctx.fill();
 			}
 			traceRidgeCurve(ctx, secGeom.xs, secGeom.ys, secGeom.len);
+			ctx.lineJoin = "miter";
+			ctx.miterLimit = 2.4;
 			ctx.strokeStyle = isFocused ? palette.agent : hasFocus ? palette.accentSoft : palette.agent;
 			ctx.globalAlpha = isFocused ? 1 : hasFocus ? .35 : day.isWeekend ? .62 : .9;
-			ctx.lineWidth = isFocused ? 1.85 : day.isCurrent ? 1.45 : 1.15;
+			ctx.lineWidth = isFocused ? 1.75 : day.isCurrent ? 1.35 : 1.05;
 			ctx.stroke();
 			ctx.restore();
 		}
@@ -19431,11 +19571,11 @@ function renderPulsarCanvas(params) {
 var GRAIN_OPTIONS = [{
 	id: "week",
 	label: "Week",
-	title: "One line per calendar week (Sun → Sat, hourly) (w)"
+	title: "One line per calendar week (Sun → Sat, 5m buckets) (w)"
 }, {
 	id: "day",
 	label: "Day",
-	title: "One line per day (00:00 → 24:00, 15m) (w)"
+	title: "One line per day (00:00 → 24:00, 5m buckets) (w)"
 }];
 var METRIC_OPTIONS = [
 	{
@@ -19525,6 +19665,8 @@ function createEmptyTodayRow(dayStart) {
 		start: dayStart,
 		human: /* @__PURE__ */ new Uint16Array(96),
 		agent: /* @__PURE__ */ new Uint16Array(96),
+		human5m: /* @__PURE__ */ new Uint16Array(288),
+		agent5m: /* @__PURE__ */ new Uint16Array(288),
 		total: 0,
 		humans: [],
 		agents: []
@@ -19630,6 +19772,8 @@ function PulsarVignette({ observer, compact = false, onControls }) {
 			start: acc.start,
 			human: new Uint16Array(acc.human),
 			agent: new Uint16Array(acc.agent),
+			human5m: new Uint16Array(acc.human5m),
+			agent5m: new Uint16Array(acc.agent5m),
 			total: acc.total,
 			humans: [...acc.humanSet],
 			agents: [...acc.agentSet]
@@ -19643,6 +19787,8 @@ function PulsarVignette({ observer, compact = false, onControls }) {
 			end,
 			human: /* @__PURE__ */ new Uint16Array(96),
 			agent: /* @__PURE__ */ new Uint16Array(96),
+			human5m: /* @__PURE__ */ new Uint16Array(288),
+			agent5m: /* @__PURE__ */ new Uint16Array(288),
 			humanSet: /* @__PURE__ */ new Set(),
 			agentSet: /* @__PURE__ */ new Set(),
 			seenIds: /* @__PURE__ */ new Set(),
@@ -19654,6 +19800,7 @@ function PulsarVignette({ observer, compact = false, onControls }) {
 		const nowSec = Math.floor(Date.now() / 1e3);
 		const acc = ensureTodayBucket(nowSec);
 		const span = Math.max(1, (acc.end - acc.start) / 96);
+		const span5m = Math.max(1, (acc.end - acc.start) / 288);
 		let added = 0;
 		for (const e of events) {
 			if (e.kind !== 9) continue;
@@ -19661,9 +19808,12 @@ function PulsarVignette({ observer, compact = false, onControls }) {
 			if (acc.seenIds.has(e.id)) continue;
 			acc.seenIds.add(e.id);
 			const slot = Math.min(95, Math.max(0, Math.floor((e.created_at - acc.start) / span)));
+			const slot5m = Math.min(287, Math.max(0, Math.floor((e.created_at - acc.start) / span5m)));
 			const isAgent = isAgentEvent(e) || !!peekProfile(e.pubkey)?.bot;
 			const arr = isAgent ? acc.agent : acc.human;
+			const arr5m = isAgent ? acc.agent5m : acc.human5m;
 			arr[slot] = Math.min(65535, arr[slot] + 1);
+			arr5m[slot5m] = Math.min(65535, arr5m[slot5m] + 1);
 			(isAgent ? acc.agentSet : acc.humanSet).add(hashAuthor(e.pubkey));
 			acc.total++;
 			added++;
@@ -20183,12 +20333,12 @@ function PulsarVignette({ observer, compact = false, onControls }) {
 		className: "bv-pul-empty",
 		role: "status"
 	}, /* @__PURE__ */ React.createElement("div", { className: "bv-pul-empty-line" }), /* @__PURE__ */ React.createElement("div", { className: "bv-pul-empty-copy" }, isLoadingHistory || todayLoading ? grain === "week" ? "Reading weekly relay pulses…" : "Reading daily relay pulses…" : "Waiting for kind 9 messages on the relay…")), /* @__PURE__ */ React.createElement(NostrCard, {
-		title: grain === "week" ? "kind 9 · weekly 1h pulse" : "kind 9 · daily 15m pulse",
-		tag: grain === "week" ? "kind 9 · 1 week / line (Sun–Sat) · 3D stack ↔ ridgeline" : "kind 9 · 1 day / line (15m) · 3D stack ↔ ridgeline",
+		title: grain === "week" ? "kind 9 · weekly 5m pulse" : "kind 9 · daily 5m pulse",
+		tag: grain === "week" ? "kind 9 · 1 week / line (5m buckets, Sun–Sat) · 3D stack ↔ ridgeline" : "kind 9 · 1 day / line (5m buckets) · 3D stack ↔ ridgeline",
 		kinds: [{
 			kind: 9,
 			name: "Chat messages",
-			note: grain === "week" ? "168 hourly buckets per calendar week (Sun → Sat)" : "96 quarter-hour buckets per day"
+			note: grain === "week" ? "2,016 five-minute buckets per calendar week (Sun → Sat)" : "288 five-minute buckets per day"
 		}]
 	}));
 }
@@ -21640,7 +21790,7 @@ var VIZ_REGISTRY = [
 		thumbnailSpec: {
 			motion: "subtle",
 			aspectRatio: "1/1",
-			caption: "Stacked Unknown Pleasures ridgelines where each row is a week (Sun–Sat) of hourly relay activity"
+			caption: "Stacked Unknown Pleasures ridgelines where each row is a week (Sun–Sat) of 5-minute relay activity"
 		},
 		Thumbnail: PulsarThumbnail,
 		Component: (props) => /* @__PURE__ */ React.createElement(PulsarVignette, props),
