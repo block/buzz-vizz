@@ -83,7 +83,14 @@ fn ferroHeight(n: vec3<f32>, t: f32) -> f32 {
     let d = max(0.0, dot(n, imp.dir));
     let peak = pow(d, imp.sharp) * imp.amp;
     let collar = exp(-pow((d - 0.90) / 0.045, 2.0)) * imp.amp * 0.11;
-    impSum += peak - collar;
+    // Hero slots (0..17: Messages, Artifacts, Reactions, Status, Private/DMs, Agents) also send
+    // an outward elastic magnetic ripple ring across the liquid metal sphere
+    var ripple = 0.0;
+    if (i < 18u && imp.amp > 0.10) {
+      let angDist = 1.0 - d;
+      ripple = sin(angDist * 26.0 - u.time * 5.4) * exp(-angDist * 5.5) * imp.amp * 0.14;
+    }
+    impSum += peak - collar + ripple;
   }
 
   // Interactive cursor magnetic wand pull
@@ -330,7 +337,8 @@ export class ResonatorWebGpuEngine {
   private readonly impUpload = new Float32Array(IMPULSE_SLOTS * 8);
   private readonly uniUpload = new Float32Array(12);
 
-  private nextSlot = 0;
+  private nextHeroSlot = 0;    // slots 0..17 reserved for Hero events (Messages, Artifacts, Reactions, Status, Private, Agents)
+  private nextAmbientSlot = 18; // slots 18..23 capped for Ambient Presence & Typing
   private width = 960;
   private height = 600;
   private finish: ResonatorFinish = "obsidian";
@@ -521,12 +529,16 @@ export class ResonatorWebGpuEngine {
     this.ptrTargetAmp = 0;
   }
 
-  /** Inject a live relay signal into the ferrofluid's 24-slot damped spring bank. */
+  /** Inject a live relay signal into the ferrofluid's priority-partitioned 24-slot damped spring bank. */
   injectSignal(sig: ClassifiedSignal): void {
     if (this.destroyed) return;
-    // Reuse an existing close pole if active (creates coherent pulsing channels!), else allocate next slot
+    const isHero = sig.priority === "hero";
+    const lo = isHero ? 0 : 18;
+    const hi = isHero ? 18 : IMPULSE_SLOTS;
+
+    // Reuse an existing close pole inside the same priority tier, else allocate next slot in that tier
     let chosen: ImpulseSlot | null = null;
-    for (let i = 0; i < IMPULSE_SLOTS; i++) {
+    for (let i = lo; i < hi; i++) {
       const s = this.slots[i];
       const dot = s.dx * sig.dirX + s.dy * sig.dirY + s.dz * sig.dirZ;
       if (dot > 0.94) {
@@ -535,24 +547,50 @@ export class ResonatorWebGpuEngine {
       }
     }
     if (!chosen) {
-      chosen = this.slots[this.nextSlot];
-      this.nextSlot = (this.nextSlot + 1) % IMPULSE_SLOTS;
+      if (isHero) {
+        chosen = this.slots[this.nextHeroSlot];
+        this.nextHeroSlot = (this.nextHeroSlot + 1) % 18;
+      } else {
+        chosen = this.slots[this.nextAmbientSlot];
+        this.nextAmbientSlot = 18 + ((this.nextAmbientSlot - 18 + 1) % (IMPULSE_SLOTS - 18));
+      }
       chosen.dx = sig.dirX;
       chosen.dy = sig.dirY;
       chosen.dz = sig.dirZ;
       chosen.amp = Math.max(chosen.amp * 0.4, 0.02);
     }
 
-    // Damped spring kick: crisp tall Rosensweig needle for messages/agents/private, subtle bead for presence
-    const kick = 0.75 + sig.energy * 1.95;
-    chosen.vel = Math.min(3.6, chosen.vel + kick);
-    chosen.targetAmp = Math.min(0.46, Math.max(chosen.targetAmp, 0.10 + sig.energy * 0.28));
-    chosen.sharp = sig.lane === "agent" ? 42 : sig.lane === "private" ? 36 : sig.lane === "message" ? 28 : 48;
+    if (isHero) {
+      // Hero events erupt with distinct tall Rosensweig crowns & elastic ripple rings
+      const kick = 1.25 + sig.energy * 2.15;
+      chosen.vel = Math.min(4.0, chosen.vel + kick);
+      chosen.targetAmp = Math.min(0.50, Math.max(chosen.targetAmp, 0.16 + sig.energy * 0.30));
+      chosen.sharp =
+        sig.lane === "message"
+          ? 24
+          : sig.lane === "artifact"
+            ? 34
+            : sig.lane === "reaction"
+              ? 46
+              : sig.lane === "status"
+                ? 16
+                : sig.lane === "private"
+                  ? 30
+                  : 40;
+      this.energyLoad = Math.min(1.0, this.energyLoad + sig.energy * 0.18);
+    } else {
+      // Ambient Presence / Typing: fine living liquid-metal surface shiver (never drowns out Hero spikes)
+      const kick = 0.25 + sig.energy * 0.65;
+      chosen.vel = Math.min(1.5, chosen.vel + kick);
+      chosen.targetAmp = Math.min(0.18, Math.max(chosen.targetAmp, 0.04 + sig.energy * 0.10));
+      chosen.sharp = sig.lane === "typing" ? 56 : 64;
+      this.energyLoad = Math.min(1.0, this.energyLoad + sig.energy * 0.02);
+    }
+
     chosen.r = sig.r;
     chosen.g = sig.g;
     chosen.b = sig.b;
     chosen.age = 0;
-    this.energyLoad = Math.min(1.0, this.energyLoad + sig.energy * 0.14);
   }
 
   /** Strike the sculpture right where the user clicked. */
@@ -560,6 +598,8 @@ export class ResonatorWebGpuEngine {
     if (this.ptrTargetAmp <= 0.01) return;
     this.injectSignal({
       lane: "agent",
+      priority: "hero",
+      kind: 44200,
       r: 1.38, g: 0.98, b: 0.44,
       energy: 0.96,
       seedX: 0.5, seedY: 0.5,

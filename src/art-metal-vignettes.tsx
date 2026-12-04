@@ -119,6 +119,27 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
     total: 0,
     agents: 0,
     priv: 0,
+    byLane: {
+      message: 0,
+      artifact: 0,
+      reaction: 0,
+      status: 0,
+      agent: 0,
+      private: 0,
+      typing: 0,
+      pulse: 0,
+    },
+    lastHeroAt: 0,
+    lastHitAt: {
+      message: 0,
+      artifact: 0,
+      reaction: 0,
+      status: 0,
+      agent: 0,
+      private: 0,
+      typing: 0,
+      pulse: 0,
+    },
     timestamps: [] as number[],
     lastWhisper: idleWhisper,
     dirty: false,
@@ -129,6 +150,8 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
   const rateElRef = React.useRef<HTMLSpanElement>(null);
   const mixElRef = React.useRef<HTMLSpanElement>(null);
   const fpsElRef = React.useRef<HTMLSpanElement>(null);
+  const laneCountElsRef = React.useRef<Record<string, HTMLElement | null>>({});
+  const laneChipElsRef = React.useRef<Record<string, HTMLElement | null>>({});
   const pulseTimersRef = React.useRef<ReturnType<typeof setTimeout>[]>([]);
   const pulseCounterRef = React.useRef(0);
 
@@ -289,11 +312,22 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
         eng?.injectSignal(sig);
 
         st.total++;
+        st.byLane[sig.lane]++;
+        st.lastHitAt[sig.lane] = now;
         if (sig.isAgent) st.agents++;
         if (sig.isPrivate) st.priv++;
         st.timestamps.push(now);
-        st.lastWhisper = `kind ${e.kind} · ${sig.label}`;
-        st.dirty = true;
+
+        // Hold Hero events (Message, Artifact, Reaction, Status, Private/DM, Agent) in the
+        // whisper line for at least 4.5s so 50+/s Presence never overwrites them
+        if (sig.priority === "hero") {
+          st.lastHeroAt = now;
+          st.lastWhisper = `kind ${e.kind} · ${sig.label}`;
+          st.dirty = true;
+        } else if (now - st.lastHeroAt > 4500) {
+          st.lastWhisper = `kind ${e.kind} · ${sig.label}`;
+          st.dirty = true;
+        }
       }
       if (st.timestamps.length > 600) {
         st.timestamps.splice(0, st.timestamps.length - 600);
@@ -302,11 +336,22 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
     return unsubscribe;
   }, [observer]);
 
-  // Low-frequency DOM-ref telemetry refresh (350ms, zero React re-renders)
+  // Low-frequency DOM-ref telemetry refresh (250ms, zero React re-renders)
   React.useEffect(() => {
+    const lanes = [
+      "message",
+      "artifact",
+      "reaction",
+      "status",
+      "private",
+      "agent",
+      "typing",
+      "pulse",
+    ] as const;
     const flush = () => {
       const st = statsRef.current;
-      const cutoff = Date.now() - 10_000;
+      const now = Date.now();
+      const cutoff = now - 10_000;
       let i = 0;
       while (i < st.timestamps.length && st.timestamps[i] < cutoff) i++;
       if (i > 0) st.timestamps.splice(0, i);
@@ -327,13 +372,22 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
       if (mixElRef.current) {
         mixElRef.current.textContent = `${st.agents.toLocaleString()} agent · ${st.priv.toLocaleString()} priv`;
       }
+      for (const lane of lanes) {
+        const numEl = laneCountElsRef.current[lane];
+        if (numEl) numEl.textContent = String(st.byLane[lane]);
+        const chipEl = laneChipElsRef.current[lane];
+        if (chipEl) {
+          const lit = now - st.lastHitAt[lane] < 1400;
+          chipEl.classList.toggle("is-lit", lit);
+        }
+      }
       if (st.dirty && whisperElRef.current) {
         whisperElRef.current.textContent = st.lastWhisper;
         st.dirty = false;
       }
     };
     flush();
-    const timer = window.setInterval(flush, 350);
+    const timer = window.setInterval(flush, 250);
     return () => window.clearInterval(timer);
   }, []);
 
@@ -575,11 +629,37 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
               {idleWhisper}
             </div>
             {!compact && (
-              <div className="bv-rain-legend">
-                <span><i className="bv-rain-dot is-agent" />Agent</span>
-                <span><i className="bv-rain-dot is-private" />Private / DM</span>
-                <span><i className="bv-rain-dot is-message" />Message</span>
-                <span><i className="bv-rain-dot is-typing" />Ephemeral</span>
+              <div className="bv-rain-legend" aria-label="Live event mix">
+                {(
+                  [
+                    ["message", "is-message", "Msg"],
+                    ["artifact", "is-artifact", "Art"],
+                    ["reaction", "is-reaction", "React"],
+                    ["status", "is-status", "Status"],
+                    ["private", "is-private", "Priv"],
+                    ["agent", "is-agent", "Agent"],
+                    ["typing", "is-typing", "Typ"],
+                    ["pulse", "is-presence", "Pres"],
+                  ] as const
+                ).map(([lane, dotCls, label]) => (
+                  <span
+                    key={lane}
+                    className="bv-mix-chip"
+                    ref={(el) => {
+                      laneChipElsRef.current[lane] = el;
+                    }}
+                  >
+                    <i className={`bv-rain-dot ${dotCls}`} />
+                    {label}
+                    <b
+                      ref={(el) => {
+                        laneCountElsRef.current[lane] = el;
+                      }}
+                    >
+                      0
+                    </b>
+                  </span>
+                ))}
               </div>
             )}
           </div>

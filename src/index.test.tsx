@@ -4060,10 +4060,44 @@ describe("xyz.block.buzz-vizz", () => {
       () => 0.5,
     );
     expect(presence.lane).toBe("pulse");
+    expect(presence.priority).toBe("ambient");
     expect(passesMetalAperture(presence, "all")).toBe(true);
     expect(passesMetalAperture(presence, "active")).toBe(false);
     expect(passesMetalAperture(dm, "private-agents")).toBe(true);
     expect(passesMetalAperture(agentTurn, "private-agents")).toBe(true);
     expect(passesMetalAperture(presence, "private-agents")).toBe(false);
+
+    const msg = classifyLiveSignal(
+      { id: "m1", kind: 9, pubkey: "a".repeat(64), created_at: 1700000004, tags: [["h", "ch-open"]], content: "hello" },
+      mockObserver,
+      () => 0.5,
+    );
+    expect(msg.lane).toBe("message");
+    expect(msg.priority).toBe("hero");
+
+    const artifact = classifyLiveSignal(
+      { id: "art1", kind: 45010, pubkey: "b".repeat(64), created_at: 1700000005, tags: [["h", "ch-open"]], content: "" },
+      mockObserver,
+      () => 0.5,
+    );
+    expect(artifact.lane).toBe("artifact");
+    expect(artifact.priority).toBe("hero");
+    expect(artifact.isAgent).toBe(true);
+
+    const reaction = classifyLiveSignal(
+      { id: "r1", kind: 7, pubkey: "a".repeat(64), created_at: 1700000006, tags: [["h", "ch-open"]], content: "+" },
+      mockObserver,
+      () => 0.5,
+    );
+    expect(reaction.lane).toBe("reaction");
+    expect(reaction.priority).toBe("hero");
+
+    const status = classifyLiveSignal(
+      { id: "s1", kind: 30315, pubkey: "a".repeat(64), created_at: 1700000007, tags: [], content: "building" },
+      mockObserver,
+      () => 0.5,
+    );
+    expect(status.lane).toBe("status");
+    expect(status.priority).toBe("hero");
   });
 });

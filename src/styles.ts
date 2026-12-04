@@ -4062,6 +4062,25 @@ const GALLERY_CSS = `
 .buzz-vizz .bv-rain-dot.is-huddle { background: #ff5488; }
 .buzz-vizz .bv-rain-dot.is-private { background: #a86bff; }
 .buzz-vizz .bv-rain-dot.is-message { background: #edf2ff; }
+.buzz-vizz .bv-rain-dot.is-artifact { background: #38a8ff; }
+.buzz-vizz .bv-rain-dot.is-reaction { background: #ff8b2b; }
+.buzz-vizz .bv-rain-dot.is-status { background: #ffd266; }
+.buzz-vizz .bv-mix-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: rgba(215, 226, 245, 0.72);
+  transition: color 0.35s ease, text-shadow 0.35s ease;
+}
+.buzz-vizz .bv-mix-chip b {
+  font-weight: 600;
+  color: rgba(235, 243, 255, 0.92);
+  font-variant-numeric: tabular-nums;
+}
+.buzz-vizz .bv-mix-chip.is-lit {
+  color: #ffffff;
+  text-shadow: 0 0 10px rgba(180, 220, 255, 0.75);
+}
 .buzz-vizz .bv-rain-sep {
   opacity: 0.35;
 }
