@@ -3498,12 +3498,6 @@ const PULSAR_CSS = `
 .buzz-vizz .bv-pul-canvas {
   cursor: crosshair;
 }
-.buzz-vizz .bv-pul-canvas.grabbable {
-  cursor: grab;
-}
-.buzz-vizz .bv-pul-canvas.grabbing {
-  cursor: grabbing;
-}
 
 /* Subbar controls */
 .buzz-vizz .bv-pul-ctls {
@@ -3578,32 +3572,8 @@ const PULSAR_CSS = `
 .buzz-vizz .bv-pul-status.err {
   color: var(--bad);
 }
-.buzz-vizz .bv-pul-legend {
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-}
-.buzz-vizz .bv-pul-swatch {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font-size: 10.5px;
-}
-.buzz-vizz .bv-pul-swatch::before {
-  content: "";
-  width: 10px;
-  height: 2px;
-  border-radius: 1px;
-  background: currentColor;
-}
-.buzz-vizz .bv-pul-swatch.human {
-  color: var(--pul-ink);
-}
-.buzz-vizz .bv-pul-swatch.agent {
-  color: var(--pul-accent);
-}
 
-/* Floating day inspector */
+/* Floating row inspector */
 .buzz-vizz .bv-pul-inspector {
   position: absolute;
   right: 16px;
@@ -3655,9 +3625,6 @@ const PULSAR_CSS = `
 .buzz-vizz .bv-pul-insp-day strong {
   color: var(--pul-ink);
   font-weight: 600;
-}
-.buzz-vizz .bv-pul-agent-val {
-  color: var(--pul-accent);
 }
 .buzz-vizz .bv-pul-insp-day {
   margin-top: 2px;

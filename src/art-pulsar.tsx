@@ -1,6 +1,5 @@
-// Pulsar: Joy Division "Unknown Pleasures" (CP 1919) stacked daily ridgeline visualization
-// with a seamless 3D Stack <-> Profile Lines transformation inspired by the Visualized story
-// of Peter Saville's sleeve and Harold Craft's pulsar diagram.
+// Pulsar: Joy Division "Unknown Pleasures" (CP 1919) stacked 2D ridgeline visualization
+// of all kind 9 relay activity at 5-minute fidelity (1 week/line Sun->Sat or 1 day/line).
 import { React } from "./react";
 import { dayHistory, FINE_SLOTS, SLOTS, type DayRow, type HistoryProgress } from "./art-drafting-history";
 import { midnight } from "./art-drafting-lib";
@@ -11,14 +10,11 @@ import {
   formatSlotRange,
   formatSlotTime,
   type PulsarGrain,
-  type PulsarMetric,
   type PulsarOrder,
   type PulsarScale,
 } from "./art-pulsar-model";
 import {
   computePulsarLayout,
-  DEFAULT_3D_PITCH,
-  DEFAULT_3D_YAW,
   hitTestPulsar,
   renderPulsarCanvas,
   type PulsarLayout,
@@ -31,13 +27,6 @@ import { isAgentEvent, peekProfile, type NostrEvent } from "./relay-bridge";
 const GRAIN_OPTIONS: readonly { id: PulsarGrain; label: string; title: string }[] = [
   { id: "week", label: "Week", title: "One line per calendar week (Sun → Sat, 5m buckets) (w)" },
   { id: "day", label: "Day", title: "One line per day (00:00 → 24:00, 5m buckets) (w)" },
-];
-
-const METRIC_OPTIONS: readonly { id: PulsarMetric; label: string; title: string }[] = [
-  { id: "all", label: "All", title: "Total kind 9 messages (1)" },
-  { id: "humans", label: "Humans", title: "Human messages (2)" },
-  { id: "agents", label: "Agents", title: "Agent messages (3)" },
-  { id: "split", label: "Split", title: "Overlay human (ink) and agent (gold) ridges (4)" },
 ];
 
 const WEEK_WINDOW_OPTIONS: readonly { id: number; label: string; title: string }[] = [
@@ -81,10 +70,6 @@ function hashAuthor(pubkey: string): number {
   return h >>> 0;
 }
 
-function easeInOutCubic(t: number): number {
-  return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
-}
-
 export function PulsarVignette({ observer, compact = false, onControls }: VizComponentProps) {
   const wrapRef = React.useRef<HTMLDivElement>(null);
   const canvasRef = React.useRef<HTMLCanvasElement>(null);
@@ -96,35 +81,15 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
   const [todayLoading, setTodayLoading] = React.useState(false);
 
   const [grain, setGrain] = React.useState<PulsarGrain>("week");
-  const [metric, setMetric] = React.useState<PulsarMetric>("all");
   const [windowCount, setWindowCount] = React.useState<number>(0);
   const [scale, setScale] = React.useState<PulsarScale>("linear");
   const [relief, setRelief] = React.useState<number>(4.6);
   const [order, setOrder] = React.useState<PulsarOrder>("newest-front");
 
-  const selectGrain = React.useCallback((next: PulsarGrain) => {
-    setGrain((cur) => {
-      if (cur === next) return cur;
-      setWindowCount(next === "week" ? 0 : 80);
-      setPinnedIdx(null);
-      setHoverIdx(null);
-      setHoverSlot(null);
-      setNowSlot(currentSlotForGrain(Math.floor(Date.now() / 1000), next));
-      return next;
-    });
-  }, []);
-
-  // 3D Stack (0) <-> Profile Lines (1) morph state + interactive 3D orbit camera.
-  const prefersReduced =
-    typeof window !== "undefined" && Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches);
-  const [morph, setMorph] = React.useState<number>(() => (prefersReduced ? 1 : 0));
-  const [yaw, setYaw] = React.useState<number>(DEFAULT_3D_YAW);
-  const [pitch, setPitch] = React.useState<number>(DEFAULT_3D_PITCH);
-  const [dragging, setDragging] = React.useState<boolean>(false);
-
   const [hoverIdx, setHoverIdx] = React.useState<number | null>(null);
   const [hoverSlot, setHoverSlot] = React.useState<number | null>(null);
   const [pinnedIdx, setPinnedIdx] = React.useState<number | null>(null);
+  const [pinnedSlot, setPinnedSlot] = React.useState<number | null>(null);
   const [size, setSize] = React.useState<{ w: number; h: number }>({ w: 800, h: 600 });
   const [isLight, setIsLight] = React.useState<boolean>(() => isHostLightTheme());
   const [nowSlot, setNowSlot] = React.useState<number>(() => {
@@ -132,26 +97,16 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
     return currentSlotForGrain(nowSec, "week");
   });
 
-  // Animation refs (live pulse ripple + smooth 3D <-> Lines morph).
+  // When a user clicks the currently pinned row to unclick/unpin it, suppress immediate hover
+  // re-highlight on that exact row until the pointer moves to a different row or leaves.
+  const unclickSuppressIdxRef = React.useRef<number | null>(null);
+
+  // Live pulse ripple animation refs.
+  const prefersReduced =
+    typeof window !== "undefined" && Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches);
   const pulseRef = React.useRef<number>(0);
   const pulseRafRef = React.useRef<number>(0);
-  const morphRef = React.useRef<number>(morph);
-  morphRef.current = morph;
-  const morphRafRef = React.useRef<number>(0);
-  const introTimerRef = React.useRef<number>(0);
-  const introPlayedRef = React.useRef<boolean>(prefersReduced);
-  const userTouchedMorphRef = React.useRef<boolean>(false);
   const reducedMotionRef = React.useRef<boolean>(prefersReduced);
-
-  // Drag-to-orbit pointer gesture ref.
-  const dragRef = React.useRef<{
-    pointerId: number;
-    startX: number;
-    startY: number;
-    startYaw: number;
-    startPitch: number;
-    moved: boolean;
-  } | null>(null);
 
   // Mutable accumulator for Today's live kind 9 events so query + live stream dedupe cleanly.
   const todayAccRef = React.useRef<{
@@ -167,46 +122,19 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
     total: number;
   } | null>(null);
 
-  const stopMorphAnim = React.useCallback(() => {
-    if (morphRafRef.current) {
-      cancelAnimationFrame(morphRafRef.current);
-      morphRafRef.current = 0;
-    }
-    if (introTimerRef.current) {
-      window.clearTimeout(introTimerRef.current);
-      introTimerRef.current = 0;
-    }
+  const selectGrain = React.useCallback((next: PulsarGrain) => {
+    setGrain((cur) => {
+      if (cur === next) return cur;
+      setWindowCount(next === "week" ? 0 : 80);
+      setPinnedIdx(null);
+      setPinnedSlot(null);
+      setHoverIdx(null);
+      setHoverSlot(null);
+      unclickSuppressIdxRef.current = null;
+      setNowSlot(currentSlotForGrain(Math.floor(Date.now() / 1000), next));
+      return next;
+    });
   }, []);
-
-  const animateMorphTo = React.useCallback(
-    (target: number, durationMs = 2100) => {
-      stopMorphAnim();
-      const clampedTarget = Math.max(0, Math.min(1, target));
-      if (reducedMotionRef.current || durationMs <= 0) {
-        setMorph(clampedTarget);
-        return;
-      }
-      const from = morphRef.current;
-      if (Math.abs(clampedTarget - from) < 0.002) {
-        setMorph(clampedTarget);
-        return;
-      }
-      const startTime = performance.now();
-      const tick = (now: number) => {
-        const elapsed = now - startTime;
-        const t = Math.max(0, Math.min(1, elapsed / durationMs));
-        const val = from + (clampedTarget - from) * easeInOutCubic(t);
-        setMorph(val);
-        if (t < 1) {
-          morphRafRef.current = requestAnimationFrame(tick);
-        } else {
-          morphRafRef.current = 0;
-        }
-      };
-      morphRafRef.current = requestAnimationFrame(tick);
-    },
-    [stopMorphAnim],
-  );
 
   const snapshotToday = React.useCallback(() => {
     const acc = todayAccRef.current;
@@ -303,7 +231,7 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
     return dayHistory.subscribe(sync);
   }, []);
 
-  // Fetch Today's events so the frontmost ridge is live and up-to-the-minute.
+  // Fetch Today's events so the current ridge is live and up-to-the-minute.
   React.useEffect(() => {
     const controller = new AbortController();
     const nowSec = Math.floor(Date.now() / 1000);
@@ -335,7 +263,7 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
     };
   }, [observer, ensureTodayBucket, foldEventsIntoToday]);
 
-  // Keep current slot marker fresh.
+  // Keep current 5-minute slot marker fresh.
   React.useEffect(() => {
     const updateNow = () => {
       const nowSec = Math.floor(Date.now() / 1000);
@@ -367,33 +295,18 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
     return () => ro.disconnect();
   }, []);
 
-  // Build sorted, windowed Pulsar series.
+  // Build sorted, windowed Pulsar series (all messages).
   const series = React.useMemo(
     () =>
       buildPulsarSeries({
         historyDays,
         todayRow,
         grain,
-        metric,
         windowCount,
         order,
       }),
-    [historyDays, todayRow, grain, metric, windowCount, order],
+    [historyDays, todayRow, grain, windowCount, order],
   );
-
-  // Opening choreography: pause briefly in sculpted 3D Stack once data arrives, then sweep
-  // smoothly into the flat Unknown Pleasures profile lines (unless user interacts first).
-  React.useEffect(() => {
-    if (introPlayedRef.current || userTouchedMorphRef.current || reducedMotionRef.current) return;
-    if (series.days.length < 2 || series.summary.totalMessages === 0) return;
-    introPlayedRef.current = true;
-    introTimerRef.current = window.setTimeout(() => {
-      introTimerRef.current = 0;
-      if (!userTouchedMorphRef.current) {
-        animateMorphTo(1, 2600);
-      }
-    }, 1100);
-  }, [series.days.length, series.summary.totalMessages, animateMorphTo]);
 
   // Clamp pinned/hover index whenever window or order changes.
   React.useEffect(() => {
@@ -402,9 +315,16 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
   }, [series.days.length]);
 
   const activeIndex = hoverIdx !== null ? hoverIdx : pinnedIdx;
-  const focusedDay = activeIndex !== null ? series.days[activeIndex] ?? null : null;
+  const focusedRow = activeIndex !== null ? series.days[activeIndex] ?? null : null;
+  const activeSlot = focusedRow
+    ? hoverIdx !== null && hoverSlot !== null
+      ? hoverSlot
+      : pinnedIdx === activeIndex && pinnedSlot !== null
+        ? pinnedSlot
+        : focusedRow.peakSlot
+    : null;
 
-  // Render canvas frame.
+  // Render pure 2D canvas frame.
   const drawFrame = React.useCallback(() => {
     const cv = canvasRef.current;
     if (!cv) return;
@@ -427,16 +347,12 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
       days: series.days,
       ceiling: series.summary.ceiling,
       grain,
-      metric,
       scale,
       relief,
-      morph,
-      yaw,
-      pitch,
       light: isLight,
       compact,
       focusIndex: activeIndex,
-      hoverSlot,
+      focusSlot: activeSlot,
       nowSlot,
       livePulse: pulseRef.current,
     });
@@ -446,16 +362,12 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
     series.days,
     series.summary.ceiling,
     grain,
-    metric,
     scale,
     relief,
-    morph,
-    yaw,
-    pitch,
     isLight,
     compact,
     activeIndex,
-    hoverSlot,
+    activeSlot,
     nowSlot,
   ]);
 
@@ -463,7 +375,7 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
     drawFrame();
   }, [drawFrame]);
 
-  // Trigger a bounded live pulse ripple on Today's ridge when new messages arrive.
+  // Trigger a bounded live pulse ripple on the current ridge when new messages arrive.
   const drawFrameRef = React.useRef(drawFrame);
   drawFrameRef.current = drawFrame;
 
@@ -489,13 +401,12 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
 
   React.useEffect(() => {
     return () => {
-      stopMorphAnim();
       if (pulseRafRef.current) {
         cancelAnimationFrame(pulseRafRef.current);
         pulseRafRef.current = 0;
       }
     };
-  }, [stopMorphAnim]);
+  }, []);
 
   // Subscribe to live kind 9 stream so the current ridge rises in real time.
   React.useEffect(() => {
@@ -518,19 +429,22 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
 
       if (e.key === "Escape") {
         setPinnedIdx(null);
+        setPinnedSlot(null);
         setHoverIdx(null);
+        setHoverSlot(null);
+        unclickSuppressIdxRef.current = null;
         return;
       }
-      if (e.key === " ") {
-        e.preventDefault();
-        userTouchedMorphRef.current = true;
-        animateMorphTo(morphRef.current < 0.5 ? 1 : 0, 2200);
+      if (e.key === "w") {
+        selectGrain(grain === "week" ? "day" : "week");
         return;
       }
       if (e.key === "ArrowDown" || e.key === "j") {
         if (series.days.length === 0) return;
         e.preventDefault();
         setHoverIdx(null);
+        setPinnedSlot(null);
+        unclickSuppressIdxRef.current = null;
         setPinnedIdx((cur) => {
           if (cur === null) return 0;
           return Math.min(series.days.length - 1, cur + 1);
@@ -541,79 +455,23 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
         if (series.days.length === 0) return;
         e.preventDefault();
         setHoverIdx(null);
+        setPinnedSlot(null);
+        unclickSuppressIdxRef.current = null;
         setPinnedIdx((cur) => {
           if (cur === null) return series.days.length - 1;
           return Math.max(0, cur - 1);
         });
-        return;
       }
-      if (e.key === "w") {
-        selectGrain(grain === "week" ? "day" : "week");
-        return;
-      }
-      if (e.key === "1") setMetric("all");
-      else if (e.key === "2") setMetric("humans");
-      else if (e.key === "3") setMetric("agents");
-      else if (e.key === "4") setMetric("split");
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [series.days.length, grain, selectGrain, animateMorphTo]);
+  }, [series.days.length, grain, selectGrain]);
 
   // Register subbar controls with BuzzVizzPage.
   React.useEffect(() => {
-    const is3DActive = morph < 0.5;
     const windowOptions = grain === "week" ? WEEK_WINDOW_OPTIONS : DAY_WINDOW_OPTIONS;
     onControls(
       <div className="bv-pul-ctls">
-        <div className="bv-str-seg" role="group" aria-label="Projection mode">
-          <button
-            type="button"
-            className={`bv-btn${is3DActive ? " on" : ""}`}
-            aria-pressed={is3DActive}
-            title="Sculpted 3D profile stacks (Space to morph)"
-            onClick={() => {
-              userTouchedMorphRef.current = true;
-              animateMorphTo(0, 2000);
-            }}
-          >
-            3D Stack
-          </button>
-          <button
-            type="button"
-            className={`bv-btn${!is3DActive ? " on" : ""}`}
-            aria-pressed={!is3DActive}
-            title="Flat Unknown Pleasures profile lines (Space to morph)"
-            onClick={() => {
-              userTouchedMorphRef.current = true;
-              animateMorphTo(1, 2200);
-            }}
-          >
-            Lines
-          </button>
-        </div>
-
-        <label className="bv-pul-slider-wrap" title="Scrub smoothly between 3D Stack and Profile Lines">
-          <span className="bv-pul-slider-lbl">Morph</span>
-          <input
-            type="range"
-            className="bv-pul-slider"
-            min={0}
-            max={100}
-            step={1}
-            value={Math.round(morph * 100)}
-            aria-label="Morph from 3D stacks to profile lines"
-            onChange={(e) => {
-              userTouchedMorphRef.current = true;
-              stopMorphAnim();
-              setMorph(Number(e.target.value) / 100);
-            }}
-          />
-          <span className="bv-pul-slider-val">{Math.round(morph * 100)}%</span>
-        </label>
-
-        <span className="bv-sub-sep" aria-hidden />
-
         <div className="bv-str-seg" role="group" aria-label="Line granularity">
           {GRAIN_OPTIONS.map((opt) => (
             <button
@@ -623,23 +481,6 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
               aria-pressed={grain === opt.id}
               title={opt.title}
               onClick={() => selectGrain(opt.id)}
-            >
-              {opt.label}
-            </button>
-          ))}
-        </div>
-
-        <span className="bv-sub-sep" aria-hidden />
-
-        <div className="bv-str-seg" role="group" aria-label="Metric">
-          {METRIC_OPTIONS.map((opt) => (
-            <button
-              key={opt.id}
-              type="button"
-              className={`bv-btn${metric === opt.id ? " on" : ""}`}
-              aria-pressed={metric === opt.id}
-              title={opt.title}
-              onClick={() => setMetric(opt.id)}
             >
               {opt.label}
             </button>
@@ -706,115 +547,77 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
       </div>,
     );
     return () => onControls(null);
-  }, [onControls, morph, grain, selectGrain, metric, windowCount, scale, relief, order, animateMorphTo, stopMorphAnim]);
-
-  const canOrbit = morph < 0.92;
-
-  const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (e.button !== 0) return;
-    if (canOrbit) {
-      userTouchedMorphRef.current = true;
-      dragRef.current = {
-        pointerId: e.pointerId,
-        startX: e.clientX,
-        startY: e.clientY,
-        startYaw: yaw,
-        startPitch: pitch,
-        moved: false,
-      };
-      e.currentTarget.setPointerCapture?.(e.pointerId);
-    }
-  };
+  }, [onControls, grain, selectGrain, windowCount, scale, relief, order]);
 
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const cv = canvasRef.current;
     if (!cv || series.days.length === 0) return;
 
-    const drag = dragRef.current;
-    if (drag && drag.pointerId === e.pointerId) {
-      const dx = e.clientX - drag.startX;
-      const dy = e.clientY - drag.startY;
-      if (!drag.moved && Math.hypot(dx, dy) > 4) {
-        drag.moved = true;
-        setDragging(true);
-        setHoverIdx(null);
-      }
-      if (drag.moved) {
-        setYaw(Math.max(-0.95, Math.min(0.95, drag.startYaw + dx * 0.0055)));
-        setPitch(Math.max(0.16, Math.min(1.18, drag.startPitch + dy * 0.0045)));
-        return;
-      }
-    }
-
     const rect = cv.getBoundingClientRect();
     const x = e.clientX - rect.left;
     const y = e.clientY - rect.top;
     const layout = layoutRef.current ?? computePulsarLayout(size.w, size.h, series.days.length, relief, compact);
-    const hit = hitTestPulsar(x, y, series.days, series.summary.ceiling, scale, layout, morph, yaw, pitch);
-    if (hit) {
-      setHoverIdx(hit.dayIndex);
-      setHoverSlot(hit.slot);
-    } else {
+    const hit = hitTestPulsar(x, y, series.days, series.summary.ceiling, scale, layout);
+    if (!hit) {
+      unclickSuppressIdxRef.current = null;
       setHoverIdx(null);
       setHoverSlot(null);
+      return;
     }
+    if (unclickSuppressIdxRef.current !== null) {
+      if (hit.dayIndex === unclickSuppressIdxRef.current) {
+        return;
+      }
+      unclickSuppressIdxRef.current = null;
+    }
+    setHoverIdx(hit.dayIndex);
+    setHoverSlot(hit.slot);
   };
 
-  const handlePointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    const drag = dragRef.current;
-    if (drag && drag.pointerId === e.pointerId) {
-      const wasDrag = drag.moved;
-      dragRef.current = null;
-      setDragging(false);
-      e.currentTarget.releasePointerCapture?.(e.pointerId);
-      if (wasDrag) return;
-    }
-
+  const handlePointerClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
     const cv = canvasRef.current;
     if (!cv || series.days.length === 0) return;
     const rect = cv.getBoundingClientRect();
     const x = e.clientX - rect.left;
     const y = e.clientY - rect.top;
     const layout = layoutRef.current ?? computePulsarLayout(size.w, size.h, series.days.length, relief, compact);
-    const hit = hitTestPulsar(x, y, series.days, series.summary.ceiling, scale, layout, morph, yaw, pitch);
+    const hit = hitTestPulsar(x, y, series.days, series.summary.ceiling, scale, layout);
     if (!hit) {
+      unclickSuppressIdxRef.current = null;
       setPinnedIdx(null);
+      setPinnedSlot(null);
+      setHoverIdx(null);
+      setHoverSlot(null);
       return;
     }
-    setPinnedIdx((cur) => (cur === hit.dayIndex ? null : hit.dayIndex));
+    if (pinnedIdx === hit.dayIndex) {
+      // Unclick / unpin the selected ridge with immediate visual feedback.
+      unclickSuppressIdxRef.current = hit.dayIndex;
+      setPinnedIdx(null);
+      setPinnedSlot(null);
+      setHoverIdx(null);
+      setHoverSlot(null);
+      return;
+    }
+    unclickSuppressIdxRef.current = null;
+    setPinnedIdx(hit.dayIndex);
+    setPinnedSlot(hit.slot);
+    setHoverIdx(hit.dayIndex);
     setHoverSlot(hit.slot);
   };
 
   const handlePointerLeave = () => {
-    if (dragRef.current) return;
+    unclickSuppressIdxRef.current = null;
     setHoverIdx(null);
     setHoverSlot(null);
   };
 
-  const handleDoubleClick = () => {
-    if (!canOrbit) return;
-    setYaw(DEFAULT_3D_YAW);
-    setPitch(DEFAULT_3D_PITCH);
-  };
-
-  const activeSlot = focusedDay ? (hoverSlot !== null ? hoverSlot : focusedDay.peakSlot) : null;
-  const slotHuman = focusedDay && activeSlot !== null ? (focusedDay.human[activeSlot] ?? 0) : 0;
-  const slotAgent = focusedDay && activeSlot !== null ? (focusedDay.agent[activeSlot] ?? 0) : 0;
-  const slotAll = slotHuman + slotAgent;
+  const slotCountValue = focusedRow && activeSlot !== null ? (focusedRow.counts[activeSlot] ?? 0) : 0;
 
   const isLoadingHistory = progress.phase === "loading";
   const isEmpty =
     series.days.length === 0 ||
     (series.days.length === 1 && series.summary.totalMessages === 0 && (isLoadingHistory || todayLoading));
-
-  const metricLabel =
-    metric === "all"
-      ? "all messages"
-      : metric === "humans"
-        ? "human messages"
-        : metric === "agents"
-          ? "agent messages"
-          : "humans + agents";
 
   const unitLabel =
     grain === "week"
@@ -825,21 +628,16 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
         ? "day"
         : "days";
 
-  const canvasClass = `art-canvas bv-pul-canvas${canOrbit ? (dragging ? " grabbing" : " grabbable") : ""}`;
-
   return (
     <div className="art-stage bv-pul-stage" ref={wrapRef}>
       <canvas
         ref={canvasRef}
-        className={canvasClass}
+        className="art-canvas bv-pul-canvas"
         role="img"
-        aria-label={`Pulsar ${grain === "week" ? "weekly" : "daily"} ridgeline of ${metricLabel} across ${series.summary.rowCount} ${unitLabel}`}
-        onPointerDown={handlePointerDown}
+        aria-label={`Pulsar ${grain === "week" ? "weekly" : "daily"} ridgeline across ${series.summary.rowCount} ${unitLabel}`}
         onPointerMove={handlePointerMove}
-        onPointerUp={handlePointerUp}
-        onPointerCancel={handlePointerUp}
+        onClick={handlePointerClick}
         onPointerLeave={handlePointerLeave}
-        onDoubleClick={handleDoubleClick}
       />
 
       {/* Quiet top-left editorial plate header */}
@@ -853,12 +651,6 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
           <span className="bv-pul-meta">
             <strong>{series.summary.totalMessages.toLocaleString()}</strong> msgs
           </span>
-          {metric === "split" && (
-            <span className="bv-pul-legend" aria-label="Split legend">
-              <span className="bv-pul-swatch human">Humans</span>
-              <span className="bv-pul-swatch agent">Agents</span>
-            </span>
-          )}
           {isLoadingHistory && (
             <span className="bv-pul-status">
               indexing {progress.daysDone}/{Math.max(progress.daysDone, progress.daysWanted)}d…
@@ -871,39 +663,33 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
       </div>
 
       {/* Hover / pinned row inspector card */}
-      {focusedDay && activeSlot !== null ? (
+      {focusedRow && activeSlot !== null ? (
         <aside className="bv-pul-inspector" aria-label={grain === "week" ? "Selected week details" : "Selected day details"}>
           <div className="bv-pul-insp-top">
-            <strong className="bv-pul-insp-date">{focusedDay.labelFull}</strong>
-            {pinnedIdx !== null && hoverIdx === null && (
-              <span className="bv-pul-insp-pin">PINNED · ESC</span>
+            <strong className="bv-pul-insp-date">{focusedRow.labelFull}</strong>
+            {pinnedIdx === activeIndex && (
+              <span className="bv-pul-insp-pin">PINNED · CLICK TO UNPIN</span>
             )}
           </div>
           <div className="bv-pul-insp-slot">
-            <span className="bv-pul-insp-time">{formatSlotRange(activeSlot, grain, focusedDay.start)}</span>
+            <span className="bv-pul-insp-time">{formatSlotRange(activeSlot, grain, focusedRow.start)}</span>
             <span className="bv-pul-insp-counts">
-              <strong>{slotAll.toLocaleString()}</strong> msgs
-              <span className="bv-pul-sep">·</span>
-              {slotHuman.toLocaleString()} human
-              <span className="bv-pul-sep">·</span>
-              <span className="bv-pul-agent-val">{slotAgent.toLocaleString()} agent</span>
+              <strong>{slotCountValue.toLocaleString()}</strong> msgs
             </span>
           </div>
           <div className="bv-pul-insp-day">
             <span>
-              {grain === "week" ? "Week" : "Day"}: <strong>{focusedDay.total.toLocaleString()}</strong> msgs
+              {grain === "week" ? "Week" : "Day"}: <strong>{focusedRow.total.toLocaleString()}</strong> msgs
             </span>
             <span className="bv-pul-sep">·</span>
             <span>
-              Peak <strong>{focusedDay.peakCount.toLocaleString()}</strong> at{" "}
-              {formatSlotTime(focusedDay.peakSlot, grain)}
+              Peak <strong>{focusedRow.peakCount.toLocaleString()}</strong> at{" "}
+              {formatSlotTime(focusedRow.peakSlot, grain)}
             </span>
-            {(focusedDay.humanAuthors > 0 || focusedDay.agentAuthors > 0) && (
+            {focusedRow.authors > 0 && (
               <>
                 <span className="bv-pul-sep">·</span>
-                <span>
-                  {focusedDay.humanAuthors}h / {focusedDay.agentAuthors}a
-                </span>
+                <span>{focusedRow.authors} active</span>
               </>
             )}
           </div>
@@ -912,9 +698,7 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
         !compact &&
         series.days.length > 0 && (
           <div className="bv-pul-hint" aria-hidden="true">
-            {canOrbit
-              ? "Drag to orbit · Space morph to lines · Double-click reset"
-              : "Space morph to 3D · Hover ridge · Click to pin"}
+            Hover ridge · Click to pin / unpin
           </div>
         )
       )}
@@ -936,8 +720,8 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
         title={grain === "week" ? "kind 9 · weekly 5m pulse" : "kind 9 · daily 5m pulse"}
         tag={
           grain === "week"
-            ? "kind 9 · 1 week / line (5m buckets, Sun–Sat) · 3D stack ↔ ridgeline"
-            : "kind 9 · 1 day / line (5m buckets) · 3D stack ↔ ridgeline"
+            ? "kind 9 · 1 week / line (5m buckets, Sun–Sat)"
+            : "kind 9 · 1 day / line (5m buckets)"
         }
         kinds={[
           {

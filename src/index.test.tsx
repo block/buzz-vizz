@@ -2720,7 +2720,7 @@ describe("xyz.block.buzz-vizz", () => {
     }
   });
 
-  it("22. Pulsar model & renderer compute Unknown Pleasures weekly/daily 5m ridgelines, scaling, occlusion hit-testing, and 3D-to-2D morph", async () => {
+  it("22. Pulsar model & renderer compute Unknown Pleasures weekly/daily 5m ridgelines, scaling, and 2D occlusion hit-testing", async () => {
     setupDomMocks();
     const {
       buildPulsarSeries,
@@ -2733,11 +2733,7 @@ describe("xyz.block.buzz-vizz", () => {
     } = await import("./art-pulsar-model");
     const {
       computePulsarLayout,
-      computeRowLineProgress,
-      DEFAULT_3D_PITCH,
-      DEFAULT_3D_YAW,
       hitTestPulsar,
-      projectPulsarPoint,
       renderPulsarCanvas,
       slotToX,
     } = await import("./art-pulsar-renderer");
@@ -2818,7 +2814,6 @@ describe("xyz.block.buzz-vizz", () => {
       todayRow,
       nowSec,
       grain: "week",
-      metric: "all",
       windowCount: 0,
       order: "newest-front",
     });
@@ -2836,14 +2831,13 @@ describe("xyz.block.buzz-vizz", () => {
       todayRow,
       nowSec,
       grain: "day",
-      metric: "all",
       windowDays: 30,
       order: "newest-front",
     });
     expect(s30.days).toHaveLength(30);
     expect(s30.days[0].slotCount).toBe(DAY_SLOTS);
     expect(s30.days[s30.days.length - 1].isCurrent).toBe(true);
-    expect(s30.days[s30.days.length - 1].primaryProfile[169]).toBe(60);
+    expect(s30.days[s30.days.length - 1].profile[169]).toBe(60);
     expect(s30.days[0].start).toBeLessThan(s30.days[s30.days.length - 1].start);
     expect(s30.summary.dayCount).toBe(30);
     expect(s30.summary.ceiling).toBeGreaterThan(0);
@@ -2853,26 +2847,18 @@ describe("xyz.block.buzz-vizz", () => {
       todayRow,
       nowSec,
       grain: "day",
-      metric: "split",
       windowDays: 30,
       order: "oldest-front",
     });
     expect(sOldest.days[0].isCurrent).toBe(true);
-    expect(sOldest.days[0].secondaryProfile).not.toBeNull();
 
     // 3. Margin labels never crowd and always preserve current row
     const labels = pickMarginLabelIndices(s30.days, 12, 22);
     expect(labels.has(s30.days.length - 1)).toBe(true);
     expect(labels.size).toBeGreaterThan(2);
 
-    // 4. Canvas rendering across 3D Stack (morph=0), mid-sweep hybrid (morph=0.45), and flat 2D Lines (morph=1)
-    expect(computeRowLineProgress(1, 0)).toBe(0);
-    expect(computeRowLineProgress(0, 1)).toBe(1);
-    // Mid-sweep: front row (u=1) resolves to a profile line before the back row (u=0)
-    expect(computeRowLineProgress(1, 0.45)).toBeGreaterThan(computeRowLineProgress(0, 0.45));
-
+    // 4. Pure 2D canvas rendering across dark & light themes, weekly & daily grains
     const ctx = makeCanvasCtxMock() as unknown as CanvasRenderingContext2D;
-    // Weekly render (2,016 five-minute buckets, linear scale)
     const weekLayout = renderPulsarCanvas({
       ctx,
       width: 900,
@@ -2881,16 +2867,12 @@ describe("xyz.block.buzz-vizz", () => {
       days: sWeek.days,
       ceiling: sWeek.summary.ceiling,
       grain: "week",
-      metric: "all",
       scale: "linear",
       relief: 4.6,
-      morph: 1,
-      yaw: DEFAULT_3D_YAW,
-      pitch: DEFAULT_3D_PITCH,
       light: false,
       compact: false,
       focusIndex: sWeek.days.length - 1,
-      hoverSlot: 5 * DAY_SLOTS + 169,
+      focusSlot: 5 * DAY_SLOTS + 169,
       nowSlot: 5 * DAY_SLOTS + 169,
       livePulse: 0.6,
     });
@@ -2904,42 +2886,17 @@ describe("xyz.block.buzz-vizz", () => {
       days: s30.days,
       ceiling: s30.summary.ceiling,
       grain: "day",
-      metric: "all",
       scale: "peak",
       relief: 4.6,
-      morph: 1,
-      yaw: DEFAULT_3D_YAW,
-      pitch: DEFAULT_3D_PITCH,
       light: false,
       compact: false,
       focusIndex: 29,
-      hoverSlot: 169,
+      focusSlot: 169,
       nowSlot: 169,
       livePulse: 0.6,
     });
     expect(layout.plotRight).toBeGreaterThan(layout.plotLeft);
-    // 3D Stack (morph=0) & mid-sweep hybrid (morph=0.45) in both dark & light palettes
-    renderPulsarCanvas({
-      ctx,
-      width: 900,
-      height: 680,
-      dpr: 2,
-      days: sWeek.days,
-      ceiling: sWeek.summary.ceiling,
-      grain: "week",
-      metric: "all",
-      scale: "linear",
-      relief: 4.6,
-      morph: 0,
-      yaw: DEFAULT_3D_YAW,
-      pitch: DEFAULT_3D_PITCH,
-      light: false,
-      compact: false,
-      focusIndex: null,
-      hoverSlot: null,
-      nowSlot: 5 * DAY_SLOTS + 169,
-      livePulse: 0,
-    });
+
     renderPulsarCanvas({
       ctx,
       width: 380,
@@ -2948,23 +2905,15 @@ describe("xyz.block.buzz-vizz", () => {
       days: sOldest.days,
       ceiling: sOldest.summary.ceiling,
       grain: "day",
-      metric: "split",
       scale: "log",
       relief: 5.0,
-      morph: 0.45,
-      yaw: DEFAULT_3D_YAW,
-      pitch: DEFAULT_3D_PITCH,
       light: true,
       compact: true,
       focusIndex: 0,
-      hoverSlot: 144,
+      focusSlot: 144,
       nowSlot: 169,
       livePulse: 0,
     });
-
-    const p2d = projectPulsarPoint(slotToX(144, layout, DAY_SLOTS), 0, 0, layout, 1, DEFAULT_3D_YAW, DEFAULT_3D_PITCH);
-    expect(p2d.x).toBeCloseTo(slotToX(144, layout, DAY_SLOTS), 4);
-    expect(p2d.y).toBeCloseTo(layout.topY, 4);
 
     const todayIdx = s30.days.length - 1;
     const todayBaseY = layout.topY + todayIdx * layout.rowStep;
@@ -2975,9 +2924,6 @@ describe("xyz.block.buzz-vizz", () => {
       s30.summary.ceiling,
       "linear",
       layout,
-      1,
-      DEFAULT_3D_YAW,
-      DEFAULT_3D_PITCH,
     );
     expect(hitToday).not.toBeNull();
     expect(hitToday!.dayIndex).toBe(todayIdx);
@@ -2985,7 +2931,7 @@ describe("xyz.block.buzz-vizz", () => {
     expect(computePulsarLayout(380, 500, 80, 4.6, true).compact).toBe(true);
   });
 
-  it("23. PulsarVignette renders subbar controls, folds live kind 9 events into Today, and scopes keyboard shortcuts", async () => {
+  it("23. PulsarVignette renders pure-2D subbar controls, supports click/unclick pinning, folds live kind 9 events, and scopes keyboard shortcuts", async () => {
     setupDomMocks();
     const { PulsarVignette } = await import("./art-pulsar");
     const { midnight } = await import("./art-drafting-lib");
@@ -3054,18 +3000,14 @@ describe("xyz.block.buzz-vizz", () => {
     await waitFor(() => expect(view.container.textContent).toContain("PULSAR"));
     expect(view.container.textContent).toContain("Week");
     expect(view.container.textContent).toContain("Day");
+    expect(view.container.textContent).toContain("Linear");
     expect(view.container.textContent).toContain("Peak");
-    expect(view.container.textContent).toContain("Split");
     expect(view.container.textContent).toContain("16w");
+    // 3D and Split controls are removed
+    expect(view.container.textContent).not.toContain("3D Stack");
+    expect(view.container.textContent).not.toContain("Split");
 
-    // Switching to Day grain exposes daily window presets (80d)
-    const dayBtn = Array.from(view.container.querySelectorAll("button")).find(
-      (b) => b.textContent === "Day",
-    )!;
-    fireEvent.click(dayBtn);
-    await waitFor(() => expect(view.container.textContent).toContain("80d"));
-
-    // Emit a live agent message and confirm Today's message count updates immediately
+    // Emit a live message and confirm message count updates immediately
     await act(async () => {
       liveCb?.([
         {
@@ -3073,31 +3015,47 @@ describe("xyz.block.buzz-vizz", () => {
           kind: 9,
           pubkey: "2".repeat(64),
           created_at: todayStart + 7200,
-          content: "agent reply",
-          tags: [
-            ["h", "ch-1"],
-            ["auth", "1".repeat(64)],
-          ],
+          content: "reply",
+          tags: [["h", "ch-1"]],
         },
       ]);
     });
     await waitFor(() => expect(view.container.textContent).toMatch(/[2-9]\s*msgs/));
 
-    // Keyboard outside .buzz-vizz must be ignored; inside .buzz-vizz switches metric to Agents ("3")
+    // Click pins the active ridge; clicking the same ridge again unclicks/unpins it
+    const canvas = view.container.querySelector("canvas.bv-pul-canvas") as HTMLCanvasElement;
+    vi.spyOn(canvas, "getBoundingClientRect").mockReturnValue({
+      left: 0,
+      top: 0,
+      right: 800,
+      bottom: 600,
+      width: 800,
+      height: 600,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+    fireEvent.click(canvas, { clientX: 400, clientY: 300 });
+    await waitFor(() => expect(view.container.textContent).toContain("PINNED"));
+    fireEvent.click(canvas, { clientX: 400, clientY: 300 });
+    await waitFor(() => expect(view.container.textContent).not.toContain("PINNED"));
+
+    // Keyboard outside .buzz-vizz must be ignored; inside .buzz-vizz ("w") switches to Day grain
     const externalInput = document.createElement("input");
     document.body.appendChild(externalInput);
     try {
       externalInput.focus();
-      fireEvent.keyDown(externalInput, { key: "3" });
-      const agentsBtn = Array.from(view.container.querySelectorAll("button")).find(
-        (b) => b.textContent === "Agents",
+      fireEvent.keyDown(externalInput, { key: "w" });
+      const dayBtn = Array.from(view.container.querySelectorAll("button")).find(
+        (b) => b.textContent === "Day",
       )!;
-      expect(agentsBtn.getAttribute("aria-pressed")).toBe("false");
+      expect(dayBtn.getAttribute("aria-pressed")).toBe("false");
 
       const shell = view.container.querySelector(".buzz-vizz") as HTMLElement;
       shell.focus();
-      fireEvent.keyDown(shell, { key: "3" });
-      await waitFor(() => expect(agentsBtn.getAttribute("aria-pressed")).toBe("true"));
+      fireEvent.keyDown(shell, { key: "w" });
+      await waitFor(() => expect(dayBtn.getAttribute("aria-pressed")).toBe("true"));
+      expect(view.container.textContent).toContain("80d");
     } finally {
       externalInput.remove();
       view.unmount();

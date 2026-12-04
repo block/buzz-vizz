@@ -5,7 +5,6 @@ import { FINE_SLOTS, SLOTS, type DayRow } from "./art-drafting-history";
 import { midnight } from "./art-drafting-lib";
 
 export type PulsarGrain = "week" | "day";
-export type PulsarMetric = "all" | "humans" | "agents" | "split";
 export type PulsarScale = "linear" | "peak" | "sqrt" | "log";
 export type PulsarOrder = "newest-front" | "oldest-front";
 
@@ -15,7 +14,7 @@ export const WEEK_SLOTS = 7 * FINE_SLOTS; // 2,016 five-minute buckets per week 
 export type PulsarRow = {
   /** Local midnight Unix timestamp (seconds) of the start of the week (Sunday) or day. */
   start: number;
-  /** Number of horizontal buckets in this row (168 for week, 96 for day). */
+  /** Number of horizontal buckets in this row (2,016 for week, 288 for day). */
   slotCount: number;
   /** True for This Week (in week grain) or Today (in day grain). */
   isCurrent: boolean;
@@ -23,25 +22,18 @@ export type PulsarRow = {
   isWeekend: boolean;
   /** Calendar weekday (0=Sun..6=Sat) for day grain; 0 for week grain. */
   weekday: number;
-  /** Raw human message counts per bucket. */
-  human: Uint32Array;
-  /** Raw agent message counts per bucket. */
-  agent: Uint32Array;
-  humanTotal: number;
-  agentTotal: number;
+  /** Raw combined message counts per 5-minute bucket. */
+  counts: Uint32Array;
+  /** Total messages in this row. */
   total: number;
-  humanAuthors: number;
-  agentAuthors: number;
-  /** Gaussian-smoothed profile for the primary series (all/humans/agents; human in split). */
-  primaryProfile: Float32Array;
-  /** Gaussian-smoothed profile for the secondary series (agent in split; null otherwise). */
-  secondaryProfile: Float32Array | null;
-  /** Raw count peak slot index for the active metric. */
+  /** Distinct active authors in this row (humans + agents). */
+  authors: number;
+  /** Plotted amplitude profile (raw 5-minute counts for crisp jagged spikes). */
+  profile: Float32Array;
+  /** Raw count peak slot index. */
   peakSlot: number;
-  /** Raw count at peakSlot for the active metric. */
+  /** Raw count at peakSlot. */
   peakCount: number;
-  /** Metric total for this row. */
-  metricTotal: number;
   labelShort: string;
   labelFull: string;
 };
@@ -55,8 +47,6 @@ export type PulsarSummary = {
   /** Alias for rowCount. */
   dayCount: number;
   totalMessages: number;
-  humanMessages: number;
-  agentMessages: number;
   avgPerRow: number;
   busiestRow: PulsarRow | null;
   peakSlotOverall: number;
@@ -101,7 +91,8 @@ export function formatFullRowLabel(startSec: number, isCurrent: boolean, grain: 
       d1.getMonth() === d0.getMonth()
         ? `${d1.getDate()}`
         : `${MONTH_SHORT[d1.getMonth()]} ${d1.getDate()}`;
-    return isCurrent ? `This week · ${left} – ${right}` : `Week of ${left} – ${right}`;
+    const span = `${left} – ${right}`;
+    return isCurrent ? `This week · ${span}` : `Week of ${span}`;
   }
   const base = `${WEEKDAY_SHORT[d0.getDay()]} ${MONTH_SHORT[d0.getMonth()]} ${d0.getDate()}`;
   return isCurrent ? `Today · ${base}` : base;
@@ -260,42 +251,22 @@ export function normalizeAmplitude(value: number, ceiling: number, scale: Pulsar
   return Math.sqrt(ratio);
 }
 
-function sumTyped(arr: ArrayLike<number>): number {
-  let s = 0;
-  for (let i = 0; i < arr.length; i++) s += arr[i];
-  return s;
-}
-
-function combinedTyped(a: ArrayLike<number>, b: ArrayLike<number>): Float32Array {
-  const out = new Float32Array(a.length);
-  for (let i = 0; i < a.length; i++) {
-    out[i] = (a[i] ?? 0) + (b[i] ?? 0);
-  }
-  return out;
-}
-
-type RawBucketRow = {
-  start: number;
-  slotCount: number;
-  isCurrent: boolean;
-  isWeekend: boolean;
-  weekday: number;
-  human: Uint32Array;
-  agent: Uint32Array;
-  humanAuthors: number;
-  agentAuthors: number;
-};
-
 /**
- * Extract 5-minute counts (288 buckets/day) from a DayRow.
+ * Extract combined 5-minute counts (288 buckets/day) from a DayRow.
  * Uses native `human5m`/`agent5m` when available; falls back to an exact-sum split of legacy
  * 15-minute `human`/`agent` buckets while v7 history backfills.
  */
-function expand15mTo5m(arr15m: Uint16Array): Uint16Array {
-  const out = new Uint16Array(DAY_SLOTS);
-  const len = Math.min(SLOTS, arr15m.length);
+function getDayCombined5m(row: DayRow): Uint32Array {
+  const out = new Uint32Array(DAY_SLOTS);
+  if (row.human5m && row.human5m.length === DAY_SLOTS && row.agent5m && row.agent5m.length === DAY_SLOTS) {
+    for (let s = 0; s < DAY_SLOTS; s++) {
+      out[s] = (row.human5m[s] ?? 0) + (row.agent5m[s] ?? 0);
+    }
+    return out;
+  }
+  const len = Math.min(SLOTS, row.human.length, row.agent.length);
   for (let q = 0; q < len; q++) {
-    const v = arr15m[q] ?? 0;
+    const v = (row.human[q] ?? 0) + (row.agent[q] ?? 0);
     if (v === 0) continue;
     const base = Math.floor(v / 3);
     const rem = v - base * 3;
@@ -307,27 +278,26 @@ function expand15mTo5m(arr15m: Uint16Array): Uint16Array {
   return out;
 }
 
-function getDay5m(row: DayRow): { human: Uint16Array; agent: Uint16Array } {
-  if (row.human5m && row.human5m.length === DAY_SLOTS && row.agent5m && row.agent5m.length === DAY_SLOTS) {
-    return { human: row.human5m, agent: row.agent5m };
-  }
-  return {
-    human: expand15mTo5m(row.human),
-    agent: expand15mTo5m(row.agent),
-  };
-}
+type RawBucketRow = {
+  start: number;
+  slotCount: number;
+  isCurrent: boolean;
+  isWeekend: boolean;
+  weekday: number;
+  counts: Uint32Array;
+  authors: number;
+};
 
 /**
  * Merge historical `dayHistory` rows with an optional live Today row, aggregate into either
  * Sunday-anchored calendar weeks (2,016 five-minute buckets) or individual days (288 five-minute buckets),
- * preserve sharp jagged 5-minute peaks, slice to the chosen window, and compute global ceiling & summary.
+ * preserve raw jagged 5-minute peaks across all messages, slice to the chosen window, and compute ceiling & summary.
  */
 export function buildPulsarSeries(params: {
   historyDays: readonly DayRow[];
   todayRow?: DayRow | null;
   nowSec?: number;
   grain?: PulsarGrain;
-  metric: PulsarMetric;
   /** Maximum rows to display (0 = all available). */
   windowCount?: number;
   /** Alias for windowCount (kept for compatibility). */
@@ -362,15 +332,12 @@ export function buildPulsarSeries(params: {
   let rawRows: RawBucketRow[];
 
   if (grain === "week") {
-    // Aggregate daily 288 five-minute buckets into Sunday-anchored 2,016-bucket weeks (Sun 00:00 -> Sat 24:00).
     const weeks = new Map<
       number,
       {
         start: number;
-        human: Uint32Array;
-        agent: Uint32Array;
-        humanAuthors: Set<number>;
-        agentAuthors: Set<number>;
+        counts: Uint32Array;
+        authorSet: Set<number>;
       }
     >();
 
@@ -380,22 +347,19 @@ export function buildPulsarSeries(params: {
       if (!wk) {
         wk = {
           start: ws,
-          human: new Uint32Array(WEEK_SLOTS),
-          agent: new Uint32Array(WEEK_SLOTS),
-          humanAuthors: new Set<number>(),
-          agentAuthors: new Set<number>(),
+          counts: new Uint32Array(WEEK_SLOTS),
+          authorSet: new Set<number>(),
         };
         weeks.set(ws, wk);
       }
       const dow = new Date(dRow.start * 1000).getDay(); // 0=Sun .. 6=Sat
-      const fine = getDay5m(dRow);
+      const fine = getDayCombined5m(dRow);
       const offset = dow * DAY_SLOTS;
       for (let s = 0; s < DAY_SLOTS; s++) {
-        wk.human[offset + s] += fine.human[s] ?? 0;
-        wk.agent[offset + s] += fine.agent[s] ?? 0;
+        wk.counts[offset + s] += fine[s];
       }
-      for (const h of dRow.humans) wk.humanAuthors.add(h);
-      for (const a of dRow.agents) wk.agentAuthors.add(a);
+      for (const h of dRow.humans) wk.authorSet.add(h);
+      for (const a of dRow.agents) wk.authorSet.add(a);
     }
 
     rawRows = [...weeks.values()]
@@ -406,25 +370,21 @@ export function buildPulsarSeries(params: {
         isCurrent: wk.start === thisWeekStart,
         isWeekend: false,
         weekday: 0,
-        human: wk.human,
-        agent: wk.agent,
-        humanAuthors: wk.humanAuthors.size,
-        agentAuthors: wk.agentAuthors.size,
+        counts: wk.counts,
+        authors: wk.authorSet.size,
       }));
   } else {
     rawRows = sortedDays.map((row) => {
       const weekday = new Date(row.start * 1000).getDay();
-      const fine = getDay5m(row);
+      const authorSet = new Set<number>([...row.humans, ...row.agents]);
       return {
         start: row.start,
         slotCount: DAY_SLOTS,
         isCurrent: row.start === todayStart,
         isWeekend: weekday === 0 || weekday === 6,
         weekday,
-        human: Uint32Array.from(fine.human),
-        agent: Uint32Array.from(fine.agent),
-        humanAuthors: row.humans.length,
-        agentAuthors: row.agents.length,
+        counts: getDayCombined5m(row),
+        authors: authorSet.size,
       };
     });
   }
@@ -433,59 +393,26 @@ export function buildPulsarSeries(params: {
     rawRows = rawRows.slice(rawRows.length - maxRows);
   }
 
-  // Zero blur: preserve raw 5-minute spikes so every burst renders as a jagged CP 1919 peak.
-  const smoothSigma = 0;
-
   let ceiling = 1;
   let totalMessages = 0;
-  let humanMessages = 0;
-  let agentMessages = 0;
   let busiestRow: PulsarRow | null = null;
   let peakSlotOverall = 0;
   let peakSlotValue = 0;
 
   const built: PulsarRow[] = rawRows.map((row) => {
-    const humanTotal = sumTyped(row.human);
-    const agentTotal = sumTyped(row.agent);
-    const total = humanTotal + agentTotal;
+    const profile = sampleRidgeProfile(row.counts, 0);
 
-    let primaryRaw: ArrayLike<number>;
-    let secondaryRaw: ArrayLike<number> | null = null;
-    let metricTotal = total;
-
-    if (params.metric === "humans") {
-      primaryRaw = row.human;
-      metricTotal = humanTotal;
-    } else if (params.metric === "agents") {
-      primaryRaw = row.agent;
-      metricTotal = agentTotal;
-    } else if (params.metric === "split") {
-      primaryRaw = row.human;
-      secondaryRaw = row.agent;
-      metricTotal = total;
-    } else {
-      primaryRaw = combinedTyped(row.human, row.agent);
-      metricTotal = total;
-    }
-
-    const primaryProfile = sampleRidgeProfile(primaryRaw, smoothSigma);
-    const secondaryProfile = secondaryRaw ? sampleRidgeProfile(secondaryRaw, smoothSigma) : null;
-
+    let total = 0;
     let peakSlot = 0;
     let peakCount = 0;
     for (let q = 0; q < row.slotCount; q++) {
-      const rawCount =
-        params.metric === "humans"
-          ? (row.human[q] ?? 0)
-          : params.metric === "agents"
-            ? (row.agent[q] ?? 0)
-            : (row.human[q] ?? 0) + (row.agent[q] ?? 0);
-      if (rawCount > peakCount) {
-        peakCount = rawCount;
+      const c = row.counts[q];
+      total += c;
+      if (c > peakCount) {
+        peakCount = c;
         peakSlot = q;
       }
-      if (primaryProfile[q] > ceiling) ceiling = primaryProfile[q];
-      if (secondaryProfile && secondaryProfile[q] > ceiling) ceiling = secondaryProfile[q];
+      if (profile[q] > ceiling) ceiling = profile[q];
     }
 
     if (peakCount > peakSlotValue) {
@@ -494,8 +421,6 @@ export function buildPulsarSeries(params: {
     }
 
     totalMessages += total;
-    humanMessages += humanTotal;
-    agentMessages += agentTotal;
 
     const item: PulsarRow = {
       start: row.start,
@@ -503,23 +428,17 @@ export function buildPulsarSeries(params: {
       isCurrent: row.isCurrent,
       isWeekend: row.isWeekend,
       weekday: row.weekday,
-      human: row.human,
-      agent: row.agent,
-      humanTotal,
-      agentTotal,
+      counts: row.counts,
       total,
-      humanAuthors: row.humanAuthors,
-      agentAuthors: row.agentAuthors,
-      primaryProfile,
-      secondaryProfile,
+      authors: row.authors,
+      profile,
       peakSlot,
       peakCount,
-      metricTotal,
       labelShort: formatShortDate(row.start, row.isCurrent, grain),
       labelFull: formatFullRowLabel(row.start, row.isCurrent, grain),
     };
 
-    if (!busiestRow || item.metricTotal > busiestRow.metricTotal) {
+    if (!busiestRow || item.total > busiestRow.total) {
       busiestRow = item;
     }
     return item;
@@ -541,8 +460,6 @@ export function buildPulsarSeries(params: {
     rowCount: built.length,
     dayCount: built.length,
     totalMessages,
-    humanMessages,
-    agentMessages,
     avgPerRow: built.length > 0 ? Math.round(totalMessages / built.length) : 0,
     busiestRow,
     peakSlotOverall,
