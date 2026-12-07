@@ -15,7 +15,6 @@ import {
 export type PulsarPalette = {
   bg: string;
   ink: string;
-  inkWeekend: string;
   inkPending: string;
   inkMuted: string;
   inkFaint: string;
@@ -31,7 +30,6 @@ export type PulsarPalette = {
 export const DARK_PALETTE: PulsarPalette = {
   bg: "#050506",
   ink: "rgba(244, 244, 248, 0.94)",
-  inkWeekend: "rgba(244, 244, 248, 0.62)",
   inkPending: "rgba(244, 244, 248, 0.19)",
   inkMuted: "rgba(182, 184, 192, 0.72)",
   inkFaint: "rgba(182, 184, 192, 0.42)",
@@ -47,7 +45,6 @@ export const DARK_PALETTE: PulsarPalette = {
 export const LIGHT_PALETTE: PulsarPalette = {
   bg: "#f8f7f3",
   ink: "rgba(20, 20, 22, 0.92)",
-  inkWeekend: "rgba(20, 20, 22, 0.54)",
   inkPending: "rgba(20, 20, 22, 0.16)",
   inkMuted: "rgba(68, 70, 76, 0.78)",
   inkFaint: "rgba(68, 70, 76, 0.44)",
@@ -601,18 +598,14 @@ export function renderPulsarCanvas(params: PulsarRenderParams): PulsarLayout {
         ? palette.inkPending
         : day.isCurrent
           ? palette.todayInk
-          : day.isWeekend
-            ? palette.inkWeekend
-            : palette.ink;
+          : palette.ink;
     const activeStrokeWidth = isFocused
       ? 1.9
       : day.isPending && cursorSec === null
         ? 0.85
         : day.isCurrent
           ? 1.35
-          : day.isWeekend
-            ? 0.9
-            : 1.08;
+          : 1.08;
 
     ctx.save();
     ctx.lineJoin = "miter";
@@ -675,17 +668,7 @@ export function renderPulsarCanvas(params: PulsarRenderParams): PulsarLayout {
       }
     }
 
-    // 3d. Weekend micro-tick in day mode.
-    if (day.isWeekend && !isFocused && !day.isPending && !isUntouchedByCursor) {
-      ctx.save();
-      ctx.fillStyle = palette.inkMuted;
-      ctx.beginPath();
-      ctx.arc(layout.plotLeft - 5, geom.baseY, 1.1, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-    }
-
-    // 3e. Quiet left-margin date label.
+    // 3d. Quiet left-margin date label.
     if (labelIndices.has(i) || isFocused || cursorInsideRow) {
       ctx.save();
       ctx.font = `${isFocused || day.isCurrent || cursorInsideRow ? "600 " : "400 "}${labelFontSize}px ${monoFont}`;

@@ -21128,7 +21128,6 @@ function PulsarInspector({ row, rowIndex, allRows, activeSlot, grain, scale, cei
 var DARK_PALETTE = {
 	bg: "#050506",
 	ink: "rgba(244, 244, 248, 0.94)",
-	inkWeekend: "rgba(244, 244, 248, 0.62)",
 	inkPending: "rgba(244, 244, 248, 0.19)",
 	inkMuted: "rgba(182, 184, 192, 0.72)",
 	inkFaint: "rgba(182, 184, 192, 0.42)",
@@ -21143,7 +21142,6 @@ var DARK_PALETTE = {
 var LIGHT_PALETTE = {
 	bg: "#f8f7f3",
 	ink: "rgba(20, 20, 22, 0.92)",
-	inkWeekend: "rgba(20, 20, 22, 0.54)",
 	inkPending: "rgba(20, 20, 22, 0.16)",
 	inkMuted: "rgba(68, 70, 76, 0.78)",
 	inkFaint: "rgba(68, 70, 76, 0.44)",
@@ -21478,8 +21476,8 @@ function renderPulsarCanvas(params) {
 		ctx.fillStyle = palette.bg;
 		ctx.fill();
 		ctx.restore();
-		const activeStrokeColor = isFocused ? palette.accent : day.isPending && cursorSec === null ? palette.inkPending : day.isCurrent ? palette.todayInk : day.isWeekend ? palette.inkWeekend : palette.ink;
-		const activeStrokeWidth = isFocused ? 1.9 : day.isPending && cursorSec === null ? .85 : day.isCurrent ? 1.35 : day.isWeekend ? .9 : 1.08;
+		const activeStrokeColor = isFocused ? palette.accent : day.isPending && cursorSec === null ? palette.inkPending : day.isCurrent ? palette.todayInk : palette.ink;
+		const activeStrokeWidth = isFocused ? 1.9 : day.isPending && cursorSec === null ? .85 : day.isCurrent ? 1.35 : 1.08;
 		ctx.save();
 		ctx.lineJoin = "miter";
 		ctx.miterLimit = 2.4;
@@ -21535,14 +21533,6 @@ function renderPulsarCanvas(params) {
 					ctx.restore();
 				}
 			}
-		}
-		if (day.isWeekend && !isFocused && !day.isPending && !isUntouchedByCursor) {
-			ctx.save();
-			ctx.fillStyle = palette.inkMuted;
-			ctx.beginPath();
-			ctx.arc(layout.plotLeft - 5, geom.baseY, 1.1, 0, Math.PI * 2);
-			ctx.fill();
-			ctx.restore();
 		}
 		if (labelIndices.has(i) || isFocused || cursorInsideRow) {
 			ctx.save();

@@ -2904,6 +2904,7 @@ describe("xyz.block.buzz-vizz", () => {
     expect(weekTexts).toContain("FRI 14:05");
     expect(weekTexts).not.toContain("FRI");
     (ctx.fillText as ReturnType<typeof vi.fn>).mockClear();
+    (ctx.arc as ReturnType<typeof vi.fn>).mockClear();
 
     const layout = renderPulsarCanvas({
       ctx,
@@ -2925,6 +2926,11 @@ describe("xyz.block.buzz-vizz", () => {
     expect(layout.plotRight).toBeGreaterThan(layout.plotLeft);
     const dayTexts = (ctx.fillText as ReturnType<typeof vi.fn>).mock.calls.map((c: unknown[]) => String(c[0]));
     expect(dayTexts).toContain("14:05");
+    // No weekend micro-dots next to date labels; all non-current ridges share the same stroke style
+    const marginDotArcs = (ctx.arc as ReturnType<typeof vi.fn>).mock.calls.filter(
+      (c: unknown[]) => Number(c[0]) < layout.plotLeft,
+    );
+    expect(marginDotArcs).toHaveLength(0);
 
     renderPulsarCanvas({
       ctx,
