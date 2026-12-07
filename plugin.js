@@ -1383,6 +1383,9 @@ function tag(pubkey, s) {
 var MAX_DAYS = 180;
 var EMPTY_STOP = 7;
 var SETTLE = 600;
+var PAGE_TIMEOUT_MS = 12e3;
+var EMIT_COALESCE_MS = 65;
+var SAVE_INTERVAL_MS = 4e3;
 var sleep = (ms, signal) => new Promise((resolve) => {
 	if (signal?.aborted) {
 		resolve();
@@ -1422,10 +1425,13 @@ var History = class {
 	runEpoch = 0;
 	loaded = false;
 	loadedScopeKey = null;
+	emitTimer = null;
+	lastEmitMs = 0;
 	progress = {
 		phase: "idle",
 		daysDone: 0,
 		daysWanted: 0,
+		eventsFetched: 0,
 		first: null,
 		frontierSec: null
 	};
@@ -1440,6 +1446,7 @@ var History = class {
 				phase: "idle",
 				daysDone: 0,
 				daysWanted: 0,
+				eventsFetched: 0,
 				first: null,
 				frontierSec: null
 			};
@@ -1524,7 +1531,25 @@ var History = class {
 		} catch {}
 	}
 	emit() {
+		if (this.emitTimer !== null) {
+			clearTimeout(this.emitTimer);
+			this.emitTimer = null;
+		}
+		this.lastEmitMs = Date.now();
 		this.listeners.forEach((l) => l());
+	}
+	scheduleEmit() {
+		const elapsed = Date.now() - this.lastEmitMs;
+		if (elapsed >= EMIT_COALESCE_MS) {
+			this.emit();
+			return;
+		}
+		if (this.emitTimer !== null) return;
+		this.emitTimer = setTimeout(() => {
+			this.emitTimer = null;
+			this.lastEmitMs = Date.now();
+			this.listeners.forEach((l) => l());
+		}, EMIT_COALESCE_MS - elapsed);
 	}
 	onChange(cb) {
 		this.ensureCache();
@@ -1536,6 +1561,10 @@ var History = class {
 	firehoseSubBound = false;
 	abort() {
 		this.runEpoch++;
+		if (this.emitTimer !== null) {
+			clearTimeout(this.emitTimer);
+			this.emitTimer = null;
+		}
 		if (this.runController) {
 			const ctrl = this.runController;
 			this.runController = null;
@@ -1561,6 +1590,7 @@ var History = class {
 			phase: "idle",
 			daysDone: 0,
 			daysWanted: 0,
+			eventsFetched: 0,
 			first: null,
 			frontierSec: null
 		};
@@ -1598,9 +1628,9 @@ var History = class {
 		return [...this.days.values()].sort((a, b) => a.start - b.start);
 	}
 	/**
-	* Fast parallel-bracket probe for the earliest day with kind 9 history (within MAX_DAYS).
-	* Fires 3–4 tiny `limit: 1` queries in parallel per round, pinpointing the exact earliest day
-	* in 1–3 round-trips (~150–350ms) so Pulsar can scaffold all flat baselines immediately.
+	* Fast resilient bracket probe for the earliest day with kind 9 history (within MAX_DAYS).
+	* Uses 2–3 parallel `limit: 1` queries per round with `Promise.allSettled` so one transient
+	* timeout never aborts discovery; typically completes in 1–3 round-trips (~200–400ms).
 	*/
 	async probeEarliestDay(now, signal) {
 		const today = midnight(now);
@@ -1612,64 +1642,58 @@ var History = class {
 				until: untilSec,
 				limit: 1
 			}, {
-				timeoutMs: 12e3,
+				timeoutMs: 1e4,
 				signal
 			});
 			let earliest = 1e400;
 			for (const e of got) if (e.kind === 9 && e.created_at <= untilSec && e.created_at < earliest) earliest = e.created_at;
 			return Number.isFinite(earliest) ? earliest : null;
 		};
-		try {
-			const initialCheckpoints = [
-				oldestIdx,
-				120,
-				60,
-				20
-			].filter((idx) => idx > 0 && idx <= oldestIdx);
-			const initialResults = await Promise.all(initialCheckpoints.map(async (idx) => {
+		const runProbes = async (indices) => {
+			const settled = await Promise.allSettled(indices.map(async (idx) => {
 				const dayEnd = midnight(now, idx - 1) - 1;
 				return {
 					idx,
 					foundTs: await hasEventAtOrBefore(dayEnd)
 				};
 			}));
-			if (signal.aborted) return null;
-			const oldestHit = initialResults.find((r) => r.idx === oldestIdx);
+			const ok = [];
+			for (const s of settled) if (s.status === "fulfilled") ok.push(s.value);
+			return ok;
+		};
+		try {
+			const r1 = await runProbes([
+				oldestIdx,
+				90,
+				30
+			].filter((idx) => idx > 0 && idx <= oldestIdx));
+			if (signal.aborted || r1.length === 0) return null;
+			const oldestHit = r1.find((r) => r.idx === oldestIdx);
 			if (oldestHit && oldestHit.foundTs !== null) return oldestStart;
 			let lo = 0;
 			let hi = oldestIdx;
 			let bestStart = null;
-			for (const r of initialResults) if (r.foundTs !== null) {
+			for (const r of r1) if (r.foundTs !== null) {
 				const foundStart = Math.max(oldestStart, midnight(r.foundTs));
 				bestStart = bestStart === null ? foundStart : Math.min(bestStart, foundStart);
 				const foundDaysAgo = Math.min(oldestIdx, Math.max(r.idx, Math.round((today - foundStart) / 86400)));
 				if (foundDaysAgo > lo) lo = foundDaysAgo;
 			} else if (r.idx < hi) hi = r.idx;
 			if (lo >= hi) lo = Math.max(0, hi - 1);
-			while (hi - lo > 1) {
+			for (let round = 0; round < 5 && hi - lo > 1; round++) {
 				if (signal.aborted) return null;
 				const span = hi - lo;
 				const probes = [];
-				if (span <= 4) for (let d = lo + 1; d < hi; d++) probes.push(d);
+				if (span <= 3) for (let d = lo + 1; d < hi; d++) probes.push(d);
 				else {
-					const q1 = lo + Math.floor(span / 4);
-					const q2 = lo + Math.floor(span / 2);
-					const q3 = lo + Math.floor(3 * span / 4);
-					for (const q of [
-						q1,
-						q2,
-						q3
-					]) if (q > lo && q < hi && !probes.includes(q)) probes.push(q);
+					const t1 = lo + Math.floor(span / 3);
+					const t2 = lo + Math.floor(2 * span / 3);
+					if (t1 > lo && t1 < hi) probes.push(t1);
+					if (t2 > lo && t2 < hi && t2 !== t1) probes.push(t2);
 				}
 				if (probes.length === 0) break;
-				const results = await Promise.all(probes.map(async (idx) => {
-					const dayEnd = midnight(now, idx - 1) - 1;
-					return {
-						idx,
-						foundTs: await hasEventAtOrBefore(dayEnd)
-					};
-				}));
-				if (signal.aborted) return null;
+				const results = await runProbes(probes);
+				if (signal.aborted || results.length === 0) break;
 				let nextLo = lo;
 				let nextHi = hi;
 				for (const r of results) if (r.foundTs !== null) {
@@ -1678,6 +1702,7 @@ var History = class {
 					const foundDaysAgo = Math.min(nextHi - 1, Math.max(r.idx, Math.round((today - foundStart) / 86400)));
 					if (foundDaysAgo > nextLo) nextLo = foundDaysAgo;
 				} else if (r.idx < nextHi) nextHi = r.idx;
+				if (nextLo >= nextHi) nextLo = Math.max(0, nextHi - 1);
 				if (nextLo === lo && nextHi === hi) break;
 				lo = nextLo;
 				hi = nextHi;
@@ -1697,6 +1722,7 @@ var History = class {
 		p.probing = false;
 		p.error = null;
 		p.daysDone = 0;
+		p.eventsFetched = 0;
 		const buildWantList = () => {
 			const list = [];
 			for (let i = 1; i < MAX_DAYS; i++) {
@@ -1732,7 +1758,7 @@ var History = class {
 					since: today,
 					limit: 1
 				}, {
-					timeoutMs: 15e3,
+					timeoutMs: 12e3,
 					signal
 				});
 				if (isStale()) return;
@@ -1755,7 +1781,7 @@ var History = class {
 				this.emit();
 				return;
 			}
-			await sleep(1500, signal);
+			await sleep(1200, signal);
 		}
 		if (this.first == null) {
 			p.probing = true;
@@ -1783,8 +1809,7 @@ var History = class {
 		{
 			let i = 0;
 			while (i < want.length) {
-				const chunkIdx = chunkStates.length;
-				const maxSize = chunkIdx === 0 ? 2 : chunkIdx === 1 ? 3 : chunkIdx === 2 ? 4 : 7;
+				const maxSize = chunkStates.length < 4 ? 1 : i < 30 ? 2 : 3;
 				const days = [want[i]];
 				i++;
 				while (days.length < maxSize && i < want.length) {
@@ -1826,15 +1851,15 @@ var History = class {
 		let consecutiveEmpties = 0;
 		const maybeSave = (force = false) => {
 			const nowMs = Date.now();
-			if (force || dirtySinceSave >= 6 || nowMs - lastSaveMs >= 1500) {
+			if (force || dirtySinceSave >= 12 || nowMs - lastSaveMs >= SAVE_INTERVAL_MS) {
 				dirtySinceSave = 0;
 				lastSaveMs = nowMs;
 				this.save(activeScope);
 			}
 		};
-		const recordCompletedDay = (day, row) => {
+		const recordCompletedDay = (day, row, cacheable = true) => {
 			this.days.set(day.start, row);
-			if (day.settled) this.cached.set(day.start, row);
+			if (cacheable && day.settled) this.cached.set(day.start, row);
 			p.daysDone++;
 			dirtySinceSave++;
 			if (this.first == null && row.total === 0 && day.start < today - 86400) {
@@ -1846,187 +1871,194 @@ var History = class {
 			} else if (row.total > 0) consecutiveEmpties = 0;
 		};
 		const processChunk = async (chunk) => {
-			const uncachedDays = [];
-			const traceHits = await Promise.all(chunk.days.map(async (day) => {
-				try {
-					return {
-						day,
-						cached: await readCachedDay(localDayKeyFromSec(day.start), activeScope)
-					};
-				} catch {
-					return {
-						day,
-						cached: null
-					};
-				}
-			}));
-			if (isStale()) return;
-			let hadTraceHit = false;
-			for (const { day, cached } of traceHits) if (cached && cached.events.length > 0) {
-				const human5m = /* @__PURE__ */ new Uint16Array(288);
-				const agent5m = /* @__PURE__ */ new Uint16Array(288);
-				const humans = /* @__PURE__ */ new Set();
-				const agents = /* @__PURE__ */ new Set();
-				const seen = /* @__PURE__ */ new Set();
-				const span5m = Math.max(1, (day.end - day.start) / 288);
-				let total = 0;
-				for (const e of cached.events) {
-					if (e.kind !== 9 || seen.has(e.id)) continue;
-					if (e.created_at < day.start || e.created_at >= day.end) continue;
-					seen.add(e.id);
-					const slot5m = Math.min(287, Math.max(0, Math.floor((e.created_at - day.start) / span5m)));
-					const a = isAgentEvent(e) || !!peekProfile(e.pubkey)?.bot;
-					(a ? agent5m : human5m)[slot5m] = Math.min(65535, (a ? agent5m : human5m)[slot5m] + 1);
-					(a ? agents : humans).add(tag(e.pubkey, s));
-					total++;
-				}
-				recordCompletedDay(day, {
-					start: day.start,
-					human: downsample5mTo15m(human5m),
-					agent: downsample5mTo15m(agent5m),
-					human5m,
-					agent5m,
-					total,
-					humans: [...humans],
-					agents: [...agents]
-				});
-				hadTraceHit = true;
-			} else uncachedDays.push(day);
-			if (uncachedDays.length === 0) {
-				chunk.cursorSec = chunk.chunkStart;
-				chunk.done = true;
-				p.frontierSec = computeFrontierSec();
-				maybeSave();
-				this.emit();
-				return;
-			}
-			if (hadTraceHit) {
-				chunk.cursorSec = Math.min(chunk.cursorSec, uncachedDays[0].end);
-				p.frontierSec = computeFrontierSec();
-				maybeSave();
-				this.emit();
-			}
-			const subRanges = [];
-			for (const day of uncachedDays) {
-				const lastGroup = subRanges[subRanges.length - 1];
-				if (lastGroup && day.end === lastGroup[lastGroup.length - 1].start) lastGroup.push(day);
-				else subRanges.push([day]);
-			}
-			for (const rangeDays of subRanges) {
-				if (isStale() || abortedTooManyFailures) return;
-				const subStart = rangeDays[rangeDays.length - 1].start;
-				const subEnd = rangeDays[0].end;
-				const accs = rangeDays.map((day) => ({
-					start: day.start,
-					end: day.end,
-					settled: day.settled,
-					span5m: Math.max(1, (day.end - day.start) / 288),
-					human5m: /* @__PURE__ */ new Uint16Array(288),
-					agent5m: /* @__PURE__ */ new Uint16Array(288),
-					humans: /* @__PURE__ */ new Set(),
-					agents: /* @__PURE__ */ new Set(),
-					total: 0,
-					touched: false,
-					finalized: false
+			try {
+				const uncachedDays = [];
+				const traceHits = await Promise.all(chunk.days.map(async (day) => {
+					try {
+						return {
+							day,
+							cached: await readCachedDay(localDayKeyFromSec(day.start), activeScope)
+						};
+					} catch {
+						return {
+							day,
+							cached: null
+						};
+					}
 				}));
-				let until = subEnd - 1;
-				const seen = /* @__PURE__ */ new Set();
-				for (;;) {
-					if (isStale() || abortedTooManyFailures) return;
-					const pageLimit = isFirehoseLive() ? FIREHOSE_READ_LIMIT : 500;
-					let got = null;
-					let lastErr = null;
-					for (let attempt = 0; attempt < 3 && !got; attempt++) {
-						if (isStale()) return;
-						if (attempt) await sleep(1e3 * attempt, signal);
-						if (isStale()) return;
-						try {
-							got = await queryEvents({
-								kinds: [9],
-								since: subStart,
-								until,
-								limit: pageLimit
-							}, {
-								timeoutMs: 3e4,
-								signal
-							});
-						} catch (err) {
-							if (isStale()) return;
-							lastErr = err instanceof Error ? err.message : String(err);
-						}
+				if (isStale()) return;
+				let hadTraceHit = false;
+				for (const { day, cached } of traceHits) if (cached && cached.events.length > 0) {
+					const human5m = /* @__PURE__ */ new Uint16Array(288);
+					const agent5m = /* @__PURE__ */ new Uint16Array(288);
+					const humans = /* @__PURE__ */ new Set();
+					const agents = /* @__PURE__ */ new Set();
+					const seen = /* @__PURE__ */ new Set();
+					const span5m = Math.max(1, (day.end - day.start) / 288);
+					let total = 0;
+					for (const e of cached.events) {
+						if (e.kind !== 9 || seen.has(e.id)) continue;
+						if (e.created_at < day.start || e.created_at >= day.end) continue;
+						seen.add(e.id);
+						const slot5m = Math.min(287, Math.max(0, Math.floor((e.created_at - day.start) / span5m)));
+						const a = isAgentEvent(e) || !!peekProfile(e.pubkey)?.bot;
+						(a ? agent5m : human5m)[slot5m] = Math.min(65535, (a ? agent5m : human5m)[slot5m] + 1);
+						(a ? agents : humans).add(tag(e.pubkey, s));
+						total++;
 					}
-					if (isStale()) return;
-					if (!got) {
-						p.error = lastErr;
-						consecutiveFailed++;
-						if (consecutiveFailed >= 10) abortedTooManyFailures = true;
-						return;
-					}
-					consecutiveFailed = 0;
-					p.error = null;
-					let oldest = 1e400;
-					let fresh = 0;
-					const pageIds = /* @__PURE__ */ new Set();
-					for (const e of got) {
-						if (e.kind !== 9) continue;
-						pageIds.add(e.id);
-						if (e.created_at < oldest) oldest = e.created_at;
-						if (seen.has(e.id)) continue;
-						fresh++;
-						if (e.created_at < subStart || e.created_at >= subEnd) continue;
-						for (let k = 0; k < accs.length; k++) {
-							const d = accs[k];
-							if (e.created_at >= d.start && e.created_at < d.end) {
-								const slot5m = Math.min(287, Math.max(0, Math.floor((e.created_at - d.start) / d.span5m)));
-								const a = isAgentEvent(e) || !!peekProfile(e.pubkey)?.bot;
-								const arr = a ? d.agent5m : d.human5m;
-								arr[slot5m] = Math.min(65535, arr[slot5m] + 1);
-								(a ? d.agents : d.humans).add(tag(e.pubkey, s));
-								d.total++;
-								d.touched = true;
-								break;
-							}
-						}
-					}
-					const isLastPage = got.length < pageLimit || fresh === 0 || !Number.isFinite(oldest);
-					const nextUntil = isLastPage ? subStart - 1 : oldest === until ? oldest - 1 : oldest;
-					for (let k = 0; k < accs.length; k++) {
-						const d = accs[k];
-						const completedNow = !d.finalized && (isLastPage || nextUntil < d.start);
-						if (d.touched || completedNow) {
-							const row = snapshotDayAcc(d);
-							d.touched = false;
-							if (completedNow) {
-								d.finalized = true;
-								recordCompletedDay({
-									start: d.start,
-									end: d.end,
-									settled: d.settled
-								}, row);
-							} else this.days.set(d.start, row);
-						}
-					}
-					chunk.cursorSec = isLastPage ? subStart : Math.max(subStart, Math.min(chunk.cursorSec, nextUntil));
+					p.eventsFetched = (p.eventsFetched ?? 0) + total;
+					recordCompletedDay(day, {
+						start: day.start,
+						human: downsample5mTo15m(human5m),
+						agent: downsample5mTo15m(agent5m),
+						human5m,
+						agent5m,
+						total,
+						humans: [...humans],
+						agents: [...agents]
+					});
+					hadTraceHit = true;
+				} else uncachedDays.push(day);
+				if (uncachedDays.length === 0) return;
+				if (hadTraceHit) {
+					chunk.cursorSec = Math.min(chunk.cursorSec, uncachedDays[0].end);
 					p.frontierSec = computeFrontierSec();
 					maybeSave();
-					this.emit();
-					if (isLastPage || nextUntil < subStart) break;
-					seen.clear();
-					pageIds.forEach((id) => seen.add(id));
-					until = nextUntil;
+					this.scheduleEmit();
+				}
+				const subRanges = [];
+				for (const day of uncachedDays) {
+					const lastGroup = subRanges[subRanges.length - 1];
+					if (lastGroup && day.end === lastGroup[lastGroup.length - 1].start) lastGroup.push(day);
+					else subRanges.push([day]);
+				}
+				for (const rangeDays of subRanges) {
+					if (isStale() || abortedTooManyFailures) return;
+					const subStart = rangeDays[rangeDays.length - 1].start;
+					const subEnd = rangeDays[0].end;
+					const accs = rangeDays.map((day) => ({
+						start: day.start,
+						end: day.end,
+						settled: day.settled,
+						span5m: Math.max(1, (day.end - day.start) / 288),
+						human5m: /* @__PURE__ */ new Uint16Array(288),
+						agent5m: /* @__PURE__ */ new Uint16Array(288),
+						humans: /* @__PURE__ */ new Set(),
+						agents: /* @__PURE__ */ new Set(),
+						total: 0,
+						touched: false,
+						finalized: false
+					}));
+					let until = subEnd - 1;
+					const seen = /* @__PURE__ */ new Set();
+					for (;;) {
+						if (isStale() || abortedTooManyFailures) return;
+						const requestedLimit = isFirehoseLive() ? FIREHOSE_READ_LIMIT : 500;
+						let got = null;
+						let lastErr = null;
+						for (let attempt = 0; attempt < 3 && !got; attempt++) {
+							if (isStale()) return;
+							if (attempt) await sleep(600 * attempt, signal);
+							if (isStale()) return;
+							try {
+								got = await queryEvents({
+									kinds: [9],
+									since: subStart,
+									until,
+									limit: requestedLimit
+								}, {
+									timeoutMs: PAGE_TIMEOUT_MS,
+									signal
+								});
+							} catch (err) {
+								if (isStale()) return;
+								lastErr = err instanceof Error ? err.message : String(err);
+							}
+						}
+						if (isStale()) return;
+						if (!got) {
+							p.error = lastErr;
+							consecutiveFailed++;
+							if (consecutiveFailed >= 8) abortedTooManyFailures = true;
+							for (let k = 0; k < accs.length; k++) {
+								const d = accs[k];
+								if (!d.finalized && d.touched) {
+									this.days.set(d.start, snapshotDayAcc(d));
+									d.touched = false;
+								}
+							}
+							return;
+						}
+						consecutiveFailed = 0;
+						p.error = null;
+						let oldest = 1e400;
+						let fresh = 0;
+						const pageIds = /* @__PURE__ */ new Set();
+						for (const e of got) {
+							if (e.kind !== 9) continue;
+							pageIds.add(e.id);
+							if (e.created_at < oldest) oldest = e.created_at;
+							if (seen.has(e.id)) continue;
+							fresh++;
+							if (e.created_at < subStart || e.created_at >= subEnd) continue;
+							for (let k = 0; k < accs.length; k++) {
+								const d = accs[k];
+								if (e.created_at >= d.start && e.created_at < d.end) {
+									const slot5m = Math.min(287, Math.max(0, Math.floor((e.created_at - d.start) / d.span5m)));
+									const a = isAgentEvent(e) || !!peekProfile(e.pubkey)?.bot;
+									const arr = a ? d.agent5m : d.human5m;
+									arr[slot5m] = Math.min(65535, arr[slot5m] + 1);
+									(a ? d.agents : d.humans).add(tag(e.pubkey, s));
+									d.total++;
+									d.touched = true;
+									break;
+								}
+							}
+						}
+						p.eventsFetched = (p.eventsFetched ?? 0) + fresh;
+						const isLastPage = !(got.length >= requestedLimit || requestedLimit > 500 && got.length === 500) || fresh === 0 || !Number.isFinite(oldest);
+						const nextUntil = isLastPage ? subStart - 1 : oldest === until ? oldest - 1 : oldest;
+						for (let k = 0; k < accs.length; k++) {
+							const d = accs[k];
+							const completedNow = !d.finalized && (isLastPage || nextUntil < d.start);
+							if (d.touched || completedNow) {
+								const row = snapshotDayAcc(d);
+								d.touched = false;
+								if (completedNow) {
+									d.finalized = true;
+									recordCompletedDay({
+										start: d.start,
+										end: d.end,
+										settled: d.settled
+									}, row);
+								} else this.days.set(d.start, row);
+							}
+						}
+						chunk.cursorSec = isLastPage ? subStart : Math.max(subStart, Math.min(chunk.cursorSec, nextUntil));
+						p.frontierSec = computeFrontierSec();
+						maybeSave();
+						this.scheduleEmit();
+						if (isLastPage || nextUntil < subStart) break;
+						seen.clear();
+						pageIds.forEach((id) => seen.add(id));
+						until = nextUntil;
+					}
+				}
+			} finally {
+				if (!isStale()) {
+					chunk.cursorSec = chunk.chunkStart;
+					chunk.done = true;
+					p.frontierSec = computeFrontierSec();
+					maybeSave();
+					this.scheduleEmit();
 				}
 			}
-			chunk.cursorSec = chunk.chunkStart;
-			chunk.done = true;
-			p.frontierSec = computeFrontierSec();
-			maybeSave();
-			this.emit();
 		};
-		const maxWorkers = Math.min(5, chunkStates.length);
+		const maxWorkers = Math.min(3, chunkStates.length);
 		const worker = async (workerId) => {
 			while (!isStale() && !abortedTooManyFailures) {
 				if (nextChunkIdx >= chunkStates.length) break;
-				if (workerId >= 3 && !isFirehoseLive()) {
+				if (workerId >= 2 && !isFirehoseLive()) {
 					await sleep(250, signal);
 					continue;
 				}
@@ -2064,10 +2096,12 @@ var History = class {
 			phase: "idle",
 			daysDone: 0,
 			daysWanted: 0,
+			eventsFetched: 0,
 			first: null,
 			frontierSec: null
 		};
 		this.emit();
+		if (this.listeners.size > 0) this.ensure();
 	}
 };
 var dayHistory = new History();
@@ -20120,7 +20154,7 @@ function PulsarVignette({ observer, compact = false, onControls }) {
 				const todayStart = todayStartSecRef.current;
 				const earliest = earliestStartRef.current ?? todayStart - 86400;
 				const frontier = frontierSecRef.current ?? todayStart;
-				const targetSec = phase === "done" || phase === "failed" ? Math.min(frontier, earliest) - trailSpanSec : frontier;
+				const targetSec = phase !== "loading" ? Math.min(frontier, earliest) - trailSpanSec : frontier;
 				const gap = cursorSecRef.current - targetSec;
 				const totalSpan = Math.max(86400, todayStart - earliest);
 				let desiredVel = 0;
@@ -20135,7 +20169,7 @@ function PulsarVignette({ observer, compact = false, onControls }) {
 					cursorSecRef.current = Math.max(targetSec, cursorSecRef.current - stepSec);
 				}
 				cursorBreathRef.current = .5 + .5 * Math.sin(ts * .0075);
-				if ((phase === "done" || phase === "failed") && cursorSecRef.current <= targetSec + 60) {
+				if (phase !== "loading" && cursorSecRef.current <= targetSec + 60) {
 					cursorAlphaRef.current = Math.max(0, cursorAlphaRef.current - dt * 2.4);
 					if (cursorAlphaRef.current <= .01) {
 						cursorSecRef.current = null;
@@ -20154,11 +20188,11 @@ function PulsarVignette({ observer, compact = false, onControls }) {
 		animRafRef.current = requestAnimationFrame(step);
 	}, []);
 	React.useEffect(() => {
-		if (progress.phase === "idle" && historyDays.length === 0) {
+		if (progress.phase === "idle" && historyDays.length === 0 || progress.probing) {
 			cursorSecRef.current = null;
 			cursorVelRef.current = 0;
 			cursorAlphaRef.current = 0;
-			displayCeilingRef.current = 0;
+			if (historyDays.length === 0) displayCeilingRef.current = 0;
 			return;
 		}
 		if (reducedMotionRef.current) {
@@ -20168,7 +20202,8 @@ function PulsarVignette({ observer, compact = false, onControls }) {
 		}
 		if (progress.phase === "loading" && !progress.probing && progress.daysWanted > 0) {
 			if (cursorSecRef.current === null) {
-				const startAnchor = progress.daysDone >= 2 && progress.frontierSec != null ? Math.min(todayStartSecRef.current, progress.frontierSec) : todayStartSecRef.current;
+				const yesterdayEdge = todayStartSecRef.current - 1;
+				const startAnchor = progress.daysDone >= 2 && progress.frontierSec != null ? Math.min(yesterdayEdge, progress.frontierSec) : yesterdayEdge;
 				cursorSecRef.current = startAnchor;
 				cursorVelRef.current = 0;
 				cursorAlphaRef.current = 1;
@@ -20403,7 +20438,24 @@ function PulsarVignette({ observer, compact = false, onControls }) {
 	}), /* @__PURE__ */ React.createElement("div", {
 		className: "bv-pul-header",
 		"aria-live": "off"
-	}, /* @__PURE__ */ React.createElement("div", { className: "bv-pul-title-row" }, /* @__PURE__ */ React.createElement("span", { className: "bv-pul-kicker" }, "PULSAR"), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-meta" }, series.summary.dateRangeLabel), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-meta" }, /* @__PURE__ */ React.createElement("strong", null, series.summary.rowCount), " ", unitLabel), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-meta" }, /* @__PURE__ */ React.createElement("strong", null, series.summary.totalMessages.toLocaleString()), " msgs"), isLoadingHistory && /* @__PURE__ */ React.createElement("span", { className: "bv-pul-status" }, progress.probing ? "probing history…" : `scanning ${progress.daysDone}/${Math.max(progress.daysDone, progress.daysWanted)}d…`), progress.phase === "failed" && progress.error && /* @__PURE__ */ React.createElement("span", { className: "bv-pul-status err" }, progress.error))), focusedRow && activeSlot !== null ? /* @__PURE__ */ React.createElement("aside", {
+	}, /* @__PURE__ */ React.createElement("div", { className: "bv-pul-title-row" }, /* @__PURE__ */ React.createElement("span", { className: "bv-pul-kicker" }, "PULSAR"), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-meta" }, series.summary.dateRangeLabel), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-meta" }, /* @__PURE__ */ React.createElement("strong", null, series.summary.rowCount), " ", unitLabel), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-meta" }, /* @__PURE__ */ React.createElement("strong", null, series.summary.totalMessages.toLocaleString()), " msgs"), isLoadingHistory && /* @__PURE__ */ React.createElement("span", { className: "bv-pul-status" }, progress.probing ? "probing history…" : (() => {
+		const frontierLabel = progress.frontierSec != null ? (/* @__PURE__ */ new Date(progress.frontierSec * 1e3)).toLocaleDateString("en-US", {
+			month: "short",
+			day: "numeric"
+		}) : "";
+		const evCount = progress.eventsFetched ?? 0;
+		const evSuffix = evCount > 0 ? ` · ${evCount.toLocaleString()} read` : "";
+		return `scanning ${frontierLabel ? `${frontierLabel} · ` : ""}${progress.daysDone}/${Math.max(progress.daysDone, progress.daysWanted)}d${evSuffix}`;
+	})()), progress.phase === "failed" && /* @__PURE__ */ React.createElement("span", { className: "bv-pul-status err" }, progress.error ?? "Backfill interrupted", " ", /* @__PURE__ */ React.createElement("button", {
+		type: "button",
+		className: "bv-btn",
+		style: {
+			marginLeft: 6,
+			padding: "1px 6px",
+			fontSize: 10
+		},
+		onClick: () => void dayHistory.ensure()
+	}, "Retry")))), focusedRow && activeSlot !== null ? /* @__PURE__ */ React.createElement("aside", {
 		className: "bv-pul-inspector",
 		"aria-label": grain === "week" ? "Selected week details" : "Selected day details"
 	}, /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-top" }, /* @__PURE__ */ React.createElement("strong", { className: "bv-pul-insp-date" }, focusedRow.labelFull), pinnedIdx === activeIndex && /* @__PURE__ */ React.createElement("span", { className: "bv-pul-insp-pin" }, "PINNED · CLICK TO UNPIN")), /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-slot" }, /* @__PURE__ */ React.createElement("span", { className: "bv-pul-insp-time" }, formatSlotRange(activeSlot, grain, focusedRow.start)), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-insp-counts" }, focusedRow.isPending ? /* @__PURE__ */ React.createElement("span", null, "backfilling…") : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("strong", null, slotCountValue.toLocaleString()), " msgs"))), /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-day" }, /* @__PURE__ */ React.createElement("span", null, grain === "week" ? "Week" : "Day", ": ", /* @__PURE__ */ React.createElement("strong", null, focusedRow.total.toLocaleString()), " msgs"), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-sep" }, "·"), /* @__PURE__ */ React.createElement("span", null, "Peak ", /* @__PURE__ */ React.createElement("strong", null, focusedRow.peakCount.toLocaleString()), " at", " ", formatSlotTime(focusedRow.peakSlot, grain)), focusedRow.authors > 0 && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("span", { className: "bv-pul-sep" }, "·"), /* @__PURE__ */ React.createElement("span", null, focusedRow.authors, " active")))) : !compact && series.days.length > 0 && /* @__PURE__ */ React.createElement("div", {

@@ -461,7 +461,7 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
         const earliest = earliestStartRef.current ?? (todayStart - 86400);
         const frontier = frontierSecRef.current ?? todayStart;
         const targetSec =
-          phase === "done" || phase === "failed"
+          phase !== "loading"
             ? Math.min(frontier, earliest) - trailSpanSec
             : frontier;
 
@@ -488,7 +488,7 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
 
         cursorBreathRef.current = 0.5 + 0.5 * Math.sin(ts * 0.0075);
 
-        if ((phase === "done" || phase === "failed") && cursorSecRef.current <= targetSec + 60) {
+        if (phase !== "loading" && cursorSecRef.current <= targetSec + 60) {
           cursorAlphaRef.current = Math.max(0, cursorAlphaRef.current - dt * 2.4);
           if (cursorAlphaRef.current <= 0.01) {
             cursorSecRef.current = null;
@@ -517,11 +517,11 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
   // Activate the backwards plotter cursor when historical backfill starts streaming,
   // and reset cleanly if history is cleared (cache wipe or community switch).
   React.useEffect(() => {
-    if (progress.phase === "idle" && historyDays.length === 0) {
+    if ((progress.phase === "idle" && historyDays.length === 0) || progress.probing) {
       cursorSecRef.current = null;
       cursorVelRef.current = 0;
       cursorAlphaRef.current = 0;
-      displayCeilingRef.current = 0;
+      if (historyDays.length === 0) displayCeilingRef.current = 0;
       return;
     }
 
@@ -533,10 +533,11 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
 
     if (progress.phase === "loading" && !progress.probing && progress.daysWanted > 0) {
       if (cursorSecRef.current === null) {
+        const yesterdayEdge = todayStartSecRef.current - 1;
         const startAnchor =
           progress.daysDone >= 2 && progress.frontierSec != null
-            ? Math.min(todayStartSecRef.current, progress.frontierSec)
-            : todayStartSecRef.current;
+            ? Math.min(yesterdayEdge, progress.frontierSec)
+            : yesterdayEdge;
         cursorSecRef.current = startAnchor;
         cursorVelRef.current = 0;
         cursorAlphaRef.current = 1;
@@ -812,11 +813,32 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
             <span className="bv-pul-status">
               {progress.probing
                 ? "probing history…"
-                : `scanning ${progress.daysDone}/${Math.max(progress.daysDone, progress.daysWanted)}d…`}
+                : (() => {
+                    const frontierLabel =
+                      progress.frontierSec != null
+                        ? new Date(progress.frontierSec * 1000).toLocaleDateString("en-US", {
+                            month: "short",
+                            day: "numeric",
+                          })
+                        : "";
+                    const evCount = progress.eventsFetched ?? 0;
+                    const evSuffix = evCount > 0 ? ` · ${evCount.toLocaleString()} read` : "";
+                    return `scanning ${frontierLabel ? `${frontierLabel} · ` : ""}${progress.daysDone}/${Math.max(progress.daysDone, progress.daysWanted)}d${evSuffix}`;
+                  })()}
             </span>
           )}
-          {progress.phase === "failed" && progress.error && (
-            <span className="bv-pul-status err">{progress.error}</span>
+          {progress.phase === "failed" && (
+            <span className="bv-pul-status err">
+              {progress.error ?? "Backfill interrupted"}{" "}
+              <button
+                type="button"
+                className="bv-btn"
+                style={{ marginLeft: 6, padding: "1px 6px", fontSize: 10 }}
+                onClick={() => void dayHistory.ensure()}
+              >
+                Retry
+              </button>
+            </span>
           )}
         </div>
       </div>
