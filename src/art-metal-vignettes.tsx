@@ -18,7 +18,6 @@ import type { VizComponentProps } from "./gallery";
 import { artPref } from "./art-audio";
 import {
   classifyLiveSignal,
-  makeSyntheticPulse,
   passesMetalAperture,
   type MetalAperture,
   type SignalLane,
@@ -224,9 +223,6 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
   const tooltipDetailRef = React.useRef<HTMLDivElement>(null);
   const reticleRef = React.useRef<HTMLDivElement>(null);
 
-  const pulseTimersRef = React.useRef<ReturnType<typeof setTimeout>[]>([]);
-  const pulseCounterRef = React.useRef(0);
-
   const changeAperture = React.useCallback((next: MetalAperture) => {
     setAperture(next);
     apertureRef.current = next;
@@ -309,27 +305,6 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
     if (hoverRef.current.active) paintHoverUi();
   }, [redact, paintHoverUi]);
 
-  const triggerPulse = React.useCallback(() => {
-    for (const id of pulseTimersRef.current) clearTimeout(id);
-    pulseTimersRef.current = [];
-    for (let i = 0; i < 6; i++) {
-      const id = setTimeout(() => {
-        const idx = pulseCounterRef.current++;
-        const sig = makeSyntheticPulse(idx);
-        engineRef.current?.injectSignal(sig);
-        const st = statsRef.current;
-        st.heroBucket = Math.min(3.6, st.heroBucket + 0.85);
-        st.vuLevel[sig.lane] = Math.min(1, Math.max(st.vuLevel[sig.lane], 0.86));
-        st.lastHitAt[sig.lane] = Date.now();
-        st.latestLabel = `Test wave · ${sig.label}`;
-        st.latestPublicLabel = `Test wave · ${sig.publicLabel}`;
-        st.latestColor = LANE_COLOR_MAP[sig.lane];
-        st.latestDirty = true;
-      }, i * 105);
-      pulseTimersRef.current.push(id);
-    }
-  }, []);
-
   // Mount single Apple Metal WebGPU Resonator engine
   React.useEffect(() => {
     const canvas = canvasRef.current;
@@ -384,8 +359,6 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
     return () => {
       cancelled = true;
       if (rafId) cancelAnimationFrame(rafId);
-      for (const id of pulseTimersRef.current) clearTimeout(id);
-      pulseTimersRef.current = [];
       ro?.disconnect();
       engineRef.current = null;
       engine?.destroy();
@@ -503,7 +476,7 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
     return () => window.clearInterval(timer);
   }, [paintHoverUi]);
 
-  // Scoped keyboard shortcuts: Space = Pulse, ? / I = About, H = Clean mode, Esc = Close About
+  // Scoped keyboard shortcuts: ? / I = About, H = Hide UI, Esc = Close About
   React.useEffect(() => {
     const onKey = (ev: KeyboardEvent) => {
       if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
@@ -520,16 +493,13 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
       } else if (ev.key === "h" || ev.key === "H") {
         ev.preventDefault();
         setUiHidden((prev) => !prev);
-      } else if (ev.key === " " || ev.code === "Space") {
-        ev.preventDefault();
-        triggerPulse();
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [triggerPulse, showAbout]);
+  }, [showAbout]);
 
-  // Minimal top-bar controls: Aperture filter + Public redaction toggle + Pulse
+  // Minimal top-bar controls: Aperture filter + Public redaction toggle
   React.useEffect(() => {
     if (!onControls) return;
     onControls(
@@ -563,19 +533,10 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
         >
           Public
         </button>
-
-        <button
-          type="button"
-          className="bv-btn"
-          onClick={triggerPulse}
-          title="Send a gentle test wave across the threads (Space)"
-        >
-          Pulse
-        </button>
       </div>,
     );
     return () => onControls(null);
-  }, [onControls, aperture, redact, changeAperture, toggleRedact, triggerPulse]);
+  }, [onControls, aperture, redact, changeAperture, toggleRedact]);
 
   const onPointerMove = React.useCallback(
     (ev: React.PointerEvent<HTMLCanvasElement>) => {
@@ -830,9 +791,6 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
             </div>
 
             <div className="bv-about-foot">
-              <span className="bv-about-key">
-                <span className="bv-res-kbd">Space</span> Send a wave
-              </span>
               <span className="bv-about-key">
                 <span className="bv-res-kbd">H</span> Hide UI
               </span>

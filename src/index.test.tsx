@@ -3860,12 +3860,12 @@ describe("xyz.block.buzz-vizz", () => {
         expect(screen.getByRole("group", { name: "Galaxy trace arcs" })).toBeTruthy();
       });
 
-      // Switching to Resonator mounts single clean Resonator controls (Public redaction + Aperture + Pulse)
+      // Switching to Resonator mounts single clean Resonator controls (Public redaction + Aperture, no synthetic Pulse)
       fireEvent.click(screen.getByRole("button", { name: "Resonator" }));
       await waitFor(() => {
         expect(screen.getByRole("group", { name: "Live aperture" })).toBeTruthy();
         expect(screen.getByRole("button", { name: "Public" })).toBeTruthy();
-        expect(screen.getByRole("button", { name: "Pulse" })).toBeTruthy();
+        expect(screen.queryByRole("button", { name: "Pulse" })).toBeNull();
         expect(screen.queryByRole("group", { name: "Resonator form" })).toBeNull();
         expect(screen.queryByRole("button", { name: /Ferrofluid/i })).toBeNull();
         expect(screen.queryByRole("button", { name: /Mycelium/i })).toBeNull();
