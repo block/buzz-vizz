@@ -321,12 +321,15 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
     };
   }, []);
 
-  // Keep Sound toggle synced with the spatial foley engine and dispose cleanly on unmount
+  // Start the spatial foley soundscape by default (unless previously muted), stay synced
+  // with actual running audio state, and dispose cleanly on unmount.
   React.useEffect(() => {
     const audio = audioRef.current;
     if (!audio) return;
-    setSoundOn(audio.enabled);
-    const unsub = audio.subscribe(() => setSoundOn(audio.enabled));
+    const sync = () => setSoundOn(audio.audible);
+    const unsub = audio.subscribe(sync);
+    audio.autoStart();
+    sync();
     return () => {
       unsub();
       audio.dispose();
@@ -591,59 +594,35 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
             </div>
           </div>
 
-          {/* Bottom-Left: Minimal 6-Band Whisper Equalizer */}
-          {!compact && (
-            <div className="bv-res-bl" aria-label="Live activity colors">
-              <div className="bv-res-eq">
-                {VISIBLE_LANES.map((spec) => (
-                  <div
-                    key={spec.lane}
-                    className="bv-res-eq-col"
-                    style={{ ["--lane-col" as string]: spec.color }}
-                    title={`${spec.name} — ${spec.brief}`}
-                    onClick={() => setShowAbout(true)}
-                    ref={(el) => {
-                      vuColRefs.current[spec.lane] = el;
-                    }}
-                  >
-                    <div className="bv-res-eq-track">
-                      <div
-                        className="bv-res-eq-fill"
-                        ref={(el) => {
-                          vuFillRefs.current[spec.lane] = el;
-                        }}
-                      />
-                    </div>
-                    <span className="bv-res-eq-label">{spec.short}</span>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* Bottom-Right: Minimal Sound Toggle + Quiet Tempo Breath */}
-          <div className="bv-res-br">
-            {audioRef.current?.supported && (
+          {/* Bottom-Left: Live Event Telemetry (6-Band Equalizer + Events/sec Counter) */}
+          <div className="bv-res-bl" aria-label="Live activity telemetry">
+            {!compact && (
               <>
-                <button
-                  type="button"
-                  className={`bv-res-sound-btn${soundOn ? " is-on" : ""}`}
-                  onClick={() => audioRef.current?.toggle()}
-                  aria-pressed={soundOn}
-                  title={
-                    soundOn
-                      ? "Mute spatial soundscape (M)"
-                      : "Enable spatial foley soundscape (M)"
-                  }
-                >
-                  <span className="bv-res-sound-bars" aria-hidden="true">
-                    <span className="bv-res-sound-bar" />
-                    <span className="bv-res-sound-bar" />
-                    <span className="bv-res-sound-bar" />
-                  </span>
-                  <span>Sound</span>
-                </button>
-                <span className="bv-res-br-rule" aria-hidden="true" />
+                <div className="bv-res-eq">
+                  {VISIBLE_LANES.map((spec) => (
+                    <div
+                      key={spec.lane}
+                      className="bv-res-eq-col"
+                      style={{ ["--lane-col" as string]: spec.color }}
+                      title={`${spec.name} — ${spec.brief}`}
+                      onClick={() => setShowAbout(true)}
+                      ref={(el) => {
+                        vuColRefs.current[spec.lane] = el;
+                      }}
+                    >
+                      <div className="bv-res-eq-track">
+                        <div
+                          className="bv-res-eq-fill"
+                          ref={(el) => {
+                            vuFillRefs.current[spec.lane] = el;
+                          }}
+                        />
+                      </div>
+                      <span className="bv-res-eq-label">{spec.short}</span>
+                    </div>
+                  ))}
+                </div>
+                <span className="bv-res-bl-rule" aria-hidden="true" />
               </>
             )}
             <div className="bv-res-tempo" aria-live="off">
@@ -653,6 +632,45 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
               </span>
             </div>
           </div>
+
+          {/* Bottom-Right: Solo Mute / Unmute Control (video-player placement) */}
+          {audioRef.current?.supported && (
+            <div className="bv-res-br">
+              <button
+                type="button"
+                className={`bv-res-mute-btn${soundOn ? " is-on" : ""}`}
+                onClick={() => audioRef.current?.toggle()}
+                aria-pressed={!soundOn}
+                aria-label={soundOn ? "Mute sound" : "Unmute sound"}
+                title={soundOn ? "Mute sound (M)" : "Unmute sound (M)"}
+              >
+                <svg
+                  width="18"
+                  height="18"
+                  viewBox="0 0 20 20"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.35"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="M3.5 7.75H6.8L10.75 4.25V15.75L6.8 12.25H3.5V7.75Z" />
+                  {soundOn ? (
+                    <>
+                      <path d="M13.5 7.3C14.55 8.15 15.15 9.05 15.15 10C15.15 10.95 14.55 11.85 13.5 12.7" />
+                      <path d="M15.7 5.2C17.25 6.45 18.1 8.1 18.1 10C18.1 11.9 17.25 13.55 15.7 14.8" />
+                    </>
+                  ) : (
+                    <>
+                      <path d="M13.75 7.75L18 12.25" />
+                      <path d="M18 7.75L13.75 12.25" />
+                    </>
+                  )}
+                </svg>
+              </button>
+            </div>
+          )}
         </>
       )}
 
@@ -709,8 +727,8 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
                   <div className="bv-about-note">
                     <span className="bv-about-note-label">Explore</span>
                     <p>
-                      Hover any glowing ripple to reveal what sparked that region, or toggle Sound
-                      for a spatial foley soundscape shaped by live events.
+                      Hover any glowing ripple to reveal what sparked that region, or use the
+                      bottom-right speaker control to mute the spatial soundscape.
                     </p>
                   </div>
                 </div>

@@ -13,8 +13,10 @@
 //   4. Stereo-panning filament air sweeps synced to causal SignalBridges so
 //      replies, mentions, citations, and agent handoffs glide across the room.
 
-import { RateGate } from "./art-audio";
+import { artPref, RateGate } from "./art-audio";
 import type { BridgeKind, ClassifiedSignal, SignalBridge, SignalLane } from "./art-metal-events";
+
+const RESONATOR_MUTE_PREF = "resonator-muted";
 
 export interface SpatialCoords {
   pan: number;
@@ -172,6 +174,7 @@ export class ResonatorAudioEngine {
   private _enabled = false;
   private _disposed = false;
   private suspendTimer: ReturnType<typeof setTimeout> | null = null;
+  private unlockCleanup: (() => void) | null = null;
   private subs = new Set<() => void>();
 
   // Smoothly tracked activity level for HUD meter & room-tone modulation
@@ -189,6 +192,16 @@ export class ResonatorAudioEngine {
 
   get enabled(): boolean {
     return this._enabled;
+  }
+
+  /** True when the user explicitly muted Resonator in a prior visit. */
+  get savedMuted(): boolean {
+    return artPref.get(RESONATOR_MUTE_PREF, "0") === "1";
+  }
+
+  /** True when audio is both enabled and actively running (not paused by autoplay policy). */
+  get audible(): boolean {
+    return !this._disposed && this._enabled && !!this.ctx && this.ctx.state === "running";
   }
 
   get ready(): boolean {
@@ -458,7 +471,48 @@ export class ResonatorAudioEngine {
     return ctx.createGain();
   }
 
-  enable(): void {
+  private clearUnlockHook(): void {
+    if (this.unlockCleanup) {
+      this.unlockCleanup();
+      this.unlockCleanup = null;
+    }
+  }
+
+  private armAutoplayUnlock(): void {
+    if (this.unlockCleanup || typeof window === "undefined") return;
+    const onGesture = () => {
+      this.clearUnlockHook();
+      if (this._disposed || !this._enabled) return;
+      const ctx = this.ctx;
+      if (ctx && ctx.state === "suspended") {
+        const now = ctx.currentTime;
+        if (this.masterGain) {
+          this.masterGain.gain.cancelScheduledValues(now);
+          this.masterGain.gain.setValueAtTime(0, now);
+          this.masterGain.gain.setTargetAtTime(0.86, now, 0.22);
+        }
+        void ctx.resume().then(() => this.emit()).catch(() => {});
+      }
+    };
+    window.addEventListener("pointerdown", onGesture, { capture: true, passive: true });
+    window.addEventListener("keydown", onGesture, { capture: true });
+    this.unlockCleanup = () => {
+      window.removeEventListener("pointerdown", onGesture, { capture: true });
+      window.removeEventListener("keydown", onGesture, { capture: true });
+    };
+  }
+
+  /**
+   * Attempt to start the spatial soundscape on mount with a soft ~500 ms fade-in,
+   * unless the user previously muted it. If the browser/WebView blocks autoplay
+   * until a gesture, stays honestly muted in UI and unlocks on the next gesture.
+   */
+  autoStart(): void {
+    if (this._disposed || !this.supported || this.savedMuted) return;
+    this.enable({ fadeTau: 0.28, persist: false });
+  }
+
+  enable(opts?: { fadeTau?: number; persist?: boolean }): void {
     if (this._disposed || !this.supported) return;
     if (!this.ctx || this.ctx.state === "closed") {
       this.buildGraph();
@@ -470,16 +524,37 @@ export class ResonatorAudioEngine {
       this.suspendTimer = null;
     }
     this._enabled = true;
-    const resumed = ctx.resume();
+    if (opts?.persist !== false) {
+      artPref.set(RESONATOR_MUTE_PREF, "0");
+    }
+    const tau = opts?.fadeTau ?? 0.16;
     const now = ctx.currentTime;
     this.masterGain.gain.cancelScheduledValues(now);
-    this.masterGain.gain.setTargetAtTime(0.86, now, 0.14);
+    this.masterGain.gain.setTargetAtTime(0.86, now, tau);
+    const resumed = ctx.resume();
     this.emit();
-    void resumed.then(() => this.emit());
+    void resumed
+      .then(() => {
+        if (this._disposed || !this._enabled) return;
+        if (ctx.state === "suspended") {
+          this.armAutoplayUnlock();
+        } else {
+          this.clearUnlockHook();
+        }
+        this.emit();
+      })
+      .catch(() => {
+        if (!this._disposed && this._enabled) {
+          this.armAutoplayUnlock();
+          this.emit();
+        }
+      });
   }
 
   disable(): void {
     this._enabled = false;
+    this.clearUnlockHook();
+    artPref.set(RESONATOR_MUTE_PREF, "1");
     const ctx = this.ctx;
     if (ctx && this.masterGain) {
       const now = ctx.currentTime;
@@ -495,7 +570,7 @@ export class ResonatorAudioEngine {
   }
 
   toggle(): void {
-    if (this._enabled) this.disable();
+    if (this.audible) this.disable();
     else this.enable();
   }
 
@@ -988,6 +1063,7 @@ export class ResonatorAudioEngine {
   dispose(): void {
     this._disposed = true;
     this._enabled = false;
+    this.clearUnlockHook();
     if (typeof document !== "undefined") {
       document.removeEventListener("visibilitychange", this.onVisibility);
     }

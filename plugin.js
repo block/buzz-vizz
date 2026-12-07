@@ -623,7 +623,7 @@ function extractRelayUrl(snap) {
 function extractViewerPubkey(snap) {
 	if (!snap) return null;
 	const raw = snap.viewer ?? snap.session?.viewer ?? parseCommunityScope(snap.scope)?.viewer ?? null;
-	return raw && HEX64$3.test(raw.toLowerCase()) ? raw.toLowerCase() : null;
+	return raw && HEX64$6.test(raw.toLowerCase()) ? raw.toLowerCase() : null;
 }
 function extractCommunityScopeKey(snap) {
 	const relayUrl = extractRelayUrl(snap);
@@ -685,7 +685,7 @@ function useRelayState() {
 	}, []);
 	return state;
 }
-var HEX64$3 = /^[0-9a-f]{64}$/;
+var HEX64$6 = /^[0-9a-f]{64}$/;
 var lastQueryError = null;
 function getLastQueryError() {
 	return lastQueryError;
@@ -694,7 +694,7 @@ function knownProfileKeys() {
 	const map = relayRef?.snapshot().session.profiles.snapshot();
 	if (!map) return [];
 	const out = [];
-	for (const k of map.keys()) if (HEX64$3.test(k)) out.push(k);
+	for (const k of map.keys()) if (HEX64$6.test(k)) out.push(k);
 	return out;
 }
 function peekProfile(pubkey) {
@@ -744,7 +744,7 @@ function ensureProfiles(pubkeys) {
 	const session = relayRef?.snapshot().session;
 	if (!session?.profiles?.ensure) return;
 	const map = session.profiles.snapshot();
-	const missing = [...new Set(pubkeys)].filter((k) => HEX64$3.test(k) && !map.has(k));
+	const missing = [...new Set(pubkeys)].filter((k) => HEX64$6.test(k) && !map.has(k));
 	if (!missing.length) return;
 	session.profiles.ensure(missing).catch(() => {});
 }
@@ -924,7 +924,7 @@ async function queryEventsPaged(filter, opts) {
 var PRESENCE_BATCH = 256;
 var PRESENCE_CONCURRENCY = 4;
 async function pollPresenceForAuthors(authors, signal) {
-	const unique = [...new Set(authors)].filter((k) => HEX64$3.test(k));
+	const unique = [...new Set(authors)].filter((k) => HEX64$6.test(k));
 	if (!unique.length) return 0;
 	const batches = [];
 	for (let i = 0; i < unique.length; i += PRESENCE_BATCH) batches.push(unique.slice(i, i + PRESENCE_BATCH));
@@ -946,7 +946,7 @@ async function pollPresenceForAuthors(authors, signal) {
 				if (got.length) {
 					const unwrapped = got.map((e) => {
 						const subject = tag$1(e, "p");
-						return subject && HEX64$3.test(subject) ? {
+						return subject && HEX64$6.test(subject) ? {
 							...e,
 							pubkey: subject
 						} : e;
@@ -978,7 +978,7 @@ var ACTIVE_KINDS = /* @__PURE__ */ new Set([
 var humansActive = /* @__PURE__ */ new Map();
 var humanListeners = /* @__PURE__ */ new Set();
 var subscribeHumanActivity = (cb) => (humanListeners.add(cb), () => void humanListeners.delete(cb));
-var HEX64$2 = /^[0-9a-f]{64}$/;
+var HEX64$5 = /^[0-9a-f]{64}$/;
 function noteAgent(e, at, live) {
 	if (!isAgentEvent(e)) {
 		if (!ACTIVE_KINDS.has(e.kind) || (humansActive.get(e.pubkey) ?? 0) >= at) return;
@@ -988,7 +988,7 @@ function noteAgent(e, at, live) {
 		return;
 	}
 	const owner = ownerOf(e);
-	if (!owner || !HEX64$2.test(owner) || owner === e.pubkey) return;
+	if (!owner || !HEX64$5.test(owner) || owner === e.pubkey) return;
 	const cur = agents.get(e.pubkey);
 	if (cur && cur.at >= at) return;
 	agents.set(e.pubkey, {
@@ -1059,7 +1059,7 @@ function startArtCounters() {
 			}
 			if (e.kind === 20001) {
 				const subject = tag$1(e, "p");
-				const pk = subject && HEX64$2.test(subject) ? subject : e.pubkey;
+				const pk = subject && HEX64$5.test(subject) ? subject : e.pubkey;
 				presence.total++;
 				const status = statusOf(e.content);
 				const agent = isAgentEvent(e) || !!peekProfile(pk)?.bot || !!presence.byKey.get(pk)?.agent;
@@ -2125,7 +2125,7 @@ var loadController = null;
 var retryTimer = null;
 var loadEpoch = 0;
 var loadedAt = 0;
-var listeners = /* @__PURE__ */ new Set();
+var listeners$1 = /* @__PURE__ */ new Set();
 var whoIsHere = () => [];
 /** A person's spot in the unit disc, or undefined until the lists are in. */
 function neighborhoodOf(pk) {
@@ -2159,9 +2159,9 @@ var neighborhoodsReady = () => !!layout;
 /** Load the neighborhoods once per session; `here` names the people to group; `cb` runs when ready. */
 function followNeighborhoods(here, cb) {
 	whoIsHere = here;
-	listeners.add(cb);
+	listeners$1.add(cb);
 	if (!loading && !loadedAt) loading = load().finally(() => loading = null);
-	return () => void listeners.delete(cb);
+	return () => void listeners$1.delete(cb);
 }
 var hex$1 = (pk, at) => parseInt(pk.slice(at, at + 8), 16) / 0xffffffff;
 /** All distinct pubkeys seen across channel member lists (for batched presence polling). */
@@ -2200,7 +2200,7 @@ function clearNeighborhoodsCache() {
 	spots.clear();
 	groupOf.clear();
 	loadedAt = 0;
-	listeners.forEach((l) => l());
+	listeners$1.forEach((l) => l());
 }
 async function load() {
 	const epoch = ++loadEpoch;
@@ -2228,13 +2228,13 @@ async function load() {
 		spots.clear();
 		groupOf.clear();
 		loadedAt = Date.now();
-		listeners.forEach((l) => l());
+		listeners$1.forEach((l) => l());
 	} catch {
 		if (epoch !== loadEpoch || ctrl.signal.aborted) return;
 		if (retryTimer !== null) clearTimeout(retryTimer);
 		retryTimer = setTimeout(() => {
 			retryTimer = null;
-			if (epoch === loadEpoch && listeners.size && !loading && !loadedAt) loading = load().finally(() => {
+			if (epoch === loadEpoch && listeners$1.size && !loading && !loadedAt) loading = load().finally(() => {
 				if (epoch === loadEpoch) loading = null;
 			});
 		}, 15e3);
@@ -3034,11 +3034,12 @@ var SHELL_CSS = `
 .buzz-vizz .bv-nav {
   display: inline-flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 2px;
   padding: 0;
   border: 0;
   background: transparent;
-  flex: none;
+  flex: 0 1 auto;
 }
 .buzz-vizz .bv-tab {
   position: relative;
@@ -5553,11 +5554,19 @@ var GALLERY_CSS = `
 .buzz-vizz .bv-gal-node-c {
   animation: bv-gal-node-kf 3.8s ease-in-out -1.1s infinite;
 }
+@keyframes bv-gal-spin-kf {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+.buzz-vizz .bv-gal-spin-slow {
+  animation: bv-gal-spin-kf 36s linear infinite;
+}
 .buzz-vizz .bv-gal-now-scan {
   animation: bv-gal-now-scan-kf 3.6s ease-in-out infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .buzz-vizz .bv-gal-spin-slow,
   .buzz-vizz .bv-gal-pulse,
   .buzz-vizz .bv-gal-rain,
   .buzz-vizz .bv-gal-rain-slow,
@@ -6062,6 +6071,1267 @@ var GALLERY_CSS = `
   letter-spacing: 0.14em;
   text-transform: uppercase;
   color: var(--str-muted);
+}
+
+/* ---------------- Galaxy (WebGPU 3D Cosmos) ---------------- */
+.buzz-vizz .bv-galx {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  min-height: 320px;
+  overflow: hidden;
+  user-select: none;
+  background: #05070e;
+  --gx-surface: rgba(8, 12, 22, 0.78);
+  --gx-border: rgba(160, 190, 235, 0.16);
+  --gx-ink: #edf2ff;
+  --gx-muted: rgba(205, 220, 245, 0.68);
+  --gx-agent: #f5b942;
+  --gx-causal: #57c7ff;
+  --gx-citation: #c285ff;
+  --gx-me: #5cb8ff;
+}
+.buzz-vizz .bv-galx.light {
+  background: #f5f4ee;
+  --gx-surface: rgba(248, 246, 240, 0.86);
+  --gx-border: rgba(35, 48, 72, 0.15);
+  --gx-ink: #162135;
+  --gx-muted: rgba(28, 42, 68, 0.64);
+  --gx-agent: #b86a07;
+  --gx-causal: #1769c0;
+  --gx-citation: #7439b5;
+  --gx-me: #1a67e0;
+}
+
+.buzz-vizz .bv-galx-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: grab;
+  touch-action: none;
+}
+.buzz-vizz .bv-galx-canvas:active {
+  cursor: grabbing;
+}
+
+.buzz-vizz .bv-galx-labels {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+.buzz-vizz .bv-galx-lbl {
+  position: absolute;
+  left: 0;
+  top: 0;
+  padding: 2px 6px;
+  border-radius: 999px;
+  font-family: var(--bv-font-display, var(--font-sans, sans-serif));
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 1.25;
+  letter-spacing: 0.01em;
+  color: var(--gx-ink);
+  background: var(--gx-surface);
+  border: 1px solid var(--gx-border);
+  white-space: nowrap;
+  transform-origin: center bottom;
+  margin-left: -50%;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+.buzz-vizz .bv-galx-lbl.center {
+  font-weight: 650;
+  border-color: var(--gx-causal);
+}
+.buzz-vizz .bv-galx-lbl.agent {
+  color: var(--gx-agent);
+}
+.buzz-vizz .bv-galx-lbl.me {
+  color: var(--gx-me);
+  border-color: var(--gx-me);
+}
+
+.buzz-vizz .bv-galx-error {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  color: var(--gx-ink);
+  font-size: 13px;
+  background: var(--gx-surface);
+}
+
+.buzz-vizz .bv-galx-hud {
+  position: absolute;
+  left: 16px;
+  bottom: 16px;
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-width: calc(100% - 32px);
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: var(--gx-surface);
+  border: 1px solid var(--gx-border);
+  color: var(--gx-ink);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  pointer-events: none;
+}
+.buzz-vizz .bv-galx-hud-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-family: var(--bv-font-tech, var(--font-mono, monospace));
+  font-size: 11px;
+  color: var(--gx-muted);
+}
+.buzz-vizz .bv-galx-hud-row strong {
+  color: var(--gx-ink);
+  font-weight: 600;
+}
+.buzz-vizz .bv-galx-metric.agent strong {
+  color: var(--gx-agent);
+}
+.buzz-vizz .bv-galx-metric.trace strong {
+  color: var(--gx-causal);
+}
+.buzz-vizz .bv-galx-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--gx-causal);
+  border: 1px solid color-mix(in srgb, var(--gx-causal) 36%, transparent);
+  background: color-mix(in srgb, var(--gx-causal) 12%, transparent);
+}
+.buzz-vizz .bv-galx-sep {
+  opacity: 0.45;
+}
+.buzz-vizz .bv-galx-legend {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-size: 10.5px;
+  color: var(--gx-muted);
+}
+.buzz-vizz .bv-galx-key {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.buzz-vizz .bv-galx-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--gx-ink);
+}
+.buzz-vizz .bv-galx-dot.agent {
+  border-radius: 1px;
+  transform: rotate(45deg) scale(0.86);
+  background: var(--gx-agent);
+}
+.buzz-vizz .bv-galx-dot.offline {
+  background: var(--gx-muted);
+  opacity: 0.55;
+}
+.buzz-vizz .bv-galx-line {
+  width: 12px;
+  height: 2px;
+  border-radius: 2px;
+}
+.buzz-vizz .bv-galx-line.causal {
+  background: var(--gx-causal);
+}
+.buzz-vizz .bv-galx-line.citation {
+  background: var(--gx-citation);
+}
+.buzz-vizz .bv-galx-loading {
+  margin-left: 4px;
+  font-family: var(--bv-font-tech, monospace);
+  font-size: 10px;
+  color: var(--gx-causal);
+}
+
+.buzz-vizz .bv-galx-card {
+  position: absolute;
+  right: 16px;
+  bottom: 16px;
+  z-index: 6;
+  width: min(300px, calc(100% - 32px));
+  max-height: min(380px, calc(100% - 80px));
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 13px;
+  border-radius: 11px;
+  background: var(--gx-surface);
+  border: 1px solid var(--gx-border);
+  color: var(--gx-ink);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+}
+.buzz-vizz .bv-galx-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.buzz-vizz .bv-galx-card-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.buzz-vizz .bv-galx-card-title {
+  font-size: 13px;
+  font-weight: 650;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.buzz-vizz .bv-galx-status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--gx-muted);
+}
+.buzz-vizz .bv-galx-status-dot.active {
+  background: var(--gx-causal);
+  box-shadow: 0 0 8px var(--gx-causal);
+}
+.buzz-vizz .bv-galx-status-dot.online {
+  background: #48d18a;
+}
+.buzz-vizz .bv-galx-status-dot.away {
+  background: #d9a752;
+}
+.buzz-vizz .bv-galx-kind-pill {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  border: 1px solid var(--gx-border);
+  color: var(--gx-muted);
+}
+.buzz-vizz .bv-galx-kind-pill.agent {
+  color: var(--gx-agent);
+  border-color: color-mix(in srgb, var(--gx-agent) 42%, transparent);
+}
+.buzz-vizz .bv-galx-card-close {
+  border: none;
+  background: transparent;
+  color: var(--gx-muted);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 2px 4px;
+}
+.buzz-vizz .bv-galx-card-close:hover {
+  color: var(--gx-ink);
+}
+.buzz-vizz .bv-galx-card-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  font-family: var(--bv-font-tech, monospace);
+  font-size: 10.5px;
+  color: var(--gx-muted);
+}
+.buzz-vizz .bv-galx-card-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.buzz-vizz .bv-galx-card-section {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding-top: 4px;
+  border-top: 1px solid var(--gx-border);
+}
+.buzz-vizz .bv-galx-card-k {
+  font-size: 9.5px;
+  font-weight: 650;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--gx-muted);
+}
+.buzz-vizz .bv-galx-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.buzz-vizz .bv-galx-peer-chip {
+  border: 1px solid var(--gx-border);
+  background: transparent;
+  color: var(--gx-ink);
+  border-radius: 6px;
+  padding: 2px 7px;
+  font-size: 11px;
+  cursor: pointer;
+}
+.buzz-vizz .bv-galx-peer-chip.agent {
+  color: var(--gx-agent);
+  border-color: color-mix(in srgb, var(--gx-agent) 38%, transparent);
+}
+.buzz-vizz .bv-galx-peer-chip:hover {
+  border-color: var(--gx-causal);
+}
+.buzz-vizz .bv-galx-peer-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.buzz-vizz .bv-galx-peer-item {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.buzz-vizz .bv-galx-peer-btn {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--gx-ink);
+  font-size: 11.5px;
+  text-align: left;
+  cursor: pointer;
+}
+.buzz-vizz .bv-galx-peer-btn:hover {
+  border-color: var(--gx-border);
+  background: color-mix(in srgb, var(--gx-ink) 7%, transparent);
+}
+.buzz-vizz .bv-galx-dot-sm {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--gx-muted);
+}
+.buzz-vizz .bv-galx-dot-sm.active,
+.buzz-vizz .bv-galx-dot-sm.online {
+  background: var(--gx-ink);
+}
+.buzz-vizz .bv-galx-dot-sm.agent {
+  border-radius: 1px;
+  transform: rotate(45deg);
+  background: var(--gx-agent);
+}
+.buzz-vizz .bv-galx-peer-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.buzz-vizz .bv-galx-peer-kind {
+  flex: none;
+  font-family: var(--bv-font-tech, monospace);
+  font-size: 9.5px;
+  color: var(--gx-muted);
+}
+.buzz-vizz .bv-galx-peer-kind.causal {
+  color: var(--gx-causal);
+}
+.buzz-vizz .bv-galx-peer-kind.citation {
+  color: var(--gx-citation);
+}
+.buzz-vizz .bv-galx-peer-kind.fleet {
+  color: var(--gx-agent);
+}
+.buzz-vizz .bv-galx-open-btn {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 5px;
+  border: 1px solid var(--gx-border);
+  background: transparent;
+  color: var(--gx-muted);
+  cursor: pointer;
+  font-size: 11px;
+  line-height: 1;
+}
+.buzz-vizz .bv-galx-open-btn:hover {
+  color: var(--gx-ink);
+  border-color: var(--gx-causal);
+}
+.buzz-vizz .bv-galx-card-empty {
+  font-size: 11px;
+  color: var(--gx-muted);
+  line-height: 1.4;
+}
+
+/* ---- Rain & Metal WebGPU live-stream visualizations ---- */
+.buzz-vizz .bv-rain,
+.buzz-vizz .bv-rain-stage {
+  position: relative;
+  flex: 1 1 auto;
+  width: 100%;
+  height: 100%;
+  min-height: 360px;
+  overflow: hidden;
+  background: #04060c;
+  color: #e6eefc;
+  user-select: none;
+  -webkit-user-select: none;
+  outline: none;
+}
+.buzz-vizz .bv-rain.light {
+  background: #dce2e6;
+  color: #1c2732;
+}
+.buzz-vizz .bv-rain-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: crosshair;
+  touch-action: none;
+}
+.buzz-vizz .bv-metal-stage .bv-rain-canvas {
+  cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='19' height='19' viewBox='0 0 19 19'%3E%3Cg stroke='%2304060c' stroke-opacity='0.55' stroke-width='2' stroke-linecap='round'%3E%3Cline x1='9.5' y1='2' x2='9.5' y2='6'/%3E%3Cline x1='9.5' y1='13' x2='9.5' y2='17'/%3E%3Cline x1='2' y1='9.5' x2='6' y2='9.5'/%3E%3Cline x1='13' y1='9.5' x2='17' y2='9.5'/%3E%3C/g%3E%3Cg stroke='%23e8f2ff' stroke-opacity='0.82' stroke-width='1' stroke-linecap='round'%3E%3Cline x1='9.5' y1='2' x2='9.5' y2='6'/%3E%3Cline x1='9.5' y1='13' x2='9.5' y2='17'/%3E%3Cline x1='2' y1='9.5' x2='6' y2='9.5'/%3E%3Cline x1='13' y1='9.5' x2='17' y2='9.5'/%3E%3C/g%3E%3Ccircle cx='9.5' cy='9.5' r='1' fill='%23eef5ff' fill-opacity='0.9'/%3E%3C/svg%3E") 9 9, crosshair;
+}
+.buzz-vizz .bv-rain-controls {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.buzz-vizz .bv-seg {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  height: 28px;
+  box-sizing: border-box;
+  border-radius: 6px;
+  border: 1px solid var(--border-standard, var(--border));
+  background: var(--surface-panel, var(--bg));
+}
+.buzz-vizz .bv-seg-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 22px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-subtle, var(--muted));
+  font-family: var(--bv-font-tech);
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+.buzz-vizz .bv-seg-btn:hover {
+  background: var(--affordance-row-hover, var(--bg-hover));
+  color: var(--text-standard, var(--text));
+}
+.buzz-vizz .bv-seg-btn.is-active {
+  background: var(--surface-elevated, var(--bg-active));
+  color: var(--text-standard, var(--text));
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.16);
+}
+.buzz-vizz .bv-btn.is-active {
+  background: var(--affordance-selected, var(--bg-active));
+  color: var(--text-standard, var(--text));
+  font-weight: 600;
+}
+.buzz-vizz .bv-rain-error {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  background: rgba(6, 10, 18, 0.88);
+  color: #e6eefc;
+  font-size: 13px;
+  padding: 24px;
+  text-align: center;
+}
+.buzz-vizz .bv-rain-hud {
+  position: absolute;
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  pointer-events: none;
+  font-family: "SF Mono", ui-monospace, Menlo, monospace;
+  font-size: 11px;
+  color: rgba(230, 238, 252, 0.88);
+}
+.buzz-vizz .bv-rain-hud-tl {
+  top: 14px;
+  left: 16px;
+  right: 16px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+.buzz-vizz .bv-rain-hud-br {
+  right: 16px;
+  bottom: 14px;
+  padding: 6px 11px;
+  border-radius: 10px;
+  background: rgba(7, 11, 20, 0.62);
+  border: 1px solid rgba(180, 210, 255, 0.14);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+.buzz-vizz .bv-rain-whisper,
+.buzz-vizz .bv-rain-meta {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 6px 11px;
+  border-radius: 10px;
+  background: rgba(7, 11, 20, 0.62);
+  border: 1px solid rgba(180, 210, 255, 0.14);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  color: rgba(230, 238, 252, 0.88);
+  max-width: min(640px, 100%);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.buzz-vizz .bv-rain-legend {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 5px 10px;
+  border-radius: 9px;
+  background: rgba(7, 11, 20, 0.54);
+  border: 1px solid rgba(180, 210, 255, 0.11);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  color: rgba(215, 226, 245, 0.80);
+  font-size: 10px;
+}
+.buzz-vizz .bv-rain-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.buzz-vizz .bv-rain-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  display: inline-block;
+  flex: none;
+}
+.buzz-vizz .bv-rain-dot.is-typing { background: #38e8ff; }
+.buzz-vizz .bv-rain-dot.is-agent { background: #f5b942; }
+.buzz-vizz .bv-rain-dot.is-presence { background: #6aa0ff; }
+.buzz-vizz .bv-rain-dot.is-huddle { background: #ff5488; }
+.buzz-vizz .bv-rain-dot.is-private { background: #a86bff; }
+.buzz-vizz .bv-rain-dot.is-message { background: #edf2ff; }
+.buzz-vizz .bv-rain-dot.is-artifact { background: #38a8ff; }
+.buzz-vizz .bv-rain-dot.is-reaction { background: #ff8b2b; }
+.buzz-vizz .bv-rain-dot.is-status { background: #ffd266; }
+.buzz-vizz .bv-mix-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: rgba(215, 226, 245, 0.72);
+  transition: color 0.35s ease, text-shadow 0.35s ease;
+}
+.buzz-vizz .bv-mix-chip b {
+  font-weight: 600;
+  color: rgba(235, 243, 255, 0.92);
+  font-variant-numeric: tabular-nums;
+}
+.buzz-vizz .bv-mix-chip.is-lit {
+  color: #ffffff;
+  text-shadow: 0 0 10px rgba(180, 220, 255, 0.75);
+}
+.buzz-vizz .bv-rain-sep {
+  opacity: 0.35;
+}
+.buzz-vizz .bv-rain-hw {
+  opacity: 0.65;
+}
+
+/* ==========================================================================
+   Resonator — Whisper Abstract-Art HUD, Soft Hover Tooltip & About Overlay
+   (Zero backdrop-filter on live layers to keep Retina WKWebView at 60 FPS)
+   ========================================================================== */
+@keyframes bvResPulse {
+  0%, 100% { opacity: 0.95; transform: scale(1); }
+  50% { opacity: 0.35; transform: scale(0.8); }
+}
+@keyframes bvResReticle {
+  0%, 100% { transform: translate(-50%, -50%) scale(1); opacity: 0.82; }
+  50% { transform: translate(-50%, -50%) scale(1.16); opacity: 0.42; }
+}
+@keyframes bvAboutIn {
+  from { opacity: 0; transform: translateY(8px) scale(0.985); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+.buzz-vizz .bv-res-frame {
+  position: absolute;
+  inset: 12px;
+  pointer-events: none;
+  z-index: 2;
+}
+.buzz-vizz .bv-res-corner {
+  position: absolute;
+  width: 12px;
+  height: 12px;
+  border-color: rgba(220, 234, 255, 0.18);
+  border-style: solid;
+  border-width: 0;
+}
+.buzz-vizz .bv-res-corner.tl { top: 0; left: 0; border-top-width: 1px; border-left-width: 1px; }
+.buzz-vizz .bv-res-corner.tr { top: 0; right: 0; border-top-width: 1px; border-right-width: 1px; }
+.buzz-vizz .bv-res-corner.bl { bottom: 0; left: 0; border-bottom-width: 1px; border-left-width: 1px; }
+.buzz-vizz .bv-res-corner.br { bottom: 0; right: 0; border-bottom-width: 1px; border-right-width: 1px; }
+
+/* Soft Spatial Hover Reticle & Floating Whisper Tooltip */
+.buzz-vizz .bv-res-reticle {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 0;
+  height: 0;
+  z-index: 6;
+  pointer-events: none;
+  opacity: 0;
+  will-change: transform, opacity;
+  transition: opacity 220ms ease;
+}
+.buzz-vizz .bv-res-reticle::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 1px solid var(--tip-col, #f0f4ff);
+  box-shadow: 0 0 14px var(--tip-col, #f0f4ff);
+  transform: translate(-50%, -50%);
+  animation: bvResReticle 2.4s ease-in-out infinite;
+}
+.buzz-vizz .bv-res-reticle::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--tip-col, #f0f4ff);
+  box-shadow: 0 0 8px var(--tip-col, #f0f4ff);
+  transform: translate(-50%, -50%);
+}
+.buzz-vizz .bv-res-reticle.is-visible {
+  opacity: 1;
+}
+
+/* Bare HUD Leader Callout — matches the corner HUD language, zero box clutter */
+.buzz-vizz .bv-res-callout {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 8;
+  display: inline-flex;
+  align-items: center;
+  gap: 0;
+  pointer-events: none;
+  opacity: 0;
+  will-change: transform, opacity;
+  transition: opacity 170ms ease;
+}
+.buzz-vizz .bv-res-callout.is-visible {
+  opacity: 1;
+}
+.buzz-vizz .bv-res-callout-leader {
+  position: absolute;
+  top: 0;
+  left: 16px;
+  width: 24px;
+  height: 1px;
+  background: linear-gradient(90deg, var(--tip-col, #f0f4ff), rgba(220, 234, 255, 0.25));
+  box-shadow: 0 0 6px var(--tip-col, #f0f4ff);
+}
+.buzz-vizz .bv-res-callout-body {
+  position: absolute;
+  left: 44px;
+  top: 0;
+  transform: translateY(-50%);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 4px 10px 4px 8px;
+  background: linear-gradient(90deg, rgba(4, 7, 13, 0.78) 0%, rgba(4, 7, 13, 0.56) 72%, rgba(4, 7, 13, 0) 100%);
+  white-space: nowrap;
+}
+.buzz-vizz .bv-res-callout.is-flip .bv-res-callout-leader {
+  left: auto;
+  right: 16px;
+  background: linear-gradient(270deg, var(--tip-col, #f0f4ff), rgba(220, 234, 255, 0.25));
+}
+.buzz-vizz .bv-res-callout.is-flip .bv-res-callout-body {
+  left: auto;
+  right: 44px;
+  align-items: flex-end;
+  padding: 4px 8px 4px 10px;
+  background: linear-gradient(270deg, rgba(4, 7, 13, 0.78) 0%, rgba(4, 7, 13, 0.56) 72%, rgba(4, 7, 13, 0) 100%);
+}
+.buzz-vizz .bv-res-callout-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.buzz-vizz .bv-res-callout.is-flip .bv-res-callout-row {
+  flex-direction: row-reverse;
+}
+.buzz-vizz .bv-res-callout-pip {
+  width: 2px;
+  height: 11px;
+  border-radius: 1px;
+  flex: none;
+  background: var(--tip-col, #f0f4ff);
+  box-shadow: 0 0 8px var(--tip-col, #f0f4ff);
+}
+.buzz-vizz .bv-res-callout-title {
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: #f4f8ff;
+  letter-spacing: -0.005em;
+  text-shadow: 0 1px 10px rgba(0, 0, 0, 0.96);
+}
+.buzz-vizz .bv-res-callout-meta {
+  padding-left: 9px;
+  font-family: "SF Mono", ui-monospace, Menlo, monospace;
+  font-size: 9px;
+  letter-spacing: 0.14em;
+  color: rgba(206, 224, 248, 0.68);
+  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.96);
+}
+.buzz-vizz .bv-res-callout.is-flip .bv-res-callout-meta {
+  padding-left: 0;
+  padding-right: 9px;
+}
+
+/* Top-Left: Buzz Mark + Quiet Title + Micro Pulse Wave + Single Redacted Line */
+.buzz-vizz .bv-res-tl {
+  position: absolute;
+  top: 22px;
+  left: 24px;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 13px;
+  max-width: min(410px, calc(100% - 140px));
+  pointer-events: none;
+  z-index: 4;
+}
+.buzz-vizz .bv-res-brand {
+  flex: none;
+  display: block;
+  opacity: 0.92;
+  filter: drop-shadow(0 0 8px rgba(210, 232, 255, 0.16));
+}
+.buzz-vizz .bv-metal-stage .bv-res-brand .art-logo-fill,
+.buzz-vizz[data-bv-theme="light"] .bv-metal-stage .bv-res-brand .art-logo-fill {
+  fill: #eef4ff;
+}
+.buzz-vizz .bv-res-brand-rule {
+  width: 1px;
+  height: 32px;
+  flex: none;
+  background: linear-gradient(
+    180deg,
+    rgba(215, 232, 255, 0.05) 0%,
+    rgba(215, 232, 255, 0.3) 50%,
+    rgba(215, 232, 255, 0.05) 100%
+  );
+}
+.buzz-vizz .bv-metal-stage.is-compact .bv-res-brand-rule {
+  height: 15px;
+}
+.buzz-vizz .bv-res-tl-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.buzz-vizz .bv-res-idbar {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-family: "SF Mono", ui-monospace, Menlo, monospace;
+  font-size: 10px;
+  letter-spacing: 0.2em;
+  color: rgba(236, 244, 255, 0.86);
+}
+.buzz-vizz .bv-res-beacon {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #f4f8ff;
+  box-shadow: 0 0 9px rgba(210, 232, 255, 0.9);
+  animation: bvResPulse 2.4s ease-in-out infinite;
+}
+.buzz-vizz .bv-res-idbar strong {
+  font-weight: 500;
+  color: rgba(244, 248, 255, 0.92);
+}
+.buzz-vizz .bv-res-wave {
+  width: 112px;
+  height: 22px;
+  overflow: visible;
+  opacity: 0.85;
+}
+.buzz-vizz .bv-res-wave-base {
+  stroke: rgba(210, 228, 255, 0.12);
+  stroke-width: 1;
+}
+.buzz-vizz .bv-res-wave-line {
+  fill: none;
+  stroke: rgba(236, 244, 255, 0.88);
+  stroke-width: 1.25;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+.buzz-vizz .bv-res-latest {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+  font-size: 11.5px;
+  color: rgba(226, 236, 252, 0.72);
+  text-shadow: 0 1px 10px rgba(0, 0, 0, 0.95);
+}
+.buzz-vizz .bv-res-latest-pip {
+  width: 2px;
+  height: 11px;
+  border-radius: 1px;
+  flex: none;
+  background: var(--lane-col, #f0f4ff);
+  box-shadow: 0 0 8px var(--lane-col, #f0f4ff);
+}
+.buzz-vizz .bv-res-latest-text {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Top-Right: Minimal About Trigger (bare architectural text matching top-left HUD) */
+.buzz-vizz .bv-res-tr {
+  position: absolute;
+  top: 24px;
+  right: 24px;
+  display: flex;
+  align-items: center;
+  z-index: 5;
+}
+.buzz-vizz .bv-res-about-btn {
+  pointer-events: auto;
+  appearance: none;
+  border: 0;
+  background: transparent;
+  padding: 5px 2px;
+  margin: -5px -2px;
+  position: relative;
+  font-family: "SF Mono", ui-monospace, Menlo, monospace;
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: rgba(220, 234, 255, 0.58);
+  text-shadow: 0 1px 10px rgba(0, 0, 0, 0.9);
+  cursor: pointer;
+  transition: color 180ms ease;
+}
+.buzz-vizz .bv-res-about-btn::after {
+  content: "";
+  position: absolute;
+  left: 2px;
+  right: 4px;
+  bottom: 1px;
+  height: 1px;
+  background: rgba(232, 244, 255, 0.45);
+  opacity: 0;
+  transform: scaleX(0.6);
+  transform-origin: center;
+  transition: opacity 180ms ease, transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.buzz-vizz .bv-res-about-btn:hover,
+.buzz-vizz .bv-res-about-btn:focus-visible,
+.buzz-vizz .bv-res-about-btn.is-active {
+  color: rgba(246, 250, 255, 0.96);
+  outline: none;
+}
+.buzz-vizz .bv-res-about-btn:hover::after,
+.buzz-vizz .bv-res-about-btn:focus-visible::after,
+.buzz-vizz .bv-res-about-btn.is-active::after {
+  opacity: 1;
+  transform: scaleX(1);
+}
+
+/* Bottom-Left: Live Event Telemetry (6-Band Equalizer + Events/sec Counter) */
+.buzz-vizz .bv-res-bl {
+  position: absolute;
+  left: 24px;
+  bottom: 20px;
+  z-index: 5;
+  display: inline-flex;
+  align-items: center;
+  gap: 14px;
+  pointer-events: none;
+}
+.buzz-vizz .bv-res-bl-rule {
+  width: 1px;
+  height: 26px;
+  flex: none;
+  background: linear-gradient(
+    180deg,
+    rgba(215, 232, 255, 0.05) 0%,
+    rgba(215, 232, 255, 0.28) 50%,
+    rgba(215, 232, 255, 0.05) 100%
+  );
+}
+.buzz-vizz .bv-res-eq {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 8px;
+  padding: 7px 11px 6px;
+  border-radius: 6px;
+  border: 1px solid rgba(215, 232, 255, 0.12);
+  background: rgba(6, 9, 16, 0.72);
+}
+.buzz-vizz .bv-res-eq-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  width: 30px;
+  cursor: pointer;
+  opacity: 0.78;
+  transition: opacity 180ms ease;
+}
+.buzz-vizz .bv-res-eq-col:hover,
+.buzz-vizz .bv-res-eq-col.is-lit {
+  opacity: 1;
+}
+.buzz-vizz .bv-res-eq-track {
+  position: relative;
+  width: 4px;
+  height: 26px;
+  border-radius: 2px;
+  background: rgba(215, 232, 255, 0.1);
+  overflow: hidden;
+}
+.buzz-vizz .bv-res-eq-fill {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 8%;
+  border-radius: 2px;
+  background: var(--lane-col, #f0f4ff);
+  transition: height 130ms ease-out;
+}
+.buzz-vizz .bv-res-eq-col.is-lit .bv-res-eq-fill {
+  box-shadow: 0 0 10px var(--lane-col, #f0f4ff);
+}
+.buzz-vizz .bv-res-eq-label {
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+  font-size: 9.5px;
+  color: rgba(206, 222, 246, 0.66);
+  letter-spacing: 0.01em;
+  transition: color 180ms ease;
+}
+.buzz-vizz .bv-res-eq-col.is-lit .bv-res-eq-label,
+.buzz-vizz .bv-res-eq-col:hover .bv-res-eq-label {
+  color: #f4f8ff;
+}
+
+/* Bottom-Right: Solo Mute / Unmute Control */
+.buzz-vizz .bv-res-br {
+  position: absolute;
+  right: 24px;
+  bottom: 22px;
+  z-index: 5;
+  display: inline-flex;
+  align-items: center;
+  pointer-events: none;
+}
+.buzz-vizz .bv-res-mute-btn {
+  pointer-events: auto;
+  appearance: none;
+  border: 0;
+  background: transparent;
+  padding: 7px;
+  margin: -7px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: rgba(204, 220, 246, 0.44);
+  cursor: pointer;
+  transition: color 180ms ease, filter 180ms ease;
+}
+.buzz-vizz .bv-res-mute-btn.is-on {
+  color: rgba(232, 242, 255, 0.78);
+  filter: drop-shadow(0 0 8px rgba(200, 224, 255, 0.2));
+}
+.buzz-vizz .bv-res-mute-btn:hover,
+.buzz-vizz .bv-res-mute-btn:focus-visible {
+  color: rgba(248, 251, 255, 0.98);
+  outline: none;
+}
+.buzz-vizz .bv-res-tempo {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  pointer-events: none;
+}
+.buzz-vizz .bv-res-rate-num {
+  font-family: "SF Pro Display", -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
+  font-size: 28px;
+  font-weight: 200;
+  letter-spacing: -0.03em;
+  color: rgba(242, 247, 255, 0.88);
+  font-variant-numeric: tabular-nums;
+  text-shadow: 0 1px 14px rgba(0, 0, 0, 0.9);
+}
+.buzz-vizz .bv-res-rate-unit {
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  color: rgba(196, 214, 242, 0.56);
+  text-shadow: 0 1px 10px rgba(0, 0, 0, 0.9);
+}
+
+/* Editorial Plain-English About Overlay (zero boxed callouts) */
+.buzz-vizz .bv-about-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(3, 5, 10, 0.82);
+}
+.buzz-vizz .bv-about-sheet {
+  width: min(680px, 100%);
+  max-height: 100%;
+  overflow-y: auto;
+  padding: 24px 28px 20px;
+  border-radius: 4px;
+  border: 1px solid rgba(215, 232, 255, 0.14);
+  background: rgba(8, 11, 18, 0.96);
+  box-shadow: 0 28px 72px rgba(0, 0, 0, 0.78);
+  color: #e8f0fc;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+  animation: bvAboutIn 190ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.buzz-vizz .bv-about-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding-bottom: 15px;
+  border-bottom: 1px solid rgba(215, 232, 255, 0.10);
+}
+.buzz-vizz .bv-about-kicker {
+  font-family: "SF Mono", ui-monospace, Menlo, monospace;
+  font-size: 9.5px;
+  letter-spacing: 0.2em;
+  color: rgba(185, 212, 248, 0.62);
+  margin-bottom: 5px;
+}
+.buzz-vizz .bv-about-title {
+  margin: 0;
+  font-family: "SF Pro Display", -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
+  font-size: 20px;
+  font-weight: 300;
+  letter-spacing: -0.02em;
+  color: #f6faff;
+}
+.buzz-vizz .bv-about-close {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  padding: 5px 2px;
+  margin: -5px -2px;
+  font-family: "SF Mono", ui-monospace, Menlo, monospace;
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: rgba(210, 226, 250, 0.64);
+  cursor: pointer;
+  transition: color 180ms ease;
+}
+.buzz-vizz .bv-about-close:hover,
+.buzz-vizz .bv-about-close:focus-visible {
+  color: #ffffff;
+  outline: none;
+}
+
+.buzz-vizz .bv-about-body {
+  display: grid;
+  grid-template-columns: 1.12fr 1fr;
+  gap: 28px;
+  margin-top: 18px;
+}
+@media (max-width: 680px) {
+  .buzz-vizz .bv-about-body {
+    grid-template-columns: 1fr;
+    gap: 20px;
+  }
+}
+.buzz-vizz .bv-about-story > p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.58;
+  color: rgba(224, 234, 248, 0.86);
+}
+.buzz-vizz .bv-about-rule {
+  height: 1px;
+  margin: 16px 0 14px;
+  background: rgba(215, 232, 255, 0.09);
+}
+.buzz-vizz .bv-about-notes {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.buzz-vizz .bv-about-note {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.buzz-vizz .bv-about-note-label {
+  font-family: "SF Mono", ui-monospace, Menlo, monospace;
+  font-size: 9px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: rgba(185, 210, 245, 0.56);
+}
+.buzz-vizz .bv-about-note p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: rgba(214, 226, 244, 0.78);
+}
+.buzz-vizz .bv-about-note strong {
+  color: #f0f6ff;
+  font-weight: 500;
+}
+
+.buzz-vizz .bv-about-legend {
+  display: flex;
+  flex-direction: column;
+  padding-left: 24px;
+  border-left: 1px solid rgba(215, 232, 255, 0.09);
+}
+@media (max-width: 680px) {
+  .buzz-vizz .bv-about-legend {
+    padding-left: 0;
+    border-left: 0;
+    padding-top: 16px;
+    border-top: 1px solid rgba(215, 232, 255, 0.09);
+  }
+}
+.buzz-vizz .bv-about-sec {
+  font-family: "SF Mono", ui-monospace, Menlo, monospace;
+  font-size: 9px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: rgba(185, 210, 245, 0.56);
+  margin-bottom: 10px;
+}
+.buzz-vizz .bv-about-row {
+  display: grid;
+  grid-template-columns: 10px 96px 1fr;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 0;
+  border-bottom: 1px solid rgba(215, 232, 255, 0.06);
+}
+.buzz-vizz .bv-about-row:last-child {
+  border-bottom: 0;
+}
+.buzz-vizz .bv-about-swatch {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--lane-col, #f0f4ff);
+  box-shadow: 0 0 8px var(--lane-col, #f0f4ff);
+}
+.buzz-vizz .bv-about-lane-name {
+  font-size: 12px;
+  font-weight: 500;
+  color: #f2f7ff;
+}
+.buzz-vizz .bv-about-lane-desc {
+  font-size: 11.5px;
+  color: rgba(196, 214, 240, 0.68);
+  text-align: right;
+}
+
+/* Compact panel adaptation */
+.buzz-vizz .bv-metal-stage.is-compact .bv-res-tl {
+  top: 12px;
+  left: 12px;
+}
+.buzz-vizz .bv-metal-stage.is-compact .bv-res-tr {
+  top: 12px;
+  right: 12px;
+}
+.buzz-vizz .bv-metal-stage.is-compact .bv-res-bl {
+  left: 12px;
+  bottom: 12px;
+}
+.buzz-vizz .bv-metal-stage.is-compact .bv-res-br {
+  right: 12px;
+  bottom: 12px;
+}
+.buzz-vizz .bv-metal-stage.is-compact .bv-res-wave {
+  width: 72px;
+  height: 18px;
+}
+.buzz-vizz .bv-metal-stage.is-compact .bv-res-rate-num {
+  font-size: 20px;
 }
 `;
 var PULSAR_CSS = `
@@ -7385,13 +8655,13 @@ var BLINK = {
 	begin: "2s",
 	repeatCount: "indefinite"
 };
-function BuzzLogo() {
+function BuzzLogo({ className = "art-logo", width = 44, height = 29 } = {}) {
 	const maskId = React.useId();
 	return /* @__PURE__ */ React.createElement("svg", {
-		className: "art-logo",
+		className,
 		viewBox: "0 0 466 309",
-		width: "44",
-		height: "29",
+		width,
+		height,
 		"aria-label": "Buzz",
 		role: "img",
 		focusable: "false"
@@ -13502,7 +14772,7 @@ var PresenceScene = class {
 	reach = 30;
 	orbit = 20;
 	step = 50;
-	tiltT = clamp(Number(/ptilt=([\d.]+)/.exec(location.hash)?.[1] ?? num("presence-tilt2", DEFAULT_TILT)), 0, MAX_TILT);
+	tiltT = clamp$1(Number(/ptilt=([\d.]+)/.exec(location.hash)?.[1] ?? num("presence-tilt2", DEFAULT_TILT)), 0, MAX_TILT);
 	spinT = num("presence-spin", 0);
 	tilt = this.tiltT;
 	dragging = () => false;
@@ -13515,7 +14785,7 @@ var PresenceScene = class {
 	oy = 0;
 	zoom = 1;
 	fitting = false;
-	userZoomT = clamp(Number(/pzoom=([\d.]+)/.exec(location.hash)?.[1] ?? num("presence-zoom", 1)), MIN_ZOOM, MAX_ZOOM);
+	userZoomT = clamp$1(Number(/pzoom=([\d.]+)/.exec(location.hash)?.[1] ?? num("presence-zoom", 1)), MIN_ZOOM, MAX_ZOOM);
 	userZoom = (this.fitEdgeOn(), this.userZoomT);
 	mid = 0;
 	px = 0;
@@ -13569,7 +14839,7 @@ var PresenceScene = class {
 				y: e.clientY - r.top
 			};
 			if (!drag || e.pointerId !== drag.id) return;
-			this.tiltT = clamp(this.tiltT - (e.clientY - drag.y) * DRAG_RAD_PER_PX, 0, MAX_TILT);
+			this.tiltT = clamp$1(this.tiltT - (e.clientY - drag.y) * DRAG_RAD_PER_PX, 0, MAX_TILT);
 			this.spinT -= (e.clientX - drag.x) * DRAG_RAD_PER_PX;
 			this.fitEdgeOn();
 			drag.x = e.clientX;
@@ -13595,7 +14865,7 @@ var PresenceScene = class {
 			e.preventDefault();
 			this.stopSequence();
 			const dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
-			this.userZoomT = clamp(this.userZoomT * Math.exp(-dy * (e.ctrlKey ? .01 : .0015)), MIN_ZOOM, MAX_ZOOM);
+			this.userZoomT = clamp$1(this.userZoomT * Math.exp(-dy * (e.ctrlKey ? .01 : .0015)), MIN_ZOOM, MAX_ZOOM);
 			clearTimeout(saveAt);
 			saveAt = window.setTimeout(() => this.savePose(), 300);
 		}, { passive: false });
@@ -14397,7 +15667,7 @@ var PresenceScene = class {
 		}
 	}
 };
-function clamp(x, lo, hi) {
+function clamp$1(x, lo, hi) {
 	return x < lo ? lo : x > hi ? hi : x;
 }
 // src/art-presence-telemetry.tsx
@@ -14518,7 +15788,7 @@ var PRESENCE_EMPTY = {
 	agents: 0,
 	busy: 0
 };
-var PRESENCE_POLL_MS = 45e3;
+var PRESENCE_POLL_MS$1 = 45e3;
 var perf = () => location.hash.includes("perf");
 function PresenceVignette({ onControls }) {
 	const stage = React.useRef(null);
@@ -14702,7 +15972,7 @@ function PresenceVignette({ onControls }) {
 		} else runPresencePoll();
 		const presenceTimer = setInterval(() => {
 			if (!document.hidden) runPresencePoll();
-		}, PRESENCE_POLL_MS);
+		}, PRESENCE_POLL_MS$1);
 		let raf = 0;
 		const loop = (t) => {
 			scene.frame(t);
@@ -14825,23 +16095,23 @@ function PresenceVignette({ onControls }) {
 	}, "Ephemeral (20000–29999): the relay forwards it to whoever is subscribed right now and never stores it. Drag to tip and spin the disc; double-click for top-down."));
 }
 // src/art-connectome-model.ts
-var HEX64$1 = /^[0-9a-f]{64}$/;
+var HEX64$4 = /^[0-9a-f]{64}$/;
 var UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-var BUZZ_MSG_RE = /buzz:\/\/message\?([^\s<>)\]"']+)/gi;
-var BUZZ_CHAN_RE = /buzz:\/\/channel\/([0-9a-f-]{8,64})(?:\/([0-9a-f]{64}))?/gi;
+var BUZZ_MSG_RE$1 = /buzz:\/\/message\?([^\s<>)\]"']+)/gi;
+var BUZZ_CHAN_RE$1 = /buzz:\/\/channel\/([0-9a-f-]{8,64})(?:\/([0-9a-f]{64}))?/gi;
 var DAY_MS = 864e5;
 var SPARK_WINDOW_MS = DAY_MS;
 /** Parse a `buzz-vizz:trace:<id>?h=<ch>`, `buzz://` link, or bare 64-hex event ID. */
 function parseTraceInput(raw) {
 	const s = raw.trim();
 	if (!s) return null;
-	if (HEX64$1.test(s)) return { eventId: s };
+	if (HEX64$4.test(s)) return { eventId: s };
 	if (s.startsWith("buzz-vizz:trace:")) {
 		const [idPart, queryPart] = s.slice(16).split("?");
 		const params = queryPart ? new URLSearchParams(queryPart) : null;
 		const ch = params?.get("h") ?? params?.get("channel") ?? void 0;
 		return {
-			eventId: idPart && HEX64$1.test(idPart) ? idPart : void 0,
+			eventId: idPart && HEX64$4.test(idPart) ? idPart : void 0,
 			channelId: ch && (UUID_RE.test(ch) || ch.length >= 6) ? ch : void 0
 		};
 	}
@@ -14854,11 +16124,11 @@ function parseTraceInput(raw) {
 				const parts = url.pathname.replace(/^\/+/, "").split("/").filter(Boolean);
 				return {
 					channelId: parts[0] || ch,
-					eventId: parts[1] && HEX64$1.test(parts[1]) ? parts[1] : id && HEX64$1.test(id) ? id : void 0
+					eventId: parts[1] && HEX64$4.test(parts[1]) ? parts[1] : id && HEX64$4.test(id) ? id : void 0
 				};
 			}
 			if (id || ch) return {
-				eventId: id && HEX64$1.test(id) ? id : void 0,
+				eventId: id && HEX64$4.test(id) ? id : void 0,
 				channelId: ch || void 0
 			};
 		}
@@ -14875,15 +16145,15 @@ function extractBuzzLinks(content) {
 	if (!content || !content.includes("buzz://")) return [];
 	const out = [];
 	const seen = /* @__PURE__ */ new Set();
-	BUZZ_MSG_RE.lastIndex = 0;
+	BUZZ_MSG_RE$1.lastIndex = 0;
 	let m;
-	while ((m = BUZZ_MSG_RE.exec(content)) !== null) {
+	while ((m = BUZZ_MSG_RE$1.exec(content)) !== null) {
 		const params = new URLSearchParams(m[1]);
 		const channelId = params.get("channel") ?? params.get("h") ?? void 0;
 		const eventId = params.get("id") ?? void 0;
 		const threadId = params.get("thread") ?? void 0;
-		const cleanId = eventId && HEX64$1.test(eventId) ? eventId : void 0;
-		const cleanThread = threadId && HEX64$1.test(threadId) ? threadId : void 0;
+		const cleanId = eventId && HEX64$4.test(eventId) ? eventId : void 0;
+		const cleanThread = threadId && HEX64$4.test(threadId) ? threadId : void 0;
 		if (!channelId && !cleanId) continue;
 		const key = `${channelId ?? ""}|${cleanId ?? ""}|${cleanThread ?? ""}`;
 		if (seen.has(key)) continue;
@@ -14894,10 +16164,10 @@ function extractBuzzLinks(content) {
 			threadId: cleanThread
 		});
 	}
-	BUZZ_CHAN_RE.lastIndex = 0;
-	while ((m = BUZZ_CHAN_RE.exec(content)) !== null) {
+	BUZZ_CHAN_RE$1.lastIndex = 0;
+	while ((m = BUZZ_CHAN_RE$1.exec(content)) !== null) {
 		const channelId = m[1];
-		const eventId = m[2] && HEX64$1.test(m[2]) ? m[2] : void 0;
+		const eventId = m[2] && HEX64$4.test(m[2]) ? m[2] : void 0;
 		const key = `${channelId}|${eventId ?? ""}|`;
 		if (seen.has(key)) continue;
 		seen.add(key);
@@ -14926,14 +16196,14 @@ function parseCausalTags(e) {
 	const mentions = [];
 	const seenMention = /* @__PURE__ */ new Set();
 	const extraETags = [];
-	for (const t of e.tags) if (t[0] === "buzz:request" && t[1] && HEX64$1.test(t[1]) && !requestId) requestId = t[1];
-	else if (t[0] === "e" && t[1] && HEX64$1.test(t[1])) {
+	for (const t of e.tags) if (t[0] === "buzz:request" && t[1] && HEX64$4.test(t[1]) && !requestId) requestId = t[1];
+	else if (t[0] === "e" && t[1] && HEX64$4.test(t[1])) {
 		const marker = t[3];
 		if (marker === "reply" && !replyId) replyId = t[1];
 		else if (marker === "root" && !rootId) rootId = t[1];
 		else if (marker === "mention") extraETags.push(t[1]);
 		else if (!marker) fallbackE = t[1];
-	} else if (t[0] === "p" && t[1] && HEX64$1.test(t[1]) && !seenMention.has(t[1])) {
+	} else if (t[0] === "p" && t[1] && HEX64$4.test(t[1]) && !seenMention.has(t[1])) {
 		seenMention.add(t[1]);
 		mentions.push(t[1]);
 	}
@@ -15063,7 +16333,7 @@ function buildConnectomeGraph(rawEvents, opts) {
 			let target = null;
 			for (let i = e.tags.length - 1; i >= 0; i--) {
 				const t = e.tags[i];
-				if (t[0] === "e" && t[1] && HEX64$1.test(t[1])) {
+				if (t[0] === "e" && t[1] && HEX64$4.test(t[1])) {
 					target = t[1];
 					break;
 				}
@@ -15350,7 +16620,7 @@ function buildConnectomeGraph(rawEvents, opts) {
 	}
 	let typingCount = 0;
 	if (cutoffMs === void 0) for (const sig of typingSignals) {
-		if (!sig.channelId || !HEX64$1.test(sig.pubkey)) continue;
+		if (!sig.channelId || !HEX64$4.test(sig.pubkey)) continue;
 		if (effectiveNowMs - sig.atMs > 18e3) continue;
 		const reg = ensureChannel(sig.channelId);
 		reg.typingActors.add(sig.pubkey);
@@ -15918,6 +17188,14 @@ function formatDuration(ms) {
 	const hr = Math.floor(min / 60);
 	const remMin = min % 60;
 	return remMin > 0 ? `${hr}h ${remMin}m` : `${hr}h`;
+}
+function formatAgo(tsMs, nowMs) {
+	const diff = Math.max(0, nowMs - tsMs);
+	if (diff < 8e3) return "now";
+	if (diff < 6e4) return `${Math.round(diff / 1e3)}s`;
+	if (diff < 36e5) return `${Math.round(diff / 6e4)}m`;
+	const hrs = diff / 36e5;
+	return hrs < 24 ? `${hrs.toFixed(1).replace(/\.0$/, "")}h` : `${Math.round(hrs / 24)}d`;
 }
 function formatClock(tsMs) {
 	const d = new Date(tsMs);
@@ -18063,7 +19341,7 @@ function TraceReader({ pathway, graph, focusedEventId, hoveredEventId, mindFocus
 	}, "Open in Buzz ↗"))));
 }
 // src/art-trace.tsx
-var HEX64 = /^[0-9a-f]{64}$/;
+var HEX64$3 = /^[0-9a-f]{64}$/;
 var MAX_CACHED_DAYS = 14;
 var UNBOUNDED_SLICE_MAX = 1e6;
 var IDLE_LOAD_PROGRESS = {
@@ -18507,7 +19785,7 @@ function TraceVignette({ channelId, channelName, focusEventId, compact = false, 
 			}
 			if (e.kind === 20002) {
 				const ch = channelOf(e);
-				if (ch && HEX64.test(e.pubkey)) {
+				if (ch && HEX64$3.test(e.pubkey)) {
 					const thRoot = tag$1(e, "e");
 					typingRef.current.set(`${ch}:${e.pubkey}`, {
 						channelId: ch,
@@ -18547,7 +19825,7 @@ function TraceVignette({ channelId, channelName, focusEventId, compact = false, 
 				}
 			}
 			pks.push(e.pubkey);
-			for (const t of e.tags) if ((t[0] === "p" || t[0] === "auth") && t[1] && HEX64.test(t[1])) pks.push(t[1]);
+			for (const t of e.tags) if ((t[0] === "p" || t[0] === "auth") && t[1] && HEX64$3.test(t[1])) pks.push(t[1]);
 		}
 		if (pks.length) ensureProfiles(pks);
 		if (visibleChanged) setDataRev((v) => v + 1);
@@ -18658,7 +19936,7 @@ function TraceVignette({ channelId, channelName, focusEventId, compact = false, 
 					for (const ev of cached.events) if (!bucket.events.has(ev.id)) {
 						bucket.events.set(ev.id, ev);
 						pks.push(ev.pubkey);
-						for (const t of ev.tags) if ((t[0] === "p" || t[0] === "auth") && t[1] && HEX64.test(t[1])) pks.push(t[1]);
+						for (const t of ev.tags) if ((t[0] === "p" || t[0] === "auth") && t[1] && HEX64$3.test(t[1])) pks.push(t[1]);
 					}
 					bucket.complete = true;
 					bucket.source = cached.source;
@@ -18809,7 +20087,7 @@ function TraceVignette({ channelId, channelName, focusEventId, compact = false, 
 				const persistedEvents = [...bucket.events.values()];
 				for (const ev of persistedEvents) {
 					pks.push(ev.pubkey);
-					for (const t of ev.tags) if ((t[0] === "p" || t[0] === "auth") && t[1] && HEX64.test(t[1])) pks.push(t[1]);
+					for (const t of ev.tags) if ((t[0] === "p" || t[0] === "auth") && t[1] && HEX64$3.test(t[1])) pks.push(t[1]);
 				}
 				if (pks.length) ensureProfiles(pks);
 				resolveMissingChannelNames(persistedEvents, ctrl.signal);
@@ -23289,6 +24567,5825 @@ function PulsarVignette({ observer, compact = false, onControls }) {
 		}
 	}))));
 }
+// src/art-galaxy-model.ts
+var HEX64$2 = /^[0-9a-f]{64}$/;
+var SPIRAL_ARMS = 4;
+var SPIRAL_TWIST = 3.15;
+var TWO_PI = Math.PI * 2;
+/** Deterministic uniform [0, 1) hash from hex pubkey slice. */
+function hashHexSlice(pk, start, len = 8) {
+	const slice = pk.slice(start, start + len);
+	const parsed = Number.parseInt(slice, 16);
+	if (!Number.isFinite(parsed)) return .5;
+	const max = Math.pow(16, slice.length) - 1;
+	return max > 0 ? parsed / max : .5;
+}
+/** Deterministic Gaussian-ish value in [-1, 1] using Box-Muller from pubkey hash. */
+function hashSignedSpread(pk, offset) {
+	const u1 = Math.max(1e-6, hashHexSlice(pk, offset, 8));
+	const u2 = hashHexSlice(pk, (offset + 8) % 56, 8);
+	const z = Math.sqrt(-2 * Math.log(u1)) * Math.cos(TWO_PI * u2);
+	return Math.max(-1, Math.min(1, z * .36));
+}
+/** Parse a kind 0 or kind 10100 profile event into a GalaxyCatalogRecord (strictly read-only, safe JSON). */
+function parseProfileCatalogEvent(e) {
+	if (!e || !HEX64$2.test(e.pubkey)) return null;
+	let name;
+	let username;
+	let isAgent = e.kind === 10100 || isAgentEvent(e);
+	let ownerPubkey = ownerOf(e);
+	if (e.content && e.content.startsWith("{")) try {
+		const parsed = JSON.parse(e.content);
+		const rawName = (parsed.display_name || parsed.displayName || parsed.name || "").trim();
+		if (rawName) name = rawName.slice(0, 64);
+		const rawUser = (parsed.username || parsed.name || "").trim();
+		if (rawUser) username = rawUser.slice(0, 48);
+		if (parsed.bot || parsed.isAgent || parsed.is_agent) isAgent = true;
+		const rawOwner = parsed.ownerPubkey || parsed.owner_pubkey || parsed.owner;
+		if (!ownerPubkey && typeof rawOwner === "string" && HEX64$2.test(rawOwner) && rawOwner !== e.pubkey) {
+			ownerPubkey = rawOwner;
+			isAgent = true;
+		}
+	} catch {}
+	if (!ownerPubkey) {
+		for (const t of e.tags) if (t[0] === "p" && (t[3] === "owner" || t[2] === "owner") && t[1] && HEX64$2.test(t[1]) || t[0] === "owner" && t[1] && HEX64$2.test(t[1])) {
+			if (t[1] !== e.pubkey) {
+				ownerPubkey = t[1];
+				isAgent = true;
+				break;
+			}
+		}
+	}
+	if (!isAgent) {
+		const lTag = tag$1(e, "L") || tag$1(e, "l") || "";
+		if (lTag.toLowerCase().includes("agent") || lTag.toLowerCase().includes("bot")) isAgent = true;
+	}
+	return {
+		pubkey: e.pubkey,
+		name,
+		username,
+		isAgent,
+		ownerPubkey
+	};
+}
+/**
+* Map a human star into a 3D logarithmic spiral galaxy coordinate.
+* When channel neighborhood coordinates exist, neighborhoods anchor coherent star clusters
+* woven along the spiral arms; otherwise, pubkey hash gives a stable spiral coordinate.
+* Higher activity gently draws stars closer to the luminous galactic core.
+*/
+function placeHumanInGalaxy(pk, spot, group, activityPull) {
+	const h1 = hashHexSlice(pk, 0, 8);
+	const h2 = hashHexSlice(pk, 8, 8);
+	const h3 = hashHexSlice(pk, 16, 8);
+	const scatter = hashSignedSpread(pk, 24);
+	const zSpread = hashSignedSpread(pk, 40);
+	let r;
+	let theta;
+	if (spot) {
+		const [sx, sy] = spot;
+		const rawR = Math.min(1, Math.hypot(sx, sy));
+		const rawAng = Math.atan2(sy, sx);
+		const armBase = (group >= 0 ? group % SPIRAL_ARMS : Math.floor(h1 * SPIRAL_ARMS)) / SPIRAL_ARMS * TWO_PI;
+		const shapedR = .1 + .88 * Math.pow(rawR, .85) * (1 - activityPull * .28);
+		const spiralOffset = SPIRAL_TWIST * Math.log(1 + shapedR * 2.6);
+		const localJitter = rawAng * .42 + scatter * (.22 + .18 * shapedR);
+		r = Math.max(.05, Math.min(1.06, shapedR));
+		theta = armBase + spiralOffset + localJitter;
+	} else {
+		const armBase = Math.floor(h1 * SPIRAL_ARMS) / SPIRAL_ARMS * TWO_PI;
+		const baseR = .08 + .94 * Math.pow(h2, .68);
+		r = Math.max(.04, Math.min(1.06, baseR * (1 - activityPull * .25)));
+		const spiralOffset = SPIRAL_TWIST * Math.log(1 + r * 2.6);
+		const armWidth = .28 + .44 * r;
+		theta = armBase + spiralOffset + scatter * armWidth;
+	}
+	const x = Math.cos(theta) * r;
+	const y = Math.sin(theta) * r;
+	const z = zSpread * (.032 + .095 * Math.exp(-r * 3.1)) + activityPull * .035;
+	const orbitSpeed = .016 / (.38 + r * .95);
+	return {
+		x,
+		y,
+		z,
+		orbitRadius: r,
+		orbitSpeed,
+		orbitPhase: theta + h3 * 1e-4
+	};
+}
+/**
+* Build the complete Galaxy snapshot:
+* - Every known person and agent (even offline!)
+* - Live presence/active status
+* - Directed causal, citation, bridge, and fleet arcs from Trace
+*/
+function buildGalaxySnapshot(input) {
+	const nowMs = input.nowMs ?? Date.now();
+	const connectome = input.traceEvents.length ? buildConnectomeGraph(input.traceEvents, {
+		nowMs,
+		typingSignals: [],
+		resolveChannelName: (chId) => input.getChannelName(chId) || chId.slice(0, 8),
+		resolveProfile: (pk) => {
+			const p = input.getProfileSummary(pk);
+			return {
+				name: p.name,
+				isAgent: p.isAgent,
+				owner: p.owner
+			};
+		}
+	}) : null;
+	const allKeys = /* @__PURE__ */ new Set();
+	const ownerMap = /* @__PURE__ */ new Map();
+	const agentSet = /* @__PURE__ */ new Set();
+	const catalogMeta = /* @__PURE__ */ new Map();
+	const registerKey = (pk) => {
+		if (pk && HEX64$2.test(pk)) allKeys.add(pk);
+	};
+	for (const [pk, rec] of input.catalog) {
+		if (!HEX64$2.test(pk)) continue;
+		allKeys.add(pk);
+		if (rec.isAgent) agentSet.add(pk);
+		if (rec.ownerPubkey && HEX64$2.test(rec.ownerPubkey) && rec.ownerPubkey !== pk) {
+			ownerMap.set(pk, rec.ownerPubkey);
+			agentSet.add(pk);
+			allKeys.add(rec.ownerPubkey);
+		}
+		if (rec.name || rec.username) catalogMeta.set(pk, {
+			name: rec.name,
+			username: rec.username
+		});
+	}
+	const presenceMap = /* @__PURE__ */ new Map();
+	for (const p of input.presence) {
+		if (!HEX64$2.test(p.pubkey)) continue;
+		allKeys.add(p.pubkey);
+		presenceMap.set(p.pubkey, p.status);
+		if (p.agent) agentSet.add(p.pubkey);
+	}
+	const activeSet = /* @__PURE__ */ new Set();
+	const lastActiveMap = /* @__PURE__ */ new Map();
+	for (const h of input.activeHumans) {
+		if (!HEX64$2.test(h.pubkey)) continue;
+		allKeys.add(h.pubkey);
+		activeSet.add(h.pubkey);
+		const at = Math.max(0, nowMs - h.ageMs);
+		if ((lastActiveMap.get(h.pubkey) ?? 0) < at) lastActiveMap.set(h.pubkey, at);
+	}
+	for (const a of input.activeAgents) {
+		if (!HEX64$2.test(a.pubkey)) continue;
+		allKeys.add(a.pubkey);
+		agentSet.add(a.pubkey);
+		activeSet.add(a.pubkey);
+		const at = Math.max(0, nowMs - a.ageMs);
+		if ((lastActiveMap.get(a.pubkey) ?? 0) < at) lastActiveMap.set(a.pubkey, at);
+		if (HEX64$2.test(a.owner) && a.owner !== a.pubkey) {
+			ownerMap.set(a.pubkey, a.owner);
+			allKeys.add(a.owner);
+		}
+	}
+	if (connectome) {
+		for (const [pk, actor] of connectome.actorByPubkey) {
+			if (!HEX64$2.test(pk)) continue;
+			allKeys.add(pk);
+			if (actor.isAgent) agentSet.add(pk);
+			if (actor.ownerPubkey && HEX64$2.test(actor.ownerPubkey) && actor.ownerPubkey !== pk) {
+				ownerMap.set(pk, actor.ownerPubkey);
+				agentSet.add(pk);
+				allKeys.add(actor.ownerPubkey);
+			}
+			if ((lastActiveMap.get(pk) ?? 0) < actor.lastActivityMs) lastActiveMap.set(pk, actor.lastActivityMs);
+		}
+		for (const ev of connectome.events) for (const m of ev.mentions) registerKey(m);
+	}
+	if (input.viewerPubkey && HEX64$2.test(input.viewerPubkey)) allKeys.add(input.viewerPubkey);
+	const resolvedProfiles = /* @__PURE__ */ new Map();
+	for (const pk of allKeys) {
+		const prof = input.getProfileSummary(pk);
+		resolvedProfiles.set(pk, prof);
+		if (prof.isAgent) agentSet.add(pk);
+		if (prof.owner && HEX64$2.test(prof.owner) && prof.owner !== pk) {
+			if (!ownerMap.has(pk)) ownerMap.set(pk, prof.owner);
+			agentSet.add(pk);
+			allKeys.add(prof.owner);
+			if (!resolvedProfiles.has(prof.owner)) resolvedProfiles.set(prof.owner, input.getProfileSummary(prof.owner));
+		}
+	}
+	const sortedKeys = [...allKeys].sort((a, b) => {
+		const aAgent = agentSet.has(a) ? 1 : 0;
+		const bAgent = agentSet.has(b) ? 1 : 0;
+		if (aAgent !== bAgent) return aAgent - bAgent;
+		return a < b ? -1 : a > b ? 1 : 0;
+	});
+	const stars = [];
+	const starByPubkey = /* @__PURE__ */ new Map();
+	const ownerChildCounts = /* @__PURE__ */ new Map();
+	const lookup = input.lookupNeighborhood ?? ((pk) => ({
+		spot: neighborhoodOf(pk),
+		group: neighborhoodGroup(pk)
+	}));
+	for (const pk of sortedKeys) {
+		const isAgent = agentSet.has(pk);
+		const ownerPubkey = isAgent ? ownerMap.get(pk) ?? null : null;
+		const prof = resolvedProfiles.get(pk);
+		const cat = catalogMeta.get(pk);
+		const actor = connectome?.actorByPubkey.get(pk);
+		const eventCount = actor?.eventCount ?? 0;
+		const lastActiveMs = Math.max(lastActiveMap.get(pk) ?? 0, actor?.lastActivityMs ?? 0);
+		const lastPulseMs = input.pulses.get(pk) ?? 0;
+		let status = "offline";
+		if (activeSet.has(pk) || nowMs - lastPulseMs < 24e4 && lastPulseMs > 0) status = "active";
+		else if (presenceMap.get(pk) === "online") status = "online";
+		else if (presenceMap.get(pk) === "away") status = "away";
+		else if (isAgent && nowMs - lastActiveMs < 6e5 && lastActiveMs > 0) status = "active";
+		const fallbackShort = pk.slice(0, 8);
+		const name = (prof && prof.name !== fallbackShort ? prof.name : void 0) ?? cat?.name ?? cat?.username ?? prof?.name ?? fallbackShort;
+		const username = prof?.username ?? cat?.username;
+		const activityPull = status === "active" ? Math.min(1, .45 + Math.log1p(eventCount) * .16) : status === "online" ? .22 + Math.min(.3, Math.log1p(eventCount) * .1) : Math.min(.25, Math.log1p(eventCount) * .08);
+		const prominence = Math.min(1, (status === "active" ? .92 : status === "online" ? .68 : status === "away" ? .44 : .22) + Math.min(.22, Math.log1p(eventCount) * .06));
+		const index = stars.length;
+		if (!isAgent) {
+			const nb = lookup(pk);
+			const pos = placeHumanInGalaxy(pk, nb.spot, nb.group, activityPull);
+			const star = {
+				pubkey: pk,
+				index,
+				name,
+				username,
+				isAgent: false,
+				ownerPubkey: null,
+				status,
+				neighborhoodGroup: nb.group,
+				eventCount,
+				traceDegree: 0,
+				lastActiveMs,
+				lastPulseMs,
+				x: pos.x,
+				y: pos.y,
+				z: pos.z,
+				orbitRadius: pos.orbitRadius,
+				orbitSpeed: pos.orbitSpeed,
+				orbitPhase: pos.orbitPhase,
+				orbitTilt: 0,
+				ownerIndex: -1,
+				prominence
+			};
+			stars.push(star);
+			starByPubkey.set(pk, star);
+		} else {
+			const ownerStar = ownerPubkey ? starByPubkey.get(ownerPubkey) : void 0;
+			if (ownerStar) {
+				const slot = ownerChildCounts.get(ownerStar.pubkey) ?? 0;
+				ownerChildCounts.set(ownerStar.pubkey, slot + 1);
+				const h1 = hashHexSlice(pk, 0, 8);
+				const h2 = hashHexSlice(pk, 12, 8);
+				const orbitRadius = .026 + slot % 4 * .0085 + h1 * .008;
+				const orbitPhase = (slot * 2.39996 + h2 * TWO_PI) % TWO_PI;
+				const orbitTilt = (h1 - .5) * .95;
+				const orbitSpeed = (.32 + slot % 3 * .14) * (slot % 2 === 0 ? 1 : -1);
+				const ox = Math.cos(orbitPhase) * orbitRadius;
+				const oy = Math.sin(orbitPhase) * orbitRadius * Math.cos(orbitTilt);
+				const oz = Math.sin(orbitPhase) * orbitRadius * Math.sin(orbitTilt) + .028;
+				const star = {
+					pubkey: pk,
+					index,
+					name,
+					username,
+					isAgent: true,
+					ownerPubkey: ownerStar.pubkey,
+					status,
+					neighborhoodGroup: ownerStar.neighborhoodGroup,
+					eventCount,
+					traceDegree: 0,
+					lastActiveMs,
+					lastPulseMs,
+					x: ownerStar.x + ox,
+					y: ownerStar.y + oy,
+					z: ownerStar.z + oz,
+					orbitRadius,
+					orbitSpeed,
+					orbitPhase,
+					orbitTilt,
+					ownerIndex: ownerStar.index,
+					prominence
+				};
+				stars.push(star);
+				starByPubkey.set(pk, star);
+			} else {
+				const h1 = hashHexSlice(pk, 0, 8);
+				const h2 = hashHexSlice(pk, 8, 8);
+				const h3 = hashHexSlice(pk, 16, 8);
+				const r = .72 + .34 * h1;
+				const theta = h2 * TWO_PI;
+				const z = .045 + (h3 - .5) * .07;
+				const star = {
+					pubkey: pk,
+					index,
+					name,
+					username,
+					isAgent: true,
+					ownerPubkey: null,
+					status,
+					neighborhoodGroup: -1,
+					eventCount,
+					traceDegree: 0,
+					lastActiveMs,
+					lastPulseMs,
+					x: Math.cos(theta) * r,
+					y: Math.sin(theta) * r,
+					z,
+					orbitRadius: r,
+					orbitSpeed: .011 / (.4 + r),
+					orbitPhase: theta,
+					orbitTilt: 0,
+					ownerIndex: -1,
+					prominence
+				};
+				stars.push(star);
+				starByPubkey.set(pk, star);
+			}
+		}
+	}
+	const arcAgg = /* @__PURE__ */ new Map();
+	const bumpArc = (fromStar, toStar, kind, tsMs, sample) => {
+		if (fromStar.index === toStar.index) return;
+		const key = `${fromStar.pubkey}>${toStar.pubkey}:${kind}`;
+		const existing = arcAgg.get(key);
+		if (existing) {
+			existing.weight++;
+			if (tsMs >= existing.lastTsMs) {
+				existing.lastTsMs = tsMs;
+				if (sample?.eventId) {
+					existing.sampleChannelId = sample.channelId;
+					existing.sampleEventId = sample.eventId;
+					existing.sampleThreadId = sample.threadId;
+				}
+			}
+		} else arcAgg.set(key, {
+			fromIndex: fromStar.index,
+			toIndex: toStar.index,
+			fromPubkey: fromStar.pubkey,
+			toPubkey: toStar.pubkey,
+			kind,
+			weight: 1,
+			lastTsMs: tsMs,
+			sampleChannelId: sample?.channelId,
+			sampleEventId: sample?.eventId,
+			sampleThreadId: sample?.threadId
+		});
+	};
+	if (connectome) {
+		for (const syn of connectome.synapses) {
+			const fromEv = connectome.eventById.get(syn.fromEventId);
+			const toEv = connectome.eventById.get(syn.toEventId);
+			if (!fromEv || !toEv) continue;
+			const fromStar = starByPubkey.get(fromEv.pubkey);
+			const toStar = starByPubkey.get(toEv.pubkey);
+			if (!fromStar || !toStar) continue;
+			bumpArc(fromStar, toStar, syn.kind, syn.tsMs, {
+				channelId: toEv.channelId,
+				eventId: toEv.id,
+				threadId: toEv.threadId
+			});
+		}
+		for (const ev of connectome.events) {
+			if (!ev.mentions.length) continue;
+			const fromStar = starByPubkey.get(ev.pubkey);
+			if (!fromStar) continue;
+			for (const mentionedPk of ev.mentions) {
+				const toStar = starByPubkey.get(mentionedPk);
+				if (!toStar || toStar.index === fromStar.index) continue;
+				const causalKey = `${fromStar.pubkey}>${toStar.pubkey}:causal`;
+				if (!arcAgg.has(causalKey)) bumpArc(fromStar, toStar, "causal", ev.tsMs, {
+					channelId: ev.channelId,
+					eventId: ev.id,
+					threadId: ev.threadId
+				});
+			}
+		}
+	}
+	for (const star of stars) if (star.isAgent && star.ownerIndex >= 0) {
+		const ownerStar = stars[star.ownerIndex];
+		const fleetKey = `${ownerStar.pubkey}>${star.pubkey}:fleet`;
+		if (!arcAgg.has(fleetKey)) arcAgg.set(fleetKey, {
+			fromIndex: ownerStar.index,
+			toIndex: star.index,
+			fromPubkey: ownerStar.pubkey,
+			toPubkey: star.pubkey,
+			kind: "fleet",
+			weight: 1,
+			lastTsMs: Math.max(star.lastActiveMs, ownerStar.lastActiveMs)
+		});
+	}
+	const arcs = [];
+	const tracedSet = /* @__PURE__ */ new Set();
+	let causalArcs = 0;
+	let citationArcs = 0;
+	let fleetArcs = 0;
+	const cappedAggs = [...arcAgg.values()].sort((a, b) => {
+		const aPri = a.kind === "citation" ? 3 : a.kind === "causal" ? 2 : a.kind === "bridge" ? 1 : 0;
+		const bPri = b.kind === "citation" ? 3 : b.kind === "causal" ? 2 : b.kind === "bridge" ? 1 : 0;
+		if (aPri !== bPri) return bPri - aPri;
+		if (b.weight !== a.weight) return b.weight - a.weight;
+		return b.lastTsMs - a.lastTsMs;
+	}).slice(0, 12e3);
+	for (const agg of cappedAggs) {
+		const fromStar = stars[agg.fromIndex];
+		const toStar = stars[agg.toIndex];
+		const dist = Math.hypot(toStar.x - fromStar.x, toStar.y - fromStar.y, toStar.z - fromStar.z);
+		const recency = agg.lastTsMs > 0 ? Math.exp(-Math.max(0, nowMs - agg.lastTsMs) / 216e5) : .15;
+		const weightScore = Math.min(1, Math.log1p(agg.weight) / Math.log(16));
+		const kindBoost = agg.kind === "citation" ? .95 : agg.kind === "causal" ? .78 : agg.kind === "bridge" ? .55 : .34;
+		const strength = Math.max(.14, Math.min(1, kindBoost * (.45 + .35 * weightScore + .2 * recency)));
+		const archHeight = agg.kind === "fleet" ? Math.max(.014, dist * .28) : Math.max(.045, Math.min(.52, dist * (agg.kind === "citation" ? .44 : .32)));
+		arcs.push({
+			id: `${agg.fromPubkey}>${agg.toPubkey}:${agg.kind}`,
+			fromIndex: agg.fromIndex,
+			toIndex: agg.toIndex,
+			fromPubkey: agg.fromPubkey,
+			toPubkey: agg.toPubkey,
+			kind: agg.kind,
+			weight: agg.weight,
+			lastTsMs: agg.lastTsMs,
+			archHeight,
+			sampleChannelId: agg.sampleChannelId,
+			sampleEventId: agg.sampleEventId,
+			sampleThreadId: agg.sampleThreadId,
+			strength
+		});
+		if (agg.kind === "causal" || agg.kind === "bridge") {
+			causalArcs++;
+			fromStar.traceDegree++;
+			toStar.traceDegree++;
+			tracedSet.add(fromStar.index);
+			tracedSet.add(toStar.index);
+		} else if (agg.kind === "citation") {
+			citationArcs++;
+			fromStar.traceDegree++;
+			toStar.traceDegree++;
+			tracedSet.add(fromStar.index);
+			tracedSet.add(toStar.index);
+		} else fleetArcs++;
+	}
+	let humans = 0;
+	let agents = 0;
+	let active = 0;
+	let online = 0;
+	let away = 0;
+	let offline = 0;
+	for (const s of stars) {
+		if (s.traceDegree > 0) s.prominence = Math.min(1, s.prominence + Math.min(.18, Math.log1p(s.traceDegree) * .055));
+		if (s.isAgent) agents++;
+		else humans++;
+		if (s.status === "active") active++;
+		else if (s.status === "online") online++;
+		else if (s.status === "away") away++;
+		else offline++;
+	}
+	return {
+		stars,
+		starByPubkey,
+		arcs,
+		stats: {
+			totalStars: stars.length,
+			humans,
+			agents,
+			active,
+			online,
+			away,
+			offline,
+			totalArcs: arcs.length,
+			causalArcs,
+			citationArcs,
+			fleetArcs,
+			tracedStars: tracedSet.size
+		},
+		connectome,
+		builtAtMs: nowMs
+	};
+}
+/**
+* Compute the traced constellation around a hovered or pinned star:
+* 1-hop direct traced peers + 2-hop extended constellation + owned agents/owner.
+*/
+function computeGalaxyFocus(snapshot, centerPubkey) {
+	const center = snapshot.starByPubkey.get(centerPubkey);
+	if (!center) return null;
+	const primaryIndices = /* @__PURE__ */ new Set([center.index]);
+	const secondaryIndices = /* @__PURE__ */ new Set();
+	const primaryArcIndices = /* @__PURE__ */ new Set();
+	const secondaryArcIndices = /* @__PURE__ */ new Set();
+	const peerMap = /* @__PURE__ */ new Map();
+	const rankKind = (k) => k === "citation" ? 3 : k === "causal" ? 2 : k === "bridge" ? 1 : 0;
+	snapshot.arcs.forEach((arc, ai) => {
+		const isOut = arc.fromIndex === center.index;
+		const isIn = arc.toIndex === center.index;
+		if (!isOut && !isIn) return;
+		primaryArcIndices.add(ai);
+		const otherIndex = isOut ? arc.toIndex : arc.fromIndex;
+		primaryIndices.add(otherIndex);
+		const other = snapshot.stars[otherIndex];
+		const cur = peerMap.get(otherIndex);
+		if (!cur) peerMap.set(otherIndex, {
+			peer: other,
+			out: isOut,
+			inc: isIn,
+			kind: arc.kind,
+			weight: arc.weight,
+			lastTsMs: arc.lastTsMs,
+			sampleChannelId: arc.sampleChannelId,
+			sampleEventId: arc.sampleEventId,
+			sampleThreadId: arc.sampleThreadId
+		});
+		else {
+			cur.out = cur.out || isOut;
+			cur.inc = cur.inc || isIn;
+			cur.weight += arc.weight;
+			if (rankKind(arc.kind) > rankKind(cur.kind)) cur.kind = arc.kind;
+			if (arc.lastTsMs >= cur.lastTsMs) {
+				cur.lastTsMs = arc.lastTsMs;
+				if (arc.sampleEventId) {
+					cur.sampleChannelId = arc.sampleChannelId;
+					cur.sampleEventId = arc.sampleEventId;
+					cur.sampleThreadId = arc.sampleThreadId;
+				}
+			}
+		}
+	});
+	snapshot.arcs.forEach((arc, ai) => {
+		if (primaryArcIndices.has(ai) || arc.kind === "fleet") return;
+		const fromIn = primaryIndices.has(arc.fromIndex);
+		const toIn = primaryIndices.has(arc.toIndex);
+		if (fromIn && toIn) primaryArcIndices.add(ai);
+		else if (fromIn || toIn) {
+			secondaryArcIndices.add(ai);
+			secondaryIndices.add(fromIn ? arc.toIndex : arc.fromIndex);
+		}
+	});
+	const ownedAgents = snapshot.stars.filter((s) => s.isAgent && s.ownerIndex === center.index).sort((a, b) => b.prominence - a.prominence);
+	const owner = center.ownerIndex >= 0 ? snapshot.stars[center.ownerIndex] : null;
+	const peers = [...peerMap.values()].map((p) => ({
+		peer: p.peer,
+		direction: p.out && p.inc ? "both" : p.out ? "out" : "in",
+		kind: p.kind,
+		weight: p.weight,
+		lastTsMs: p.lastTsMs,
+		sampleChannelId: p.sampleChannelId,
+		sampleEventId: p.sampleEventId,
+		sampleThreadId: p.sampleThreadId
+	})).sort((a, b) => {
+		if (rankKind(b.kind) !== rankKind(a.kind)) return rankKind(b.kind) - rankKind(a.kind);
+		if (b.weight !== a.weight) return b.weight - a.weight;
+		return b.lastTsMs - a.lastTsMs;
+	});
+	return {
+		centerPubkey,
+		centerIndex: center.index,
+		primaryIndices,
+		secondaryIndices,
+		primaryArcIndices,
+		secondaryArcIndices,
+		peers,
+		ownedAgents,
+		owner
+	};
+}
+// src/webgpu-support.ts
+var GPU_BUFFER_USAGE = {
+	MAP_READ: 1,
+	MAP_WRITE: 2,
+	COPY_SRC: 4,
+	COPY_DST: 8,
+	INDEX: 16,
+	VERTEX: 32,
+	UNIFORM: 64,
+	STORAGE: 128,
+	INDIRECT: 256,
+	QUERY_RESOLVE: 512
+};
+var cachedState = "unknown";
+var cachedAdapterLabel = null;
+var inflightProbe = null;
+var listeners = /* @__PURE__ */ new Set();
+function notifyListeners() {
+	listeners.forEach((cb) => {
+		try {
+			cb();
+		} catch {}
+	});
+}
+function getNavigatorGpu() {
+	if (typeof navigator === "undefined") return null;
+	const gpu = navigator.gpu;
+	if (!gpu || typeof gpu.requestAdapter !== "function" || typeof gpu.getPreferredCanvasFormat !== "function") return null;
+	return gpu;
+}
+function getWebGpuSupport() {
+	return cachedState;
+}
+function getWebGpuAdapterLabel() {
+	return cachedAdapterLabel;
+}
+function subscribeWebGpuSupport(cb) {
+	listeners.add(cb);
+	return () => {
+		listeners.delete(cb);
+	};
+}
+/**
+* Probe once whether this device can initialize a hardware WebGPU adapter, device, and canvas context.
+* Resolves false on unsupported browsers, headless/jsdom environments, or software-only fallback adapters.
+*/
+async function probeWebGpuSupport() {
+	if (cachedState === "supported") return true;
+	if (cachedState === "unsupported") return false;
+	if (inflightProbe) return inflightProbe;
+	inflightProbe = (async () => {
+		const gpu = getNavigatorGpu();
+		if (!gpu || typeof document === "undefined") {
+			cachedState = "unsupported";
+			cachedAdapterLabel = null;
+			notifyListeners();
+			return false;
+		}
+		let device = null;
+		try {
+			const adapter = await gpu.requestAdapter({ powerPreference: "high-performance" }) ?? await gpu.requestAdapter();
+			if (!adapter || adapter.isFallbackAdapter === true) {
+				cachedState = "unsupported";
+				cachedAdapterLabel = null;
+				notifyListeners();
+				return false;
+			}
+			const probeCanvas = document.createElement("canvas");
+			probeCanvas.width = 2;
+			probeCanvas.height = 2;
+			if (!probeCanvas.getContext("webgpu")) {
+				cachedState = "unsupported";
+				cachedAdapterLabel = null;
+				notifyListeners();
+				return false;
+			}
+			device = await adapter.requestDevice();
+			const format = gpu.getPreferredCanvasFormat();
+			if (!device || !format) {
+				cachedState = "unsupported";
+				cachedAdapterLabel = null;
+				notifyListeners();
+				return false;
+			}
+			const info = adapter.info;
+			const vendor = info?.vendor?.trim() || "";
+			const arch = info?.architecture?.trim() || "";
+			const desc = info?.description?.trim() || "";
+			if (vendor.toLowerCase().includes("apple") || arch.toLowerCase().includes("apple")) cachedAdapterLabel = "WebGPU · Metal";
+			else if (desc) cachedAdapterLabel = `WebGPU · ${desc}`;
+			else if (vendor) cachedAdapterLabel = `WebGPU · ${vendor}`;
+			else cachedAdapterLabel = "WebGPU";
+			cachedState = "supported";
+			notifyListeners();
+			return true;
+		} catch {
+			cachedState = "unsupported";
+			cachedAdapterLabel = null;
+			notifyListeners();
+			return false;
+		} finally {
+			try {
+				device?.destroy();
+			} catch {}
+			inflightProbe = null;
+		}
+	})();
+	return inflightProbe;
+}
+/** React hook that lazily probes WebGPU hardware support and re-renders once resolved. */
+function useWebGpuSupport() {
+	const [state, setState] = React.useState(() => getWebGpuSupport());
+	React.useEffect(() => {
+		setState(getWebGpuSupport());
+		const unsub = subscribeWebGpuSupport(() => setState(getWebGpuSupport()));
+		if (getWebGpuSupport() === "unknown") probeWebGpuSupport();
+		return unsub;
+	}, []);
+	return state;
+}
+// src/art-galaxy-webgpu.ts
+var MAX_STAR_CAPACITY = 32768;
+var MAX_ARC_CAPACITY = 16384;
+var ARC_SEGMENTS = 24;
+var ARC_VERTS_PER_INSTANCE = 144;
+var UNIFORM_BYTES = 224;
+var STAR_IN_FLOATS = 16;
+var STAR_OUT_FLOATS = 8;
+var ARC_IN_FLOATS = 8;
+function mat4Perspective(fovRad, aspect, near, far) {
+	const f = 1 / Math.tan(fovRad * .5);
+	const nf = 1 / (near - far);
+	const out = /* @__PURE__ */ new Float32Array(16);
+	out[0] = f / Math.max(.01, aspect);
+	out[5] = f;
+	out[10] = far * nf;
+	out[11] = -1;
+	out[14] = far * near * nf;
+	return out;
+}
+function mat4LookAt(eyeX, eyeY, eyeZ, tx, ty, tz) {
+	let fx = tx - eyeX;
+	let fy = ty - eyeY;
+	let fz = tz - eyeZ;
+	const fl = Math.hypot(fx, fy, fz) || 1;
+	fx /= fl;
+	fy /= fl;
+	fz /= fl;
+	let rx = fy * 1 - fz * 0;
+	let ry = fz * 0 - fx * 1;
+	let rz = fx * 0 - fy * 0;
+	const rl = Math.hypot(rx, ry, rz) || 1;
+	rx /= rl;
+	ry /= rl;
+	rz /= rl;
+	const ux = ry * fz - rz * fy;
+	const uy = rz * fx - rx * fz;
+	const uz = rx * fy - ry * fx;
+	const view = /* @__PURE__ */ new Float32Array(16);
+	view[0] = rx;
+	view[4] = ry;
+	view[8] = rz;
+	view[12] = -(rx * eyeX + ry * eyeY + rz * eyeZ);
+	view[1] = ux;
+	view[5] = uy;
+	view[9] = uz;
+	view[13] = -(ux * eyeX + uy * eyeY + uz * eyeZ);
+	view[2] = -fx;
+	view[6] = -fy;
+	view[10] = -fz;
+	view[14] = fx * eyeX + fy * eyeY + fz * eyeZ;
+	view[15] = 1;
+	return {
+		view,
+		right: [
+			rx,
+			ry,
+			rz
+		],
+		up: [
+			ux,
+			uy,
+			uz
+		]
+	};
+}
+function mat4Mul(a, b) {
+	const out = /* @__PURE__ */ new Float32Array(16);
+	for (let c = 0; c < 4; c++) {
+		const b0 = b[c * 4 + 0];
+		const b1 = b[c * 4 + 1];
+		const b2 = b[c * 4 + 2];
+		const b3 = b[c * 4 + 3];
+		out[c * 4 + 0] = a[0] * b0 + a[4] * b1 + a[8] * b2 + a[12] * b3;
+		out[c * 4 + 1] = a[1] * b0 + a[5] * b1 + a[9] * b2 + a[13] * b3;
+		out[c * 4 + 2] = a[2] * b0 + a[6] * b1 + a[10] * b2 + a[14] * b3;
+		out[c * 4 + 3] = a[3] * b0 + a[7] * b1 + a[11] * b2 + a[15] * b3;
+	}
+	return out;
+}
+function mat4Invert(m) {
+	const inv = /* @__PURE__ */ new Float32Array(16);
+	const a00 = m[0], a01 = m[1], a02 = m[2], a03 = m[3];
+	const a10 = m[4], a11 = m[5], a12 = m[6], a13 = m[7];
+	const a20 = m[8], a21 = m[9], a22 = m[10], a23 = m[11];
+	const a30 = m[12], a31 = m[13], a32 = m[14], a33 = m[15];
+	const b00 = a00 * a11 - a01 * a10;
+	const b01 = a00 * a12 - a02 * a10;
+	const b02 = a00 * a13 - a03 * a10;
+	const b03 = a01 * a12 - a02 * a11;
+	const b04 = a01 * a13 - a03 * a11;
+	const b05 = a02 * a13 - a03 * a12;
+	const b06 = a20 * a31 - a21 * a30;
+	const b07 = a20 * a32 - a22 * a30;
+	const b08 = a20 * a33 - a23 * a30;
+	const b09 = a21 * a32 - a22 * a31;
+	const b10 = a21 * a33 - a23 * a31;
+	const b11 = a22 * a33 - a23 * a32;
+	let det = b00 * b11 - b01 * b10 + b02 * b09 + b03 * b08 - b04 * b07 + b05 * b06;
+	if (Math.abs(det) < 1e-12) return inv;
+	det = 1 / det;
+	inv[0] = (a11 * b11 - a12 * b10 + a13 * b09) * det;
+	inv[1] = (a02 * b10 - a01 * b11 - a03 * b09) * det;
+	inv[2] = (a31 * b05 - a32 * b04 + a33 * b03) * det;
+	inv[3] = (a22 * b04 - a21 * b05 - a23 * b03) * det;
+	inv[4] = (a12 * b08 - a10 * b11 - a13 * b07) * det;
+	inv[5] = (a00 * b11 - a02 * b08 + a03 * b07) * det;
+	inv[6] = (a32 * b02 - a30 * b05 - a33 * b01) * det;
+	inv[7] = (a20 * b05 - a22 * b02 + a23 * b01) * det;
+	inv[8] = (a10 * b10 - a11 * b08 + a13 * b06) * det;
+	inv[9] = (a01 * b08 - a00 * b10 - a03 * b06) * det;
+	inv[10] = (a30 * b04 - a31 * b02 + a33 * b00) * det;
+	inv[11] = (a21 * b02 - a20 * b04 - a23 * b00) * det;
+	inv[12] = (a11 * b07 - a10 * b09 - a12 * b06) * det;
+	inv[13] = (a00 * b09 - a01 * b07 + a02 * b06) * det;
+	inv[14] = (a31 * b01 - a30 * b03 - a32 * b00) * det;
+	inv[15] = (a20 * b03 - a21 * b01 + a22 * b00) * det;
+	return inv;
+}
+/** Shared analytical position matching the WGSL compute shader exactly (used for 3D hit-testing & labels). */
+function evaluateStarWorldPos(stars, index, timeSec, reducedMotion) {
+	const s = stars[index];
+	if (!s) return [
+		0,
+		0,
+		0
+	];
+	const motion = reducedMotion ? 0 : 1;
+	if (s.isAgent && s.ownerIndex >= 0 && s.ownerIndex < stars.length) {
+		const owner = stars[s.ownerIndex];
+		const oSpin = owner.orbitSpeed * timeSec * motion;
+		const oc = Math.cos(oSpin);
+		const os = Math.sin(oSpin);
+		const ox = owner.x * oc - owner.y * os;
+		const oy = owner.x * os + owner.y * oc;
+		const oz = owner.z;
+		const ang = s.orbitPhase + s.orbitSpeed * timeSec * motion;
+		const r = s.orbitRadius;
+		const ct = Math.cos(s.orbitTilt);
+		const st = Math.sin(s.orbitTilt);
+		const lx = Math.cos(ang) * r;
+		const ly = Math.sin(ang) * r * ct;
+		const lz = Math.sin(ang) * r * st + .028;
+		return [
+			ox + lx,
+			oy + ly,
+			oz + lz
+		];
+	}
+	const spin = s.orbitSpeed * timeSec * motion;
+	const c = Math.cos(spin);
+	const sn = Math.sin(spin);
+	return [
+		s.x * c - s.y * sn,
+		s.x * sn + s.y * c,
+		s.z
+	];
+}
+var SHARED_UNIFORMS_WGSL = `
+struct Uniforms {
+  viewProj: mat4x4<f32>,
+  invViewProj: mat4x4<f32>,
+  camRight: vec4<f32>,
+  camUp: vec4<f32>,
+  camPos: vec4<f32>,
+  timeParams: vec4<f32>,
+  viewParams: vec4<f32>,
+  filterParams: vec4<f32>,
+};
+
+struct StarInput {
+  basePos: vec4<f32>,
+  orbit: vec4<f32>,
+  info: vec4<f32>,
+  pulse: vec4<f32>,
+};
+
+struct StarComputed {
+  worldPos: vec4<f32>,
+  visual: vec4<f32>,
+};
+
+struct ArcInput {
+  endpoints: vec4<f32>,
+  style: vec4<f32>,
+};
+`;
+var GALAXY_COMPUTE_WGSL = `
+${SHARED_UNIFORMS_WGSL}
+
+@group(0) @binding(0) var<uniform> u: Uniforms;
+@group(0) @binding(1) var<storage, read> starsIn: array<StarInput>;
+@group(0) @binding(2) var<storage, read_write> starsOut: array<StarComputed>;
+
+fn hasFlag(mask: u32, bit: u32) -> bool {
+  return (mask & (1u << bit)) != 0u;
+}
+
+@compute @workgroup_size(64)
+fn main(@builtin(global_invocation_id) gid: vec3<u32>) {
+  let idx = gid.x;
+  let count = u32(u.timeParams.w);
+  if (idx >= count) {
+    return;
+  }
+
+  let s = starsIn[idx];
+  let timeSec = u.timeParams.x;
+  let hasFocus = u.timeParams.z > 0.5;
+  let starFilter = u32(u.filterParams.x + 0.5);
+  let motion = select(1.0, 0.0, u.filterParams.z > 0.5);
+
+  let isAgent = s.info.x > 0.5;
+  let statusCode = s.info.y;
+  let ownerIdxF = s.info.z;
+  let flags = u32(s.info.w + 0.5);
+
+  let isMe = hasFlag(flags, 0u);
+  let isTraced = hasFlag(flags, 1u);
+  let isCenter = hasFlag(flags, 2u);
+  let isPrimary = hasFlag(flags, 3u);
+  let isSecondary = hasFlag(flags, 4u);
+
+  var pos = s.basePos.xyz;
+  if (isAgent && ownerIdxF >= 0.0 && u32(ownerIdxF) < count) {
+    let owner = starsIn[u32(ownerIdxF)];
+    let oSpin = owner.orbit.y * timeSec * motion;
+    let oc = cos(oSpin);
+    let os = sin(oSpin);
+    let ox = owner.basePos.x * oc - owner.basePos.y * os;
+    let oy = owner.basePos.x * os + owner.basePos.y * oc;
+    let oz = owner.basePos.z;
+
+    let ang = s.orbit.z + s.orbit.y * timeSec * motion;
+    let r = s.orbit.x;
+    let ct = cos(s.orbit.w);
+    let st = sin(s.orbit.w);
+    let lx = cos(ang) * r;
+    let ly = sin(ang) * r * ct;
+    let lz = sin(ang) * r * st + 0.028;
+    pos = vec3<f32>(ox + lx, oy + ly, oz + lz);
+  } else {
+    let spin = s.orbit.y * timeSec * motion;
+    let c = cos(spin);
+    let sn = sin(spin);
+    pos = vec3<f32>(pos.x * c - pos.y * sn, pos.x * sn + pos.y * c, pos.z);
+  }
+
+  let prominence = s.basePos.w;
+  let traceNorm = s.pulse.y;
+  let seed = s.pulse.w;
+  let twinkle = 0.86 + 0.14 * sin(timeSec * (1.3 + seed * 2.4) + seed * 62.8318);
+
+  // Live pulse shockwave flare (lasts 8 seconds)
+  let pulseAge = s.pulse.x;
+  var flare = 0.0;
+  if (pulseAge >= 0.0 && pulseAge < 8.0) {
+    flare = exp(-pulseAge * 0.45);
+  }
+
+  // Visibility from filter mode (0=all, 1=traced, 2=online/active)
+  var vis = 1.0;
+  if (starFilter == 1u && !isTraced && !isCenter && !isPrimary) {
+    vis = 0.12;
+  } else if (starFilter == 2u && statusCode < 1.5 && !isCenter && !isPrimary && !isMe) {
+    vis = 0.10;
+  }
+
+  // Focus dimming
+  if (hasFocus) {
+    if (isCenter) {
+      vis = 1.0;
+    } else if (isPrimary) {
+      vis = max(vis, 0.96);
+    } else if (isSecondary) {
+      vis = max(vis * 0.52, 0.44);
+    } else {
+      vis = vis * 0.13;
+    }
+  }
+
+  // Base visual size in world-ish billboard units (tuned so thousands of stars stay crisp & jewellike)
+  let baseSize = select(0.0092, 0.0122, isAgent);
+  var scale = baseSize * (0.58 + prominence * 0.72 + traceNorm * 0.28);
+  if (statusCode < 0.5) {
+    // Offline stars stay delicate yet clearly visible across the galaxy
+    scale = baseSize * (0.48 + traceNorm * 0.22);
+  }
+  if (isCenter) {
+    scale = scale * 1.75;
+  } else if (isPrimary && hasFocus) {
+    scale = scale * 1.32;
+  }
+  if (isMe) {
+    scale = max(scale, 0.022);
+  }
+  scale = scale * (1.0 + flare * 0.65);
+
+  var brightness = (0.24 + prominence * 0.56) * twinkle + flare * 0.85;
+  if (statusCode < 0.5) {
+    brightness = (0.18 + traceNorm * 0.18) * twinkle;
+  }
+  if (isCenter) {
+    brightness = max(brightness, 1.35);
+  } else if (isPrimary && hasFocus) {
+    brightness = max(brightness, 0.96);
+  }
+
+  starsOut[idx] = StarComputed(
+    vec4<f32>(pos, scale),
+    vec4<f32>(brightness, vis, flare, twinkle)
+  );
+}
+`;
+var GALAXY_NEBULA_WGSL = `
+${SHARED_UNIFORMS_WGSL}
+
+@group(0) @binding(0) var<uniform> u: Uniforms;
+
+struct VsOut {
+  @builtin(position) pos: vec4<f32>,
+  @location(0) ndc: vec2<f32>,
+};
+
+@vertex
+fn vs(@builtin(vertex_index) vid: u32) -> VsOut {
+  var pts = array<vec2<f32>, 3>(
+    vec2<f32>(-1.0, -1.0),
+    vec2<f32>(3.0, -1.0),
+    vec2<f32>(-1.0, 3.0)
+  );
+  let p = pts[vid];
+  var out: VsOut;
+  out.pos = vec4<f32>(p, 0.0, 1.0);
+  out.ndc = p;
+  return out;
+}
+
+fn hash21(p: vec2<f32>) -> f32 {
+  var q = fract(p * vec2<f32>(123.34, 456.21));
+  q += dot(q, q + 45.32);
+  return fract(q.x * q.y);
+}
+
+fn noise2(p: vec2<f32>) -> f32 {
+  let i = floor(p);
+  let f = fract(p);
+  let s = f * f * (3.0 - 2.0 * f);
+  let a = hash21(i);
+  let b = hash21(i + vec2<f32>(1.0, 0.0));
+  let c = hash21(i + vec2<f32>(0.0, 1.0));
+  let d = hash21(i + vec2<f32>(1.0, 1.0));
+  return mix(mix(a, b, s.x), mix(c, d, s.x), s.y);
+}
+
+fn fbm(p: vec2<f32>) -> f32 {
+  var v = 0.0;
+  var amp = 0.5;
+  var freq = p;
+  let rot = mat2x2<f32>(0.80, -0.60, 0.60, 0.80);
+  for (var i = 0; i < 4; i = i + 1) {
+    v += amp * noise2(freq);
+    freq = rot * freq * 2.04 + vec2<f32>(17.1, 31.7);
+    amp *= 0.5;
+  }
+  return v;
+}
+
+@fragment
+fn fs(in: VsOut) -> @location(0) vec4<f32> {
+  let isLight = u.timeParams.y > 0.5;
+  let timeSec = u.timeParams.x;
+  let motion = select(1.0, 0.0, u.filterParams.z > 0.5);
+
+  // Base cosmic / observatory backdrop
+  let radialScreen = length(in.ndc * vec2<f32>(u.camRight.w, 1.0));
+  var col = select(
+    mix(vec3<f32>(0.020, 0.026, 0.052), vec3<f32>(0.008, 0.011, 0.022), smoothstep(0.0, 1.5, radialScreen)),
+    mix(vec3<f32>(0.968, 0.962, 0.946), vec3<f32>(0.935, 0.928, 0.908), smoothstep(0.0, 1.5, radialScreen)),
+    isLight
+  );
+
+  // Unproject ray onto galactic plane z = 0 for true 3D spiral dust & core luminosity
+  let nearH = u.invViewProj * vec4<f32>(in.ndc, 0.0, 1.0);
+  let farH = u.invViewProj * vec4<f32>(in.ndc, 1.0, 1.0);
+  let rayOrigin = nearH.xyz / nearH.w;
+  let rayTarget = farH.xyz / farH.w;
+  let rayDir = normalize(rayTarget - rayOrigin);
+
+  if (abs(rayDir.z) > 0.002) {
+    let t = -rayOrigin.z / rayDir.z;
+    if (t > 0.0 && t < 30.0) {
+      let hit = rayOrigin.xy + rayDir.xy * t;
+      let r = length(hit);
+      if (r < 2.2) {
+        let rotAng = -timeSec * 0.010 * motion;
+        let rc = cos(rotAng);
+        let rs = sin(rotAng);
+        let p = vec2<f32>(hit.x * rc - hit.y * rs, hit.x * rs + hit.y * rc);
+
+        let ang = atan2(p.y, p.x);
+        // 4 logarithmic spiral arms matching placeHumanInGalaxy
+        let spiralPhase = 4.0 * (ang - 3.15 * log(1.0 + r * 2.6));
+        let armWave = 0.5 + 0.5 * cos(spiralPhase);
+        let armRidge = pow(armWave, 2.6);
+
+        let dustNoise = fbm(p * 3.1 + vec2<f32>(r * 0.9, -r * 0.7));
+        let fineDust = fbm(p * 6.8 - vec2<f32>(4.2, 2.7));
+
+        let discEnv = exp(-r * r * 1.35);
+        let coreGlow = exp(-r * r * 9.5);
+        let innerHalo = exp(-r * r * 3.1);
+        let armFadeCore = smoothstep(0.03, 0.28, r);
+        let spiralGlow = armRidge * armFadeCore * discEnv * (0.45 + 0.78 * dustNoise);
+
+        // Subtle astrometric concentric guide hairlines
+        let ringA = smoothstep(0.004, 0.0, abs(r - 0.52)) * 0.14;
+        let ringB = smoothstep(0.004, 0.0, abs(r - 1.04)) * 0.16;
+        let grazingFade = smoothstep(0.02, 0.22, abs(rayDir.z));
+
+        if (!isLight) {
+          let armCol = mix(vec3<f32>(0.09, 0.18, 0.38), vec3<f32>(0.24, 0.20, 0.42), fineDust);
+          let coreCol = vec3<f32>(0.36, 0.28, 0.19);
+          col += armCol * spiralGlow * 0.68 * grazingFade;
+          col += vec3<f32>(0.08, 0.13, 0.26) * innerHalo * (0.55 + 0.45 * dustNoise) * 0.46 * grazingFade;
+          col += coreCol * coreGlow * 0.52 * grazingFade;
+          col += vec3<f32>(0.32, 0.44, 0.68) * (ringA + ringB) * grazingFade;
+        } else {
+          let washCol = mix(vec3<f32>(0.72, 0.78, 0.88), vec3<f32>(0.84, 0.77, 0.67), coreGlow);
+          let amount = clamp((spiralGlow * 0.32 + innerHalo * 0.15 + coreGlow * 0.22) * grazingFade, 0.0, 0.48);
+          col = mix(col, washCol, amount);
+          col = mix(col, vec3<f32>(0.38, 0.44, 0.54), (ringA + ringB) * 0.75 * grazingFade);
+        }
+      }
+    }
+  }
+
+  // Ultra-faint circular deep-field background starlight (dark mode only)
+  if (!isLight) {
+    let gridCoord = (in.ndc * 0.5 + 0.5) * vec2<f32>(160.0 * u.camRight.w, 160.0);
+    let cell = floor(gridCoord);
+    let f = fract(gridCoord);
+    let h = hash21(cell);
+    if (h > 0.965) {
+      let jitter = vec2<f32>(hash21(cell + 19.3), hash21(cell + 73.1)) * 0.6 + 0.2;
+      let d = length(f - jitter);
+      let pinpoint = smoothstep(0.16, 0.0, d);
+      let twinkle = 0.6 + 0.4 * sin(timeSec * (0.7 + h) + h * 900.0);
+      let tint = mix(vec3<f32>(0.55, 0.68, 0.92), vec3<f32>(0.92, 0.84, 0.72), fract(h * 37.0));
+      col += tint * pinpoint * twinkle * (h - 0.965) * 14.0;
+    }
+  }
+
+  return vec4<f32>(col, 1.0);
+}
+`;
+var GALAXY_ARC_WGSL = `
+${SHARED_UNIFORMS_WGSL}
+
+@group(0) @binding(0) var<uniform> u: Uniforms;
+@group(0) @binding(1) var<storage, read> starsOut: array<StarComputed>;
+@group(0) @binding(2) var<storage, read> arcsIn: array<ArcInput>;
+
+struct ArcVsOut {
+  @builtin(position) pos: vec4<f32>,
+  @location(0) uv: vec2<f32>,
+  @location(1) color: vec4<f32>,
+  @location(2) arcInfo: vec4<f32>,
+};
+
+fn evalBezier(p0: vec3<f32>, pm: vec3<f32>, p1: vec3<f32>, t: f32) -> vec3<f32> {
+  let mt = 1.0 - t;
+  return mt * mt * p0 + 2.0 * mt * t * pm + t * t * p1;
+}
+
+@vertex
+fn vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) iid: u32) -> ArcVsOut {
+  var out: ArcVsOut;
+  let arcCount = u32(u.filterParams.w + 0.5);
+  let starCount = u32(u.timeParams.w + 0.5);
+  if (iid >= arcCount || starCount == 0u) {
+    out.pos = vec4<f32>(0.0, 0.0, 2.0, 1.0);
+    return out;
+  }
+
+  let arc = arcsIn[iid];
+  let fromIdx = u32(arc.endpoints.x + 0.5);
+  let toIdx = u32(arc.endpoints.y + 0.5);
+  if (fromIdx >= starCount || toIdx >= starCount) {
+    out.pos = vec4<f32>(0.0, 0.0, 2.0, 1.0);
+    return out;
+  }
+
+  let kindCode = u32(arc.endpoints.z + 0.5); // 0=fleet, 1=bridge, 2=causal, 3=citation
+  let arcFilter = u32(u.filterParams.y + 0.5); // 0=all, 1=causal, 2=citation, 3=fleet
+  let hasFocus = u.timeParams.z > 0.5;
+  let focusLevel = arc.style.z; // 0=normal, 1=secondary, 2=primary
+
+  var filterPass = true;
+  if (arcFilter == 1u && kindCode != 2u && kindCode != 1u) {
+    filterPass = false;
+  } else if (arcFilter == 2u && kindCode != 3u) {
+    filterPass = false;
+  } else if (arcFilter == 3u && kindCode != 0u) {
+    filterPass = false;
+  }
+
+  if (!filterPass && focusLevel < 1.5) {
+    out.pos = vec4<f32>(0.0, 0.0, 2.0, 1.0);
+    return out;
+  }
+
+  let s0 = starsOut[fromIdx];
+  let s1 = starsOut[toIdx];
+  let p0 = s0.worldPos.xyz;
+  let p1 = s1.worldPos.xyz;
+  let archH = arc.endpoints.w;
+  let pm = (p0 + p1) * 0.5 + vec3<f32>(0.0, 0.0, archH);
+
+  let seg = vid / 6u;
+  let corner = vid % 6u;
+  let segF = f32(${ARC_SEGMENTS});
+
+  var t = f32(seg) / segF;
+  var side = -1.0;
+  if (corner == 1u) {
+    t = f32(seg) / segF;
+    side = 1.0;
+  } else if (corner == 2u) {
+    t = f32(seg + 1u) / segF;
+    side = -1.0;
+  } else if (corner == 3u) {
+    t = f32(seg + 1u) / segF;
+    side = -1.0;
+  } else if (corner == 4u) {
+    t = f32(seg) / segF;
+    side = 1.0;
+  } else if (corner == 5u) {
+    t = f32(seg + 1u) / segF;
+    side = 1.0;
+  }
+
+  let worldP = evalBezier(p0, pm, p1, t);
+  let tNext = min(1.0, t + 0.03);
+  let tPrev = max(0.0, t - 0.03);
+  let worldPrev = evalBezier(p0, pm, p1, tPrev);
+  let worldNext = evalBezier(p0, pm, p1, tNext);
+
+  let clipP = u.viewProj * vec4<f32>(worldP, 1.0);
+  let clipPrev = u.viewProj * vec4<f32>(worldPrev, 1.0);
+  let clipNext = u.viewProj * vec4<f32>(worldNext, 1.0);
+
+  let invW = 1.0 / max(0.001, clipP.w);
+  let ndcPrev = clipPrev.xy / max(0.001, clipPrev.w);
+  let ndcNext = clipNext.xy / max(0.001, clipNext.w);
+  let vp = max(vec2<f32>(1.0, 1.0), u.viewParams.xy);
+  let dpr = max(1.0, u.viewParams.z);
+
+  var dirPx = (ndcNext - ndcPrev) * vp * 0.5;
+  let lenPx = length(dirPx);
+  if (lenPx < 0.0001) {
+    dirPx = vec2<f32>(1.0, 0.0);
+  } else {
+    dirPx = dirPx / lenPx;
+  }
+  let perpPx = vec2<f32>(-dirPx.y, dirPx.x);
+
+  let strength = arc.style.x;
+  let pulseBoost = arc.style.w;
+  var widthPx = select(1.8 + strength * 1.6, 1.3 + strength * 0.9, kindCode == 0u);
+  if (focusLevel > 1.5) {
+    widthPx = widthPx * 1.75;
+  } else if (focusLevel > 0.5) {
+    widthPx = widthPx * 1.15;
+  }
+  widthPx = widthPx * (1.0 + pulseBoost * 0.55) * dpr;
+
+  let offsetNdc = (perpPx * side * widthPx) / vp;
+  out.pos = vec4<f32>(clipP.xy + offsetNdc * clipP.w, clipP.z, clipP.w);
+  out.uv = vec2<f32>(t, side);
+
+  let isLight = u.timeParams.y > 0.5;
+  var rgb = vec3<f32>(0.36, 0.72, 1.0);
+  if (!isLight) {
+    if (kindCode == 3u) {
+      // Citation: luminous violet-cyan wormhole
+      rgb = vec3<f32>(0.76, 0.52, 1.0);
+    } else if (kindCode == 2u) {
+      // Causal: crisp electric sky-cyan
+      rgb = vec3<f32>(0.34, 0.78, 1.0);
+    } else if (kindCode == 1u) {
+      // Bridge: soft seafoam-ice
+      rgb = vec3<f32>(0.42, 0.86, 0.78);
+    } else {
+      // Fleet tether: warm solar gold
+      rgb = vec3<f32>(0.98, 0.76, 0.34);
+    }
+  } else {
+    if (kindCode == 3u) {
+      rgb = vec3<f32>(0.46, 0.22, 0.72);
+    } else if (kindCode == 2u) {
+      rgb = vec3<f32>(0.10, 0.42, 0.76);
+    } else if (kindCode == 1u) {
+      rgb = vec3<f32>(0.12, 0.52, 0.48);
+    } else {
+      rgb = vec3<f32>(0.74, 0.48, 0.08);
+    }
+  }
+
+  var alpha = select(0.14 + strength * 0.26, 0.11 + strength * 0.15, kindCode == 0u);
+  if (hasFocus) {
+    if (focusLevel > 1.5) {
+      alpha = min(0.95, 0.52 + strength * 0.42);
+    } else if (focusLevel > 0.5) {
+      alpha = 0.24 + strength * 0.20;
+    } else {
+      alpha = alpha * 0.06;
+    }
+  } else {
+    let endVis = min(s0.visual.y, s1.visual.y);
+    alpha = alpha * (0.25 + 0.75 * endVis);
+  }
+  alpha = min(1.0, alpha + pulseBoost * 0.42);
+
+  out.color = vec4<f32>(rgb, alpha);
+  out.arcInfo = vec4<f32>(arc.style.y, f32(kindCode), focusLevel, pulseBoost);
+  return out;
+}
+
+@fragment
+fn fs(in: ArcVsOut) -> @location(0) vec4<f32> {
+  let t = in.uv.x;
+  let v = abs(in.uv.y);
+  let core = exp(-v * v * 5.2);
+  let endFade = smoothstep(0.0, 0.08, t) * smoothstep(1.0, 0.92, t);
+
+  let timeSec = u.timeParams.x;
+  let motion = select(1.0, 0.0, u.filterParams.z > 0.5);
+  let seed = in.arcInfo.x;
+  let kindCode = in.arcInfo.y;
+  let focusLevel = in.arcInfo.z;
+  let pulseBoost = in.arcInfo.w;
+
+  // Traveling causal photon pulse along from -> to direction
+  let speed = select(0.24 + seed * 0.16, 0.15 + seed * 0.08, kindCode < 0.5);
+  let photonPos = fract(timeSec * speed * motion + seed * 7.13);
+  let distPhoton = abs(t - photonPos);
+  let photon = exp(-distPhoton * distPhoton * 120.0) * select(0.85, 0.35, kindCode < 0.5);
+  let boostPhoton = select(0.0, photon * 1.4, focusLevel > 1.5 || pulseBoost > 0.15);
+
+  let isLight = u.timeParams.y > 0.5;
+  let glow = core * endFade;
+  let alpha = clamp(in.color.a * glow + (photon * 0.42 + boostPhoton * 0.35) * core * endFade * in.color.a, 0.0, 1.0);
+  if (alpha < 0.004) {
+    discard;
+  }
+
+  let hotRgb = select(
+    in.color.rgb + vec3<f32>(0.55, 0.65, 0.80) * (photon + boostPhoton) * 0.55,
+    mix(in.color.rgb, vec3<f32>(0.08, 0.14, 0.24), clamp((photon + boostPhoton) * 0.45, 0.0, 0.6)),
+    isLight
+  );
+
+  // Premultiplied output for both dark additive and light premultiplied alpha blending
+  return vec4<f32>(hotRgb * alpha, alpha);
+}
+`;
+var GALAXY_STAR_WGSL = `
+${SHARED_UNIFORMS_WGSL}
+
+@group(0) @binding(0) var<uniform> u: Uniforms;
+@group(0) @binding(1) var<storage, read> starsIn: array<StarInput>;
+@group(0) @binding(2) var<storage, read> starsOut: array<StarComputed>;
+
+struct StarVsOut {
+  @builtin(position) pos: vec4<f32>,
+  @location(0) local: vec2<f32>,
+  @location(1) color: vec4<f32>,
+  @location(2) params: vec4<f32>, // x=isAgent, y=flare, z=flags, w=statusCode
+};
+
+@vertex
+fn vs(@builtin(vertex_index) vid: u32, @builtin(instance_index) iid: u32) -> StarVsOut {
+  var out: StarVsOut;
+  let starCount = u32(u.timeParams.w + 0.5);
+  if (iid >= starCount) {
+    out.pos = vec4<f32>(0.0, 0.0, 2.0, 1.0);
+    return out;
+  }
+
+  let sIn = starsIn[iid];
+  let sOut = starsOut[iid];
+  let vis = sOut.visual.y;
+  if (vis < 0.015) {
+    out.pos = vec4<f32>(0.0, 0.0, 2.0, 1.0);
+    return out;
+  }
+
+  var corners = array<vec2<f32>, 6>(
+    vec2<f32>(-1.0, -1.0),
+    vec2<f32>(1.0, -1.0),
+    vec2<f32>(-1.0, 1.0),
+    vec2<f32>(-1.0, 1.0),
+    vec2<f32>(1.0, -1.0),
+    vec2<f32>(1.0, 1.0)
+  );
+  let q = corners[vid];
+
+  let worldCenter = sOut.worldPos.xyz;
+  let clipCenter = u.viewProj * vec4<f32>(worldCenter, 1.0);
+  if (clipCenter.w <= 0.05) {
+    out.pos = vec4<f32>(0.0, 0.0, 2.0, 1.0);
+    return out;
+  }
+
+  // Clamp billboard pixel radius so far offline stars remain crisp pinpoints and close stars don't blow out
+  let vp = max(vec2<f32>(1.0, 1.0), u.viewParams.xy);
+  let dpr = max(1.0, u.viewParams.z);
+  let worldRadius = sOut.worldPos.w;
+  let pxRadius = clamp((worldRadius * u.camUp.w * vp.y) / clipCenter.w, 2.2 * dpr, 32.0 * dpr);
+
+  let offsetNdc = vec2<f32>((q.x * pxRadius * 2.0) / vp.x, (q.y * pxRadius * 2.0) / vp.y);
+  out.pos = vec4<f32>(clipCenter.xy + offsetNdc * clipCenter.w, clipCenter.z, clipCenter.w);
+  out.local = q;
+
+  let isLight = u.timeParams.y > 0.5;
+  let isAgent = sIn.info.x > 0.5;
+  let statusCode = sIn.info.y;
+  let flags = u32(sIn.info.w + 0.5);
+  let isMe = (flags & 1u) != 0u;
+  let hue = sIn.pulse.z;
+
+  var rgb = vec3<f32>(1.0, 1.0, 1.0);
+  if (!isLight) {
+    if (isMe) {
+      rgb = vec3<f32>(0.36, 0.74, 1.0);
+    } else if (isAgent) {
+      if (statusCode >= 2.5) {
+        rgb = vec3<f32>(1.0, 0.84, 0.42);
+      } else if (statusCode >= 1.5) {
+        rgb = vec3<f32>(0.96, 0.72, 0.30);
+      } else {
+        // Offline agent: quiet warm bronze-amber star
+        rgb = vec3<f32>(0.72, 0.54, 0.28);
+      }
+    } else {
+      if (statusCode >= 2.5) {
+        // Active human: radiant warm-white / cyan starlight
+        rgb = mix(vec3<f32>(0.90, 0.97, 1.0), vec3<f32>(1.0, 0.96, 0.88), hue);
+      } else if (statusCode >= 1.5) {
+        // Online human: crisp silver-blue star
+        rgb = mix(vec3<f32>(0.76, 0.88, 1.0), vec3<f32>(0.88, 0.86, 1.0), hue);
+      } else if (statusCode >= 0.5) {
+        // Away human: soft warm ivory
+        rgb = vec3<f32>(0.78, 0.74, 0.66);
+      } else {
+        // Offline human: cool celestial blue-slate pinpoint
+        rgb = mix(vec3<f32>(0.42, 0.54, 0.74), vec3<f32>(0.54, 0.50, 0.70), hue);
+      }
+    }
+  } else {
+    if (isMe) {
+      rgb = vec3<f32>(0.10, 0.42, 0.92);
+    } else if (isAgent) {
+      if (statusCode >= 2.5) {
+        rgb = vec3<f32>(0.82, 0.44, 0.02);
+      } else if (statusCode >= 1.5) {
+        rgb = vec3<f32>(0.72, 0.42, 0.08);
+      } else {
+        rgb = vec3<f32>(0.62, 0.46, 0.24);
+      }
+    } else {
+      if (statusCode >= 2.5) {
+        rgb = vec3<f32>(0.05, 0.14, 0.28);
+      } else if (statusCode >= 1.5) {
+        rgb = vec3<f32>(0.14, 0.24, 0.40);
+      } else if (statusCode >= 0.5) {
+        rgb = vec3<f32>(0.38, 0.36, 0.34);
+      } else {
+        rgb = vec3<f32>(0.46, 0.50, 0.58);
+      }
+    }
+  }
+
+  let brightness = sOut.visual.x;
+  let flare = sOut.visual.z;
+  out.color = vec4<f32>(rgb, clamp(brightness * vis, 0.0, 2.0));
+  out.params = vec4<f32>(select(0.0, 1.0, isAgent), flare, sIn.info.w, statusCode);
+  return out;
+}
+
+@fragment
+fn fs(in: StarVsOut) -> @location(0) vec4<f32> {
+  let p = in.local;
+  let r = length(p);
+  if (r > 1.0) {
+    discard;
+  }
+
+  let isLight = u.timeParams.y > 0.5;
+  let isAgent = in.params.x > 0.5;
+  let flare = in.params.y;
+  let flags = u32(in.params.z + 0.5);
+  let statusCode = in.params.w;
+  let isMe = (flags & 1u) != 0u;
+  let isCenter = (flags & 4u) != 0u;
+
+  var intensity = 0.0;
+  var coreHot = 0.0;
+
+  if (isAgent) {
+    // Crisp 4-point diffraction star + diamond core for agents
+    let ax = abs(p.x);
+    let ay = abs(p.y);
+    let diamond = ax + ay;
+    let core = smoothstep(0.30, 0.03, diamond);
+    let spikeH = exp(-ay * 22.0) * exp(-ax * 3.8);
+    let spikeV = exp(-ax * 22.0) * exp(-ay * 3.8);
+    let halo = exp(-r * r * 10.5) * 0.30;
+    intensity = core + (spikeH + spikeV) * 0.68 + halo;
+    coreHot = smoothstep(0.18, 0.0, diamond);
+  } else {
+    // Classic Airy-disc stellar core + delicate radial corona for humans
+    let core = exp(-r * r * 34.0);
+    let halo = exp(-r * r * 9.5) * select(0.32, 0.18, statusCode < 0.5);
+    let glint = (exp(-abs(p.y) * 28.0) * exp(-abs(p.x) * 5.2) + exp(-abs(p.x) * 28.0) * exp(-abs(p.y) * 5.2)) *
+      select(0.0, 0.28, statusCode >= 2.5);
+    intensity = core + halo + glint;
+    coreHot = exp(-r * r * 56.0);
+  }
+
+  // Shockwave pulse ring for live events
+  if (flare > 0.02) {
+    let ringR = 0.25 + (1.0 - flare) * 0.68;
+    let ring = smoothstep(0.09, 0.0, abs(r - ringR)) * flare * 0.9;
+    intensity += ring;
+  }
+
+  // Selection or "Find me" astrometric reticle ring
+  if (isCenter || isMe) {
+    let reticleR = select(0.76, 0.84, isCenter);
+    let ring = smoothstep(0.065, 0.0, abs(r - reticleR)) * 0.85;
+    intensity += ring;
+  }
+
+  let alpha = clamp(intensity * in.color.a, 0.0, 1.0);
+  if (alpha < 0.005) {
+    discard;
+  }
+
+  let finalRgb = select(
+    mix(in.color.rgb, vec3<f32>(1.0, 0.99, 0.97), clamp(coreHot * 0.72, 0.0, 0.82)),
+    in.color.rgb,
+    isLight
+  );
+
+  return vec4<f32>(finalRgb * alpha, alpha);
+}
+`;
+var GalaxyWebGpuEngine = class GalaxyWebGpuEngine {
+	canvas;
+	device;
+	context;
+	format;
+	uniformBuffer;
+	starInBuffer;
+	starOutBuffer;
+	arcInBuffer;
+	computePipeline;
+	nebulaPipeline;
+	arcPipelineDark;
+	arcPipelineLight;
+	starPipelineDark;
+	starPipelineLight;
+	computeBindGroup;
+	nebulaBindGroup;
+	arcBindGroupDark;
+	arcBindGroupLight;
+	starBindGroupDark;
+	starBindGroupLight;
+	starCapacity = 256;
+	arcCapacity = 256;
+	starCount = 0;
+	arcCount = 0;
+	snapshot = null;
+	focus = null;
+	options;
+	camera = {
+		yaw: .45,
+		pitch: .72,
+		distance: 2.35,
+		targetX: 0,
+		targetY: 0,
+		targetZ: 0
+	};
+	targetCamera = { ...this.camera };
+	startWallMs = performance.now();
+	simTimeSec = 0;
+	lastFrameMs = performance.now();
+	lastViewProj = /* @__PURE__ */ new Float32Array(16);
+	widthCss = 1;
+	heightCss = 1;
+	dpr = 1;
+	destroyed = false;
+	uniformData = new Float32Array(UNIFORM_BYTES / 4);
+	constructor(canvas, device, context, format, options) {
+		this.canvas = canvas;
+		this.device = device;
+		this.context = context;
+		this.format = format;
+		this.options = { ...options };
+		this.uniformBuffer = device.createBuffer({
+			size: UNIFORM_BYTES,
+			usage: GPU_BUFFER_USAGE.UNIFORM | GPU_BUFFER_USAGE.COPY_DST
+		});
+		this.starInBuffer = device.createBuffer({
+			size: this.starCapacity * STAR_IN_FLOATS * 4,
+			usage: GPU_BUFFER_USAGE.STORAGE | GPU_BUFFER_USAGE.COPY_DST
+		});
+		this.starOutBuffer = device.createBuffer({
+			size: this.starCapacity * STAR_OUT_FLOATS * 4,
+			usage: GPU_BUFFER_USAGE.STORAGE | GPU_BUFFER_USAGE.COPY_DST
+		});
+		this.arcInBuffer = device.createBuffer({
+			size: this.arcCapacity * ARC_IN_FLOATS * 4,
+			usage: GPU_BUFFER_USAGE.STORAGE | GPU_BUFFER_USAGE.COPY_DST
+		});
+		const computeMod = device.createShaderModule({
+			label: "galaxy-compute",
+			code: GALAXY_COMPUTE_WGSL
+		});
+		const nebulaMod = device.createShaderModule({
+			label: "galaxy-nebula",
+			code: GALAXY_NEBULA_WGSL
+		});
+		const arcMod = device.createShaderModule({
+			label: "galaxy-arc",
+			code: GALAXY_ARC_WGSL
+		});
+		const starMod = device.createShaderModule({
+			label: "galaxy-star",
+			code: GALAXY_STAR_WGSL
+		});
+		this.computePipeline = device.createComputePipeline({
+			layout: "auto",
+			compute: {
+				module: computeMod,
+				entryPoint: "main"
+			}
+		});
+		this.nebulaPipeline = device.createRenderPipeline({
+			layout: "auto",
+			vertex: {
+				module: nebulaMod,
+				entryPoint: "vs"
+			},
+			fragment: {
+				module: nebulaMod,
+				entryPoint: "fs",
+				targets: [{ format }]
+			},
+			primitive: { topology: "triangle-list" }
+		});
+		const darkBlend = {
+			color: {
+				srcFactor: "one",
+				dstFactor: "one",
+				operation: "add"
+			},
+			alpha: {
+				srcFactor: "one",
+				dstFactor: "one-minus-src-alpha",
+				operation: "add"
+			}
+		};
+		const lightBlend = {
+			color: {
+				srcFactor: "one",
+				dstFactor: "one-minus-src-alpha",
+				operation: "add"
+			},
+			alpha: {
+				srcFactor: "one",
+				dstFactor: "one-minus-src-alpha",
+				operation: "add"
+			}
+		};
+		this.arcPipelineDark = device.createRenderPipeline({
+			layout: "auto",
+			vertex: {
+				module: arcMod,
+				entryPoint: "vs"
+			},
+			fragment: {
+				module: arcMod,
+				entryPoint: "fs",
+				targets: [{
+					format,
+					blend: darkBlend
+				}]
+			},
+			primitive: { topology: "triangle-list" }
+		});
+		this.arcPipelineLight = device.createRenderPipeline({
+			layout: "auto",
+			vertex: {
+				module: arcMod,
+				entryPoint: "vs"
+			},
+			fragment: {
+				module: arcMod,
+				entryPoint: "fs",
+				targets: [{
+					format,
+					blend: lightBlend
+				}]
+			},
+			primitive: { topology: "triangle-list" }
+		});
+		this.starPipelineDark = device.createRenderPipeline({
+			layout: "auto",
+			vertex: {
+				module: starMod,
+				entryPoint: "vs"
+			},
+			fragment: {
+				module: starMod,
+				entryPoint: "fs",
+				targets: [{
+					format,
+					blend: darkBlend
+				}]
+			},
+			primitive: { topology: "triangle-list" }
+		});
+		this.starPipelineLight = device.createRenderPipeline({
+			layout: "auto",
+			vertex: {
+				module: starMod,
+				entryPoint: "vs"
+			},
+			fragment: {
+				module: starMod,
+				entryPoint: "fs",
+				targets: [{
+					format,
+					blend: lightBlend
+				}]
+			},
+			primitive: { topology: "triangle-list" }
+		});
+		this.rebuildBindGroups();
+	}
+	static async create(canvas, options) {
+		const gpu = getNavigatorGpu();
+		if (!gpu) return null;
+		const adapter = await gpu.requestAdapter({ powerPreference: "high-performance" }) ?? await gpu.requestAdapter();
+		if (!adapter || adapter.isFallbackAdapter === true) return null;
+		const device = await adapter.requestDevice();
+		if (!device) return null;
+		const context = canvas.getContext("webgpu");
+		if (!context) {
+			device.destroy();
+			return null;
+		}
+		const format = gpu.getPreferredCanvasFormat();
+		context.configure({
+			device,
+			format,
+			alphaMode: "premultiplied"
+		});
+		return new GalaxyWebGpuEngine(canvas, device, context, format, options);
+	}
+	rebuildBindGroups() {
+		this.computeBindGroup = this.device.createBindGroup({
+			layout: this.computePipeline.getBindGroupLayout(0),
+			entries: [
+				{
+					binding: 0,
+					resource: { buffer: this.uniformBuffer }
+				},
+				{
+					binding: 1,
+					resource: { buffer: this.starInBuffer }
+				},
+				{
+					binding: 2,
+					resource: { buffer: this.starOutBuffer }
+				}
+			]
+		});
+		this.nebulaBindGroup = this.device.createBindGroup({
+			layout: this.nebulaPipeline.getBindGroupLayout(0),
+			entries: [{
+				binding: 0,
+				resource: { buffer: this.uniformBuffer }
+			}]
+		});
+		const arcEntries = [
+			{
+				binding: 0,
+				resource: { buffer: this.uniformBuffer }
+			},
+			{
+				binding: 1,
+				resource: { buffer: this.starOutBuffer }
+			},
+			{
+				binding: 2,
+				resource: { buffer: this.arcInBuffer }
+			}
+		];
+		this.arcBindGroupDark = this.device.createBindGroup({
+			layout: this.arcPipelineDark.getBindGroupLayout(0),
+			entries: arcEntries
+		});
+		this.arcBindGroupLight = this.device.createBindGroup({
+			layout: this.arcPipelineLight.getBindGroupLayout(0),
+			entries: arcEntries
+		});
+		const starEntries = [
+			{
+				binding: 0,
+				resource: { buffer: this.uniformBuffer }
+			},
+			{
+				binding: 1,
+				resource: { buffer: this.starInBuffer }
+			},
+			{
+				binding: 2,
+				resource: { buffer: this.starOutBuffer }
+			}
+		];
+		this.starBindGroupDark = this.device.createBindGroup({
+			layout: this.starPipelineDark.getBindGroupLayout(0),
+			entries: starEntries
+		});
+		this.starBindGroupLight = this.device.createBindGroup({
+			layout: this.starPipelineLight.getBindGroupLayout(0),
+			entries: starEntries
+		});
+	}
+	setOptions(next) {
+		const prevMe = this.options.mePubkey;
+		this.options = {
+			...this.options,
+			...next
+		};
+		if (prevMe !== this.options.mePubkey && this.snapshot) this.uploadBuffers(this.snapshot, this.focus);
+	}
+	setData(snapshot, focus) {
+		this.snapshot = snapshot;
+		this.focus = focus;
+		if (this.destroyed) return;
+		this.uploadBuffers(snapshot, focus);
+	}
+	setFocus(focus) {
+		this.focus = focus;
+		if (this.destroyed || !this.snapshot) return;
+		this.uploadBuffers(this.snapshot, focus);
+	}
+	ensureCapacities(starsNeeded, arcsNeeded) {
+		let changed = false;
+		const clampedStars = Math.min(MAX_STAR_CAPACITY, Math.max(1, starsNeeded));
+		const clampedArcs = Math.min(MAX_ARC_CAPACITY, Math.max(1, arcsNeeded));
+		if (clampedStars > this.starCapacity) {
+			let nextCap = this.starCapacity;
+			while (nextCap < clampedStars) nextCap = Math.min(MAX_STAR_CAPACITY, nextCap * 2);
+			this.starInBuffer.destroy();
+			this.starOutBuffer.destroy();
+			this.starCapacity = nextCap;
+			this.starInBuffer = this.device.createBuffer({
+				size: this.starCapacity * STAR_IN_FLOATS * 4,
+				usage: GPU_BUFFER_USAGE.STORAGE | GPU_BUFFER_USAGE.COPY_DST
+			});
+			this.starOutBuffer = this.device.createBuffer({
+				size: this.starCapacity * STAR_OUT_FLOATS * 4,
+				usage: GPU_BUFFER_USAGE.STORAGE | GPU_BUFFER_USAGE.COPY_DST
+			});
+			changed = true;
+		}
+		if (clampedArcs > this.arcCapacity) {
+			let nextCap = this.arcCapacity;
+			while (nextCap < clampedArcs) nextCap = Math.min(MAX_ARC_CAPACITY, nextCap * 2);
+			this.arcInBuffer.destroy();
+			this.arcCapacity = nextCap;
+			this.arcInBuffer = this.device.createBuffer({
+				size: this.arcCapacity * ARC_IN_FLOATS * 4,
+				usage: GPU_BUFFER_USAGE.STORAGE | GPU_BUFFER_USAGE.COPY_DST
+			});
+			changed = true;
+		}
+		if (changed) this.rebuildBindGroups();
+	}
+	uploadBuffers(snapshot, focus) {
+		const starCount = Math.min(MAX_STAR_CAPACITY, snapshot.stars.length);
+		const arcCount = Math.min(MAX_ARC_CAPACITY, snapshot.arcs.length);
+		this.ensureCapacities(starCount, arcCount);
+		this.starCount = starCount;
+		this.arcCount = arcCount;
+		const nowMs = Date.now();
+		const mePk = this.options.mePubkey;
+		if (starCount > 0) {
+			const starBuf = new Float32Array(starCount * STAR_IN_FLOATS);
+			for (let i = 0; i < starCount; i++) {
+				const s = snapshot.stars[i];
+				const o = i * STAR_IN_FLOATS;
+				const statusCode = s.status === "active" ? 3 : s.status === "online" ? 2 : s.status === "away" ? 1 : 0;
+				let flags = 0;
+				if (mePk && s.pubkey === mePk) flags |= 1;
+				if (s.traceDegree > 0) flags |= 2;
+				if (focus) {
+					if (i === focus.centerIndex) flags |= 4;
+					if (focus.primaryIndices.has(i)) flags |= 8;
+					if (focus.secondaryIndices.has(i)) flags |= 16;
+				}
+				const pulseAgeSec = s.lastPulseMs > 0 ? (nowMs - s.lastPulseMs) / 1e3 : -1;
+				const traceNorm = Math.min(1, Math.log1p(s.traceDegree) / Math.log(24));
+				const hue = s.neighborhoodGroup >= 0 ? s.neighborhoodGroup % 16 / 16 : i * .6180339 % 1;
+				const seed = (Number.parseInt(s.pubkey.slice(0, 6), 16) || i) / 0xffffff;
+				starBuf[o + 0] = s.x;
+				starBuf[o + 1] = s.y;
+				starBuf[o + 2] = s.z;
+				starBuf[o + 3] = s.prominence;
+				starBuf[o + 4] = s.orbitRadius;
+				starBuf[o + 5] = s.orbitSpeed;
+				starBuf[o + 6] = s.orbitPhase;
+				starBuf[o + 7] = s.orbitTilt;
+				starBuf[o + 8] = s.isAgent ? 1 : 0;
+				starBuf[o + 9] = statusCode;
+				starBuf[o + 10] = s.ownerIndex;
+				starBuf[o + 11] = flags;
+				starBuf[o + 12] = pulseAgeSec;
+				starBuf[o + 13] = traceNorm;
+				starBuf[o + 14] = hue;
+				starBuf[o + 15] = seed;
+			}
+			this.device.queue.writeBuffer(this.starInBuffer, 0, starBuf);
+		}
+		if (arcCount > 0) {
+			const arcBuf = new Float32Array(arcCount * ARC_IN_FLOATS);
+			for (let i = 0; i < arcCount; i++) {
+				const a = snapshot.arcs[i];
+				const o = i * ARC_IN_FLOATS;
+				const kindCode = a.kind === "citation" ? 3 : a.kind === "causal" ? 2 : a.kind === "bridge" ? 1 : 0;
+				const focusLevel = focus ? focus.primaryArcIndices.has(i) ? 2 : focus.secondaryArcIndices.has(i) ? 1 : 0 : 0;
+				const pulseBoost = a.lastTsMs > 0 && nowMs - a.lastTsMs < 45e3 ? Math.exp(-(nowMs - a.lastTsMs) / 2e4) : 0;
+				const phaseSeed = (i * .6180339887 % 1 + 1) % 1;
+				arcBuf[o + 0] = a.fromIndex;
+				arcBuf[o + 1] = a.toIndex;
+				arcBuf[o + 2] = kindCode;
+				arcBuf[o + 3] = a.archHeight;
+				arcBuf[o + 4] = a.strength;
+				arcBuf[o + 5] = phaseSeed;
+				arcBuf[o + 6] = focusLevel;
+				arcBuf[o + 7] = pulseBoost;
+			}
+			this.device.queue.writeBuffer(this.arcInBuffer, 0, arcBuf);
+		}
+	}
+	resize(widthCss, heightCss, dpr) {
+		if (this.destroyed) return;
+		this.widthCss = Math.max(1, widthCss);
+		this.heightCss = Math.max(1, heightCss);
+		this.dpr = Math.min(2, Math.max(1, dpr));
+		const pxW = Math.max(1, Math.round(this.widthCss * this.dpr));
+		const pxH = Math.max(1, Math.round(this.heightCss * this.dpr));
+		if (this.canvas.width !== pxW || this.canvas.height !== pxH) {
+			this.canvas.width = pxW;
+			this.canvas.height = pxH;
+			this.context.configure({
+				device: this.device,
+				format: this.format,
+				alphaMode: "premultiplied"
+			});
+		}
+	}
+	orbitBy(deltaYaw, deltaPitch) {
+		this.targetCamera.yaw += deltaYaw;
+		this.targetCamera.pitch = Math.max(.1, Math.min(1.48, this.targetCamera.pitch + deltaPitch));
+	}
+	zoomBy(factor) {
+		this.targetCamera.distance = Math.max(.42, Math.min(4.8, this.targetCamera.distance * factor));
+	}
+	focusOnStar(star) {
+		if (!this.snapshot) return;
+		const [wx, wy, wz] = evaluateStarWorldPos(this.snapshot.stars, star.index, this.simTimeSec, this.options.reducedMotion);
+		this.targetCamera.targetX = wx;
+		this.targetCamera.targetY = wy;
+		this.targetCamera.targetZ = wz;
+		this.targetCamera.distance = Math.min(this.targetCamera.distance, 1.35);
+	}
+	resetCamera() {
+		this.targetCamera = {
+			yaw: .45,
+			pitch: .72,
+			distance: 2.35,
+			targetX: 0,
+			targetY: 0,
+			targetZ: 0
+		};
+	}
+	renderFrame(nowMs = performance.now()) {
+		if (this.destroyed || this.canvas.width < 1 || this.canvas.height < 1) return;
+		const dt = Math.min(.1, Math.max(.001, (nowMs - this.lastFrameMs) / 1e3));
+		this.lastFrameMs = nowMs;
+		this.simTimeSec = (nowMs - this.startWallMs) / 1e3;
+		if (this.options.autoOrbit && !this.options.reducedMotion) this.targetCamera.yaw += dt * .045;
+		const ease = 1 - Math.exp(-dt * 8.5);
+		this.camera.yaw += (this.targetCamera.yaw - this.camera.yaw) * ease;
+		this.camera.pitch += (this.targetCamera.pitch - this.camera.pitch) * ease;
+		this.camera.distance += (this.targetCamera.distance - this.camera.distance) * ease;
+		this.camera.targetX += (this.targetCamera.targetX - this.camera.targetX) * ease;
+		this.camera.targetY += (this.targetCamera.targetY - this.camera.targetY) * ease;
+		this.camera.targetZ += (this.targetCamera.targetZ - this.camera.targetZ) * ease;
+		const cosP = Math.cos(this.camera.pitch);
+		const sinP = Math.sin(this.camera.pitch);
+		const eyeX = this.camera.targetX + Math.cos(this.camera.yaw) * cosP * this.camera.distance;
+		const eyeY = this.camera.targetY + Math.sin(this.camera.yaw) * cosP * this.camera.distance;
+		const eyeZ = this.camera.targetZ + sinP * this.camera.distance;
+		const aspect = this.canvas.width / Math.max(1, this.canvas.height);
+		const fovRad = 46 * Math.PI / 180;
+		const proj = mat4Perspective(fovRad, aspect, .04, 40);
+		const { view, right, up } = mat4LookAt(eyeX, eyeY, eyeZ, this.camera.targetX, this.camera.targetY, this.camera.targetZ);
+		const viewProj = mat4Mul(proj, view);
+		const invViewProj = mat4Invert(viewProj);
+		this.lastViewProj = viewProj;
+		const starFilterCode = this.options.starFilter === "traced" ? 1 : this.options.starFilter === "online" ? 2 : 0;
+		const arcFilterCode = this.options.arcFilter === "causal" ? 1 : this.options.arcFilter === "citation" ? 2 : this.options.arcFilter === "fleet" ? 3 : 0;
+		const u = this.uniformData;
+		u.set(viewProj, 0);
+		u.set(invViewProj, 16);
+		u[32] = right[0];
+		u[33] = right[1];
+		u[34] = right[2];
+		u[35] = aspect;
+		u[36] = up[0];
+		u[37] = up[1];
+		u[38] = up[2];
+		u[39] = 1 / Math.tan(fovRad * .5);
+		u[40] = eyeX;
+		u[41] = eyeY;
+		u[42] = eyeZ;
+		u[43] = this.camera.distance;
+		u[44] = this.simTimeSec;
+		u[45] = this.options.isLight ? 1 : 0;
+		u[46] = this.focus ? 1 : 0;
+		u[47] = this.starCount;
+		u[48] = this.canvas.width;
+		u[49] = this.canvas.height;
+		u[50] = this.dpr;
+		u[51] = this.camera.yaw;
+		u[52] = starFilterCode;
+		u[53] = arcFilterCode;
+		u[54] = this.options.reducedMotion ? 1 : 0;
+		u[55] = this.arcCount;
+		this.device.queue.writeBuffer(this.uniformBuffer, 0, u);
+		const encoder = this.device.createCommandEncoder();
+		if (this.starCount > 0) {
+			const cpass = encoder.beginComputePass();
+			cpass.setPipeline(this.computePipeline);
+			cpass.setBindGroup(0, this.computeBindGroup);
+			cpass.dispatchWorkgroups(Math.ceil(this.starCount / 64));
+			cpass.end();
+		}
+		const viewTex = this.context.getCurrentTexture().createView();
+		const rpass = encoder.beginRenderPass({ colorAttachments: [{
+			view: viewTex,
+			loadOp: "clear",
+			storeOp: "store",
+			clearValue: this.options.isLight ? {
+				r: .96,
+				g: .955,
+				b: .94,
+				a: 1
+			} : {
+				r: .012,
+				g: .016,
+				b: .032,
+				a: 1
+			}
+		}] });
+		rpass.setPipeline(this.nebulaPipeline);
+		rpass.setBindGroup(0, this.nebulaBindGroup);
+		rpass.draw(3, 1, 0, 0);
+		if (this.arcCount > 0 && this.starCount > 0) {
+			rpass.setPipeline(this.options.isLight ? this.arcPipelineLight : this.arcPipelineDark);
+			rpass.setBindGroup(0, this.options.isLight ? this.arcBindGroupLight : this.arcBindGroupDark);
+			rpass.draw(ARC_VERTS_PER_INSTANCE, this.arcCount, 0, 0);
+		}
+		if (this.starCount > 0) {
+			rpass.setPipeline(this.options.isLight ? this.starPipelineLight : this.starPipelineDark);
+			rpass.setBindGroup(0, this.options.isLight ? this.starBindGroupLight : this.starBindGroupDark);
+			rpass.draw(6, this.starCount, 0, 0);
+		}
+		rpass.end();
+		this.device.queue.submit([encoder.finish()]);
+	}
+	/** Project a 3D world point to CSS pixel coordinates inside the canvas. */
+	projectWorld(wx, wy, wz) {
+		const m = this.lastViewProj;
+		const cx = m[0] * wx + m[4] * wy + m[8] * wz + m[12];
+		const cy = m[1] * wx + m[5] * wy + m[9] * wz + m[13];
+		const cz = m[2] * wx + m[6] * wy + m[10] * wz + m[14];
+		const cw = m[3] * wx + m[7] * wy + m[11] * wz + m[15];
+		if (cw <= .05) return null;
+		const ndcX = cx / cw;
+		const ndcY = cy / cw;
+		if (ndcX < -1.1 || ndcX > 1.1 || ndcY < -1.1 || ndcY > 1.1) return null;
+		return {
+			x: (ndcX * .5 + .5) * this.widthCss,
+			y: (.5 - ndcY * .5) * this.heightCss,
+			depth: cz / cw
+		};
+	}
+	/** Pick the nearest visible star within maxRadiusPx of CSS cursor coordinates. */
+	pickStarAt(cssX, cssY, maxRadiusPx = 18) {
+		if (!this.snapshot || this.starCount === 0) return null;
+		const stars = this.snapshot.stars;
+		let best = null;
+		let bestScore = 1e400;
+		for (let i = 0; i < this.starCount; i++) {
+			const s = stars[i];
+			if (this.options.starFilter === "traced" && s.traceDegree === 0 && !(this.focus && (i === this.focus.centerIndex || this.focus.primaryIndices.has(i)))) continue;
+			if (this.options.starFilter === "online" && s.status !== "active" && s.status !== "online" && !(this.focus && (i === this.focus.centerIndex || this.focus.primaryIndices.has(i)))) continue;
+			const [wx, wy, wz] = evaluateStarWorldPos(stars, i, this.simTimeSec, this.options.reducedMotion);
+			const p = this.projectWorld(wx, wy, wz);
+			if (!p) continue;
+			const dist = Math.hypot(p.x - cssX, p.y - cssY);
+			if (dist > maxRadiusPx) continue;
+			const score = dist - s.prominence * 2.5 - (s.traceDegree > 0 ? 1.5 : 0);
+			if (score < bestScore) {
+				bestScore = score;
+				best = s;
+			}
+		}
+		return best;
+	}
+	/** Project crisp overlay labels for focused constellation stars (and "Me" if enabled). */
+	getProjectedLabels(maxPeers = 9) {
+		if (!this.snapshot || this.starCount === 0) return [];
+		const stars = this.snapshot.stars;
+		const labels = [];
+		const added = /* @__PURE__ */ new Set();
+		const tryAdd = (index, isCenter, isPrimary, isMe) => {
+			if (added.has(index) || index < 0 || index >= this.starCount) return;
+			const s = stars[index];
+			const [wx, wy, wz] = evaluateStarWorldPos(stars, index, this.simTimeSec, this.options.reducedMotion);
+			const p = this.projectWorld(wx, wy, wz);
+			if (!p || p.x < 16 || p.x > this.widthCss - 16 || p.y < 16 || p.y > this.heightCss - 16) return;
+			added.add(index);
+			labels.push({
+				star: s,
+				x: p.x,
+				y: p.y,
+				isCenter,
+				isPrimary,
+				isMe
+			});
+		};
+		if (this.focus) {
+			tryAdd(this.focus.centerIndex, true, true, this.options.mePubkey === this.focus.centerPubkey);
+			let count = 0;
+			for (const link of this.focus.peers) {
+				if (count >= maxPeers) break;
+				tryAdd(link.peer.index, false, true, this.options.mePubkey === link.peer.pubkey);
+				count++;
+			}
+		}
+		if (this.options.mePubkey) {
+			const me = this.snapshot.starByPubkey.get(this.options.mePubkey);
+			if (me) tryAdd(me.index, false, false, true);
+		}
+		return labels;
+	}
+	destroy() {
+		if (this.destroyed) return;
+		this.destroyed = true;
+		try {
+			this.uniformBuffer.destroy();
+			this.starInBuffer.destroy();
+			this.starOutBuffer.destroy();
+			this.arcInBuffer.destroy();
+			this.context.unconfigure?.();
+			this.device.destroy();
+		} catch {}
+	}
+};
+// src/art-galaxy.tsx
+var HEX64$1 = /^[0-9a-f]{64}$/;
+var TRACE_KINDS = /* @__PURE__ */ new Set([9, 1111]);
+var PROFILE_KINDS = /* @__PURE__ */ new Set([0, 10100]);
+var PRESENCE_POLL_MS = 55e3;
+var REBUILD_DEBOUNCE_MS = 320;
+var MAX_TRACE_EVENTS = 18e3;
+function statusLabel(status) {
+	if (status === "active") return "Active now";
+	if (status === "online") return "Online";
+	if (status === "away") return "Away";
+	return "Offline";
+}
+function arcKindLabel(kind) {
+	if (kind === "citation") return "Citation";
+	if (kind === "causal") return "Causal";
+	if (kind === "bridge") return "Bridge";
+	return "Fleet";
+}
+function GalaxyVignette({ observer, compact = false, onControls }) {
+	const stageRef = React.useRef(null);
+	const canvasRef = React.useRef(null);
+	const engineRef = React.useRef(null);
+	const relayState = useRelayState();
+	const firehose = useFirehoseState();
+	const myKey = /pme=([0-9a-f]{64})/.exec(location.hash)?.[1] ?? relayState.pubkey ?? null;
+	const [isLight, setIsLight] = React.useState(() => isHostLightTheme());
+	const [starFilter, setStarFilter] = React.useState("all");
+	const [arcFilter, setArcFilter] = React.useState("all");
+	const [autoOrbit, setAutoOrbit] = React.useState(() => artPref.get("galaxy-orbit", "1") !== "0");
+	const [findMe, setFindMe] = React.useState(() => artPref.get("galaxy-me", "0") === "1");
+	const [gpuError, setGpuError] = React.useState(null);
+	const [gpuReady, setGpuReady] = React.useState(false);
+	const [loadingStage, setLoadingStage] = React.useState("Seeding star catalog…");
+	const [snapshot, setSnapshot] = React.useState(null);
+	const [hoveredKey, setHoveredKey] = React.useState(null);
+	const [pinnedKey, setPinnedKey] = React.useState(null);
+	const [labels, setLabels] = React.useState([]);
+	const [cacheEpoch, setCacheEpoch] = React.useState(0);
+	const catalogRef = React.useRef(/* @__PURE__ */ new Map());
+	const traceMapRef = React.useRef(/* @__PURE__ */ new Map());
+	const pulsesRef = React.useRef(/* @__PURE__ */ new Map());
+	const snapshotRef = React.useRef(null);
+	const focusRef = React.useRef(null);
+	const rebuildTimerRef = React.useRef(null);
+	const draggingRef = React.useRef({
+		active: false,
+		moved: false,
+		pointerId: -1,
+		lastX: 0,
+		lastY: 0
+	});
+	const reducedMotion = React.useMemo(() => {
+		if (typeof window === "undefined" || typeof window.matchMedia !== "function") return false;
+		return Boolean(window.matchMedia("(prefers-reduced-motion: reduce)")?.matches);
+	}, []);
+	const activeFocusKey = pinnedKey ?? hoveredKey;
+	const focus = React.useMemo(() => {
+		if (!snapshot || !activeFocusKey) return null;
+		return computeGalaxyFocus(snapshot, activeFocusKey);
+	}, [snapshot, activeFocusKey]);
+	React.useEffect(() => {
+		focusRef.current = focus;
+		engineRef.current?.setFocus(focus);
+	}, [focus]);
+	React.useEffect(() => {
+		const el = stageRef.current;
+		setIsLight(isHostLightTheme(el));
+		return subscribeHostTheme((next) => setIsLight(next), el);
+	}, []);
+	React.useEffect(() => {
+		engineRef.current?.setOptions({
+			isLight,
+			starFilter,
+			arcFilter,
+			autoOrbit,
+			reducedMotion,
+			mePubkey: findMe ? myKey : null
+		});
+	}, [
+		isLight,
+		starFilter,
+		arcFilter,
+		autoOrbit,
+		reducedMotion,
+		findMe,
+		myKey
+	]);
+	const rebuildNow = React.useCallback(() => {
+		if (rebuildTimerRef.current !== null) {
+			clearTimeout(rebuildTimerRef.current);
+			rebuildTimerRef.current = null;
+		}
+		const cat = catalogRef.current;
+		for (const pk of knownProfileKeys()) if (!cat.has(pk)) {
+			const p = observer.getProfileSummary(pk);
+			cat.set(pk, {
+				pubkey: pk,
+				name: p.name,
+				username: p.username,
+				isAgent: p.isAgent,
+				ownerPubkey: p.owner ?? null
+			});
+		}
+		for (const pk of knownNeighborhoodPeople()) if (HEX64$1.test(pk) && !cat.has(pk)) {
+			const p = observer.getProfileSummary(pk);
+			cat.set(pk, {
+				pubkey: pk,
+				name: p.name,
+				username: p.username,
+				isAgent: p.isAgent,
+				ownerPubkey: p.owner ?? null
+			});
+		}
+		const nowMs = Date.now();
+		const built = buildGalaxySnapshot({
+			catalog: cat,
+			traceEvents: [...traceMapRef.current.values()],
+			presence: presenceRoster(nowMs),
+			activeHumans: humanActiveRoster(nowMs),
+			activeAgents: agentRoster(nowMs),
+			pulses: pulsesRef.current,
+			getProfileSummary: observer.getProfileSummary,
+			getChannelName: observer.getChannelName,
+			viewerPubkey: myKey,
+			nowMs
+		});
+		snapshotRef.current = built;
+		setSnapshot(built);
+		const nextFocus = activeFocusKey ? computeGalaxyFocus(built, activeFocusKey) : null;
+		focusRef.current = nextFocus;
+		engineRef.current?.setData(built, nextFocus);
+	}, [
+		observer,
+		myKey,
+		activeFocusKey
+	]);
+	const scheduleRebuild = React.useCallback(() => {
+		if (rebuildTimerRef.current !== null) return;
+		rebuildTimerRef.current = setTimeout(() => {
+			rebuildTimerRef.current = null;
+			rebuildNow();
+		}, REBUILD_DEBOUNCE_MS);
+	}, [rebuildNow]);
+	React.useEffect(() => {
+		return () => {
+			if (rebuildTimerRef.current !== null) {
+				clearTimeout(rebuildTimerRef.current);
+				rebuildTimerRef.current = null;
+			}
+		};
+	}, []);
+	React.useEffect(() => {
+		return subscribeCacheCleared(() => {
+			catalogRef.current.clear();
+			traceMapRef.current.clear();
+			pulsesRef.current.clear();
+			setPinnedKey(null);
+			setHoveredKey(null);
+			setCacheEpoch((n) => n + 1);
+		});
+	}, []);
+	React.useEffect(() => {
+		const canvas = canvasRef.current;
+		const stage = stageRef.current;
+		if (!canvas || !stage) return;
+		let cancelled = false;
+		let rafId = 0;
+		let engine = null;
+		let ro = null;
+		let lastLabelSync = 0;
+		GalaxyWebGpuEngine.create(canvas, {
+			isLight: isHostLightTheme(stage),
+			starFilter,
+			arcFilter,
+			autoOrbit,
+			reducedMotion,
+			mePubkey: findMe ? myKey : null
+		}).then((created) => {
+			if (cancelled) {
+				created?.destroy();
+				return;
+			}
+			if (!created) {
+				setGpuError("Hardware WebGPU device unavailable on this display.");
+				return;
+			}
+			engine = created;
+			engineRef.current = created;
+			setGpuError(null);
+			setGpuReady(true);
+			const syncSize = () => {
+				const rect = stage.getBoundingClientRect();
+				created.resize(Math.max(1, rect.width), Math.max(1, rect.height), window.devicePixelRatio || 1);
+			};
+			syncSize();
+			if (snapshotRef.current) created.setData(snapshotRef.current, focusRef.current);
+			if (typeof ResizeObserver !== "undefined") {
+				ro = new ResizeObserver(syncSize);
+				ro.observe(stage);
+			} else window.addEventListener("resize", syncSize);
+			const tick = (now) => {
+				if (cancelled) return;
+				created.renderFrame(now);
+				if (now - lastLabelSync >= 60) {
+					lastLabelSync = now;
+					setLabels(created.getProjectedLabels(compact ? 6 : 10));
+				}
+				rafId = requestAnimationFrame(tick);
+			};
+			rafId = requestAnimationFrame(tick);
+		}).catch((err) => {
+			if (!cancelled) setGpuError(err instanceof Error ? err.message : "Could not initialize WebGPU.");
+		});
+		return () => {
+			cancelled = true;
+			if (rafId) cancelAnimationFrame(rafId);
+			ro?.disconnect();
+			engineRef.current = null;
+			engine?.destroy();
+		};
+	}, []);
+	React.useEffect(() => {
+		const ctrl = new AbortController();
+		let active = true;
+		const ingestProfileEvent = (e) => {
+			const rec = parseProfileCatalogEvent(e);
+			if (!rec) return false;
+			const prev = catalogRef.current.get(rec.pubkey);
+			if (prev && prev.isAgent === rec.isAgent && prev.ownerPubkey === rec.ownerPubkey && (prev.name || !rec.name)) return false;
+			catalogRef.current.set(rec.pubkey, {
+				pubkey: rec.pubkey,
+				name: rec.name ?? prev?.name,
+				username: rec.username ?? prev?.username,
+				isAgent: prev?.isAgent || rec.isAgent,
+				ownerPubkey: rec.ownerPubkey ?? prev?.ownerPubkey ?? null
+			});
+			return true;
+		};
+		const ingestTraceEvent = (e) => {
+			if (!TRACE_KINDS.has(e.kind)) return false;
+			if (traceMapRef.current.has(e.id)) return false;
+			if (traceMapRef.current.size >= MAX_TRACE_EVENTS) {
+				const oldestKey = traceMapRef.current.keys().next().value;
+				if (oldestKey) traceMapRef.current.delete(oldestKey);
+			}
+			traceMapRef.current.set(e.id, e);
+			return true;
+		};
+		rebuildNow();
+		const stopNb = followNeighborhoods(() => [...catalogRef.current.keys()], () => {
+			if (!active) return;
+			if (neighborhoodsReady()) regroupNeighborhoods([...catalogRef.current.keys()]);
+			scheduleRebuild();
+		});
+		const stopPresence = subscribePresence(() => scheduleRebuild());
+		const stopAgents = subscribeAgents((a) => {
+			pulsesRef.current.set(a.pubkey, Date.now());
+			scheduleRebuild();
+		});
+		const stopHuman = subscribeHumanActivity((pk) => {
+			pulsesRef.current.set(pk, Date.now());
+			scheduleRebuild();
+		});
+		const stopProfiles = observer.subscribeProfiles(() => scheduleRebuild());
+		const stopLive = observer.subscribeLive((batch) => {
+			const now = Date.now();
+			let changed = false;
+			for (const e of batch) if (PROFILE_KINDS.has(e.kind)) {
+				if (ingestProfileEvent(e)) changed = true;
+			} else if (TRACE_KINDS.has(e.kind)) {
+				pulsesRef.current.set(e.pubkey, now);
+				if (ingestTraceEvent(e)) changed = true;
+			} else if (e.kind === 7 || e.kind === 20002 || e.kind === 40002) {
+				pulsesRef.current.set(e.pubkey, now);
+				changed = true;
+			}
+			if (changed) scheduleRebuild();
+		});
+		(async () => {
+			const nowMs = Date.now();
+			const todayKey = localDayKey(localDayStartMs(nowMs));
+			const scopeKey = getCurrentCommunityScopeKey() ?? void 0;
+			try {
+				const cached = await readCachedDay(todayKey, scopeKey);
+				if (active && cached?.events?.length) {
+					for (const ev of cached.events) ingestTraceEvent(ev);
+					rebuildNow();
+				}
+			} catch {}
+			if (!active || ctrl.signal.aborted) return;
+			setLoadingStage("Loading 24h traces & full roster…");
+			const sinceSec = Math.floor((nowMs - DAY_MS) / 1e3);
+			const untilSec = Math.floor(nowMs / 1e3);
+			const tracePromise = observer.queryEventsPaged({
+				kinds: [9, 1111],
+				since: sinceSec,
+				until: untilSec,
+				limit: 1e3
+			}, {
+				maxEvents: 1e4,
+				timeoutMs: 35e3,
+				signal: ctrl.signal
+			}).then((evs) => {
+				if (!active || ctrl.signal.aborted) return;
+				for (const ev of evs) ingestTraceEvent(ev);
+				scheduleRebuild();
+			}).catch(() => {});
+			const profilePromise = observer.queryEventsPaged({
+				kinds: [0, 10100],
+				limit: 1e3
+			}, {
+				maxEvents: 14e3,
+				timeoutMs: 4e4,
+				signal: ctrl.signal
+			}).then((evs) => {
+				if (!active || ctrl.signal.aborted) return;
+				for (const ev of evs) ingestProfileEvent(ev);
+				scheduleRebuild();
+			}).catch(() => {});
+			await Promise.all([tracePromise, profilePromise]);
+			if (!active || ctrl.signal.aborted) return;
+			const sampleKeys = [...catalogRef.current.keys()].slice(0, 600);
+			if (sampleKeys.length) observer.ensureProfiles(sampleKeys);
+			setLoadingStage("");
+			rebuildNow();
+			const humanKeys = [...catalogRef.current.values()].filter((r) => !r.isAgent).map((r) => r.pubkey);
+			if (humanKeys.length) observer.pollPresenceForAuthors(humanKeys, ctrl.signal).then(() => {
+				if (active) scheduleRebuild();
+			});
+		})();
+		const pollTimer = setInterval(() => {
+			if (typeof document !== "undefined" && document.hidden) return;
+			const humanKeys = [...catalogRef.current.values()].filter((r) => !r.isAgent).map((r) => r.pubkey);
+			if (humanKeys.length) observer.pollPresenceForAuthors(humanKeys, ctrl.signal).then(() => {
+				if (active) scheduleRebuild();
+			});
+		}, PRESENCE_POLL_MS);
+		return () => {
+			active = false;
+			ctrl.abort();
+			clearInterval(pollTimer);
+			stopLive();
+			stopProfiles();
+			stopHuman();
+			stopAgents();
+			stopPresence();
+			stopNb();
+		};
+	}, [
+		observer,
+		firehose.status === "live",
+		cacheEpoch,
+		rebuildNow,
+		scheduleRebuild
+	]);
+	const toggleFindMe = React.useCallback(() => {
+		setFindMe((prev) => {
+			const next = !prev;
+			artPref.set("galaxy-me", next ? "1" : "0");
+			if (next && myKey && snapshotRef.current) {
+				const me = snapshotRef.current.starByPubkey.get(myKey);
+				if (me) {
+					setPinnedKey(myKey);
+					engineRef.current?.focusOnStar(me);
+				}
+			}
+			return next;
+		});
+	}, [myKey]);
+	const toggleAutoOrbit = React.useCallback(() => {
+		setAutoOrbit((prev) => {
+			const next = !prev;
+			artPref.set("galaxy-orbit", next ? "1" : "0");
+			return next;
+		});
+	}, []);
+	const resetView = React.useCallback(() => {
+		setPinnedKey(null);
+		setHoveredKey(null);
+		engineRef.current?.resetCamera();
+	}, []);
+	React.useEffect(() => {
+		onControls(/* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", {
+			className: "bv-trace-seg",
+			role: "group",
+			"aria-label": "Galaxy stars"
+		}, [
+			["all", "All"],
+			["traced", "Traced"],
+			["online", "Online"]
+		].map(([id, label]) => /* @__PURE__ */ React.createElement("button", {
+			key: id,
+			type: "button",
+			className: `bv-trace-seg-btn${starFilter === id ? " on" : ""}`,
+			"aria-pressed": starFilter === id,
+			onClick: () => setStarFilter(id)
+		}, label))), /* @__PURE__ */ React.createElement("span", {
+			className: "bv-bar-sep",
+			"aria-hidden": true
+		}), /* @__PURE__ */ React.createElement("div", {
+			className: "bv-trace-seg",
+			role: "group",
+			"aria-label": "Galaxy trace arcs"
+		}, [
+			["all", "All traces"],
+			["causal", "Causal"],
+			["citation", "Citations"],
+			["fleet", "Fleet"]
+		].map(([id, label]) => /* @__PURE__ */ React.createElement("button", {
+			key: id,
+			type: "button",
+			className: `bv-trace-seg-btn${arcFilter === id ? " on" : ""}`,
+			"aria-pressed": arcFilter === id,
+			onClick: () => setArcFilter(id)
+		}, label))), /* @__PURE__ */ React.createElement("span", {
+			className: "bv-bar-sep",
+			"aria-hidden": true
+		}), /* @__PURE__ */ React.createElement("button", {
+			type: "button",
+			className: `bv-btn${findMe ? " on" : ""}`,
+			"aria-pressed": findMe,
+			disabled: !myKey,
+			onClick: toggleFindMe,
+			title: "Highlight and focus your star (M)"
+		}, "Find me"), /* @__PURE__ */ React.createElement("button", {
+			type: "button",
+			className: `bv-btn${autoOrbit ? " on" : ""}`,
+			"aria-pressed": autoOrbit,
+			onClick: toggleAutoOrbit,
+			title: "Toggle gentle orbital drift (Space)"
+		}, "Orbit"), /* @__PURE__ */ React.createElement("button", {
+			type: "button",
+			className: "bv-btn",
+			onClick: resetView,
+			title: "Reset camera and clear selection (R)"
+		}, "Reset")));
+	}, [
+		onControls,
+		starFilter,
+		arcFilter,
+		findMe,
+		myKey,
+		autoOrbit,
+		toggleFindMe,
+		toggleAutoOrbit,
+		resetView
+	]);
+	React.useEffect(() => {
+		return () => onControls(null);
+	}, [onControls]);
+	React.useEffect(() => {
+		const onKey = (e) => {
+			if (!isEventInPluginScope(e, stageRef.current)) return;
+			if (e.metaKey || e.ctrlKey || e.altKey || isEditableTarget(e.target)) return;
+			if (e.key === "Escape") {
+				setPinnedKey(null);
+				setHoveredKey(null);
+				return;
+			}
+			if (e.repeat) return;
+			const k = e.key.toLowerCase();
+			if (k === "r") resetView();
+			else if (k === "m" && myKey) toggleFindMe();
+			else if (e.key === " ") {
+				e.preventDefault();
+				toggleAutoOrbit();
+			}
+		};
+		window.addEventListener("keydown", onKey);
+		return () => window.removeEventListener("keydown", onKey);
+	}, [
+		resetView,
+		toggleFindMe,
+		toggleAutoOrbit,
+		myKey
+	]);
+	const onPointerDown = (e) => {
+		if (e.button !== 0) return;
+		draggingRef.current = {
+			active: true,
+			moved: false,
+			pointerId: e.pointerId,
+			lastX: e.clientX,
+			lastY: e.clientY
+		};
+		try {
+			e.currentTarget.setPointerCapture(e.pointerId);
+		} catch {}
+	};
+	const onPointerMove = (e) => {
+		const d = draggingRef.current;
+		if (d.active) {
+			const dx = e.clientX - d.lastX;
+			const dy = e.clientY - d.lastY;
+			if (Math.hypot(dx, dy) > 2) d.moved = true;
+			d.lastX = e.clientX;
+			d.lastY = e.clientY;
+			engineRef.current?.orbitBy(-dx * .006, dy * .005);
+			return;
+		}
+		const rect = e.currentTarget.getBoundingClientRect();
+		const picked = engineRef.current?.pickStarAt(e.clientX - rect.left, e.clientY - rect.top, 18) ?? null;
+		setHoveredKey((cur) => cur === (picked?.pubkey ?? null) ? cur : picked?.pubkey ?? null);
+	};
+	const onPointerUp = (e) => {
+		const d = draggingRef.current;
+		if (!d.active) return;
+		d.active = false;
+		try {
+			e.currentTarget.releasePointerCapture(d.pointerId);
+		} catch {}
+		if (!d.moved) {
+			const rect = e.currentTarget.getBoundingClientRect();
+			const picked = engineRef.current?.pickStarAt(e.clientX - rect.left, e.clientY - rect.top, 18) ?? null;
+			if (picked) {
+				setPinnedKey(picked.pubkey);
+				engineRef.current?.focusOnStar(picked);
+				observer.ensureProfiles([picked.pubkey]);
+			} else setPinnedKey(null);
+		}
+	};
+	const onPointerLeave = () => {
+		if (!draggingRef.current.active) setHoveredKey(null);
+	};
+	const onWheel = (e) => {
+		e.preventDefault();
+		const factor = Math.exp(Math.max(-240, Math.min(240, e.deltaY)) * .0014);
+		engineRef.current?.zoomBy(factor);
+	};
+	const onDoubleClick = () => {
+		resetView();
+	};
+	const hopToStar = (star) => {
+		setPinnedKey(star.pubkey);
+		engineRef.current?.focusOnStar(star);
+		observer.ensureProfiles([star.pubkey]);
+	};
+	const stats = snapshot?.stats;
+	const focusStar = focus && snapshot ? snapshot.stars[focus.centerIndex] : null;
+	const adapterLabel = getWebGpuAdapterLabel() ?? "WebGPU";
+	const nowMs = Date.now();
+	return /* @__PURE__ */ React.createElement("div", {
+		className: `bv-galx${isLight ? " light" : " dark"}`,
+		ref: stageRef
+	}, /* @__PURE__ */ React.createElement("canvas", {
+		ref: canvasRef,
+		className: "bv-galx-canvas",
+		"aria-label": "Galaxy: WebGPU 3D cosmos of all people, agents, and traced causal connections",
+		onPointerDown,
+		onPointerMove,
+		onPointerUp,
+		onPointerLeave,
+		onWheel,
+		onDoubleClick
+	}), /* @__PURE__ */ React.createElement("div", {
+		className: "bv-galx-labels",
+		"aria-hidden": true
+	}, labels.map((lbl) => /* @__PURE__ */ React.createElement("span", {
+		key: lbl.star.pubkey,
+		className: `bv-galx-lbl${lbl.isCenter ? " center" : ""}${lbl.star.isAgent ? " agent" : ""}${lbl.isMe ? " me" : ""}`,
+		style: { transform: `translate(${lbl.x.toFixed(1)}px, ${(lbl.y - 12).toFixed(1)}px)` }
+	}, lbl.star.name))), gpuError && /* @__PURE__ */ React.createElement("div", {
+		className: "bv-galx-error",
+		role: "alert"
+	}, /* @__PURE__ */ React.createElement("strong", null, "WebGPU unavailable"), /* @__PURE__ */ React.createElement("span", null, gpuError)), /* @__PURE__ */ React.createElement("div", {
+		className: "bv-galx-hud",
+		role: "status",
+		"aria-label": "Galaxy telemetry"
+	}, /* @__PURE__ */ React.createElement("div", { className: "bv-galx-hud-row" }, /* @__PURE__ */ React.createElement("span", { className: "bv-galx-badge" }, adapterLabel), stats ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("span", { className: "bv-galx-metric" }, /* @__PURE__ */ React.createElement("strong", null, stats.humans.toLocaleString()), " people"), /* @__PURE__ */ React.createElement("span", {
+		className: "bv-galx-sep",
+		"aria-hidden": true
+	}, "·"), /* @__PURE__ */ React.createElement("span", { className: "bv-galx-metric agent" }, /* @__PURE__ */ React.createElement("strong", null, stats.agents.toLocaleString()), " agents"), /* @__PURE__ */ React.createElement("span", {
+		className: "bv-galx-sep",
+		"aria-hidden": true
+	}, "·"), /* @__PURE__ */ React.createElement("span", { className: "bv-galx-metric" }, /* @__PURE__ */ React.createElement("strong", null, (stats.active + stats.online).toLocaleString()), " online"), /* @__PURE__ */ React.createElement("span", {
+		className: "bv-galx-sep",
+		"aria-hidden": true
+	}, "·"), /* @__PURE__ */ React.createElement("span", { className: "bv-galx-metric offline" }, /* @__PURE__ */ React.createElement("strong", null, stats.offline.toLocaleString()), " offline"), /* @__PURE__ */ React.createElement("span", {
+		className: "bv-galx-sep",
+		"aria-hidden": true
+	}, "·"), /* @__PURE__ */ React.createElement("span", { className: "bv-galx-metric trace" }, /* @__PURE__ */ React.createElement("strong", null, (stats.causalArcs + stats.citationArcs).toLocaleString()), " traced links")) : /* @__PURE__ */ React.createElement("span", { className: "bv-galx-metric" }, gpuReady ? "Mapping galaxy…" : "Starting WebGPU…")), /* @__PURE__ */ React.createElement("div", { className: "bv-galx-legend" }, /* @__PURE__ */ React.createElement("span", { className: "bv-galx-key" }, /* @__PURE__ */ React.createElement("span", {
+		className: "bv-galx-dot human",
+		"aria-hidden": true
+	}), "Person"), /* @__PURE__ */ React.createElement("span", { className: "bv-galx-key" }, /* @__PURE__ */ React.createElement("span", {
+		className: "bv-galx-dot agent",
+		"aria-hidden": true
+	}), "Agent"), /* @__PURE__ */ React.createElement("span", { className: "bv-galx-key" }, /* @__PURE__ */ React.createElement("span", {
+		className: "bv-galx-dot offline",
+		"aria-hidden": true
+	}), "Offline"), /* @__PURE__ */ React.createElement("span", { className: "bv-galx-key" }, /* @__PURE__ */ React.createElement("span", {
+		className: "bv-galx-line causal",
+		"aria-hidden": true
+	}), "Trace"), /* @__PURE__ */ React.createElement("span", { className: "bv-galx-key" }, /* @__PURE__ */ React.createElement("span", {
+		className: "bv-galx-line citation",
+		"aria-hidden": true
+	}), "Citation"), loadingStage && /* @__PURE__ */ React.createElement("span", { className: "bv-galx-loading" }, loadingStage))), focus && focusStar && /* @__PURE__ */ React.createElement("aside", {
+		className: "bv-galx-card",
+		"aria-label": "Star constellation details"
+	}, /* @__PURE__ */ React.createElement("div", { className: "bv-galx-card-head" }, /* @__PURE__ */ React.createElement("div", { className: "bv-galx-card-title-wrap" }, /* @__PURE__ */ React.createElement("span", {
+		className: `bv-galx-status-dot ${focusStar.status}`,
+		"aria-hidden": true
+	}), /* @__PURE__ */ React.createElement("strong", { className: "bv-galx-card-title" }, focusStar.name), /* @__PURE__ */ React.createElement("span", { className: `bv-galx-kind-pill${focusStar.isAgent ? " agent" : ""}` }, focusStar.isAgent ? "Agent" : "Person")), pinnedKey && /* @__PURE__ */ React.createElement("button", {
+		type: "button",
+		className: "bv-galx-card-close",
+		"aria-label": "Unpin constellation",
+		onClick: () => setPinnedKey(null)
+	}, "×")), /* @__PURE__ */ React.createElement("div", { className: "bv-galx-card-meta" }, /* @__PURE__ */ React.createElement("span", null, statusLabel(focusStar.status)), focusStar.eventCount > 0 && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("span", { "aria-hidden": true }, "·"), /* @__PURE__ */ React.createElement("span", null, focusStar.eventCount, " events (24h)")), focusStar.lastActiveMs > 0 && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("span", { "aria-hidden": true }, "·"), /* @__PURE__ */ React.createElement("span", null, formatAgo(focusStar.lastActiveMs, nowMs)))), focus.owner && /* @__PURE__ */ React.createElement("div", { className: "bv-galx-card-row" }, /* @__PURE__ */ React.createElement("span", { className: "bv-galx-card-k" }, "Owner"), /* @__PURE__ */ React.createElement("button", {
+		type: "button",
+		className: "bv-galx-peer-chip",
+		onClick: () => hopToStar(focus.owner)
+	}, focus.owner.name)), focus.ownedAgents.length > 0 && /* @__PURE__ */ React.createElement("div", { className: "bv-galx-card-row" }, /* @__PURE__ */ React.createElement("span", { className: "bv-galx-card-k" }, "Agents (", focus.ownedAgents.length, ")"), /* @__PURE__ */ React.createElement("div", { className: "bv-galx-chips" }, focus.ownedAgents.slice(0, 6).map((ag) => /* @__PURE__ */ React.createElement("button", {
+		key: ag.pubkey,
+		type: "button",
+		className: "bv-galx-peer-chip agent",
+		onClick: () => hopToStar(ag)
+	}, ag.name)))), focus.peers.length > 0 ? /* @__PURE__ */ React.createElement("div", { className: "bv-galx-card-section" }, /* @__PURE__ */ React.createElement("div", { className: "bv-galx-card-k" }, "Traced connections (", focus.peers.length, ")"), /* @__PURE__ */ React.createElement("div", { className: "bv-galx-peer-list" }, focus.peers.slice(0, compact ? 5 : 8).map((link) => {
+		const chName = link.sampleChannelId ? observer.getChannelName(link.sampleChannelId) : void 0;
+		return /* @__PURE__ */ React.createElement("div", {
+			key: `${link.peer.pubkey}:${link.kind}`,
+			className: "bv-galx-peer-item"
+		}, /* @__PURE__ */ React.createElement("button", {
+			type: "button",
+			className: "bv-galx-peer-btn",
+			onClick: () => hopToStar(link.peer)
+		}, /* @__PURE__ */ React.createElement("span", { className: `bv-galx-dot-sm ${link.peer.isAgent ? "agent" : link.peer.status}` }), /* @__PURE__ */ React.createElement("span", { className: "bv-galx-peer-name" }, link.peer.name), /* @__PURE__ */ React.createElement("span", { className: `bv-galx-peer-kind ${link.kind}` }, arcKindLabel(link.kind), link.weight > 1 ? ` ×${link.weight}` : "")), link.sampleChannelId && observer.canNavigate() && /* @__PURE__ */ React.createElement("button", {
+			type: "button",
+			className: "bv-galx-open-btn",
+			title: chName ? `Open traced message in #${chName}` : "Open traced message in Buzz",
+			onClick: () => void observer.navigateToConversation(link.sampleChannelId, {
+				messageId: link.sampleEventId,
+				threadRootId: link.sampleThreadId
+			})
+		}, "↗"));
+	}))) : /* @__PURE__ */ React.createElement("div", { className: "bv-galx-card-empty" }, "No 24h traced arcs yet — rendered in catalog as ", statusLabel(focusStar.status).toLowerCase(), ".")));
+}
+// src/art-metal-events.ts
+var PRIVATE_ONLY_KINDS = /* @__PURE__ */ new Set([
+	1059,
+	30179,
+	30300,
+	30350,
+	30622,
+	41001
+]);
+var ARTIFACT_KINDS = /* @__PURE__ */ new Set([
+	1063,
+	1617,
+	1618,
+	1619,
+	1621,
+	1630,
+	1631,
+	1632,
+	1633,
+	30023,
+	30617,
+	30618,
+	30620,
+	30621,
+	30623,
+	40100,
+	45001,
+	45002,
+	45003,
+	45010,
+	45011,
+	48001,
+	48100,
+	48101,
+	48102,
+	48103,
+	48104,
+	48106
+]);
+var MESSAGE_KINDS = /* @__PURE__ */ new Set([
+	1,
+	5,
+	9,
+	1111,
+	24810,
+	40002,
+	40003,
+	40004,
+	40005,
+	40006,
+	40007,
+	40008,
+	40010,
+	40011,
+	40099
+]);
+var STATUS_KINDS = /* @__PURE__ */ new Set([
+	0,
+	3,
+	8e3,
+	8001,
+	8002,
+	8003,
+	9e3,
+	9001,
+	9002,
+	9005,
+	9007,
+	9008,
+	9009,
+	9021,
+	9022,
+	9030,
+	9031,
+	9032,
+	9033,
+	9035,
+	9036,
+	9040,
+	9041,
+	9042,
+	9043,
+	9044,
+	9050,
+	30315,
+	30382,
+	39e3,
+	39001,
+	39002,
+	39003,
+	39005,
+	39006,
+	39007,
+	39008,
+	39009
+]);
+var AGENT_TELEMETRY_KINDS = /* @__PURE__ */ new Set([
+	10100,
+	24200,
+	30174,
+	30175,
+	30176,
+	30177,
+	30178,
+	30180,
+	43001,
+	43002,
+	43003,
+	43004,
+	43005,
+	43006,
+	44200,
+	46001,
+	46002,
+	46003,
+	46004,
+	46005,
+	46006,
+	46007,
+	46010,
+	46011,
+	46012,
+	46020,
+	46030,
+	46031
+]);
+var KIND_LABELS = {
+	0: "Profile",
+	1: "Note",
+	3: "Contacts",
+	5: "Delete",
+	7: "Reaction",
+	9: "Message",
+	1059: "Encrypted DM",
+	1063: "File",
+	1111: "Reply",
+	9e3: "Add member",
+	9001: "Remove member",
+	9002: "Channel update",
+	9007: "Create channel",
+	10100: "Agent profile",
+	20001: "Presence",
+	20002: "Typing",
+	20003: "Agent online",
+	24810: "Huddle",
+	30023: "Note",
+	30177: "Managed agent",
+	30315: "User status",
+	30382: "Status",
+	40003: "Edit",
+	40004: "Pin",
+	40099: "System message",
+	40100: "Canvas",
+	44200: "Agent turn",
+	45010: "Artifact",
+	45011: "Artifact update"
+};
+/** Fast deterministic FNV-1a hash in [0, 1). */
+function hashUnit(seed) {
+	let h = 0x811c9dc5;
+	for (let i = 0; i < seed.length; i++) {
+		h ^= seed.charCodeAt(i);
+		h = Math.imul(h, 16777619) >>> 0;
+	}
+	return (h >>> 0) / 4294967296;
+}
+function extractChannelId(e) {
+	for (const tag of e.tags) if (tag[0] === "h" && tag[1]) return tag[1];
+	return null;
+}
+function isPrivateEvent(e, observer) {
+	if (PRIVATE_ONLY_KINDS.has(e.kind)) return true;
+	const ch = extractChannelId(e);
+	if (ch) {
+		if (observer.getChannelMeta(ch)?.visibility === "private") return true;
+	}
+	return false;
+}
+/**
+* Map any live Nostr event on the relay firehose to a normalized GPU signal.
+* Labels are always redacted for public viewing — channel names, private/DM
+* identities, and message contents are never exposed.
+*/
+function classifyLiveSignal(e, observer, jitterFn = Math.random) {
+	const ch = extractChannelId(e);
+	const profile = e.pubkey ? observer.getProfileSummary(e.pubkey) : void 0;
+	const isAgent = Boolean(profile?.isAgent) || isAgentEvent(e) || e.kind === 20003 || AGENT_TELEMETRY_KINDS.has(e.kind);
+	const priv = isPrivateEvent(e, observer);
+	let lane = "pulse";
+	let priority = "ambient";
+	if (priv) {
+		lane = "private";
+		priority = e.kind === 20001 || e.kind === 20002 || e.kind === 20003 ? "ambient" : "hero";
+	} else if (ARTIFACT_KINDS.has(e.kind)) {
+		lane = "artifact";
+		priority = "hero";
+	} else if (MESSAGE_KINDS.has(e.kind)) {
+		lane = "message";
+		priority = "hero";
+	} else if (e.kind === 7) {
+		lane = "reaction";
+		priority = "hero";
+	} else if (STATUS_KINDS.has(e.kind)) {
+		lane = "status";
+		priority = "hero";
+	} else if (AGENT_TELEMETRY_KINDS.has(e.kind)) {
+		lane = "agent";
+		priority = "hero";
+	} else if (e.kind === 20002) {
+		lane = "typing";
+		priority = "ambient";
+	} else if (e.kind === 20001 || e.kind === 20003) {
+		lane = "pulse";
+		priority = "ambient";
+	} else if (isAgent) {
+		lane = "agent";
+		priority = "hero";
+	} else if (e.kind >= 2e4 && e.kind < 3e4) {
+		lane = "typing";
+		priority = "ambient";
+	} else {
+		lane = "pulse";
+		priority = "ambient";
+	}
+	const anchorKey = priv ? `priv:${ch ?? e.pubkey ?? e.id ?? "dm"}` : ch ?? e.pubkey ?? e.id ?? "relay";
+	const u0 = hashUnit(`x:${anchorKey}`);
+	const v0 = hashUnit(`y:${anchorKey}`);
+	const jSpread = priority === "hero" ? .22 : .14;
+	const jx = (jitterFn() - .5) * jSpread;
+	const jy = (jitterFn() - .5) * jSpread;
+	const seedX = Math.max(.08, Math.min(.92, .1 + u0 * .8 + jx));
+	const seedY = Math.max(.08, Math.min(.92, .1 + v0 * .8 + jy));
+	const theta = (u0 + (jitterFn() - .5) * .14) * Math.PI * 2;
+	const z = Math.max(-.9, Math.min(.9, (v0 * 2 - 1) * .84 + (jitterFn() - .5) * .22));
+	const rXY = Math.sqrt(Math.max(.001, 1 - z * z));
+	const dirX = Math.cos(theta) * rXY;
+	const dirY = z;
+	const dirZ = Math.sin(theta) * rXY;
+	let r = .6;
+	let g = .84;
+	let b = 1.18;
+	let energy = .24;
+	if (lane === "message") {
+		if (isAgent) {
+			r = 1.42;
+			g = 1.08;
+			b = .52;
+		} else {
+			r = 1.24;
+			g = 1.28;
+			b = 1.4;
+		}
+		energy = e.kind === 24810 ? 1 : .96;
+	} else if (lane === "artifact") {
+		r = .24;
+		g = .92;
+		b = 1.72;
+		energy = .94;
+	} else if (lane === "reaction") {
+		r = 1.65;
+		g = .82;
+		b = .18;
+		energy = .86;
+	} else if (lane === "status") {
+		r = 1.48;
+		g = 1.12;
+		b = .42;
+		energy = .88;
+	} else if (lane === "private") {
+		if (isAgent) {
+			r = 1.22;
+			g = .7;
+			b = 1.38;
+		} else {
+			r = .72;
+			g = .48;
+			b = 1.62;
+		}
+		energy = e.kind === 1059 ? .96 : MESSAGE_KINDS.has(e.kind) || ARTIFACT_KINDS.has(e.kind) ? .9 : e.kind === 20002 ? .46 : .34;
+	} else if (lane === "agent") {
+		r = 1.45;
+		g = .96;
+		b = .26;
+		energy = e.kind === 44200 ? .94 : .8;
+	} else if (lane === "typing") {
+		r = .28;
+		g = .86;
+		b = 1.24;
+		energy = .36;
+	} else {
+		r = .48;
+		g = .72;
+		b = 1.08;
+		energy = .2;
+	}
+	let label;
+	if (priv) {
+		if (e.kind === 1059) label = "Encrypted DM";
+		else if (e.kind === 20002) label = "Private typing";
+		else if (e.kind === 20001 || e.kind === 20003) label = "Private presence";
+		else if (isAgent) label = "Private agent activity";
+		else if (MESSAGE_KINDS.has(e.kind)) label = "Private message";
+		else if (ARTIFACT_KINDS.has(e.kind)) label = "Private artifact";
+		else label = "Private activity";
+	} else {
+		const named = KIND_LABELS[e.kind];
+		label = named ? e.kind === 9 && isAgent ? "Agent message" : e.kind === 45010 && isAgent ? "Agent artifact" : named : lane === "message" ? isAgent ? "Agent message" : "Message" : lane === "artifact" ? isAgent ? "Agent artifact" : "Artifact" : lane === "reaction" ? "Reaction" : lane === "status" ? "Status update" : lane === "agent" ? "Agent activity" : "Live activity";
+	}
+	return {
+		lane,
+		priority,
+		kind: e.kind,
+		r,
+		g,
+		b,
+		energy,
+		seedX,
+		seedY,
+		dirX,
+		dirY,
+		dirZ,
+		isPrivate: priv,
+		isAgent,
+		label
+	};
+}
+var HEX64 = /^[0-9a-f]{64}$/;
+var BUZZ_MSG_RE = /buzz:\/\/message\?([^\s<>)\]"']+)/gi;
+var BUZZ_CHAN_RE = /buzz:\/\/channel\/([0-9a-f-]{8,64})(?:\/([0-9a-f]{64}))?/gi;
+function clampField(v) {
+	return Math.max(.11, Math.min(.89, v));
+}
+function mapDiscToField(nx, ny) {
+	return [clampField(.5 + nx * .36), clampField(.5 + ny * .36)];
+}
+function pruneOldest(map, max) {
+	if (map.size <= max) return;
+	const excess = map.size - max;
+	let removed = 0;
+	for (const key of map.keys()) {
+		map.delete(key);
+		if (++removed >= excess) break;
+	}
+}
+/**
+* Resolves live relay events into real social-neighborhood coordinates and
+* verified causal/relational bridges (replies, mentions, citations, agent-owner
+* tethers, and cross-channel actor bridges) while keeping all labels strictly
+* redacted for public viewing.
+*/
+var RelationalTracker = class {
+	eventCoords = /* @__PURE__ */ new Map();
+	channelCoords = /* @__PURE__ */ new Map();
+	authorLastChannel = /* @__PURE__ */ new Map();
+	lookupNeighborhood;
+	constructor(lookupNeighborhood = neighborhoodOf) {
+		this.lookupNeighborhood = lookupNeighborhood;
+	}
+	resolvePersonField(pk, observer) {
+		if (!pk) return null;
+		const spot = this.lookupNeighborhood(pk);
+		if (spot) return mapDiscToField(spot[0], spot[1]);
+		const prof = observer.getProfileSummary(pk);
+		if (prof?.owner) {
+			const ownerSpot = this.lookupNeighborhood(prof.owner);
+			if (ownerSpot) return mapDiscToField(ownerSpot[0], ownerSpot[1]);
+		}
+		const last = this.authorLastChannel.get(pk);
+		if (last) return [last.x, last.y];
+		return null;
+	}
+	resolve(e, observer, jitterFn = Math.random, nowMs = Date.now()) {
+		const sig = classifyLiveSignal(e, observer, jitterFn);
+		const ch = extractChannelId(e);
+		const ownerPk = ownerOf(e) || (e.pubkey ? observer.getProfileSummary(e.pubkey)?.owner : void 0) || null;
+		let basePos = this.resolvePersonField(e.pubkey, observer);
+		if (!basePos && ownerPk) basePos = this.resolvePersonField(ownerPk, observer);
+		if (!basePos && e.kind === 1059) {
+			for (const t of e.tags) if (t[0] === "p" && t[1]) {
+				basePos = this.resolvePersonField(t[1], observer);
+				if (basePos) break;
+			}
+		}
+		if (!basePos && ch) {
+			const chPos = this.channelCoords.get(ch);
+			if (chPos) basePos = [chPos.x, chPos.y];
+		}
+		if (basePos) {
+			const spread = sig.priority === "hero" ? .085 : .065;
+			sig.seedX = clampField(basePos[0] + (jitterFn() - .5) * spread);
+			sig.seedY = clampField(basePos[1] + (jitterFn() - .5) * spread);
+		}
+		if (ch) {
+			const prevCh = this.channelCoords.get(ch);
+			if (prevCh) {
+				prevCh.x = prevCh.x * .78 + sig.seedX * .22;
+				prevCh.y = prevCh.y * .78 + sig.seedY * .22;
+				prevCh.ts = nowMs;
+			} else {
+				this.channelCoords.set(ch, {
+					x: sig.seedX,
+					y: sig.seedY,
+					ts: nowMs
+				});
+				pruneOldest(this.channelCoords, 400);
+			}
+		}
+		const bridges = [];
+		const seenTargets = /* @__PURE__ */ new Set();
+		const addBridge = (fromX, fromY, toX, toY, kind, strength) => {
+			if (bridges.length >= 2) return;
+			if (Math.hypot(toX - fromX, toY - fromY) < .045) return;
+			const key = `${Math.round(fromX * 40)},${Math.round(fromY * 40)}->${Math.round(toX * 40)},${Math.round(toY * 40)}`;
+			if (seenTargets.has(key)) return;
+			seenTargets.add(key);
+			bridges.push({
+				fromX: clampField(fromX),
+				fromY: clampField(fromY),
+				toX: clampField(toX),
+				toY: clampField(toY),
+				kind,
+				r: sig.r,
+				g: sig.g,
+				b: sig.b,
+				strength
+			});
+		};
+		if (sig.priority === "hero") {
+			let parentEventId = null;
+			for (const t of e.tags) if (t[0] === "request" && t[1]) {
+				parentEventId = t[1];
+				break;
+			}
+			if (!parentEventId) {
+				let fallbackE = null;
+				for (const t of e.tags) if (t[0] === "e" && t[1]) {
+					if (t[3] === "reply") {
+						parentEventId = t[1];
+						break;
+					}
+					if (!fallbackE) fallbackE = t[1];
+				}
+				if (!parentEventId) parentEventId = fallbackE;
+			}
+			if (parentEventId) {
+				const parent = this.eventCoords.get(parentEventId);
+				if (parent) {
+					if (e.kind === 7) addBridge(sig.seedX, sig.seedY, parent.x, parent.y, "reply", .85);
+					else addBridge(parent.x, parent.y, sig.seedX, sig.seedY, "reply", .96);
+				}
+			}
+			if (bridges.length < 2 && typeof e.content === "string" && e.content.includes("buzz://")) {
+				BUZZ_MSG_RE.lastIndex = 0;
+				let m;
+				while ((m = BUZZ_MSG_RE.exec(e.content)) !== null && bridges.length < 2) {
+					const qs = new URLSearchParams(m[1]);
+					const citedEv = qs.get("id") || qs.get("event");
+					const citedCh = qs.get("channel") || qs.get("h");
+					const evTarget = citedEv ? this.eventCoords.get(citedEv) : void 0;
+					const chTarget = citedCh ? this.channelCoords.get(citedCh) : void 0;
+					if (evTarget) addBridge(evTarget.x, evTarget.y, sig.seedX, sig.seedY, "citation", 1);
+					else if (chTarget) addBridge(chTarget.x, chTarget.y, sig.seedX, sig.seedY, "citation", .92);
+				}
+				BUZZ_CHAN_RE.lastIndex = 0;
+				while ((m = BUZZ_CHAN_RE.exec(e.content)) !== null && bridges.length < 2) {
+					const citedCh = m[1];
+					const chTarget = citedCh ? this.channelCoords.get(citedCh) : void 0;
+					if (chTarget) addBridge(chTarget.x, chTarget.y, sig.seedX, sig.seedY, "citation", .92);
+				}
+			}
+			if (bridges.length < 2) for (const t of e.tags) {
+				if (bridges.length >= 2) break;
+				if (t[0] === "p" && t[1] && t[1] !== e.pubkey && HEX64.test(t[1])) {
+					const targetPos = this.resolvePersonField(t[1], observer);
+					if (targetPos) addBridge(sig.seedX, sig.seedY, targetPos[0], targetPos[1], "mention", .88);
+				}
+			}
+			if (bridges.length < 2 && sig.isAgent && ownerPk && ownerPk !== e.pubkey) {
+				const ownerPos = this.resolvePersonField(ownerPk, observer);
+				if (ownerPos) addBridge(ownerPos[0], ownerPos[1], sig.seedX, sig.seedY, "agent-owner", .78);
+			}
+			if (bridges.length === 0 && e.pubkey && ch) {
+				const prevActor = this.authorLastChannel.get(e.pubkey);
+				if (prevActor && prevActor.channelId !== ch && nowMs - prevActor.ts < 6e5) addBridge(prevActor.x, prevActor.y, sig.seedX, sig.seedY, "actor", .68);
+			}
+		}
+		if (e.id && sig.priority === "hero") {
+			this.eventCoords.set(e.id, {
+				x: sig.seedX,
+				y: sig.seedY,
+				channelId: ch,
+				pubkey: e.pubkey,
+				ts: nowMs
+			});
+			pruneOldest(this.eventCoords, 500);
+		}
+		if (e.pubkey && ch) {
+			this.authorLastChannel.set(e.pubkey, {
+				channelId: ch,
+				x: sig.seedX,
+				y: sig.seedY,
+				ts: nowMs
+			});
+			pruneOldest(this.authorLastChannel, 400);
+		}
+		if (bridges.length > 0) sig.bridges = bridges;
+		return sig;
+	}
+};
+// src/art-resonator-audio.ts
+var RESONATOR_MUTE_PREF = "resonator-muted";
+/** Map normalized Resonator field coordinates [0, 1]^2 into stereo pan + acoustic depth cues. */
+function mapFieldToSpace(x, y) {
+	const cx = Number.isFinite(x) ? Math.max(0, Math.min(1, x)) : .5;
+	const cy = Number.isFinite(y) ? Math.max(0, Math.min(1, y)) : .5;
+	const pan = Math.max(-.88, Math.min(.88, (cx - .5) * 1.65));
+	const radial = Math.hypot(cx - .5, cy - .5) * 2;
+	const depth = Math.max(0, Math.min(1, radial));
+	return {
+		pan,
+		depth,
+		dryGain: 1 - depth * .28,
+		wetSend: .26 + depth * .48,
+		airCutoffMul: 1 - depth * .42
+	};
+}
+function clamp(v, lo, hi) {
+	return v < lo ? lo : v > hi ? hi : v;
+}
+/** Generate a 7-pole Paul Kellet pink noise buffer normalized to [-1, 1]. */
+function createPinkNoiseBuffer(ctx, seconds) {
+	const len = Math.max(1, Math.floor(ctx.sampleRate * seconds));
+	const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+	const out = buf.getChannelData(0);
+	let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
+	let peak = .001;
+	for (let i = 0; i < len; i++) {
+		const w = Math.random() * 2 - 1;
+		b0 = .99886 * b0 + w * .0555179;
+		b1 = .99332 * b1 + w * .0750759;
+		b2 = .969 * b2 + w * .153852;
+		b3 = .8665 * b3 + w * .3104856;
+		b4 = .55 * b4 + w * .5329522;
+		b5 = -.7616 * b5 - w * .016898;
+		const sample = b0 + b1 + b2 + b3 + b4 + b5 + b6 + w * .5362;
+		b6 = w * .115926;
+		out[i] = sample;
+		const a = Math.abs(sample);
+		if (a > peak) peak = a;
+	}
+	const norm = .85 / peak;
+	for (let i = 0; i < len; i++) out[i] *= norm;
+	return buf;
+}
+/** Generate a warm leaky-integrated brown noise buffer normalized to [-1, 1]. */
+function createBrownNoiseBuffer(ctx, seconds) {
+	const len = Math.max(1, Math.floor(ctx.sampleRate * seconds));
+	const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+	const out = buf.getChannelData(0);
+	let last = 0;
+	let peak = .001;
+	for (let i = 0; i < len; i++) {
+		const w = Math.random() * 2 - 1;
+		last = (last + .024 * w) * .992;
+		out[i] = last;
+		const a = Math.abs(last);
+		if (a > peak) peak = a;
+	}
+	const norm = .85 / peak;
+	for (let i = 0; i < len; i++) out[i] *= norm;
+	return buf;
+}
+/** Generate a white noise buffer for sharp microscopic transients. */
+function createWhiteNoiseBuffer(ctx, seconds) {
+	const len = Math.max(1, Math.floor(ctx.sampleRate * seconds));
+	const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+	const out = buf.getChannelData(0);
+	for (let i = 0; i < len; i++) out[i] = Math.random() * 2 - 1;
+	return buf;
+}
+/**
+* Synthesize a dark, velvety 2.5-second acoustic chamber impulse response:
+* - 24 ms pre-delay so dry foley taps stay tactile and crisp
+* - Asymmetric early reflections for subtle spatial room boundaries
+* - Warm one-pole damped stereo diffuse tail (zero metallic harshness)
+*/
+function createDarkChamberIR(ctx, seconds = 2.5) {
+	const sr = ctx.sampleRate;
+	const len = Math.max(1, Math.floor(sr * seconds));
+	const ir = ctx.createBuffer(2, len, sr);
+	const preDelay = Math.floor(sr * .024);
+	const earlyTapsL = [
+		.027,
+		.039,
+		.053,
+		.071,
+		.089
+	];
+	const earlyTapsR = [
+		.031,
+		.044,
+		.061,
+		.078,
+		.097
+	];
+	for (let ch = 0; ch < 2; ch++) {
+		const d = ir.getChannelData(ch);
+		const taps = ch === 0 ? earlyTapsL : earlyTapsR;
+		for (let tIdx = 0; tIdx < taps.length; tIdx++) {
+			const idx = Math.floor(taps[tIdx] * sr);
+			if (idx < len) {
+				const amp = .24 * Math.pow(.74, tIdx) * (tIdx % 2 === 0 ? 1 : -1);
+				d[idx] += amp;
+			}
+		}
+		let lp = 0;
+		const lpAlpha = .16;
+		const tailLen = Math.max(1, len - preDelay);
+		for (let i = preDelay; i < len; i++) {
+			const progress = (i - preDelay) / tailLen;
+			const env = Math.pow(1 - progress, 3.1) * Math.min(1, (i - preDelay) / (sr * .035));
+			const raw = (Math.random() * 2 - 1) * env;
+			lp += lpAlpha * (raw - lp);
+			d[i] += lp * .72;
+		}
+	}
+	return ir;
+}
+var ResonatorAudioEngine = class {
+	ctx = null;
+	masterGain = null;
+	dryBus = null;
+	wetBus = null;
+	bedBus = null;
+	bed = null;
+	whiteBuf = null;
+	pinkBuf = null;
+	brownBuf = null;
+	eventGate = new RateGate(14, 5, 2, 14);
+	bridgeGate = new RateGate(2.4, 2, 0, 4);
+	_enabled = false;
+	_disposed = false;
+	suspendTimer = null;
+	unlockCleanup = null;
+	subs = /* @__PURE__ */ new Set();
+	activityEnergy = 0;
+	constructor() {
+		if (typeof document !== "undefined") document.addEventListener("visibilitychange", this.onVisibility);
+	}
+	get supported() {
+		return typeof window !== "undefined" && typeof window.AudioContext === "function";
+	}
+	get enabled() {
+		return this._enabled;
+	}
+	/** True when the user explicitly muted Resonator in a prior visit. */
+	get savedMuted() {
+		return artPref.get(RESONATOR_MUTE_PREF, "0") === "1";
+	}
+	/** True when audio is both enabled and actively running (not paused by autoplay policy). */
+	get audible() {
+		return !this._disposed && this._enabled && !!this.ctx && this.ctx.state === "running";
+	}
+	get ready() {
+		return !this._disposed && this._enabled && !!this.ctx && this.ctx.state === "running" && (typeof document === "undefined" || !document.hidden);
+	}
+	subscribe(cb) {
+		this.subs.add(cb);
+		return () => {
+			this.subs.delete(cb);
+		};
+	}
+	emit() {
+		this.subs.forEach((cb) => cb());
+	}
+	buildGraph() {
+		if (!this.supported) return;
+		const ctx = new AudioContext({ latencyHint: "interactive" });
+		this.ctx = ctx;
+		ctx.onstatechange = () => this.emit();
+		this.whiteBuf = createWhiteNoiseBuffer(ctx, 2);
+		this.pinkBuf = createPinkNoiseBuffer(ctx, 4);
+		this.brownBuf = createBrownNoiseBuffer(ctx, 4);
+		const dryBus = ctx.createGain();
+		dryBus.gain.value = .88;
+		const wetBus = ctx.createGain();
+		wetBus.gain.value = 1;
+		const bedBus = ctx.createGain();
+		bedBus.gain.value = 1;
+		const convolver = ctx.createConvolver();
+		convolver.buffer = createDarkChamberIR(ctx, 2.5);
+		const wetReturn = ctx.createGain();
+		wetReturn.gain.value = .46;
+		const bedToWet = ctx.createGain();
+		bedToWet.gain.value = .14;
+		const comp = ctx.createDynamicsCompressor();
+		comp.threshold.value = -18;
+		comp.knee.value = 18;
+		comp.ratio.value = 3.5;
+		comp.attack.value = .008;
+		comp.release.value = .22;
+		const warmth = ctx.createBiquadFilter();
+		warmth.type = "highshelf";
+		warmth.frequency.value = 6200;
+		warmth.gain.value = -3;
+		const masterGain = ctx.createGain();
+		masterGain.gain.value = 0;
+		dryBus.connect(comp);
+		wetBus.connect(convolver);
+		convolver.connect(wetReturn);
+		wetReturn.connect(comp);
+		bedBus.connect(comp);
+		bedBus.connect(bedToWet);
+		bedToWet.connect(convolver);
+		comp.connect(warmth);
+		warmth.connect(masterGain);
+		masterGain.connect(ctx.destination);
+		this.dryBus = dryBus;
+		this.wetBus = wetBus;
+		this.bedBus = bedBus;
+		this.masterGain = masterGain;
+		this.bed = this.startBed(ctx, bedBus);
+	}
+	startBed(ctx, dest) {
+		const now = ctx.currentTime;
+		const stoppables = [];
+		const bedLp = ctx.createBiquadFilter();
+		bedLp.type = "lowpass";
+		bedLp.frequency.setValueAtTime(165, now);
+		bedLp.Q.setValueAtTime(.65, now);
+		const bedGain = ctx.createGain();
+		bedGain.gain.setValueAtTime(.56, now);
+		const subA = ctx.createOscillator();
+		subA.type = "sine";
+		subA.frequency.setValueAtTime(55, now);
+		const subAGain = ctx.createGain();
+		subAGain.gain.setValueAtTime(.072, now);
+		const subB = ctx.createOscillator();
+		subB.type = "sine";
+		subB.frequency.setValueAtTime(55.37, now);
+		const subBGain = ctx.createGain();
+		subBGain.gain.setValueAtTime(.054, now);
+		const bodyA = ctx.createOscillator();
+		bodyA.type = "sine";
+		bodyA.frequency.setValueAtTime(110, now);
+		const bodyAGain = ctx.createGain();
+		bodyAGain.gain.setValueAtTime(.036, now);
+		const bodyB = ctx.createOscillator();
+		bodyB.type = "sine";
+		bodyB.frequency.setValueAtTime(110.23, now);
+		const bodyBGain = ctx.createGain();
+		bodyBGain.gain.setValueAtTime(.028, now);
+		const subFifth = ctx.createOscillator();
+		subFifth.type = "triangle";
+		subFifth.frequency.setValueAtTime(82.41, now);
+		const subFifthGain = ctx.createGain();
+		subFifthGain.gain.setValueAtTime(.022, now);
+		const rumbleSrc = ctx.createBufferSource();
+		rumbleSrc.buffer = this.brownBuf;
+		rumbleSrc.loop = true;
+		const rumbleLp = ctx.createBiquadFilter();
+		rumbleLp.type = "lowpass";
+		rumbleLp.frequency.setValueAtTime(125, now);
+		rumbleLp.Q.setValueAtTime(.7, now);
+		const rumbleGain = ctx.createGain();
+		rumbleGain.gain.setValueAtTime(.085, now);
+		const breathLfo = ctx.createOscillator();
+		breathLfo.type = "sine";
+		breathLfo.frequency.setValueAtTime(.037, now);
+		const breathDepth = ctx.createGain();
+		breathDepth.gain.setValueAtTime(.075, now);
+		breathLfo.connect(breathDepth);
+		breathDepth.connect(bedGain.gain);
+		subA.connect(subAGain);
+		subB.connect(subBGain);
+		bodyA.connect(bodyAGain);
+		bodyB.connect(bodyBGain);
+		subFifth.connect(subFifthGain);
+		subAGain.connect(bedLp);
+		subBGain.connect(bedLp);
+		bodyAGain.connect(bedLp);
+		bodyBGain.connect(bedLp);
+		subFifthGain.connect(bedLp);
+		rumbleSrc.connect(rumbleLp);
+		rumbleLp.connect(rumbleGain);
+		rumbleGain.connect(bedLp);
+		bedLp.connect(bedGain);
+		bedGain.connect(dest);
+		const airGain = ctx.createGain();
+		airGain.gain.setValueAtTime(.028, now);
+		airGain.connect(dest);
+		const airSrcL = ctx.createBufferSource();
+		airSrcL.buffer = this.pinkBuf;
+		airSrcL.loop = true;
+		const airLpL = ctx.createBiquadFilter();
+		airLpL.type = "bandpass";
+		airLpL.frequency.setValueAtTime(340, now);
+		airLpL.Q.setValueAtTime(2.1, now);
+		const airPanL = this.createPanner(ctx, -.74);
+		const airSrcR = ctx.createBufferSource();
+		airSrcR.buffer = this.pinkBuf;
+		airSrcR.loop = true;
+		const airLpR = ctx.createBiquadFilter();
+		airLpR.type = "bandpass";
+		airLpR.frequency.setValueAtTime(490, now);
+		airLpR.Q.setValueAtTime(2.1, now);
+		const airPanR = this.createPanner(ctx, .74);
+		const driftL = ctx.createOscillator();
+		driftL.type = "sine";
+		driftL.frequency.setValueAtTime(.047, now);
+		const driftLDepth = ctx.createGain();
+		driftLDepth.gain.setValueAtTime(65, now);
+		driftL.connect(driftLDepth);
+		driftLDepth.connect(airLpL.frequency);
+		const driftR = ctx.createOscillator();
+		driftR.type = "sine";
+		driftR.frequency.setValueAtTime(.069, now);
+		const driftRDepth = ctx.createGain();
+		driftRDepth.gain.setValueAtTime(85, now);
+		driftR.connect(driftRDepth);
+		driftRDepth.connect(airLpR.frequency);
+		airSrcL.connect(airLpL);
+		airLpL.connect(airPanL);
+		airPanL.connect(airGain);
+		airSrcR.connect(airLpR);
+		airLpR.connect(airPanR);
+		airPanR.connect(airGain);
+		subA.start(now);
+		subB.start(now);
+		bodyA.start(now);
+		bodyB.start(now);
+		subFifth.start(now);
+		rumbleSrc.start(now, .25);
+		breathLfo.start(now);
+		airSrcL.start(now, 0);
+		airSrcR.start(now, 1.85);
+		driftL.start(now);
+		driftR.start(now);
+		stoppables.push(subA, subB, bodyA, bodyB, subFifth, rumbleSrc, breathLfo, airSrcL, airSrcR, driftL, driftR);
+		return {
+			bedLp,
+			bedGain,
+			airGain,
+			airLpL,
+			airLpR,
+			stop: () => {
+				for (const s of stoppables) try {
+					s.stop();
+				} catch {}
+			}
+		};
+	}
+	createPanner(ctx, pan) {
+		if (typeof ctx.createStereoPanner === "function") {
+			const p = ctx.createStereoPanner();
+			p.pan.setValueAtTime(clamp(pan, -1, 1), ctx.currentTime);
+			return p;
+		}
+		return ctx.createGain();
+	}
+	clearUnlockHook() {
+		if (this.unlockCleanup) {
+			this.unlockCleanup();
+			this.unlockCleanup = null;
+		}
+	}
+	armAutoplayUnlock() {
+		if (this.unlockCleanup || typeof window === "undefined") return;
+		const onGesture = () => {
+			this.clearUnlockHook();
+			if (this._disposed || !this._enabled) return;
+			const ctx = this.ctx;
+			if (ctx && ctx.state === "suspended") {
+				const now = ctx.currentTime;
+				if (this.masterGain) {
+					this.masterGain.gain.cancelScheduledValues(now);
+					this.masterGain.gain.setValueAtTime(0, now);
+					this.masterGain.gain.setTargetAtTime(.86, now, .22);
+				}
+				ctx.resume().then(() => this.emit()).catch(() => {});
+			}
+		};
+		window.addEventListener("pointerdown", onGesture, {
+			capture: true,
+			passive: true
+		});
+		window.addEventListener("keydown", onGesture, { capture: true });
+		this.unlockCleanup = () => {
+			window.removeEventListener("pointerdown", onGesture, { capture: true });
+			window.removeEventListener("keydown", onGesture, { capture: true });
+		};
+	}
+	/**
+	* Attempt to start the spatial soundscape on mount with a soft ~500 ms fade-in,
+	* unless the user previously muted it. If the browser/WebView blocks autoplay
+	* until a gesture, stays honestly muted in UI and unlocks on the next gesture.
+	*/
+	autoStart() {
+		if (this._disposed || !this.supported || this.savedMuted) return;
+		this.enable({
+			fadeTau: .28,
+			persist: false
+		});
+	}
+	enable(opts) {
+		if (this._disposed || !this.supported) return;
+		if (!this.ctx || this.ctx.state === "closed") this.buildGraph();
+		const ctx = this.ctx;
+		if (!ctx || !this.masterGain) return;
+		if (this.suspendTimer) {
+			clearTimeout(this.suspendTimer);
+			this.suspendTimer = null;
+		}
+		this._enabled = true;
+		if (opts?.persist !== false) artPref.set(RESONATOR_MUTE_PREF, "0");
+		const tau = opts?.fadeTau ?? .16;
+		const now = ctx.currentTime;
+		this.masterGain.gain.cancelScheduledValues(now);
+		this.masterGain.gain.setTargetAtTime(.86, now, tau);
+		const resumed = ctx.resume();
+		this.emit();
+		resumed.then(() => {
+			if (this._disposed || !this._enabled) return;
+			if (ctx.state === "suspended") this.armAutoplayUnlock();
+			else this.clearUnlockHook();
+			this.emit();
+		}).catch(() => {
+			if (!this._disposed && this._enabled) {
+				this.armAutoplayUnlock();
+				this.emit();
+			}
+		});
+	}
+	disable() {
+		this._enabled = false;
+		this.clearUnlockHook();
+		artPref.set(RESONATOR_MUTE_PREF, "1");
+		const ctx = this.ctx;
+		if (ctx && this.masterGain) {
+			const now = ctx.currentTime;
+			this.masterGain.gain.cancelScheduledValues(now);
+			this.masterGain.gain.setTargetAtTime(0, now, .08);
+			this.suspendTimer = setTimeout(() => {
+				if (!this._enabled && ctx.state === "running") ctx.suspend();
+			}, 360);
+		}
+		this.emit();
+	}
+	toggle() {
+		if (this.audible) this.disable();
+		else this.enable();
+	}
+	/**
+	* Smoothly modulate the continuous room hum and stereo air bed based on
+	* live relay event rate (called ~8 Hz from the HUD flush loop).
+	*/
+	setActivity(ratePerSec) {
+		const norm = clamp(Math.log1p(Math.max(0, ratePerSec)) / Math.log1p(90), 0, 1);
+		this.activityEnergy = this.activityEnergy * .78 + norm * .22;
+		if (!this.ready || !this.ctx || !this.bed) return;
+		const now = this.ctx.currentTime;
+		const e = this.activityEnergy;
+		this.bed.bedLp.frequency.setTargetAtTime(165 + e * 145, now, .45);
+		this.bed.bedGain.gain.setTargetAtTime(.56 + e * .28, now, .45);
+		this.bed.airGain.gain.setTargetAtTime(.028 + e * .034, now, .55);
+		this.bed.airLpL.frequency.setTargetAtTime(340 + e * 180, now, .6);
+		this.bed.airLpR.frequency.setTargetAtTime(490 + e * 240, now, .6);
+	}
+	/**
+	* Trigger a tactile, spatially placed foley texture for a live Resonator event,
+	* plus stereo-panning filament air sweeps for any causal bridges it carries.
+	*/
+	triggerSignal(sig) {
+		if (!this.ready || !this.ctx || !this.dryBus || !this.wetBus) return;
+		const ctx = this.ctx;
+		const now = ctx.currentTime + .004;
+		if (sig.lane !== "pulse") {
+			const priority = sig.priority === "hero" ? "high" : "low";
+			const dur = this.laneDuration(sig.lane, sig.kind);
+			if (this.eventGate.allow(now, priority, dur)) {
+				const rate = this.eventGate.rate(now);
+				const densityScale = 1 / Math.sqrt(1 + rate * .34);
+				const space = mapFieldToSpace(sig.seedX, sig.seedY);
+				const intensity = clamp(.45 + sig.energy * .85, .35, 1.3) * densityScale;
+				this.playLaneFoley(ctx, now, sig.lane, sig.kind, space, intensity);
+			}
+		}
+		if (sig.bridges && sig.bridges.length > 0) this.triggerBridge(sig.bridges[0]);
+	}
+	laneDuration(lane, kind) {
+		switch (lane) {
+			case "artifact": return .48;
+			case "status": return .32;
+			case "private": return kind === 1059 ? .24 : .18;
+			case "agent": return .16;
+			case "reaction": return .07;
+			case "typing": return .04;
+			default: return .16;
+		}
+	}
+	routeSpatial(ctx, sourceOut, space, wetBoost = 1) {
+		if (!this.dryBus || !this.wetBus) return;
+		const panner = this.createPanner(ctx, space.pan);
+		const dry = ctx.createGain();
+		dry.gain.setValueAtTime(space.dryGain, ctx.currentTime);
+		const wet = ctx.createGain();
+		wet.gain.setValueAtTime(clamp(space.wetSend * wetBoost, .08, .95), ctx.currentTime);
+		sourceOut.connect(panner);
+		panner.connect(dry);
+		panner.connect(wet);
+		dry.connect(this.dryBus);
+		wet.connect(this.wetBus);
+	}
+	randomNoiseOffset(buf, padSec) {
+		if (!buf) return 0;
+		const maxStart = Math.max(0, buf.duration - padSec - .05);
+		return Math.random() * maxStart;
+	}
+	playLaneFoley(ctx, t, lane, kind, space, intensity) {
+		const jitter = () => .88 + Math.random() * .24;
+		switch (lane) {
+			case "message": {
+				const out = ctx.createGain();
+				out.gain.setValueAtTime(1, t);
+				this.routeSpatial(ctx, out, space, 1);
+				if (this.brownBuf) {
+					const src = ctx.createBufferSource();
+					src.buffer = this.brownBuf;
+					const bp = ctx.createBiquadFilter();
+					bp.type = "bandpass";
+					bp.frequency.setValueAtTime(860 * jitter() * space.airCutoffMul, t);
+					bp.Q.setValueAtTime(1.8, t);
+					const env = ctx.createGain();
+					const peak = .22 * intensity;
+					env.gain.setValueAtTime(1e-4, t);
+					env.gain.linearRampToValueAtTime(peak, t + .004);
+					env.gain.exponentialRampToValueAtTime(1e-4, t + .048);
+					src.connect(bp);
+					bp.connect(env);
+					env.connect(out);
+					src.start(t, this.randomNoiseOffset(this.brownBuf, .08), .065);
+				}
+				const osc = ctx.createOscillator();
+				osc.type = "sine";
+				const baseF = 165 * jitter();
+				osc.frequency.setValueAtTime(baseF, t);
+				osc.frequency.exponentialRampToValueAtTime(baseF * .62, t + .085);
+				const bodyEnv = ctx.createGain();
+				const bodyPeak = .14 * intensity;
+				bodyEnv.gain.setValueAtTime(1e-4, t);
+				bodyEnv.gain.linearRampToValueAtTime(bodyPeak, t + .003);
+				bodyEnv.gain.exponentialRampToValueAtTime(1e-4, t + .115);
+				osc.connect(bodyEnv);
+				bodyEnv.connect(out);
+				osc.start(t);
+				osc.stop(t + .13);
+				break;
+			}
+			case "private": {
+				if (kind === 1059) {
+					if (!this.pinkBuf) break;
+					const out = ctx.createGain();
+					out.gain.setValueAtTime(1, t);
+					const intimateSpace = {
+						...space,
+						pan: space.pan * .72,
+						dryGain: Math.min(1, space.dryGain * 1.08),
+						wetSend: space.wetSend * .82
+					};
+					this.routeSpatial(ctx, out, intimateSpace, 1);
+					const src = ctx.createBufferSource();
+					src.buffer = this.pinkBuf;
+					const bp = ctx.createBiquadFilter();
+					bp.type = "bandpass";
+					const f0 = 1850 * jitter() * space.airCutoffMul;
+					bp.frequency.setValueAtTime(f0 * .84, t);
+					bp.frequency.exponentialRampToValueAtTime(f0 * 1.16, t + .085);
+					bp.frequency.exponentialRampToValueAtTime(f0 * .78, t + .22);
+					bp.Q.setValueAtTime(3.2, t);
+					const env = ctx.createGain();
+					env.gain.setValueAtTime(1e-4, t);
+					env.gain.linearRampToValueAtTime(.11 * intensity, t + .042);
+					env.gain.exponentialRampToValueAtTime(1e-4, t + .22);
+					src.connect(bp);
+					bp.connect(env);
+					env.connect(out);
+					src.start(t, this.randomNoiseOffset(this.pinkBuf, .25), .24);
+					break;
+				}
+				const out = ctx.createGain();
+				out.gain.setValueAtTime(1, t);
+				this.routeSpatial(ctx, out, space, 1.38);
+				const lp = ctx.createBiquadFilter();
+				lp.type = "lowpass";
+				lp.frequency.setValueAtTime(240 * jitter(), t);
+				lp.Q.setValueAtTime(.9, t);
+				lp.connect(out);
+				const osc = ctx.createOscillator();
+				osc.type = "sine";
+				const f0 = 112 * jitter();
+				osc.frequency.setValueAtTime(f0, t);
+				osc.frequency.exponentialRampToValueAtTime(62, t + .075);
+				const env = ctx.createGain();
+				env.gain.setValueAtTime(1e-4, t);
+				env.gain.linearRampToValueAtTime(.18 * intensity, t + .009);
+				env.gain.exponentialRampToValueAtTime(1e-4, t + .15);
+				osc.connect(env);
+				env.connect(lp);
+				osc.start(t);
+				osc.stop(t + .17);
+				if (this.brownBuf) {
+					const n = ctx.createBufferSource();
+					n.buffer = this.brownBuf;
+					const nEnv = ctx.createGain();
+					nEnv.gain.setValueAtTime(1e-4, t);
+					nEnv.gain.linearRampToValueAtTime(.09 * intensity, t + .012);
+					nEnv.gain.exponentialRampToValueAtTime(1e-4, t + .095);
+					n.connect(nEnv);
+					nEnv.connect(lp);
+					n.start(t, this.randomNoiseOffset(this.brownBuf, .12), .11);
+				}
+				break;
+			}
+			case "status": {
+				if (!this.pinkBuf) break;
+				const out = ctx.createGain();
+				out.gain.setValueAtTime(1, t);
+				this.routeSpatial(ctx, out, space, 1.28);
+				const src = ctx.createBufferSource();
+				src.buffer = this.pinkBuf;
+				const bp = ctx.createBiquadFilter();
+				bp.type = "bandpass";
+				const f0 = 620 * jitter() * space.airCutoffMul;
+				bp.frequency.setValueAtTime(f0 * .78, t);
+				bp.frequency.exponentialRampToValueAtTime(f0 * 1.24, t + .14);
+				bp.frequency.exponentialRampToValueAtTime(f0 * .72, t + .32);
+				bp.Q.setValueAtTime(3.8, t);
+				const env = ctx.createGain();
+				env.gain.setValueAtTime(1e-4, t);
+				env.gain.linearRampToValueAtTime(.075 * intensity, t + .08);
+				env.gain.exponentialRampToValueAtTime(1e-4, t + .32);
+				src.connect(bp);
+				bp.connect(env);
+				env.connect(out);
+				src.start(t, this.randomNoiseOffset(this.pinkBuf, .36), .34);
+				break;
+			}
+			case "typing": {
+				if (!this.pinkBuf) break;
+				const out = ctx.createGain();
+				out.gain.setValueAtTime(1, t);
+				this.routeSpatial(ctx, out, space, .75);
+				const src = ctx.createBufferSource();
+				src.buffer = this.pinkBuf;
+				const bp = ctx.createBiquadFilter();
+				bp.type = "bandpass";
+				bp.frequency.setValueAtTime((1400 + Math.random() * 900) * space.airCutoffMul, t);
+				bp.Q.setValueAtTime(2.6, t);
+				const env = ctx.createGain();
+				env.gain.setValueAtTime(1e-4, t);
+				env.gain.linearRampToValueAtTime(.032 * intensity, t + .004);
+				env.gain.exponentialRampToValueAtTime(1e-4, t + .032);
+				src.connect(bp);
+				bp.connect(env);
+				env.connect(out);
+				src.start(t, this.randomNoiseOffset(this.pinkBuf, .05), .04);
+				break;
+			}
+			case "agent": {
+				if (!this.whiteBuf) break;
+				const out = ctx.createGain();
+				out.gain.setValueAtTime(1, t);
+				this.routeSpatial(ctx, out, space, .92);
+				const grains = Math.random() < .55 ? 2 : 3;
+				let offset = 0;
+				for (let i = 0; i < grains; i++) {
+					const gt = t + offset;
+					const src = ctx.createBufferSource();
+					src.buffer = this.whiteBuf;
+					const bp = ctx.createBiquadFilter();
+					bp.type = "bandpass";
+					bp.frequency.setValueAtTime((2400 + Math.random() * 2100) * space.airCutoffMul, gt);
+					bp.Q.setValueAtTime(4.8, gt);
+					const env = ctx.createGain();
+					const grainPeak = (.095 - i * .016) * intensity;
+					const decay = .006 + Math.random() * .007;
+					env.gain.setValueAtTime(1e-4, gt);
+					env.gain.linearRampToValueAtTime(Math.max(.01, grainPeak), gt + .0012);
+					env.gain.exponentialRampToValueAtTime(1e-4, gt + decay);
+					src.connect(bp);
+					bp.connect(env);
+					env.connect(out);
+					src.start(gt, this.randomNoiseOffset(this.whiteBuf, .03), decay + .01);
+					offset += .019 + Math.random() * .028;
+				}
+				const wire = ctx.createOscillator();
+				wire.type = "triangle";
+				const wf = (1280 + Math.random() * 820) * space.airCutoffMul;
+				wire.frequency.setValueAtTime(wf, t);
+				wire.frequency.exponentialRampToValueAtTime(wf * .85, t + .024);
+				const wEnv = ctx.createGain();
+				wEnv.gain.setValueAtTime(1e-4, t);
+				wEnv.gain.linearRampToValueAtTime(.022 * intensity, t + .0015);
+				wEnv.gain.exponentialRampToValueAtTime(1e-4, t + .028);
+				wire.connect(wEnv);
+				wEnv.connect(out);
+				wire.start(t);
+				wire.stop(t + .035);
+				break;
+			}
+			case "artifact": {
+				const out = ctx.createGain();
+				out.gain.setValueAtTime(1, t);
+				this.routeSpatial(ctx, out, space, 1.3);
+				const osc = ctx.createOscillator();
+				osc.type = "sine";
+				osc.frequency.setValueAtTime(104 * jitter(), t);
+				osc.frequency.exponentialRampToValueAtTime(66, t + .19);
+				const bEnv = ctx.createGain();
+				bEnv.gain.setValueAtTime(1e-4, t);
+				bEnv.gain.linearRampToValueAtTime(.16 * intensity, t + .014);
+				bEnv.gain.exponentialRampToValueAtTime(1e-4, t + .24);
+				osc.connect(bEnv);
+				bEnv.connect(out);
+				osc.start(t);
+				osc.stop(t + .26);
+				if (this.pinkBuf) {
+					const src = ctx.createBufferSource();
+					src.buffer = this.pinkBuf;
+					const bp = ctx.createBiquadFilter();
+					bp.type = "bandpass";
+					const fStart = 480 * jitter() * space.airCutoffMul;
+					bp.frequency.setValueAtTime(fStart, t);
+					bp.frequency.exponentialRampToValueAtTime(fStart * 2.1, t + .16);
+					bp.frequency.exponentialRampToValueAtTime(fStart * 1.25, t + .45);
+					bp.Q.setValueAtTime(2.8, t);
+					const env = ctx.createGain();
+					env.gain.setValueAtTime(1e-4, t);
+					env.gain.linearRampToValueAtTime(.11 * intensity, t + .085);
+					env.gain.exponentialRampToValueAtTime(1e-4, t + .46);
+					src.connect(bp);
+					bp.connect(env);
+					env.connect(out);
+					src.start(t, this.randomNoiseOffset(this.pinkBuf, .5), .48);
+				}
+				break;
+			}
+			case "reaction": {
+				if (!this.whiteBuf) break;
+				const out = ctx.createGain();
+				out.gain.setValueAtTime(1, t);
+				this.routeSpatial(ctx, out, space, 1.15);
+				const src = ctx.createBufferSource();
+				src.buffer = this.whiteBuf;
+				const bp = ctx.createBiquadFilter();
+				bp.type = "bandpass";
+				bp.frequency.setValueAtTime((3100 + Math.random() * 2100) * space.airCutoffMul, t);
+				bp.Q.setValueAtTime(3.6, t);
+				const env = ctx.createGain();
+				env.gain.setValueAtTime(1e-4, t);
+				env.gain.linearRampToValueAtTime(.075 * intensity, t + .0015);
+				env.gain.exponentialRampToValueAtTime(1e-4, t + .018);
+				src.connect(bp);
+				bp.connect(env);
+				env.connect(out);
+				src.start(t, this.randomNoiseOffset(this.whiteBuf, .04), .025);
+				break;
+			}
+		}
+	}
+	/**
+	* Synthesize a spatial panning filament air-sweep synced to a causal bridge
+	* traveling between two community neighborhoods.
+	*/
+	triggerBridge(br) {
+		if (!this.ready || !this.ctx || !this.dryBus || !this.wetBus || !this.pinkBuf) return;
+		const ctx = this.ctx;
+		const now = ctx.currentTime + .01;
+		const dist = Math.hypot(br.toX - br.fromX, br.toY - br.fromY);
+		if (dist < .06) return;
+		const dur = clamp(.42 + dist * .48, .45, .88);
+		if (!this.bridgeGate.allow(now, "high", dur)) return;
+		const pan0 = mapFieldToSpace(br.fromX, br.fromY).pan;
+		const pan1 = mapFieldToSpace(br.toX, br.toY).pan;
+		const src = ctx.createBufferSource();
+		src.buffer = this.pinkBuf;
+		const bp = ctx.createBiquadFilter();
+		bp.type = "bandpass";
+		const [f0, fPeak, fEnd, q] = this.bridgeFilterProfile(br.kind);
+		bp.frequency.setValueAtTime(f0, now);
+		bp.frequency.exponentialRampToValueAtTime(fPeak, now + dur * .45);
+		bp.frequency.exponentialRampToValueAtTime(fEnd, now + dur);
+		bp.Q.setValueAtTime(q, now);
+		const env = ctx.createGain();
+		const peak = .084 * clamp(br.strength, .5, 1.2);
+		env.gain.setValueAtTime(1e-4, now);
+		env.gain.linearRampToValueAtTime(peak, now + Math.min(.11, dur * .25));
+		env.gain.exponentialRampToValueAtTime(1e-4, now + dur);
+		const panNode = this.createPanner(ctx, pan0);
+		if ("pan" in panNode) {
+			const sp = panNode;
+			sp.pan.setValueAtTime(pan0, now);
+			sp.pan.linearRampToValueAtTime(pan1, now + dur);
+		}
+		const dry = ctx.createGain();
+		dry.gain.setValueAtTime(.45, now);
+		const wet = ctx.createGain();
+		wet.gain.setValueAtTime(.72, now);
+		src.connect(bp);
+		bp.connect(env);
+		env.connect(panNode);
+		panNode.connect(dry);
+		panNode.connect(wet);
+		dry.connect(this.dryBus);
+		wet.connect(this.wetBus);
+		src.start(now, this.randomNoiseOffset(this.pinkBuf, dur + .05), dur + .04);
+	}
+	bridgeFilterProfile(kind) {
+		switch (kind) {
+			case "citation": return [
+				520,
+				1180,
+				620,
+				6.2
+			];
+			case "agent-owner": return [
+				680,
+				1620,
+				880,
+				6.8
+			];
+			case "actor": return [
+				240,
+				480,
+				290,
+				4.8
+			];
+			case "mention": return [
+				420,
+				920,
+				520,
+				5.6
+			];
+			default: return [
+				360,
+				780,
+				460,
+				5.4
+			];
+		}
+	}
+	onVisibility = () => {
+		const ctx = this.ctx;
+		if (!ctx || this._disposed) return;
+		if (document.hidden) ctx.suspend();
+		else if (this._enabled) ctx.resume();
+	};
+	dispose() {
+		this._disposed = true;
+		this._enabled = false;
+		this.clearUnlockHook();
+		if (typeof document !== "undefined") document.removeEventListener("visibilitychange", this.onVisibility);
+		if (this.suspendTimer) {
+			clearTimeout(this.suspendTimer);
+			this.suspendTimer = null;
+		}
+		if (this.bed) {
+			this.bed.stop();
+			this.bed = null;
+		}
+		const ctx = this.ctx;
+		this.ctx = null;
+		this.masterGain = null;
+		this.dryBus = null;
+		this.wetBus = null;
+		this.bedBus = null;
+		this.whiteBuf = null;
+		this.pinkBuf = null;
+		this.brownBuf = null;
+		if (ctx && ctx.state !== "closed") ctx.close();
+		this.subs.clear();
+	}
+};
+// src/art-resonator-field-webgpu.ts
+var MW = 800;
+var MH = 500;
+var MAX_CANVAS_W = 1280;
+var MAX_CANVAS_H = 820;
+var AGENT_COUNT = 12e4;
+var ATTRACTOR_SLOTS = 14;
+var PULSE_SLOTS = 8;
+var BRIDGE_SLOTS = 16;
+var HOTSPOT_SLOTS = 18;
+var HOTSPOT_TTL_MS = 28e3;
+var WARMUP_STEPS = 105;
+var LANE_HEX = {
+	message: "#f0f4ff",
+	artifact: "#5cc2ff",
+	reaction: "#ff9a44",
+	status: "#ffd678",
+	private: "#b47cff",
+	agent: "#f5be4f",
+	typing: "#5cd8ff",
+	pulse: "#78aaff"
+};
+var FULLSCREEN_VS = `
+struct VSOut {
+  @builtin(position) pos: vec4<f32>,
+  @location(0) uv: vec2<f32>,
+};
+@vertex fn vs_main(@builtin(vertex_index) vid: u32) -> VSOut {
+  var p = array<vec2<f32>, 3>(
+    vec2(-1.0, -1.0),
+    vec2( 3.0, -1.0),
+    vec2(-1.0,  3.0)
+  );
+  var o: VSOut;
+  o.pos = vec4(p[vid], 0.0, 1.0);
+  o.uv = vec2(p[vid].x * 0.5 + 0.5, 0.5 - p[vid].y * 0.5);
+  return o;
+}
+`;
+var FIELD_AGENT_WGSL = `
+struct Agent {
+  x: f32,
+  y: f32,
+  ang: f32,
+  kind: f32,
+};
+
+struct FParams {
+  w: f32,
+  h: f32,
+  time: f32,
+  count: f32,
+  dtScale: f32,
+  heroEnergy: f32,
+  bridgePull: f32,
+  _p2: f32,
+};
+
+struct Attractor {
+  x: f32,
+  y: f32,
+  str: f32,
+  kind: f32,
+};
+
+struct Bridge {
+  p0: vec2<f32>,
+  p1: vec2<f32>,
+  ctrl: vec2<f32>,
+  prog: f32,
+  amp: f32,
+  col: vec3<f32>,
+  kind: f32,
+};
+
+@group(0) @binding(0) var<storage, read_write> agents: array<Agent>;
+@group(0) @binding(1) var<storage, read_write> trail: array<vec4<f32>>;
+@group(0) @binding(2) var<uniform> u: FParams;
+@group(0) @binding(3) var<storage, read> attractors: array<Attractor>;
+@group(0) @binding(4) var<storage, read> bridges: array<Bridge>;
+
+fn evalBezier(p0: vec2<f32>, c: vec2<f32>, p1: vec2<f32>, t: f32) -> vec2<f32> {
+  let mt = 1.0 - t;
+  return mt * mt * p0 + 2.0 * mt * t * c + t * t * p1;
+}
+
+fn evalBezierTan(p0: vec2<f32>, c: vec2<f32>, p1: vec2<f32>, t: f32) -> vec2<f32> {
+  return 2.0 * (1.0 - t) * (c - p0) + 2.0 * t * (p1 - c);
+}
+
+fn hash(n: u32) -> f32 {
+  var x = n;
+  x = (x ^ 61u) ^ (x >> 16u);
+  x = x + (x << 3u);
+  x = x ^ (x >> 4u);
+  x = x * 0x27d4eb2du;
+  x = x ^ (x >> 15u);
+  return f32(x) / 4294967295.0;
+}
+
+// Goldilocks peak-preferred sensor: peaks cleanly at raw ~ 2.36 so slender
+// luminous filaments stay razor-crisp while over-packed trunks softly deflect
+// surplus agents into open dark chambers.
+fn sampleTrail(px: f32, py: f32, iw: i32, ih: i32) -> f32 {
+  let ix = clamp(i32(px), 0, iw - 1);
+  let iy = clamp(i32(py), 0, ih - 1);
+  let t = trail[u32(iy * iw + ix)];
+  let raw = t.r + t.g + t.b;
+  return raw / (1.0 + 0.19 * raw * raw);
+}
+
+@compute @workgroup_size(128)
+fn cs_main(@builtin(global_invocation_id) gid: vec3<u32>) {
+  let idx = gid.x;
+  if (idx >= u32(u.count)) { return; }
+  let iw = i32(u.w);
+  let ih = i32(u.h);
+  var a = agents[idx];
+
+  let sDist = 10.0;
+  let sAng = 0.48;
+  let vF = sampleTrail(a.x + cos(a.ang) * sDist, a.y + sin(a.ang) * sDist, iw, ih);
+  let vL = sampleTrail(a.x + cos(a.ang - sAng) * sDist, a.y + sin(a.ang - sAng) * sDist, iw, ih);
+  let vR = sampleTrail(a.x + cos(a.ang + sAng) * sDist, a.y + sin(a.ang + sAng) * sDist, iw, ih);
+
+  let tickSeed = idx * 1973u + u32(u.time * 1000.0);
+  let rnd = hash(tickSeed);
+  let turn = 0.34 * u.dtScale;
+  if (vF > vL && vF > vR) {
+    a.ang += (rnd - 0.5) * 0.055 * u.dtScale;
+  } else if (vL > vR) {
+    a.ang -= turn * (0.7 + 0.45 * rnd);
+  } else if (vR > vL) {
+    a.ang += turn * (0.7 + 0.45 * rnd);
+  } else {
+    a.ang += (rnd - 0.5) * 0.52 * u.dtScale;
+  }
+
+  // Gentle interior explorer renewal keeps open dark chambers sprouting fresh slender threads
+  if (rnd < 0.0018 * u.dtScale) {
+    let rx = hash(tickSeed ^ 0x9e3779b9u);
+    let ry = hash(tickSeed ^ 0x7f4a7c15u);
+    let ra = hash(tickSeed ^ 0x517cc1b7u);
+    let angR = rx * 6.2831853;
+    let radR = sqrt(ry) * 0.88;
+    a.x = u.w * (0.5 + cos(angR) * radR * 0.47);
+    a.y = u.h * (0.5 + sin(angR) * radR * 0.45);
+    a.ang = ra * 6.2831853;
+  }
+
+  // Soft tangential orbital current around recent live event hubs:
+  // +1.38 rad (~79 deg) braids filaments smoothly around activity without
+  // ever pulling them radially into dense tangled knots.
+  let uv = vec2(a.x / u.w, a.y / u.h);
+  let aspect = u.w / u.h;
+  for (var k: u32 = 0u; k < 14u; k = k + 1u) {
+    let at = attractors[k];
+    if (at.str <= 0.02) { continue; }
+    let d = vec2(at.x - uv.x, at.y - uv.y);
+    let dist2 = dot(d, d) + 0.045;
+    if (dist2 < 0.14) {
+      let swirlAng = atan2(d.y, d.x) + 1.38;
+      let diff = atan2(sin(swirlAng - a.ang), cos(swirlAng - a.ang));
+      a.ang += diff * min(0.09, (at.str * 0.0065 / dist2)) * u.dtScale;
+    }
+  }
+
+  // Purely tangential laminar alignment along active curved relational corridors
+  // (zero radial convergence so veins stay slender and never clump into white blotches)
+  if (u.bridgePull > 0.001) {
+    for (var bIdx: u32 = 0u; bIdx < 16u; bIdx = bIdx + 1u) {
+      let br = bridges[bIdx];
+      if (br.amp <= 0.02) { continue; }
+      let roughD = vec2((uv.x - br.ctrl.x) * aspect, uv.y - br.ctrl.y);
+      if (dot(roughD, roughD) > 0.42) { continue; }
+
+      var bestD2 = 999.0;
+      var bestT = 0.5;
+      for (var s: i32 = 0; s < 5; s = s + 1) {
+        let t = (f32(s) + 0.5) * 0.2;
+        let pt = evalBezier(br.p0, br.ctrl, br.p1, t);
+        let dv = vec2((uv.x - pt.x) * aspect, uv.y - pt.y);
+        let d2 = dot(dv, dv);
+        if (d2 < bestD2) {
+          bestD2 = d2;
+          bestT = t;
+        }
+      }
+      if (bestD2 < 0.0065) {
+        let tanV = evalBezierTan(br.p0, br.ctrl, br.p1, bestT);
+        let flow = normalize(tanV + vec2(0.0001, 0.0));
+        let targetAng = atan2(flow.y, flow.x);
+        var diff = atan2(sin(targetAng - a.ang), cos(targetAng - a.ang));
+        if (abs(diff) > 1.570796) {
+          let revAng = targetAng + 3.1415926;
+          diff = atan2(sin(revAng - a.ang), cos(revAng - a.ang)) * 0.55;
+        }
+        let w = exp(-bestD2 / 0.0020) * br.amp * u.bridgePull;
+        a.ang += diff * min(0.075, w) * u.dtScale;
+      }
+    }
+  }
+
+  let speed = 1.44 * u.dtScale;
+  a.x += cos(a.ang) * speed;
+  a.y += sin(a.ang) * speed;
+
+  // Smooth super-elliptical organic containment keeps threads floating gracefully
+  // inside the pitch-black frame with zero rectangular wall rails or corner whiskers
+  let nx = (a.x / u.w - 0.5) * 1.92;
+  let ny = (a.y / u.h - 0.5) * 1.96;
+  let edgeMetric = pow(abs(nx), 3.6) + pow(abs(ny), 3.6);
+  if (edgeMetric > 0.68) {
+    let strength = min(0.55, (edgeMetric - 0.68) * 0.46) * u.dtScale;
+    let inAng = atan2(-ny, -nx) + (rnd - 0.5) * 0.42;
+    let diff = atan2(sin(inAng - a.ang), cos(inAng - a.ang));
+    a.ang += diff * strength;
+  }
+  if (a.x < 10.0 || a.x >= u.w - 10.0 || a.y < 10.0 || a.y >= u.h - 10.0) {
+    let toIn = atan2(u.h * 0.5 - a.y, u.w * 0.5 - a.x);
+    a.ang = toIn + (rnd - 0.5) * 1.0;
+    a.x = clamp(a.x, 12.0, u.w - 12.0);
+    a.y = clamp(a.y, 12.0, u.h - 12.0);
+  }
+  agents[idx] = a;
+
+  let ix = clamp(i32(a.x), 0, iw - 1);
+  let iy = clamp(i32(a.y), 0, ih - 1);
+  let cell = u32(iy * iw + ix);
+  let depScale = u.dtScale;
+  var dep = vec4(0.062, 0.105, 0.148, 0.0) * depScale; // crisp pearl-silver
+  if (a.kind > 0.5 && a.kind < 1.5) {
+    dep = vec4(0.158, 0.105, 0.032, 0.0) * depScale;   // subtle champagne warmth
+  } else if (a.kind >= 1.5) {
+    dep = vec4(0.104, 0.056, 0.158, 0.0) * depScale;   // subtle moonlit violet
+  }
+  trail[cell] = min(vec4(3.4), trail[cell] + dep);
+}
+`;
+var FIELD_DIFFUSE_WGSL = `
+struct FParams {
+  w: f32,
+  h: f32,
+  time: f32,
+  count: f32,
+  dtScale: f32,
+  heroEnergy: f32,
+  bridgePull: f32,
+  _p2: f32,
+};
+
+struct HeroPulse {
+  posRad: vec4<f32>, // x, y (uv), radius (uv), ageFrac (0..1)
+  colAmp: vec4<f32>, // r, g, b, amplitude
+};
+
+struct Bridge {
+  p0: vec2<f32>,
+  p1: vec2<f32>,
+  ctrl: vec2<f32>,
+  prog: f32,
+  amp: f32,
+  col: vec3<f32>,
+  kind: f32,
+};
+
+@group(0) @binding(0) var<storage, read> trailIn: array<vec4<f32>>;
+@group(0) @binding(1) var<storage, read_write> trailOut: array<vec4<f32>>;
+@group(0) @binding(2) var<uniform> u: FParams;
+@group(0) @binding(3) var<storage, read> pulses: array<HeroPulse>;
+@group(0) @binding(4) var<storage, read> bridges: array<Bridge>;
+
+fn evalBezier(p0: vec2<f32>, c: vec2<f32>, p1: vec2<f32>, t: f32) -> vec2<f32> {
+  let mt = 1.0 - t;
+  return mt * mt * p0 + 2.0 * mt * t * c + t * t * p1;
+}
+
+@compute @workgroup_size(16, 16)
+fn cs_main(@builtin(global_invocation_id) gid: vec3<u32>) {
+  let iw = i32(u.w);
+  let ih = i32(u.h);
+  let x = i32(gid.x);
+  let y = i32(gid.y);
+  if (x >= iw || y >= ih) { return; }
+
+  var sum = vec4(0.0);
+  for (var dy: i32 = -1; dy <= 1; dy = dy + 1) {
+    for (var dx: i32 = -1; dx <= 1; dx = dx + 1) {
+      let sx = clamp(x + dx, 0, iw - 1);
+      let sy = clamp(y + dy, 0, ih - 1);
+      let wt = select(0.5, 4.0, dx == 0 && dy == 0);
+      sum += trailIn[u32(sy * iw + sx)] * wt;
+    }
+  }
+  let evap = pow(0.934, u.dtScale);
+  var val = (sum / 8.0) * evap;
+
+  // Whisper-thin scent seed at fresh event birth so nearby filaments organically bridge
+  let uv = vec2((f32(x) + 0.5) / u.w, (f32(y) + 0.5) / u.h);
+  let aspect = u.w / u.h;
+  for (var k: u32 = 0u; k < 8u; k = k + 1u) {
+    let p = pulses[k];
+    if (p.colAmp.w <= 0.02 || p.posRad.w > 0.22) { continue; }
+    let d = vec2((uv.x - p.posRad.x) * aspect, uv.y - p.posRad.y);
+    let dist2 = dot(d, d);
+    if (dist2 < 0.00024) {
+      let seed = exp(-dist2 / 0.000042) * (1.0 - p.posRad.w * 4.5) * p.colAmp.w * 0.055 * u.dtScale;
+      val = min(vec4(3.4), val + vec4(p.colAmp.rgb * seed, 0.0));
+    }
+  }
+
+  // Traveling Goldilocks-capped chemotaxis pheromone head along curved relational bridges
+  if (u.bridgePull > 0.001) {
+    for (var bIdx: u32 = 0u; bIdx < 16u; bIdx = bIdx + 1u) {
+      let br = bridges[bIdx];
+      if (br.amp <= 0.02 || br.prog > 1.05) { continue; }
+      let head = evalBezier(br.p0, br.ctrl, br.p1, clamp(br.prog, 0.0, 1.0));
+      let dh = vec2((uv.x - head.x) * aspect, uv.y - head.y);
+      let d2 = dot(dh, dh);
+      if (d2 < 0.00038) {
+        let curRaw = val.r + val.g + val.b;
+        let headroom = clamp(1.0 - curRaw / 2.2, 0.0, 1.0);
+        let seed = exp(-d2 / 0.000072) * br.amp * 0.075 * headroom * u.dtScale;
+        val = min(vec4(3.4), val + vec4(br.col * seed, 0.0));
+      }
+    }
+  }
+
+  trailOut[u32(y * iw + x)] = val;
+}
+`;
+var FIELD_RENDER_WGSL = FULLSCREEN_VS + `
+struct FParams {
+  w: f32,
+  h: f32,
+  time: f32,
+  count: f32,
+  dtScale: f32,
+  heroEnergy: f32,
+  bridgePull: f32,
+  _p2: f32,
+};
+
+struct HeroPulse {
+  posRad: vec4<f32>, // x, y (uv), radius (uv), ageFrac (0..1)
+  colAmp: vec4<f32>, // r, g, b, amplitude
+};
+
+struct Bridge {
+  p0: vec2<f32>,
+  p1: vec2<f32>,
+  ctrl: vec2<f32>,
+  prog: f32,
+  amp: f32,
+  col: vec3<f32>,
+  kind: f32,
+};
+
+@group(0) @binding(0) var<storage, read> trail: array<vec4<f32>>;
+@group(0) @binding(1) var<uniform> u: FParams;
+@group(0) @binding(2) var<storage, read> pulses: array<HeroPulse>;
+@group(0) @binding(3) var<storage, read> bridges: array<Bridge>;
+
+fn evalBezier(p0: vec2<f32>, c: vec2<f32>, p1: vec2<f32>, t: f32) -> vec2<f32> {
+  let mt = 1.0 - t;
+  return mt * mt * p0 + 2.0 * mt * t * c + t * t * p1;
+}
+
+fn aces(x: vec3<f32>) -> vec3<f32> {
+  return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), vec3(0.0), vec3(1.0));
+}
+
+@fragment fn fs_main(inp: VSOut) -> @location(0) vec4<f32> {
+  let iw = i32(u.w);
+  let ih = i32(u.h);
+  let fx = clamp(inp.uv.x * (u.w - 1.0), 0.0, u.w - 1.001);
+  let fy = clamp(inp.uv.y * (u.h - 1.0), 0.0, u.h - 1.001);
+  let x0 = i32(floor(fx));
+  let y0 = i32(floor(fy));
+  let x1 = min(x0 + 1, iw - 1);
+  let y1 = min(y0 + 1, ih - 1);
+  let tx = fx - f32(x0);
+  let ty = fy - f32(y0);
+  let raw = mix(
+    mix(trail[u32(y0 * iw + x0)].rgb, trail[u32(y0 * iw + x1)].rgb, tx),
+    mix(trail[u32(y1 * iw + x0)].rgb, trail[u32(y1 * iw + x1)].rgb, tx),
+    ty
+  );
+
+  let energy = raw.r + raw.g + raw.b;
+  let naturalHue = raw / max(energy, 0.001);
+  // Signature luminous pearl-silver-white threads with a hint of natural warmth
+  let hue = mix(vec3(0.955, 0.97, 1.0), naturalHue * 1.05, 0.20);
+
+  // Filmic HDR filament curve: smoky delicate silver halo around razor-bright ivory cores
+  let mappedE = 1.0 - exp(-energy * 0.44);
+  let aura = pow(mappedE, 1.95);
+  let core = pow(mappedE, 5.0);
+
+  // Vein-masked spectral waves: ONLY illuminate existing threads so black space stays pure black
+  let aspect = u.w / u.h;
+  var pulseGlow = vec3(0.0);
+  if (mappedE > 0.03) {
+    for (var k: u32 = 0u; k < 8u; k = k + 1u) {
+      let p = pulses[k];
+      let amp = p.colAmp.w;
+      if (amp <= 0.005) { continue; }
+      let d = vec2((inp.uv.x - p.posRad.x) * aspect, inp.uv.y - p.posRad.y);
+      let dist = length(d);
+      let band = exp(-pow((dist - p.posRad.z) / 0.058, 2.0));
+      let hub = exp(-dist * dist / 0.0068) * (1.0 - p.posRad.w * 0.72);
+      let wave = max(band, hub * 0.80);
+      if (wave > 0.01) {
+        let pCol = mix(vec3(1.0, 0.99, 0.96), p.colAmp.rgb * 1.4, 0.68);
+        pulseGlow += pCol * wave * amp * (aura * 1.55 + core * 1.95);
+      }
+    }
+
+    // Vein-masked traveling signal packet racing along curved causal bridges
+    if (u.bridgePull > 0.001) {
+      for (var bIdx: u32 = 0u; bIdx < 16u; bIdx = bIdx + 1u) {
+        let br = bridges[bIdx];
+        if (br.amp <= 0.01) { continue; }
+        var bWave = 0.0;
+        for (var s: i32 = 0; s < 4; s = s + 1) {
+          let tt = br.prog - f32(s) * 0.075;
+          if (tt < -0.02 || tt > 1.02) { continue; }
+          let pt = evalBezier(br.p0, br.ctrl, br.p1, clamp(tt, 0.0, 1.0));
+          let dv = vec2((inp.uv.x - pt.x) * aspect, inp.uv.y - pt.y);
+          let fall = exp(-dot(dv, dv) / (0.0011 + f32(s) * 0.00045)) * (1.0 - f32(s) * 0.22);
+          bWave = max(bWave, fall);
+        }
+        if (bWave > 0.01) {
+          let bCol = mix(vec3(1.0, 0.99, 0.96), br.col * 1.38, 0.72);
+          pulseGlow += bCol * bWave * br.amp * (aura * 1.45 + core * 2.15);
+        }
+      }
+    }
+  }
+
+  let bg = vec3(0.002, 0.003, 0.005);
+  var col = bg
+    + hue * aura * 1.52
+    + vec3(1.0, 0.985, 0.95) * core * 1.05
+    + pulseGlow;
+
+  let vig = 1.0 - 0.26 * smoothstep(0.60, 1.40, length((inp.uv - 0.5) * 2.0));
+  return vec4(aces(col * vig), 1.0);
+}
+`;
+var ResonatorFieldEngine = class ResonatorFieldEngine {
+	canvas;
+	device;
+	ctx;
+	pAgent;
+	pDiff;
+	pRen;
+	agentBuf;
+	tBufA;
+	tBufB;
+	uniBuf;
+	attBuf;
+	pulseBuf;
+	bridgeBuf;
+	bgA_A;
+	bgD_A2B;
+	bgA_B;
+	bgD_B2A;
+	bgRenA;
+	bgRenB;
+	attractors = [];
+	pulses = [];
+	bridges = [];
+	hotspots = [];
+	attUpload = /* @__PURE__ */ new Float32Array(56);
+	pulseUpload = /* @__PURE__ */ new Float32Array(64);
+	bridgeUpload = /* @__PURE__ */ new Float32Array(192);
+	uniUpload = /* @__PURE__ */ new Float32Array(8);
+	nextHeroAttractor = 0;
+	nextPulse = 0;
+	nextBridge = 0;
+	hasActiveBridges = false;
+	lastPresenceMs = 0;
+	lastTypingMs = 0;
+	heroEnergy = 0;
+	stepParity = 0;
+	width = MW;
+	height = MH;
+	simTime = 0;
+	lastNow = 0;
+	lastFrameMs = 0;
+	destroyed = false;
+	constructor(canvas, device, ctx, format) {
+		this.canvas = canvas;
+		this.device = device;
+		this.ctx = ctx;
+		const agentMod = device.createShaderModule({ code: FIELD_AGENT_WGSL });
+		const diffMod = device.createShaderModule({ code: FIELD_DIFFUSE_WGSL });
+		const renMod = device.createShaderModule({ code: FIELD_RENDER_WGSL });
+		this.pAgent = device.createComputePipeline({
+			layout: "auto",
+			compute: {
+				module: agentMod,
+				entryPoint: "cs_main"
+			}
+		});
+		this.pDiff = device.createComputePipeline({
+			layout: "auto",
+			compute: {
+				module: diffMod,
+				entryPoint: "cs_main"
+			}
+		});
+		this.pRen = device.createRenderPipeline({
+			layout: "auto",
+			vertex: {
+				module: renMod,
+				entryPoint: "vs_main"
+			},
+			fragment: {
+				module: renMod,
+				entryPoint: "fs_main",
+				targets: [{ format }]
+			},
+			primitive: { topology: "triangle-list" }
+		});
+		this.agentBuf = device.createBuffer({
+			size: AGENT_COUNT * 4 * 4,
+			usage: 136
+		});
+		const trailBytes = MW * MH * 16;
+		this.tBufA = device.createBuffer({
+			size: trailBytes,
+			usage: 136
+		});
+		this.tBufB = device.createBuffer({
+			size: trailBytes,
+			usage: 136
+		});
+		this.uniBuf = device.createBuffer({
+			size: 32,
+			usage: 72
+		});
+		this.attBuf = device.createBuffer({
+			size: 224,
+			usage: 136
+		});
+		this.pulseBuf = device.createBuffer({
+			size: 256,
+			usage: 136
+		});
+		this.bridgeBuf = device.createBuffer({
+			size: 768,
+			usage: 136
+		});
+		this.bgA_A = device.createBindGroup({
+			layout: this.pAgent.getBindGroupLayout(0),
+			entries: [
+				{
+					binding: 0,
+					resource: { buffer: this.agentBuf }
+				},
+				{
+					binding: 1,
+					resource: { buffer: this.tBufA }
+				},
+				{
+					binding: 2,
+					resource: { buffer: this.uniBuf }
+				},
+				{
+					binding: 3,
+					resource: { buffer: this.attBuf }
+				},
+				{
+					binding: 4,
+					resource: { buffer: this.bridgeBuf }
+				}
+			]
+		});
+		this.bgD_A2B = device.createBindGroup({
+			layout: this.pDiff.getBindGroupLayout(0),
+			entries: [
+				{
+					binding: 0,
+					resource: { buffer: this.tBufA }
+				},
+				{
+					binding: 1,
+					resource: { buffer: this.tBufB }
+				},
+				{
+					binding: 2,
+					resource: { buffer: this.uniBuf }
+				},
+				{
+					binding: 3,
+					resource: { buffer: this.pulseBuf }
+				},
+				{
+					binding: 4,
+					resource: { buffer: this.bridgeBuf }
+				}
+			]
+		});
+		this.bgA_B = device.createBindGroup({
+			layout: this.pAgent.getBindGroupLayout(0),
+			entries: [
+				{
+					binding: 0,
+					resource: { buffer: this.agentBuf }
+				},
+				{
+					binding: 1,
+					resource: { buffer: this.tBufB }
+				},
+				{
+					binding: 2,
+					resource: { buffer: this.uniBuf }
+				},
+				{
+					binding: 3,
+					resource: { buffer: this.attBuf }
+				},
+				{
+					binding: 4,
+					resource: { buffer: this.bridgeBuf }
+				}
+			]
+		});
+		this.bgD_B2A = device.createBindGroup({
+			layout: this.pDiff.getBindGroupLayout(0),
+			entries: [
+				{
+					binding: 0,
+					resource: { buffer: this.tBufB }
+				},
+				{
+					binding: 1,
+					resource: { buffer: this.tBufA }
+				},
+				{
+					binding: 2,
+					resource: { buffer: this.uniBuf }
+				},
+				{
+					binding: 3,
+					resource: { buffer: this.pulseBuf }
+				},
+				{
+					binding: 4,
+					resource: { buffer: this.bridgeBuf }
+				}
+			]
+		});
+		this.bgRenA = device.createBindGroup({
+			layout: this.pRen.getBindGroupLayout(0),
+			entries: [
+				{
+					binding: 0,
+					resource: { buffer: this.tBufA }
+				},
+				{
+					binding: 1,
+					resource: { buffer: this.uniBuf }
+				},
+				{
+					binding: 2,
+					resource: { buffer: this.pulseBuf }
+				},
+				{
+					binding: 3,
+					resource: { buffer: this.bridgeBuf }
+				}
+			]
+		});
+		this.bgRenB = device.createBindGroup({
+			layout: this.pRen.getBindGroupLayout(0),
+			entries: [
+				{
+					binding: 0,
+					resource: { buffer: this.tBufB }
+				},
+				{
+					binding: 1,
+					resource: { buffer: this.uniBuf }
+				},
+				{
+					binding: 2,
+					resource: { buffer: this.pulseBuf }
+				},
+				{
+					binding: 3,
+					resource: { buffer: this.bridgeBuf }
+				}
+			]
+		});
+		for (let i = 0; i < ATTRACTOR_SLOTS; i++) this.attractors.push({
+			x: .5,
+			y: .5,
+			str: 0,
+			kind: 0,
+			hold: 0,
+			isAmbient: i >= 12
+		});
+		for (let i = 0; i < PULSE_SLOTS; i++) this.pulses.push({
+			x: .5,
+			y: .5,
+			maxRad: .36,
+			age: 1,
+			life: 1,
+			amp: 0,
+			r: 1,
+			g: 1,
+			b: 1
+		});
+		for (let i = 0; i < BRIDGE_SLOTS; i++) this.bridges.push({
+			p0x: .5,
+			p0y: .5,
+			p1x: .5,
+			p1y: .5,
+			cx: .5,
+			cy: .5,
+			age: 1,
+			life: 1,
+			amp: 0,
+			r: 1,
+			g: 1,
+			b: 1,
+			kind: 0
+		});
+		this.reseed(2026);
+	}
+	static async create(canvas) {
+		if (!navigator.gpu) throw new Error("WebGPU unavailable");
+		const adapter = await navigator.gpu.requestAdapter({ powerPreference: "high-performance" });
+		if (!adapter) throw new Error("No Metal GPU adapter");
+		const device = await adapter.requestDevice();
+		const ctx = canvas.getContext("webgpu");
+		if (!ctx) throw new Error("Could not acquire WebGPU context");
+		const format = navigator.gpu.getPreferredCanvasFormat();
+		ctx.configure({
+			device,
+			format,
+			alphaMode: "opaque"
+		});
+		return new ResonatorFieldEngine(canvas, device, ctx, format);
+	}
+	resize(cssW, cssH, dpr) {
+		if (this.destroyed) return;
+		const scale = Math.min(Math.max(dpr || 1, 1), 2);
+		let w = Math.max(320, Math.round(cssW * scale));
+		let h = Math.max(200, Math.round(cssH * scale));
+		const clampRatio = Math.min(1, MAX_CANVAS_W / w, MAX_CANVAS_H / h);
+		w = Math.max(320, Math.round(w * clampRatio));
+		h = Math.max(200, Math.round(h * clampRatio));
+		if (w !== this.width || h !== this.height || this.canvas.width !== w || this.canvas.height !== h) {
+			this.width = w;
+			this.height = h;
+			this.canvas.width = w;
+			this.canvas.height = h;
+		}
+	}
+	reseed(seedInit = 2026) {
+		if (this.destroyed) return;
+		let seed = seedInit >>> 0 || 2026;
+		const rand = () => {
+			seed = Math.imul(seed, 1664525) + 0x3c6ef35f >>> 0;
+			return seed / 4294967296;
+		};
+		const agentsInit = new Float32Array(AGENT_COUNT * 4);
+		for (let i = 0; i < AGENT_COUNT; i++) {
+			const o = i * 4;
+			const angR = rand() * Math.PI * 2;
+			const radR = Math.sqrt(rand()) * .86;
+			agentsInit[o] = MW * (.5 + Math.cos(angR) * radR * .48);
+			agentsInit[o + 1] = MH * (.5 + Math.sin(angR) * radR * .46);
+			agentsInit[o + 2] = rand() * Math.PI * 2;
+			agentsInit[o + 3] = i % 10 < 5 ? 0 : i % 10 < 8 ? 1 : 2;
+		}
+		this.device.queue.writeBuffer(this.agentBuf, 0, agentsInit);
+		const clearEnc = this.device.createCommandEncoder();
+		clearEnc.clearBuffer(this.tBufA);
+		clearEnc.clearBuffer(this.tBufB);
+		this.device.queue.submit([clearEnc.finish()]);
+		this.uploadBuffers(0);
+		for (let s = 0; s < WARMUP_STEPS; s++) {
+			this.simTime += .01667;
+			this.uniUpload[0] = MW;
+			this.uniUpload[1] = MH;
+			this.uniUpload[2] = this.simTime;
+			this.uniUpload[3] = AGENT_COUNT;
+			this.uniUpload[4] = 1;
+			this.uniUpload[5] = 0;
+			this.uniUpload[6] = 0;
+			this.uniUpload[7] = 0;
+			this.device.queue.writeBuffer(this.uniBuf, 0, this.uniUpload);
+			const enc = this.device.createCommandEncoder();
+			const useA = this.stepParity === 0;
+			this.stepParity = 1 - this.stepParity;
+			const c1 = enc.beginComputePass();
+			c1.setPipeline(this.pAgent);
+			c1.setBindGroup(0, useA ? this.bgA_A : this.bgA_B);
+			c1.dispatchWorkgroups(Math.ceil(AGENT_COUNT / 128));
+			c1.end();
+			const c2 = enc.beginComputePass();
+			c2.setPipeline(this.pDiff);
+			c2.setBindGroup(0, useA ? this.bgD_A2B : this.bgD_B2A);
+			c2.dispatchWorkgroups(Math.ceil(MW / 16), Math.ceil(MH / 16));
+			c2.end();
+			this.device.queue.submit([enc.finish()]);
+		}
+	}
+	recordHotspot(sig, sx, sy, nowWall) {
+		const color = LANE_HEX[sig.lane] ?? "#f0f4ff";
+		for (let i = 0; i < this.hotspots.length; i++) {
+			const h = this.hotspots[i];
+			const dx = h.x - sx;
+			const dy = h.y - sy;
+			if (dx * dx + dy * dy < .0085 && h.label === sig.label) {
+				h.x = h.x * .7 + sx * .3;
+				h.y = h.y * .7 + sy * .3;
+				h.updatedAt = nowWall;
+				h.hits += 1;
+				return;
+			}
+		}
+		const entry = {
+			x: sx,
+			y: sy,
+			lane: sig.lane,
+			label: sig.label,
+			color,
+			isPrivate: sig.isPrivate,
+			createdAt: nowWall,
+			updatedAt: nowWall,
+			hits: 1
+		};
+		if (this.hotspots.length < HOTSPOT_SLOTS) this.hotspots.push(entry);
+		else {
+			let oldestIdx = 0;
+			for (let i = 1; i < this.hotspots.length; i++) if (this.hotspots[i].updatedAt < this.hotspots[oldestIdx].updatedAt) oldestIdx = i;
+			this.hotspots[oldestIdx] = entry;
+		}
+	}
+	/** Pure-JS O(1) lookup for soft spatial hover tooltips (zero GPU readbacks). */
+	getHotspotAt(u, v, nowWall = Date.now(), maxRadius = .135) {
+		const aspect = MW / MH;
+		let best = null;
+		let bestScore = 1e400;
+		for (let i = 0; i < this.hotspots.length; i++) {
+			const h = this.hotspots[i];
+			const age = nowWall - h.updatedAt;
+			if (age > HOTSPOT_TTL_MS || age < 0) continue;
+			const dx = (u - h.x) * aspect;
+			const dy = v - h.y;
+			const dist = Math.hypot(dx, dy);
+			if (dist > maxRadius) continue;
+			const freshness = Math.max(.05, 1 - age / HOTSPOT_TTL_MS);
+			const score = dist - freshness * .018;
+			if (score < bestScore) {
+				bestScore = score;
+				best = {
+					x: h.x,
+					y: h.y,
+					lane: h.lane,
+					label: h.label,
+					color: h.color,
+					isPrivate: h.isPrivate,
+					createdAt: h.createdAt,
+					updatedAt: h.updatedAt,
+					hits: h.hits,
+					freshness,
+					distance: dist
+				};
+			}
+		}
+		return best;
+	}
+	injectSignal(sig) {
+		if (this.destroyed) return;
+		const nowPerf = performance.now();
+		const nowWall = Date.now();
+		const sx = Math.max(.11, Math.min(.89, sig.seedX));
+		const sy = Math.max(.11, Math.min(.89, sig.seedY));
+		if (sig.priority === "ambient") {
+			if (sig.lane === "pulse" || sig.kind === 20001 || sig.kind === 20003) {
+				if (nowPerf - this.lastPresenceMs < 950) return;
+				this.lastPresenceMs = nowPerf;
+				const slot = this.attractors[12];
+				slot.x = sx;
+				slot.y = sy;
+				slot.str = Math.min(.32, Math.max(slot.str, .18));
+				slot.kind = 0;
+				slot.hold = .5;
+			} else {
+				if (nowPerf - this.lastTypingMs < 420) return;
+				this.lastTypingMs = nowPerf;
+				const slot = this.attractors[13];
+				slot.x = sx;
+				slot.y = sy;
+				slot.str = Math.min(.42, Math.max(slot.str, .24));
+				slot.kind = sig.isPrivate ? 2 : 0;
+				slot.hold = .65;
+				this.recordHotspot(sig, sx, sy, nowWall);
+			}
+			return;
+		}
+		this.heroEnergy = Math.min(1, this.heroEnergy + .28);
+		this.recordHotspot(sig, sx, sy, nowWall);
+		let chosen = null;
+		for (let i = 0; i < 12; i++) {
+			const a = this.attractors[i];
+			const dx = a.x - sx;
+			const dy = a.y - sy;
+			if (dx * dx + dy * dy < .006) {
+				chosen = a;
+				break;
+			}
+		}
+		if (!chosen) {
+			chosen = this.attractors[this.nextHeroAttractor];
+			this.nextHeroAttractor = (this.nextHeroAttractor + 1) % 12;
+			chosen.x = sx;
+			chosen.y = sy;
+		}
+		const boost = sig.lane === "artifact" || sig.lane === "agent" ? .92 : sig.lane === "private" || sig.lane === "message" ? .86 : .74;
+		chosen.str = Math.min(1.15, Math.max(chosen.str, .58) + boost * .24);
+		chosen.kind = sig.lane === "agent" ? 1 : sig.lane === "private" ? 2 : 0;
+		chosen.hold = 1.65;
+		const p = this.pulses[this.nextPulse];
+		this.nextPulse = (this.nextPulse + 1) % PULSE_SLOTS;
+		p.x = sx;
+		p.y = sy;
+		p.maxRad = sig.lane === "artifact" ? .44 : sig.lane === "message" || sig.lane === "agent" ? .38 : sig.lane === "private" ? .34 : .28;
+		p.age = 0;
+		p.life = sig.lane === "artifact" || sig.lane === "agent" ? 3.2 : 2.6;
+		const hasBridges = Boolean(sig.bridges && sig.bridges.length > 0);
+		p.amp = (sig.lane === "reaction" || sig.lane === "status" ? .92 : 1.18) * (hasBridges ? .78 : 1);
+		p.r = sig.r;
+		p.g = sig.g;
+		p.b = sig.b;
+		if (sig.bridges) for (const br of sig.bridges) this.injectBridge(br);
+	}
+	injectBridge(br) {
+		const dx = br.toX - br.fromX;
+		const dy = br.toY - br.fromY;
+		const len = Math.hypot(dx, dy);
+		if (len < .04) return;
+		const mx = (br.fromX + br.toX) * .5;
+		const my = (br.fromY + br.toY) * .5;
+		let nx = -dy / len;
+		let ny = dx / len;
+		if ((mx + nx * .05 - .5) ** 2 + (my + ny * .05 - .5) ** 2 < (mx - .5) ** 2 + (my - .5) ** 2) {
+			nx = -nx;
+			ny = -ny;
+		}
+		const bend = Math.min(.11, len * .22) * (.75 + this.nextBridge * 37 % 10 * .04);
+		const slot = this.bridges[this.nextBridge];
+		this.nextBridge = (this.nextBridge + 1) % BRIDGE_SLOTS;
+		slot.p0x = br.fromX;
+		slot.p0y = br.fromY;
+		slot.p1x = br.toX;
+		slot.p1y = br.toY;
+		slot.cx = Math.max(.1, Math.min(.9, mx + nx * bend));
+		slot.cy = Math.max(.1, Math.min(.9, my + ny * bend));
+		slot.age = 0;
+		slot.life = br.kind === "citation" || br.kind === "reply" ? 4.4 : 3.8;
+		slot.amp = Math.max(.35, Math.min(1, br.strength));
+		slot.r = br.r;
+		slot.g = br.g;
+		slot.b = br.b;
+		slot.kind = br.kind === "citation" ? 1 : br.kind === "agent-owner" ? 2 : 0;
+	}
+	uploadBuffers(dt) {
+		for (let i = 0; i < ATTRACTOR_SLOTS; i++) {
+			const a = this.attractors[i];
+			if (dt > 0) {
+				if (a.hold > 0) a.hold = Math.max(0, a.hold - dt);
+				else {
+					a.str *= Math.exp(-dt * .55);
+					if (a.str < .01) a.str = 0;
+				}
+			}
+			const o = i * 4;
+			this.attUpload[o] = a.x;
+			this.attUpload[o + 1] = a.y;
+			this.attUpload[o + 2] = a.str;
+			this.attUpload[o + 3] = a.kind;
+		}
+		for (let i = 0; i < PULSE_SLOTS; i++) {
+			const p = this.pulses[i];
+			if (dt > 0 && p.age < p.life) p.age = Math.min(p.life, p.age + dt);
+			const frac = p.life > 0 ? Math.min(1, p.age / p.life) : 1;
+			const easeOut = 1 - Math.pow(1 - frac, 2);
+			const curRad = .015 + (p.maxRad - .015) * easeOut;
+			const env = frac >= 1 ? 0 : Math.sin(Math.min(1, frac * 4) * Math.PI * .5) * Math.pow(1 - frac, 1.45);
+			const o = i * 8;
+			this.pulseUpload[o] = p.x;
+			this.pulseUpload[o + 1] = p.y;
+			this.pulseUpload[o + 2] = curRad;
+			this.pulseUpload[o + 3] = frac;
+			this.pulseUpload[o + 4] = p.r;
+			this.pulseUpload[o + 5] = p.g;
+			this.pulseUpload[o + 6] = p.b;
+			this.pulseUpload[o + 7] = p.amp * env;
+		}
+		let anyBridge = false;
+		for (let i = 0; i < BRIDGE_SLOTS; i++) {
+			const b = this.bridges[i];
+			if (dt > 0 && b.age < b.life) b.age = Math.min(b.life, b.age + dt);
+			const frac = b.life > 0 ? Math.min(1, b.age / b.life) : 1;
+			const travel = Math.min(1.3, b.age / 1.85);
+			const env = frac >= 1 ? 0 : Math.sin(Math.min(1, frac * 7) * Math.PI * .5) * Math.pow(1 - frac, 1.15);
+			const effAmp = b.amp * env;
+			if (effAmp > .015) anyBridge = true;
+			const o = i * 12;
+			this.bridgeUpload[o] = b.p0x;
+			this.bridgeUpload[o + 1] = b.p0y;
+			this.bridgeUpload[o + 2] = b.p1x;
+			this.bridgeUpload[o + 3] = b.p1y;
+			this.bridgeUpload[o + 4] = b.cx;
+			this.bridgeUpload[o + 5] = b.cy;
+			this.bridgeUpload[o + 6] = travel;
+			this.bridgeUpload[o + 7] = effAmp;
+			this.bridgeUpload[o + 8] = b.r;
+			this.bridgeUpload[o + 9] = b.g;
+			this.bridgeUpload[o + 10] = b.b;
+			this.bridgeUpload[o + 11] = b.kind;
+		}
+		this.hasActiveBridges = anyBridge;
+		this.device.queue.writeBuffer(this.attBuf, 0, this.attUpload);
+		this.device.queue.writeBuffer(this.pulseBuf, 0, this.pulseUpload);
+		this.device.queue.writeBuffer(this.bridgeBuf, 0, this.bridgeUpload);
+	}
+	getLastFrameMs() {
+		return this.lastFrameMs;
+	}
+	renderFrame(nowMs) {
+		if (this.destroyed) return;
+		const t0 = performance.now();
+		const dt = this.lastNow > 0 ? Math.min(.045, Math.max(.004, (nowMs - this.lastNow) / 1e3)) : .01667;
+		this.lastNow = nowMs;
+		const dtScale = Math.min(1.35, Math.max(.5, dt / .01667));
+		this.simTime += dt;
+		this.heroEnergy *= Math.exp(-dt * 1.1);
+		this.uploadBuffers(dt);
+		this.uniUpload[0] = MW;
+		this.uniUpload[1] = MH;
+		this.uniUpload[2] = this.simTime;
+		this.uniUpload[3] = AGENT_COUNT;
+		this.uniUpload[4] = dtScale;
+		this.uniUpload[5] = this.heroEnergy;
+		this.uniUpload[6] = this.hasActiveBridges ? .075 : 0;
+		this.uniUpload[7] = 0;
+		this.device.queue.writeBuffer(this.uniBuf, 0, this.uniUpload);
+		const enc = this.device.createCommandEncoder();
+		const useA = this.stepParity === 0;
+		this.stepParity = 1 - this.stepParity;
+		const c1 = enc.beginComputePass();
+		c1.setPipeline(this.pAgent);
+		c1.setBindGroup(0, useA ? this.bgA_A : this.bgA_B);
+		c1.dispatchWorkgroups(Math.ceil(AGENT_COUNT / 128));
+		c1.end();
+		const c2 = enc.beginComputePass();
+		c2.setPipeline(this.pDiff);
+		c2.setBindGroup(0, useA ? this.bgD_A2B : this.bgD_B2A);
+		c2.dispatchWorkgroups(Math.ceil(MW / 16), Math.ceil(MH / 16));
+		c2.end();
+		const rp = enc.beginRenderPass({ colorAttachments: [{
+			view: this.ctx.getCurrentTexture().createView(),
+			loadOp: "clear",
+			storeOp: "store",
+			clearValue: {
+				r: .002,
+				g: .003,
+				b: .005,
+				a: 1
+			}
+		}] });
+		rp.setPipeline(this.pRen);
+		rp.setBindGroup(0, useA ? this.bgRenB : this.bgRenA);
+		rp.draw(3);
+		rp.end();
+		this.device.queue.submit([enc.finish()]);
+		this.lastFrameMs = performance.now() - t0;
+	}
+	destroy() {
+		if (this.destroyed) return;
+		this.destroyed = true;
+		try {
+			this.agentBuf.destroy();
+			this.tBufA.destroy();
+			this.tBufB.destroy();
+			this.uniBuf.destroy();
+			this.attBuf.destroy();
+			this.pulseBuf.destroy();
+			this.bridgeBuf.destroy();
+			this.ctx.unconfigure();
+		} catch {}
+	}
+};
+// src/art-metal-vignettes.tsx
+var VISIBLE_LANES = [
+	{
+		lane: "message",
+		short: "Msg",
+		name: "Messages",
+		color: "#f0f4ff",
+		brief: "Posts & replies"
+	},
+	{
+		lane: "artifact",
+		short: "Art",
+		name: "Artifacts",
+		color: "#5cc2ff",
+		brief: "Files, docs & canvas"
+	},
+	{
+		lane: "reaction",
+		short: "React",
+		name: "Reactions",
+		color: "#ff9a44",
+		brief: "Emoji sparks"
+	},
+	{
+		lane: "status",
+		short: "Status",
+		name: "Status",
+		color: "#ffd678",
+		brief: "Status & joins"
+	},
+	{
+		lane: "private",
+		short: "Priv",
+		name: "Private & DMs",
+		color: "#b47cff",
+		brief: "Direct & encrypted"
+	},
+	{
+		lane: "agent",
+		short: "Agent",
+		name: "Agents",
+		color: "#f5be4f",
+		brief: "Agent turns"
+	}
+];
+var LANE_COLOR_MAP = {
+	message: "#f0f4ff",
+	artifact: "#5cc2ff",
+	reaction: "#ff9a44",
+	status: "#ffd678",
+	private: "#b47cff",
+	agent: "#f5be4f",
+	typing: "#5cd8ff",
+	pulse: "#78aaff"
+};
+var SCOPE_SAMPLES = 40;
+function buildPolylinePoints(samples, width, height, baselineY, scale) {
+	const n = samples.length;
+	if (n < 2) return "";
+	const stepX = width / (n - 1);
+	let out = "";
+	for (let i = 0; i < n; i++) {
+		const x = (i * stepX).toFixed(1);
+		const y = (baselineY - Math.min(1, Math.max(0, samples[i] * scale)) * (height - 4)).toFixed(1);
+		out += i === 0 ? `${x},${y}` : ` ${x},${y}`;
+	}
+	return out;
+}
+function formatAgoHud(msAgo) {
+	const sec = Math.max(0, Math.round(msAgo / 1e3));
+	if (sec <= 1) return "NOW";
+	return `${sec}S AGO`;
+}
+function describeHotspotMeta(h, nowMs) {
+	const parts = [];
+	if (h.hits > 1) parts.push(`${h.hits}×`);
+	parts.push(formatAgoHud(nowMs - h.updatedAt));
+	return parts.join(" · ");
+}
+function ResonatorVignette({ observer, compact, onControls }) {
+	const [showAbout, setShowAbout] = React.useState(false);
+	const [soundOn, setSoundOn] = React.useState(false);
+	const [gpuError, setGpuError] = React.useState(null);
+	const stageRef = React.useRef(null);
+	const canvasRef = React.useRef(null);
+	const engineRef = React.useRef(null);
+	const audioRef = React.useRef(null);
+	if (!audioRef.current) audioRef.current = new ResonatorAudioEngine();
+	const trackerRef = React.useRef(null);
+	if (!trackerRef.current) trackerRef.current = new RelationalTracker();
+	const rectRef = React.useRef({
+		left: 0,
+		top: 0,
+		width: 1,
+		height: 1
+	});
+	const showAboutRef = React.useRef(showAbout);
+	showAboutRef.current = showAbout;
+	const hoverRef = React.useRef({
+		active: false,
+		px: 0,
+		py: 0,
+		u: .5,
+		v: .5
+	});
+	const statsRef = React.useRef({
+		heroBucket: 0,
+		wave: new Array(SCOPE_SAMPLES).fill(0),
+		vuLevel: {
+			message: .08,
+			artifact: .08,
+			reaction: .08,
+			status: .08,
+			agent: .08,
+			private: .08,
+			typing: .06,
+			pulse: .06
+		},
+		lastHitAt: {
+			message: 0,
+			artifact: 0,
+			reaction: 0,
+			status: 0,
+			agent: 0,
+			private: 0,
+			typing: 0,
+			pulse: 0
+		},
+		lastHeroAt: 0,
+		timestamps: [],
+		latestLabel: "Listening to the live stream…",
+		latestColor: "#f0f4ff",
+		latestDirty: false
+	});
+	const wavePolyRef = React.useRef(null);
+	const latestPipRef = React.useRef(null);
+	const latestTextRef = React.useRef(null);
+	const vuColRefs = React.useRef({});
+	const vuFillRefs = React.useRef({});
+	const rateNumRef = React.useRef(null);
+	const rateUnitRef = React.useRef(null);
+	const tooltipRef = React.useRef(null);
+	const tooltipTitleRef = React.useRef(null);
+	const tooltipDetailRef = React.useRef(null);
+	const reticleRef = React.useRef(null);
+	const hideHoverUi = React.useCallback(() => {
+		if (tooltipRef.current) tooltipRef.current.classList.remove("is-visible", "is-flip");
+		if (reticleRef.current) reticleRef.current.classList.remove("is-visible");
+	}, []);
+	const paintHoverUi = React.useCallback(() => {
+		const h = hoverRef.current;
+		const tip = tooltipRef.current;
+		const ret = reticleRef.current;
+		if (!tip || !ret) return;
+		if (!h.active || showAboutRef.current || compact) {
+			tip.classList.remove("is-visible", "is-flip");
+			ret.classList.remove("is-visible");
+			return;
+		}
+		const eng = engineRef.current;
+		const rect = rectRef.current;
+		const nowWall = Date.now();
+		const spot = eng ? eng.getHotspotAt(h.u, h.v, nowWall) : null;
+		if (!spot) {
+			tip.classList.remove("is-visible", "is-flip");
+			ret.classList.remove("is-visible");
+			return;
+		}
+		const rx = Math.round(spot.x * rect.width);
+		const ry = Math.round(spot.y * rect.height);
+		ret.style.setProperty("--tip-col", spot.color);
+		ret.style.transform = `translate3d(${rx}px, ${ry}px, 0)`;
+		ret.classList.add("is-visible");
+		const flipLeft = rx > rect.width - 260;
+		const clampedY = Math.max(48, Math.min(rect.height - 56, ry));
+		tip.style.setProperty("--tip-col", spot.color);
+		tip.style.transform = `translate3d(${rx}px, ${clampedY}px, 0)`;
+		tip.classList.toggle("is-flip", flipLeft);
+		tip.classList.add("is-visible");
+		if (tooltipTitleRef.current) tooltipTitleRef.current.textContent = spot.label;
+		if (tooltipDetailRef.current) tooltipDetailRef.current.textContent = describeHotspotMeta(spot, nowWall);
+	}, [compact]);
+	React.useEffect(() => {
+		if (showAbout) hideHoverUi();
+	}, [showAbout, hideHoverUi]);
+	React.useEffect(() => {
+		const canvas = canvasRef.current;
+		const stage = stageRef.current;
+		if (!canvas || !stage) return;
+		let cancelled = false;
+		let rafId = 0;
+		let engine = null;
+		let ro = null;
+		const updateSize = (eng) => {
+			const rect = stage.getBoundingClientRect();
+			rectRef.current = {
+				left: rect.left,
+				top: rect.top,
+				width: Math.max(1, rect.width),
+				height: Math.max(1, rect.height)
+			};
+			eng.resize(rect.width || 960, rect.height || 600, window.devicePixelRatio || 1);
+		};
+		ResonatorFieldEngine.create(canvas).then((created) => {
+			if (cancelled) {
+				created.destroy();
+				return;
+			}
+			engine = created;
+			engineRef.current = created;
+			setGpuError(null);
+			updateSize(created);
+			if (typeof ResizeObserver !== "undefined") {
+				ro = new ResizeObserver(() => updateSize(created));
+				ro.observe(stage);
+			}
+			const tick = (now) => {
+				if (cancelled) return;
+				created.renderFrame(now);
+				rafId = requestAnimationFrame(tick);
+			};
+			rafId = requestAnimationFrame(tick);
+		}).catch((err) => {
+			if (!cancelled) setGpuError(err instanceof Error ? err.message : "Could not initialize WebGPU.");
+		});
+		return () => {
+			cancelled = true;
+			if (rafId) cancelAnimationFrame(rafId);
+			ro?.disconnect();
+			engineRef.current = null;
+			engine?.destroy();
+		};
+	}, []);
+	React.useEffect(() => {
+		const audio = audioRef.current;
+		if (!audio) return;
+		const sync = () => setSoundOn(audio.audible);
+		const unsub = audio.subscribe(sync);
+		audio.autoStart();
+		sync();
+		return () => {
+			unsub();
+			audio.dispose();
+			audioRef.current = null;
+		};
+	}, []);
+	React.useEffect(() => {
+		return followNeighborhoods(() => knownNeighborhoodPeople(), () => {});
+	}, []);
+	React.useEffect(() => {
+		if (!observer) return;
+		return observer.subscribeLive((batch) => {
+			const eng = engineRef.current;
+			const audio = audioRef.current;
+			const tracker = trackerRef.current;
+			const st = statsRef.current;
+			const now = Date.now();
+			for (const e of batch) {
+				const sig = tracker ? tracker.resolve(e, observer, Math.random, now) : null;
+				if (!sig) continue;
+				eng?.injectSignal(sig);
+				audio?.triggerSignal(sig);
+				st.lastHitAt[sig.lane] = now;
+				st.timestamps.push(now);
+				const kick = sig.priority === "hero" ? .58 + sig.energy * .22 : .1;
+				st.vuLevel[sig.lane] = Math.min(1, st.vuLevel[sig.lane] + kick);
+				if (sig.priority === "hero") {
+					st.heroBucket = Math.min(4.5, st.heroBucket + .68 + sig.energy * .3);
+					st.lastHeroAt = now;
+					st.latestLabel = sig.label;
+					st.latestColor = LANE_COLOR_MAP[sig.lane];
+					st.latestDirty = true;
+				} else if (now - st.lastHeroAt > 6e3) {
+					st.latestLabel = sig.label;
+					st.latestColor = LANE_COLOR_MAP[sig.lane];
+					st.latestDirty = true;
+				}
+			}
+			const trimCutoff = now - 1e4;
+			let drop = 0;
+			while (drop < st.timestamps.length && st.timestamps[drop] < trimCutoff) drop++;
+			if (drop > 0) st.timestamps.splice(0, drop);
+			if (st.timestamps.length > 5e4) st.timestamps.splice(0, st.timestamps.length - 5e4);
+		});
+	}, [observer]);
+	React.useEffect(() => {
+		const flush = () => {
+			const st = statsRef.current;
+			const now = Date.now();
+			const cutoff = now - 1e4;
+			let i = 0;
+			while (i < st.timestamps.length && st.timestamps[i] < cutoff) i++;
+			if (i > 0) st.timestamps.splice(0, i);
+			st.wave.shift();
+			st.wave.push(Math.min(1, st.heroBucket * .45));
+			st.heroBucket *= .28;
+			if (wavePolyRef.current) wavePolyRef.current.setAttribute("points", buildPolylinePoints(st.wave, 112, 22, 20, 1));
+			for (const spec of VISIBLE_LANES) {
+				const lane = spec.lane;
+				st.vuLevel[lane] = Math.max(.08, st.vuLevel[lane] * .85);
+				const fillEl = vuFillRefs.current[lane];
+				if (fillEl) fillEl.style.height = `${Math.round(st.vuLevel[lane] * 100)}%`;
+				const colEl = vuColRefs.current[lane];
+				if (colEl) colEl.classList.toggle("is-lit", now - st.lastHitAt[lane] < 1400);
+			}
+			if (st.latestDirty) {
+				if (latestPipRef.current) latestPipRef.current.style.setProperty("--lane-col", st.latestColor);
+				if (latestTextRef.current) latestTextRef.current.textContent = st.latestLabel;
+				st.latestDirty = false;
+			}
+			const ratePerSec = st.timestamps.length / 10;
+			audioRef.current?.setActivity(ratePerSec);
+			if (rateNumRef.current) rateNumRef.current.textContent = ratePerSec >= 10 ? ratePerSec.toFixed(0) : ratePerSec > 0 ? ratePerSec.toFixed(1) : "";
+			if (rateUnitRef.current) rateUnitRef.current.textContent = ratePerSec > 0 ? "/s" : "quiet";
+			if (hoverRef.current.active) paintHoverUi();
+		};
+		flush();
+		const timer = window.setInterval(flush, 125);
+		return () => window.clearInterval(timer);
+	}, [paintHoverUi]);
+	React.useEffect(() => {
+		const onKey = (ev) => {
+			if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
+			if (!isEventInPluginScope(ev, stageRef.current)) return;
+			if (isEditableTarget(ev.target)) return;
+			if (ev.key === "Escape" && showAbout) {
+				ev.preventDefault();
+				setShowAbout(false);
+				return;
+			}
+			if (ev.key === "?" || ev.key === "i" || ev.key === "I") {
+				ev.preventDefault();
+				setShowAbout((prev) => !prev);
+			} else if (ev.key === "m" || ev.key === "M") {
+				ev.preventDefault();
+				audioRef.current?.toggle();
+			}
+		};
+		window.addEventListener("keydown", onKey);
+		return () => window.removeEventListener("keydown", onKey);
+	}, [showAbout]);
+	React.useEffect(() => {
+		onControls?.(null);
+		return () => onControls?.(null);
+	}, [onControls]);
+	const onPointerMove = React.useCallback((ev) => {
+		const stage = stageRef.current;
+		if (stage) {
+			const rect = stage.getBoundingClientRect();
+			rectRef.current = {
+				left: rect.left,
+				top: rect.top,
+				width: Math.max(1, rect.width),
+				height: Math.max(1, rect.height)
+			};
+		}
+		const r = rectRef.current;
+		const px = Math.max(0, Math.min(r.width, ev.clientX - r.left));
+		const py = Math.max(0, Math.min(r.height, ev.clientY - r.top));
+		hoverRef.current = {
+			active: true,
+			px,
+			py,
+			u: px / Math.max(1, r.width),
+			v: py / Math.max(1, r.height)
+		};
+		paintHoverUi();
+	}, [paintHoverUi]);
+	const onPointerLeave = React.useCallback(() => {
+		hoverRef.current.active = false;
+		hideHoverUi();
+	}, [hideHoverUi]);
+	return /* @__PURE__ */ React.createElement("div", {
+		ref: stageRef,
+		className: `bv-rain-stage bv-metal-stage${compact ? " is-compact" : ""}`,
+		tabIndex: 0,
+		"aria-label": "Resonator — living abstract field of luminous threads shaped by live Buzz activity"
+	}, /* @__PURE__ */ React.createElement("canvas", {
+		ref: canvasRef,
+		className: "bv-rain-canvas",
+		onPointerMove,
+		onPointerLeave
+	}), gpuError ? /* @__PURE__ */ React.createElement("div", { className: "bv-rain-error" }, gpuError) : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", {
+		className: "bv-res-frame",
+		"aria-hidden": "true"
+	}, /* @__PURE__ */ React.createElement("span", { className: "bv-res-corner tl" }), /* @__PURE__ */ React.createElement("span", { className: "bv-res-corner tr" }), /* @__PURE__ */ React.createElement("span", { className: "bv-res-corner bl" }), /* @__PURE__ */ React.createElement("span", { className: "bv-res-corner br" })), /* @__PURE__ */ React.createElement("div", {
+		ref: reticleRef,
+		className: "bv-res-reticle",
+		"aria-hidden": "true"
+	}), /* @__PURE__ */ React.createElement("div", {
+		ref: tooltipRef,
+		className: "bv-res-callout",
+		role: "status",
+		"aria-live": "off"
+	}, /* @__PURE__ */ React.createElement("span", {
+		className: "bv-res-callout-leader",
+		"aria-hidden": "true"
+	}), /* @__PURE__ */ React.createElement("div", { className: "bv-res-callout-body" }, /* @__PURE__ */ React.createElement("div", { className: "bv-res-callout-row" }, /* @__PURE__ */ React.createElement("span", { className: "bv-res-callout-pip" }), /* @__PURE__ */ React.createElement("span", {
+		ref: tooltipTitleRef,
+		className: "bv-res-callout-title"
+	})), /* @__PURE__ */ React.createElement("div", {
+		ref: tooltipDetailRef,
+		className: "bv-res-callout-meta"
+	}))), /* @__PURE__ */ React.createElement("div", {
+		className: "bv-res-tl",
+		"aria-live": "off"
+	}, /* @__PURE__ */ React.createElement(BuzzLogo, {
+		className: "bv-res-brand",
+		width: compact ? 22 : 30,
+		height: compact ? 15 : 20
+	}), /* @__PURE__ */ React.createElement("span", {
+		className: "bv-res-brand-rule",
+		"aria-hidden": "true"
+	}), /* @__PURE__ */ React.createElement("div", { className: "bv-res-tl-stack" }, /* @__PURE__ */ React.createElement("div", { className: "bv-res-idbar" }, /* @__PURE__ */ React.createElement("span", { className: "bv-res-beacon" }), /* @__PURE__ */ React.createElement("strong", null, "RESONATOR"), /* @__PURE__ */ React.createElement("svg", {
+		className: "bv-res-wave",
+		viewBox: "0 0 112 22",
+		preserveAspectRatio: "none",
+		"aria-hidden": "true"
+	}, /* @__PURE__ */ React.createElement("line", {
+		className: "bv-res-wave-base",
+		x1: "0",
+		y1: "20",
+		x2: "112",
+		y2: "20"
+	}), /* @__PURE__ */ React.createElement("polyline", {
+		ref: wavePolyRef,
+		className: "bv-res-wave-line",
+		points: "0,20 112,20"
+	}))), !compact && /* @__PURE__ */ React.createElement("div", { className: "bv-res-latest" }, /* @__PURE__ */ React.createElement("span", {
+		ref: latestPipRef,
+		className: "bv-res-latest-pip",
+		style: { ["--lane-col"]: "#f0f4ff" }
+	}), /* @__PURE__ */ React.createElement("span", {
+		ref: latestTextRef,
+		className: "bv-res-latest-text"
+	}, "Listening to the live stream…")))), /* @__PURE__ */ React.createElement("div", {
+		className: "bv-res-bl",
+		"aria-label": "Live activity telemetry"
+	}, !compact && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", { className: "bv-res-eq" }, VISIBLE_LANES.map((spec) => /* @__PURE__ */ React.createElement("div", {
+		key: spec.lane,
+		className: "bv-res-eq-col",
+		style: { ["--lane-col"]: spec.color },
+		title: `${spec.name} — ${spec.brief}`,
+		onClick: () => setShowAbout(true),
+		ref: (el) => {
+			vuColRefs.current[spec.lane] = el;
+		}
+	}, /* @__PURE__ */ React.createElement("div", { className: "bv-res-eq-track" }, /* @__PURE__ */ React.createElement("div", {
+		className: "bv-res-eq-fill",
+		ref: (el) => {
+			vuFillRefs.current[spec.lane] = el;
+		}
+	})), /* @__PURE__ */ React.createElement("span", { className: "bv-res-eq-label" }, spec.short)))), /* @__PURE__ */ React.createElement("span", {
+		className: "bv-res-bl-rule",
+		"aria-hidden": "true"
+	})), /* @__PURE__ */ React.createElement("div", {
+		className: "bv-res-tempo",
+		"aria-live": "off"
+	}, /* @__PURE__ */ React.createElement("span", {
+		ref: rateNumRef,
+		className: "bv-res-rate-num"
+	}), /* @__PURE__ */ React.createElement("span", {
+		ref: rateUnitRef,
+		className: "bv-res-rate-unit"
+	}, "quiet"))), audioRef.current?.supported && /* @__PURE__ */ React.createElement("div", { className: "bv-res-br" }, /* @__PURE__ */ React.createElement("button", {
+		type: "button",
+		className: `bv-res-mute-btn${soundOn ? " is-on" : ""}`,
+		onClick: () => audioRef.current?.toggle(),
+		"aria-pressed": !soundOn,
+		"aria-label": soundOn ? "Mute sound" : "Unmute sound",
+		title: soundOn ? "Mute sound (M)" : "Unmute sound (M)"
+	}, /* @__PURE__ */ React.createElement("svg", {
+		width: "18",
+		height: "18",
+		viewBox: "0 0 20 20",
+		fill: "none",
+		stroke: "currentColor",
+		strokeWidth: "1.35",
+		strokeLinecap: "round",
+		strokeLinejoin: "round",
+		"aria-hidden": "true"
+	}, /* @__PURE__ */ React.createElement("path", { d: "M3.5 7.75H6.8L10.75 4.25V15.75L6.8 12.25H3.5V7.75Z" }), soundOn ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("path", { d: "M13.5 7.3C14.55 8.15 15.15 9.05 15.15 10C15.15 10.95 14.55 11.85 13.5 12.7" }), /* @__PURE__ */ React.createElement("path", { d: "M15.7 5.2C17.25 6.45 18.1 8.1 18.1 10C18.1 11.9 17.25 13.55 15.7 14.8" })) : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("path", { d: "M13.75 7.75L18 12.25" }), /* @__PURE__ */ React.createElement("path", { d: "M18 7.75L13.75 12.25" })))))), /* @__PURE__ */ React.createElement("div", { className: "bv-res-tr" }, /* @__PURE__ */ React.createElement("button", {
+		type: "button",
+		className: `bv-res-about-btn${showAbout ? " is-active" : ""}`,
+		onClick: () => setShowAbout((v) => !v),
+		"aria-expanded": showAbout
+	}, "About")), showAbout && /* @__PURE__ */ React.createElement("div", {
+		className: "bv-about-backdrop",
+		role: "dialog",
+		"aria-modal": "true",
+		"aria-label": "About Resonator",
+		onClick: (ev) => {
+			if (ev.target === ev.currentTarget) setShowAbout(false);
+		}
+	}, /* @__PURE__ */ React.createElement("div", { className: "bv-about-sheet" }, /* @__PURE__ */ React.createElement("div", { className: "bv-about-head" }, /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("div", { className: "bv-about-kicker" }, "RESONATOR"), /* @__PURE__ */ React.createElement("h2", { className: "bv-about-title" }, "Live community activity, rendered as light")), /* @__PURE__ */ React.createElement("button", {
+		type: "button",
+		className: "bv-about-close",
+		onClick: () => setShowAbout(false)
+	}, "Close")), /* @__PURE__ */ React.createElement("div", { className: "bv-about-body" }, /* @__PURE__ */ React.createElement("div", { className: "bv-about-story" }, /* @__PURE__ */ React.createElement("p", null, "Regions mirror the community’s working neighborhoods. When someone replies, mentions, hands work to an agent, or links across channels, a pulse of light travels along the threads between those regions and gently weaves living filaments along the connection."), /* @__PURE__ */ React.createElement("div", {
+		className: "bv-about-rule",
+		"aria-hidden": "true"
+	}), /* @__PURE__ */ React.createElement("div", { className: "bv-about-notes" }, /* @__PURE__ */ React.createElement("div", { className: "bv-about-note" }, /* @__PURE__ */ React.createElement("span", { className: "bv-about-note-label" }, "Explore"), /* @__PURE__ */ React.createElement("p", null, "Hover any glowing ripple to reveal what sparked that region, or use the bottom-right speaker control to mute the spatial soundscape.")))), /* @__PURE__ */ React.createElement("div", { className: "bv-about-legend" }, /* @__PURE__ */ React.createElement("div", { className: "bv-about-sec" }, "Signal Colors"), VISIBLE_LANES.map((spec) => /* @__PURE__ */ React.createElement("div", {
+		key: spec.lane,
+		className: "bv-about-row",
+		style: { ["--lane-col"]: spec.color }
+	}, /* @__PURE__ */ React.createElement("span", { className: "bv-about-swatch" }), /* @__PURE__ */ React.createElement("span", { className: "bv-about-lane-name" }, spec.name), /* @__PURE__ */ React.createElement("span", { className: "bv-about-lane-desc" }, spec.brief))))))));
+}
 // src/gallery/thumbnails.tsx
 function animClass(motion, cls) {
 	return motion === "subtle" ? cls : "";
@@ -24610,6 +31707,347 @@ function PulsarThumbnail({ active, motion }) {
 		className: beaconCls
 	}));
 }
+/**
+* 06 · Galaxy — Watch-sized gesture
+* Mimics art-galaxy: a logarithmic spiral galaxy of every person (round stars,
+* including quiet offline stars) and agents (4-point amber stars), linked by
+* delicate curved causal trace arcs.
+*/
+function GalaxyThumbnail({ active, motion }) {
+	const spinSlow = animClass(motion, "bv-gal-spin-slow");
+	const pulseA = animClass(motion, "bv-gal-pin-a");
+	const pulseB = animClass(motion, "bv-gal-pin-b");
+	return /* @__PURE__ */ React.createElement("svg", {
+		className: "bv-gal-svg",
+		viewBox: "0 0 120 120",
+		"data-active": active ? "true" : "false",
+		role: "img",
+		"aria-label": "Galaxy miniature: logarithmic spiral galaxy of people and agents connected by causal trace arcs"
+	}, /* @__PURE__ */ React.createElement("circle", {
+		cx: "60",
+		cy: "60",
+		r: "24",
+		fill: "none",
+		stroke: "var(--gal-ink)",
+		strokeOpacity: "0.10",
+		strokeWidth: "0.6"
+	}), /* @__PURE__ */ React.createElement("circle", {
+		cx: "60",
+		cy: "60",
+		r: "44",
+		fill: "none",
+		stroke: "var(--gal-ink)",
+		strokeOpacity: "0.12",
+		strokeWidth: "0.6",
+		strokeDasharray: "2 3"
+	}), /* @__PURE__ */ React.createElement("g", {
+		className: spinSlow,
+		style: { transformOrigin: "60px 60px" }
+	}, /* @__PURE__ */ React.createElement("path", {
+		d: "M 60 60 Q 72 48 86 56 T 94 74",
+		fill: "none",
+		stroke: "var(--gal-ink)",
+		strokeOpacity: "0.12",
+		strokeWidth: "0.8"
+	}), /* @__PURE__ */ React.createElement("path", {
+		d: "M 60 60 Q 48 72 34 64 T 26 46",
+		fill: "none",
+		stroke: "var(--gal-ink)",
+		strokeOpacity: "0.12",
+		strokeWidth: "0.8"
+	}), /* @__PURE__ */ React.createElement("path", {
+		d: "M 66 56 Q 62 38 73 52",
+		fill: "none",
+		stroke: "var(--gal-ink)",
+		strokeOpacity: "0.46",
+		strokeWidth: "0.9"
+	}), /* @__PURE__ */ React.createElement("path", {
+		d: "M 54 64 Q 36 52 59 36",
+		fill: "none",
+		stroke: "var(--gal-ink)",
+		strokeOpacity: "0.38",
+		strokeWidth: "0.85"
+	}), /* @__PURE__ */ React.createElement("path", {
+		d: "M 60 60 Q 82 44 82 78",
+		fill: "none",
+		stroke: "var(--gal-ink)",
+		strokeOpacity: "0.34",
+		strokeWidth: "0.8",
+		strokeDasharray: "2.2 1.8"
+	}), /* @__PURE__ */ React.createElement("path", {
+		d: "M 47 68 Q 62 88 77 60",
+		fill: "none",
+		stroke: "var(--gal-agent)",
+		strokeOpacity: "0.52",
+		strokeWidth: "0.85"
+	}), [
+		[
+			60,
+			60,
+			2.5,
+			.95
+		],
+		[
+			66,
+			56,
+			1.9,
+			.85
+		],
+		[
+			54,
+			64,
+			1.8,
+			.82
+		],
+		[
+			73,
+			52,
+			1.7,
+			.78
+		],
+		[
+			47,
+			68,
+			1.6,
+			.72
+		],
+		[
+			82,
+			54,
+			1.5,
+			.62
+		],
+		[
+			38,
+			66,
+			1.5,
+			.58
+		],
+		[
+			90,
+			63,
+			1.2,
+			.36
+		],
+		[
+			30,
+			57,
+			1.2,
+			.34
+		],
+		[
+			64,
+			46,
+			1.8,
+			.8
+		],
+		[
+			56,
+			74,
+			1.7,
+			.76
+		],
+		[
+			59,
+			36,
+			1.5,
+			.62
+		],
+		[
+			61,
+			84,
+			1.5,
+			.58
+		],
+		[
+			48,
+			30,
+			1.2,
+			.34
+		],
+		[
+			72,
+			90,
+			1.2,
+			.34
+		],
+		[
+			38,
+			42,
+			1.3,
+			.44
+		],
+		[
+			82,
+			78,
+			1.3,
+			.44
+		],
+		[
+			28,
+			72,
+			1.1,
+			.28
+		],
+		[
+			92,
+			48,
+			1.1,
+			.28
+		],
+		[
+			44,
+			84,
+			1.1,
+			.3
+		],
+		[
+			76,
+			36,
+			1.1,
+			.3
+		],
+		[
+			25,
+			44,
+			1,
+			.24
+		],
+		[
+			95,
+			76,
+			1,
+			.24
+		]
+	].map(([cx, cy, r, op], i) => /* @__PURE__ */ React.createElement("circle", {
+		key: `${cx}-${cy}`,
+		cx,
+		cy,
+		r,
+		fill: "var(--gal-ink)",
+		fillOpacity: op,
+		className: i === 1 || i === 9 ? pulseA : i === 2 || i === 10 ? pulseB : ""
+	})), [
+		[
+			69,
+			51,
+			2.6,
+			.92
+		],
+		[
+			51,
+			69,
+			2.4,
+			.88
+		],
+		[
+			77,
+			60,
+			2.2,
+			.8
+		],
+		[
+			43,
+			58,
+			2,
+			.72
+		],
+		[
+			61,
+			41,
+			2.1,
+			.76
+		],
+		[
+			58,
+			79,
+			1.8,
+			.54
+		]
+	].map(([cx, cy, s, op]) => /* @__PURE__ */ React.createElement("path", {
+		key: `a-${cx}-${cy}`,
+		d: `M ${cx} ${cy - s} L ${cx + s * .42} ${cy - s * .42} L ${cx + s} ${cy} L ${cx + s * .42} ${cy + s * .42} L ${cx} ${cy + s} L ${cx - s * .42} ${cy + s * .42} L ${cx - s} ${cy} L ${cx - s * .42} ${cy - s * .42} Z`,
+		fill: "var(--gal-agent)",
+		fillOpacity: op
+	}))));
+}
+/**
+* 07 · Resonator — Watch-sized gesture
+* Mimics the Resonator viz: delicate organic luminous filaments and soft
+* expanding energy ripples on a quiet dark field.
+*/
+function ResonatorThumbnail({ active, motion }) {
+	const pulseA = animClass(motion, "bv-gal-pin-a");
+	const pulseB = animClass(motion, "bv-gal-pin-b");
+	return /* @__PURE__ */ React.createElement("svg", {
+		className: "bv-gal-svg",
+		viewBox: "0 0 120 120",
+		"data-active": active ? "true" : "false",
+		role: "img",
+		"aria-label": "Resonator miniature: luminous organic threads and ripples"
+	}, /* @__PURE__ */ React.createElement("g", {
+		fill: "none",
+		stroke: "var(--gal-ink)",
+		strokeLinecap: "round"
+	}, /* @__PURE__ */ React.createElement("path", {
+		d: "M16,86 C34,68 46,56 62,52 C78,48 92,38 106,24",
+		strokeWidth: "1.35",
+		strokeOpacity: "0.88"
+	}), /* @__PURE__ */ React.createElement("path", {
+		d: "M20,38 C38,44 48,54 62,52 C72,50 84,64 102,76",
+		strokeWidth: "1.15",
+		strokeOpacity: "0.72"
+	}), /* @__PURE__ */ React.createElement("path", {
+		d: "M36,102 C44,82 54,68 62,52 C68,38 74,24 72,14",
+		strokeWidth: "1.0",
+		strokeOpacity: "0.62"
+	}), /* @__PURE__ */ React.createElement("path", {
+		d: "M46,58 C38,68 32,74 18,74",
+		strokeWidth: "0.85",
+		strokeOpacity: "0.48"
+	}), /* @__PURE__ */ React.createElement("path", {
+		d: "M76,46 C86,44 96,48 106,56",
+		strokeWidth: "0.85",
+		strokeOpacity: "0.48"
+	}), /* @__PURE__ */ React.createElement("path", {
+		d: "M52,32 C58,38 60,44 62,52",
+		strokeWidth: "0.8",
+		strokeOpacity: "0.44"
+	}), /* @__PURE__ */ React.createElement("path", {
+		d: "M62,52 C66,68 62,84 74,100",
+		strokeWidth: "0.95",
+		strokeOpacity: "0.56"
+	})), /* @__PURE__ */ React.createElement("circle", {
+		cx: "62",
+		cy: "52",
+		r: "20",
+		fill: "none",
+		stroke: "var(--gal-agent)",
+		strokeWidth: "1.15",
+		strokeOpacity: "0.55",
+		strokeDasharray: "4 4",
+		className: pulseB
+	}), /* @__PURE__ */ React.createElement("circle", {
+		cx: "62",
+		cy: "52",
+		r: "5.2",
+		fill: "var(--gal-ink)",
+		fillOpacity: "0.92",
+		className: pulseA
+	}), /* @__PURE__ */ React.createElement("circle", {
+		cx: "38",
+		cy: "45",
+		r: "2.2",
+		fill: "var(--gal-ink)",
+		fillOpacity: "0.65"
+	}), /* @__PURE__ */ React.createElement("circle", {
+		cx: "86",
+		cy: "64",
+		r: "2.2",
+		fill: "var(--gal-agent)",
+		fillOpacity: "0.75"
+	}));
+}
 // src/gallery/types.ts
 /** Identity helper that preserves literal types while enforcing VizDefinition. */
 function defineViz(viz) {
@@ -24742,8 +32180,53 @@ var VIZ_REGISTRY = [
 		Thumbnail: PulsarThumbnail,
 		Component: (props) => /* @__PURE__ */ React.createElement(PulsarVignette, props),
 		showLogo: true
+	}),
+	defineViz({
+		id: "galaxy",
+		title: "Galaxy",
+		subtitle: "WebGPU cosmos of all people, agents & traces",
+		cadence: "Live + 24h",
+		requires: [
+			"live",
+			"presence",
+			"neighborhoods",
+			"dayEvents"
+		],
+		requiresHardware: "webgpu",
+		thumbnailSpec: {
+			motion: "subtle",
+			aspectRatio: "1/1",
+			caption: "Logarithmic spiral galaxy of every person and agent linked by glowing causal trace arcs"
+		},
+		Thumbnail: GalaxyThumbnail,
+		Component: (props) => /* @__PURE__ */ React.createElement(GalaxyVignette, props),
+		showLogo: true
+	}),
+	defineViz({
+		id: "resonator",
+		title: "Resonator",
+		subtitle: "Living luminous filament field shaped by live activity",
+		cadence: "Live stream",
+		requires: ["live"],
+		requiresHardware: "webgpu",
+		thumbnailSpec: {
+			motion: "subtle",
+			aspectRatio: "1/1",
+			caption: "Abstract WebGPU field of luminous silver-white threads rippling in real time with community activity"
+		},
+		Thumbnail: ResonatorThumbnail,
+		Component: (props) => /* @__PURE__ */ React.createElement(ResonatorVignette, props),
+		showLogo: false
 	})
 ];
+function isVizSupported(viz, webgpuState) {
+	if (!viz.requiresHardware) return true;
+	if (viz.requiresHardware === "webgpu") return webgpuState === "supported";
+	return true;
+}
+function getSupportedVizzes(webgpuState) {
+	return VIZ_REGISTRY.filter((viz) => isVizSupported(viz, webgpuState));
+}
 function getVizById(id) {
 	if (!id) return void 0;
 	return VIZ_REGISTRY.find((viz) => viz.id === id);
@@ -24811,7 +32294,9 @@ function describeObservation(state) {
 		detail: "Observing active channels via Buzz"
 	};
 }
-function GalleryHome({ observerState, compact = false, cacheState, onOpenViz, onStartObserving, onPauseObserving, onPairDirectStream, onUnpairDirectStream, onClearCache, onOpenFullPage, onCloseFullPage }) {
+function GalleryHome({ observerState, compact = false, cacheState, vizzes, onOpenViz, onStartObserving, onPauseObserving, onPairDirectStream, onUnpairDirectStream, onClearCache, onOpenFullPage, onCloseFullPage }) {
+	const webgpuState = useWebGpuSupport();
+	const visibleVizzes = vizzes ?? getSupportedVizzes(webgpuState);
 	const obs = describeObservation(observerState);
 	const relayHost = formatRelayHost(observerState.relayUrl);
 	const canPair = observerState.active && (observerState.firehose.status === "unpaired" || observerState.firehose.status === "offline" || observerState.firehose.status === "error");
@@ -24869,7 +32354,7 @@ function GalleryHome({ observerState, compact = false, cacheState, onOpenViz, on
 	}, /* @__PURE__ */ React.createElement(CloseIcon$1, null), /* @__PURE__ */ React.createElement("span", null, "Close"))), /* @__PURE__ */ React.createElement("main", { className: "bv-gal-wall" }, /* @__PURE__ */ React.createElement("section", {
 		className: "bv-gal-grid",
 		"aria-label": "Visualization gallery"
-	}, VIZ_REGISTRY.map((viz) => {
+	}, visibleVizzes.map((viz) => {
 		const Thumb = viz.Thumbnail;
 		return /* @__PURE__ */ React.createElement("button", {
 			key: viz.id,
@@ -24887,7 +32372,7 @@ function GalleryHome({ observerState, compact = false, cacheState, onOpenViz, on
 	}))), /* @__PURE__ */ React.createElement("footer", {
 		className: "bv-gal-colophon",
 		"aria-label": "Observer details"
-	}, /* @__PURE__ */ React.createElement("span", { className: "bv-gal-colophon-left" }, /* @__PURE__ */ React.createElement("span", { className: "bv-gal-colophon-tag" }, VIZ_REGISTRY.length, " views · Local"), relayHost && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("span", {
+	}, /* @__PURE__ */ React.createElement("span", { className: "bv-gal-colophon-left" }, /* @__PURE__ */ React.createElement("span", { className: "bv-gal-colophon-tag" }, visibleVizzes.length, " views · Local"), relayHost && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("span", {
 		className: "bv-gal-colophon-sep",
 		"aria-hidden": true
 	}, "·"), /* @__PURE__ */ React.createElement("span", { className: "bv-gal-colophon-host" }, relayHost))), /* @__PURE__ */ React.createElement("span", { className: "bv-gal-colophon-detail" }, obs.detail))));
@@ -24931,6 +32416,8 @@ function BuzzVizzPage({ compact = false, initialVizId = null, channelId, channel
 	const cacheTimerRef = React.useRef(null);
 	const observerState = useObserverState();
 	const firehose = observerState.firehose;
+	const webgpuState = useWebGpuSupport();
+	const availableVizzes = React.useMemo(() => getSupportedVizzes(webgpuState), [webgpuState]);
 	React.useEffect(() => mountObserverSurface(), []);
 	React.useEffect(() => {
 		if (initialVizId) startObserving();
@@ -24981,7 +32468,8 @@ function BuzzVizzPage({ compact = false, initialVizId = null, channelId, channel
 			window.clearTimeout(timer);
 		};
 	}, []);
-	const activeViz = getVizById(activeVizId);
+	const rawActiveViz = getVizById(activeVizId);
+	const activeViz = rawActiveViz && isVizSupported(rawActiveViz, webgpuState) ? rawActiveViz : void 0;
 	const openViz = (id) => {
 		startObserving();
 		if (id !== activeVizId) {
@@ -25067,7 +32555,7 @@ function BuzzVizzPage({ compact = false, initialVizId = null, channelId, channel
 	}), /* @__PURE__ */ React.createElement("nav", {
 		className: "bv-nav",
 		"aria-label": "Switch visualization"
-	}, VIZ_REGISTRY.map((item) => /* @__PURE__ */ React.createElement("button", {
+	}, availableVizzes.map((item) => /* @__PURE__ */ React.createElement("button", {
 		key: item.id,
 		type: "button",
 		className: `bv-tab${item.id === activeViz.id ? " on" : ""}`,
@@ -25167,6 +32655,7 @@ function BuzzVizzPage({ compact = false, initialVizId = null, channelId, channel
 		observerState,
 		compact,
 		cacheState,
+		vizzes: availableVizzes,
 		onOpenViz: openViz,
 		onStartObserving,
 		onPauseObserving,

@@ -4339,12 +4339,15 @@ describe("xyz.block.buzz-vizz", () => {
     const prevAC = window.AudioContext;
     (window as unknown as { AudioContext: unknown }).AudioContext = MockAudioContext;
     try {
+      window.localStorage?.removeItem("buzz-vizz:pref:resonator-muted");
       const engine = new ResonatorAudioEngine();
       expect(engine.supported).toBe(true);
-      expect(engine.enabled).toBe(false);
+      expect(engine.savedMuted).toBe(false);
 
-      engine.enable();
+      // Auto-starts by default when not previously muted
+      engine.autoStart();
       expect(engine.enabled).toBe(true);
+      expect(engine.audible).toBe(true);
       expect(engine.ready).toBe(true);
       // Room hum bed starts continuous oscillators + stereo air/rumble noise loops
       expect(oscStarts).toBeGreaterThanOrEqual(5);
@@ -4353,7 +4356,7 @@ describe("xyz.block.buzz-vizz", () => {
       const baseOsc = oscStarts;
       const baseBuf = bufStarts;
 
-      engine.setActivity(6.5);
+      engine.setActivity(78);
       engine.triggerSignal({
         lane: "message",
         priority: "hero",
@@ -4406,11 +4409,20 @@ describe("xyz.block.buzz-vizz", () => {
       expect(bufStarts).toBeGreaterThan(baseBuf);
       expect(panRamps).toBeGreaterThanOrEqual(1);
 
-      engine.disable();
+      // Muting persists across visits so next autoStart respects muted preference
+      engine.toggle();
       expect(engine.enabled).toBe(false);
+      expect(engine.audible).toBe(false);
+      expect(engine.savedMuted).toBe(true);
       engine.dispose();
       expect(closed).toBe(true);
+
+      const nextVisit = new ResonatorAudioEngine();
+      nextVisit.autoStart();
+      expect(nextVisit.enabled).toBe(false);
+      nextVisit.dispose();
     } finally {
+      window.localStorage?.removeItem("buzz-vizz:pref:resonator-muted");
       (window as unknown as { AudioContext: unknown }).AudioContext = prevAC;
     }
   });
