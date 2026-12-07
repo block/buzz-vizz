@@ -5,11 +5,9 @@ import { CoronagraphVignette } from "../art-coronagraph";
 import { PresenceVignette } from "../art-presence";
 import { TraceVignette } from "../art-trace";
 import { PulsarVignette } from "../art-pulsar";
-import { GalaxyVignette } from "../art-galaxy";
 import { ResonatorVignette } from "../art-metal-vignettes";
 import {
   CoronagraphThumbnail,
-  GalaxyThumbnail,
   PresenceThumbnail,
   PulsarThumbnail,
   ResonatorThumbnail,
@@ -126,22 +124,6 @@ export const VIZ_REGISTRY = [
     },
     Thumbnail: PulsarThumbnail,
     Component: (props) => <PulsarVignette {...props} />,
-    showLogo: true,
-  }),
-  defineViz({
-    id: "galaxy",
-    title: "Galaxy",
-    subtitle: "WebGPU cosmos of all people, agents & traces",
-    cadence: "Live + 24h",
-    requires: ["live", "presence", "neighborhoods", "dayEvents"],
-    requiresHardware: "webgpu",
-    thumbnailSpec: {
-      motion: "subtle",
-      aspectRatio: "1/1",
-      caption: "Logarithmic spiral galaxy of every person and agent linked by glowing causal trace arcs",
-    },
-    Thumbnail: GalaxyThumbnail,
-    Component: (props) => <GalaxyVignette {...props} />,
     showLogo: true,
   }),
   defineViz({

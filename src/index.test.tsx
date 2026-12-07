@@ -1213,10 +1213,8 @@ describe("xyz.block.buzz-vizz", () => {
       "presence",
       "trace",
       "pulse",
-      "galaxy",
       "resonator",
     ]);
-    expect(VIZ_REGISTRY.find((v) => v.id === "galaxy")?.requiresHardware).toBe("webgpu");
     expect(VIZ_REGISTRY.find((v) => v.id === "resonator")?.requiresHardware).toBe("webgpu");
     expect(() => validateVizRegistry(VIZ_REGISTRY)).not.toThrow();
 
@@ -3803,7 +3801,7 @@ describe("xyz.block.buzz-vizz", () => {
     }
   });
 
-  it("22. gates Galaxy behind hardware WebGPU support in GalleryHome and in-viz navigation", async () => {
+  it("22. gates Resonator behind hardware WebGPU support in GalleryHome and in-viz navigation", async () => {
     setupDomMocks();
     const { setWebGpuSupportForTest } = await import("./webgpu-support");
     const { relay } = makeRelayMock();
@@ -3830,16 +3828,14 @@ describe("xyz.block.buzz-vizz", () => {
     const Page = registeredPages[0].component;
 
     try {
-      // Unsupported hardware: Galaxy & Resonator must be completely hidden from gallery and nav
+      // Unsupported hardware: Resonator must be completely hidden from gallery and nav
       setWebGpuSupportForTest("unsupported");
       const { rerender } = render(React.createElement(Page));
-      expect(screen.queryByRole("button", { name: /Galaxy/i })).toBeNull();
       expect(screen.queryByRole("button", { name: /Resonator/i })).toBeNull();
       expect(screen.getByText(/5 views · Local/i)).toBeTruthy();
 
-      // Open Stream and verify Galaxy & Resonator are absent from the top viz switcher
+      // Open Stream and verify Resonator is absent from the top viz switcher
       fireEvent.click(screen.getByRole("button", { name: /Stream/i }));
-      expect(screen.queryByRole("button", { name: "Galaxy" })).toBeNull();
       expect(screen.queryByRole("button", { name: "Resonator" })).toBeNull();
 
       // Return to gallery and enable hardware WebGPU support
@@ -3848,20 +3844,12 @@ describe("xyz.block.buzz-vizz", () => {
       rerender(React.createElement(Page));
 
       await waitFor(() => {
-        expect(screen.getByRole("button", { name: /Galaxy/i })).toBeTruthy();
         expect(screen.getByRole("button", { name: /Resonator/i })).toBeTruthy();
-        expect(screen.getByText(/7 views · Local/i)).toBeTruthy();
+        expect(screen.getByText(/6 views · Local/i)).toBeTruthy();
       });
 
-      // Opening Galaxy mounts the WebGPU canvas & contextual controls
-      fireEvent.click(screen.getByRole("button", { name: /Galaxy/i }));
-      await waitFor(() => {
-        expect(screen.getByRole("group", { name: "Galaxy stars" })).toBeTruthy();
-        expect(screen.getByRole("group", { name: "Galaxy trace arcs" })).toBeTruthy();
-      });
-
-      // Switching to Resonator mounts zero extra top-bar clutter (always full relay, always redacted, Buzz mark in HUD, bare About only in top-right)
-      fireEvent.click(screen.getByRole("button", { name: "Resonator" }));
+      // Opening Resonator mounts zero extra top-bar clutter (always full relay, always redacted, Buzz mark in HUD, bare About only in top-right)
+      fireEvent.click(screen.getByRole("button", { name: /Resonator/i }));
       await waitFor(() => {
         expect(screen.getByRole("img", { name: "Buzz" })).toBeTruthy();
         const aboutBtn = screen.getByRole("button", { name: "About" });
@@ -3888,137 +3876,6 @@ describe("xyz.block.buzz-vizz", () => {
       setWebGpuSupportForTest("unknown");
       cleanups.forEach((fn) => fn());
     }
-  });
-
-  it("23. renders every person and agent (even offline) in Galaxy and connects them via Trace causality", async () => {
-    const {
-      buildGalaxySnapshot,
-      computeGalaxyFocus,
-      parseProfileCatalogEvent,
-    } = await import("./art-galaxy-model");
-
-    const alice = "1".repeat(64);
-    const bob = "2".repeat(64);
-    const carolOffline = "3".repeat(64);
-    const agentOnline = "4".repeat(64);
-    const agentOffline = "5".repeat(64);
-    const chA = "aaaa1111-1111-1111-1111-111111111111";
-    const chB = "bbbb2222-2222-2222-2222-222222222222";
-    const nowSec = Math.floor(Date.now() / 1000);
-    const nowMs = nowSec * 1000;
-
-    // Catalog events include an offline human and an offline owned agent
-    const profCarol = parseProfileCatalogEvent({
-      id: "p1".padEnd(64, "0"),
-      pubkey: carolOffline,
-      created_at: nowSec - 86400 * 5,
-      kind: 0,
-      tags: [],
-      content: JSON.stringify({ display_name: "Carol (Offline)" }),
-    });
-    const profAgentOffline = parseProfileCatalogEvent({
-      id: "p2".padEnd(64, "0"),
-      pubkey: agentOffline,
-      created_at: nowSec - 86400 * 3,
-      kind: 10100,
-      tags: [["auth", carolOffline]],
-      content: JSON.stringify({ name: "NightOwl Bot" }),
-    });
-    expect(profCarol?.isAgent).toBe(false);
-    expect(profAgentOffline?.isAgent).toBe(true);
-    expect(profAgentOffline?.ownerPubkey).toBe(carolOffline);
-
-    const catalog = new Map([
-      [carolOffline, profCarol!],
-      [agentOffline, profAgentOffline!],
-      [alice, { pubkey: alice, name: "Alice", isAgent: false, ownerPubkey: null }],
-      [bob, { pubkey: bob, name: "Bob", isAgent: false, ownerPubkey: null }],
-    ]);
-
-    const ev1Id = "e1".padEnd(64, "a");
-    const ev2Id = "e2".padEnd(64, "b");
-    const ev3Id = "e3".padEnd(64, "c");
-
-    const traceEvents: NostrEvent[] = [
-      {
-        id: ev1Id,
-        pubkey: alice,
-        created_at: nowSec - 600,
-        kind: 9,
-        tags: [["h", chA]],
-        content: "Starting the Metal experiment",
-      },
-      {
-        id: ev2Id,
-        pubkey: agentOnline,
-        created_at: nowSec - 540,
-        kind: 9,
-        tags: [
-          ["h", chA],
-          ["auth", alice],
-          ["e", ev1Id, "", "reply"],
-        ],
-        content: "Prototyping WebGPU galaxy shader",
-      },
-      {
-        id: ev3Id,
-        pubkey: bob,
-        created_at: nowSec - 300,
-        kind: 9,
-        tags: [["h", chB]],
-        content: `Cross-channel citation buzz://message?channel=${chA}&id=${ev2Id}`,
-      },
-    ];
-
-    const snap = buildGalaxySnapshot({
-      catalog,
-      traceEvents,
-      presence: [{ pubkey: bob, status: "online", agent: false }],
-      activeHumans: [{ pubkey: alice, ageMs: 15_000 }],
-      activeAgents: [{ pubkey: agentOnline, owner: alice, ageMs: 20_000 }],
-      pulses: new Map([[alice, nowMs - 5_000]]),
-      getProfileSummary: (pk) => ({
-        pubkey: pk,
-        name:
-          pk === alice
-            ? "Alice"
-            : pk === bob
-              ? "Bob"
-              : pk === carolOffline
-                ? "Carol (Offline)"
-                : pk === agentOnline
-                  ? "Atlas"
-                  : pk === agentOffline
-                    ? "NightOwl Bot"
-                    : pk.slice(0, 8),
-        isAgent: pk === agentOnline || pk === agentOffline,
-        owner: pk === agentOnline ? alice : pk === agentOffline ? carolOffline : undefined,
-      }),
-      getChannelName: (id) => (id === chA ? "metal" : id === chB ? "design" : undefined),
-      nowMs,
-      lookupNeighborhood: () => ({ spot: undefined, group: -1 }),
-    });
-
-    // Every single person & agent is rendered, including offline human + offline agent
-    expect(snap.stats.totalStars).toBe(5);
-    expect(snap.stats.humans).toBe(3);
-    expect(snap.stats.agents).toBe(2);
-    expect(snap.stats.offline).toBe(2);
-    expect(snap.starByPubkey.get(carolOffline)?.status).toBe("offline");
-    expect(snap.starByPubkey.get(agentOffline)?.status).toBe("offline");
-    expect(snap.starByPubkey.get(agentOffline)?.ownerIndex).toBe(snap.starByPubkey.get(carolOffline)?.index);
-
-    // Causal, citation, and fleet arcs exist from Trace
-    expect(snap.arcs.some((a) => a.fromPubkey === alice && a.toPubkey === agentOnline && a.kind === "causal")).toBe(true);
-    expect(snap.arcs.some((a) => a.fromPubkey === agentOnline && a.toPubkey === bob && a.kind === "citation")).toBe(true);
-    expect(snap.arcs.some((a) => a.fromPubkey === carolOffline && a.toPubkey === agentOffline && a.kind === "fleet")).toBe(true);
-
-    // Focus isolation traces the connected constellation around Alice (1-hop agentOnline, 2-hop bob)
-    const focus = computeGalaxyFocus(snap, alice);
-    expect(focus).not.toBeNull();
-    expect(focus!.primaryIndices.has(snap.starByPubkey.get(agentOnline)!.index)).toBe(true);
-    expect(focus!.secondaryIndices.has(snap.starByPubkey.get(bob)!.index)).toBe(true);
-    expect(focus!.ownedAgents.map((a) => a.pubkey)).toEqual([agentOnline]);
   });
 
   it("classifies full-relay live events (open, private, encrypted DMs, agents) with always-redacted public labels", async () => {
