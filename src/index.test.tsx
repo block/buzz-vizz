@@ -3084,4 +3084,185 @@ describe("xyz.block.buzz-vizz", () => {
       view.unmount();
     }
   });
+
+  it("24. PulsarInspector shows oscilloscope, weekday bars, People/Agents ratio, burst stepping, and pinned 5m spike drill-down with Buzz navigation", async () => {
+    setupDomMocks();
+    const { PulsarVignette } = await import("./art-pulsar");
+    const { findAdjacentActiveSlot, slotTimeRangeSec, buildPulsarSeries } = await import("./art-pulsar-model");
+    const { midnight } = await import("./art-drafting-lib");
+    const { FINE_SLOTS, SLOTS } = await import("./art-drafting-history");
+
+    const nowSec = Math.floor(Date.now() / 1000);
+    const todayStart = midnight(nowSec);
+    const burstOneSec = todayStart + 3600 + 60; // 01:01 (5m slot 12)
+    const burstTwoSec = todayStart + 7200 + 120; // 02:02 (5m slot 24)
+
+    // Verify helper math: slotTimeRangeSec & findAdjacentActiveSlot
+    const sampleDay = {
+      start: todayStart,
+      human: new Uint16Array(SLOTS),
+      agent: new Uint16Array(SLOTS),
+      human5m: new Uint16Array(FINE_SLOTS),
+      agent5m: new Uint16Array(FINE_SLOTS),
+      total: 3,
+      humans: [1],
+      agents: [2],
+    };
+    sampleDay.human5m[12] = 2;
+    sampleDay.agent5m[24] = 1;
+    const daySeries = buildPulsarSeries({
+      historyDays: [],
+      todayRow: sampleDay,
+      grain: "day",
+      windowCount: 1,
+      order: "newest-front",
+    });
+    expect(findAdjacentActiveSlot(daySeries.days[0].counts, 12, 1)).toBe(24);
+    expect(findAdjacentActiveSlot(daySeries.days[0].counts, 24, -1)).toBe(12);
+    const win12 = slotTimeRangeSec(daySeries.days[0], 12);
+    expect(win12.endSec - win12.startSec).toBe(300);
+
+    const humanPk = "a".repeat(64);
+    const agentPk = "b".repeat(64);
+    const navigateSpy = vi.fn().mockResolvedValue(true);
+    const queryEventsSpy = vi.fn().mockResolvedValue([
+      {
+        id: "ev-burst-1",
+        kind: 9,
+        pubkey: humanPk,
+        created_at: burstOneSec,
+        content: "Ship the new Pulsar inspector!",
+        tags: [["h", "ch-design"]],
+      },
+      {
+        id: "ev-burst-2",
+        kind: 9,
+        pubkey: agentPk,
+        created_at: burstOneSec + 20,
+        content: "Tests are green and deployed.",
+        tags: [["h", "ch-design"], ["bot", "true"]],
+      },
+    ]);
+
+    const mockObserver = {
+      getState: () => ({
+        active: true,
+        relay: { status: "live" as const, channels: 2, events: 3 },
+        firehose: { status: "live" as const, channels: 2, error: null },
+        relayUrl: "wss://relay.example.org",
+      }),
+      subscribeState: () => () => {},
+      start: vi.fn(),
+      pause: vi.fn(),
+      pairDirectStream: vi.fn().mockResolvedValue(undefined),
+      unpairDirectStream: vi.fn().mockResolvedValue(undefined),
+      clearAllCaches: vi.fn().mockResolvedValue(undefined),
+      subscribeLive: () => () => {},
+      queryEvents: queryEventsSpy,
+      queryEventsPaged: vi.fn().mockResolvedValue([
+        {
+          id: "ev-burst-1",
+          kind: 9,
+          pubkey: humanPk,
+          created_at: burstOneSec,
+          content: "Ship the new Pulsar inspector!",
+          tags: [["h", "ch-design"]],
+        },
+        {
+          id: "ev-burst-2",
+          kind: 9,
+          pubkey: agentPk,
+          created_at: burstOneSec + 20,
+          content: "Tests are green and deployed.",
+          tags: [["h", "ch-design"], ["bot", "true"]],
+        },
+        {
+          id: "ev-burst-3",
+          kind: 9,
+          pubkey: humanPk,
+          created_at: burstTwoSec,
+          content: "Second smaller spike later.",
+          tags: [["h", "ch-design"]],
+        },
+      ]),
+      pollPresenceForAuthors: vi.fn().mockResolvedValue(0),
+      getProfileSummary: (pk: string) =>
+        pk === agentPk
+          ? { pubkey: pk, name: "Gemini n4h", isAgent: true }
+          : { pubkey: pk, name: "Alex", isAgent: false },
+      ensureProfiles: vi.fn(),
+      subscribeProfiles: () => () => {},
+      listChannels: () => [],
+      getChannelName: (id: string) => (id === "ch-design" ? "design-lab" : undefined),
+      getChannelMeta: () => undefined,
+      subscribeChannels: () => () => {},
+      getTypingSnapshot: () => [],
+      subscribeTyping: () => () => {},
+      canNavigate: () => true,
+      navigateToConversation: navigateSpy,
+    };
+
+    function Harness() {
+      const [controls, setControls] = React.useState<React.ReactNode>(null);
+      return React.createElement(
+        "div",
+        { className: "buzz-vizz", tabIndex: -1 },
+        React.createElement("div", { className: "bv-subbar" }, controls),
+        React.createElement(PulsarVignette, {
+          observer: mockObserver as unknown as import("./observer").RelayObserver,
+          onControls: setControls,
+        }),
+      );
+    }
+
+    const view = render(React.createElement(Harness));
+    try {
+      await waitFor(() => expect(view.container.textContent).toContain("3 msgs"));
+
+      // Pin the current week ridge via keyboard ArrowDown (pins row 0 at its peak 5m slot: burstOneSec)
+      const shell = view.container.querySelector(".buzz-vizz") as HTMLElement;
+      shell.focus();
+      fireEvent.keyDown(shell, { key: "ArrowDown" });
+
+      await waitFor(() => expect(view.container.textContent).toContain("PINNED"));
+      expect(view.container.querySelector("svg.bv-pul-insp-osc")).not.toBeNull();
+      expect(view.container.querySelector('[aria-label="Daily distribution"]')).not.toBeNull();
+      expect(view.container.textContent).toContain("★ PEAK");
+      expect(view.container.textContent).toContain("People");
+      expect(view.container.textContent).toContain("Agents");
+      expect(view.container.textContent).toContain("INSIDE THIS 5M WINDOW");
+
+      // Wait for debounced on-demand 5-minute drill-down query to populate channels, voices & previews
+      await waitFor(() => expect(view.container.textContent).toContain("#design-lab"));
+      expect(queryEventsSpy).toHaveBeenCalledTimes(1);
+      expect(view.container.textContent).toContain("Gemini n4h");
+      expect(view.container.textContent).toContain("AI");
+      expect(view.container.textContent).toContain("Ship the new Pulsar inspector!");
+
+      // Clicking channel pill opens channel in Buzz
+      const chPill = view.container.querySelector("button.bv-pul-pill") as HTMLButtonElement;
+      fireEvent.click(chPill);
+      expect(navigateSpy).toHaveBeenCalledWith("ch-design");
+
+      // Clicking a message preview opens that exact message in Buzz
+      const msgBtn = view.container.querySelector("button.bv-pul-msg") as HTMLButtonElement;
+      fireEvent.click(msgBtn);
+      expect(navigateSpy).toHaveBeenCalledWith("ch-design", { messageId: expect.any(String) });
+
+      // Stepping to the next active burst updates the readout from peak (2 msgs) to burstTwo (1 msg)
+      const nextBtn = view.container.querySelector(
+        'button[aria-label="Next active 5-minute burst"]',
+      ) as HTMLButtonElement;
+      expect(nextBtn.disabled).toBe(false);
+      fireEvent.click(nextBtn);
+      await waitFor(() => expect(view.container.textContent).not.toContain("★ PEAK"));
+
+      // Clicking × unpins cleanly
+      const closeBtn = view.container.querySelector('button[aria-label="Unpin ridge"]') as HTMLButtonElement;
+      fireEvent.click(closeBtn);
+      await waitFor(() => expect(view.container.textContent).not.toContain("PINNED"));
+    } finally {
+      view.unmount();
+    }
+  });
 });

@@ -28,20 +28,40 @@ export type PulsarRow = {
   dayEnds: number[];
   /** Whether each day slot in this row has arrived from history or live stream. */
   dayLoaded: boolean[];
+  /** Per-day message totals matching `dayStarts` (7 entries in week mode, 1 in day mode). */
+  dayTotals: number[];
+  /** Per-day peak slot (row-relative index) and count matching `dayStarts`. */
+  dayPeaks: { slot: number; count: number }[];
   /** Calendar weekday (0=Sun..6=Sat) for day grain; 0 for week grain. */
   weekday: number;
   /** Raw combined message counts per 5-minute bucket. */
   counts: Uint32Array;
+  /** Human message counts per 5-minute bucket (for rich inspector composition). */
+  humanCounts: Uint32Array;
+  /** Agent message counts per 5-minute bucket (for rich inspector composition). */
+  agentCounts: Uint32Array;
   /** Total messages in this row. */
   total: number;
+  /** Total human messages in this row. */
+  humanTotal: number;
+  /** Total agent messages in this row. */
+  agentTotal: number;
   /** Distinct active authors in this row (humans + agents). */
   authors: number;
+  /** Distinct active human authors in this row. */
+  humanAuthors: number;
+  /** Distinct active agent authors in this row. */
+  agentAuthors: number;
   /** Plotted amplitude profile (raw 5-minute counts for crisp jagged spikes). */
   profile: Float32Array;
   /** Raw count peak slot index. */
   peakSlot: number;
   /** Raw count at peakSlot. */
   peakCount: number;
+  /** Activity rank among loaded visible rows (1 = busiest, 0 = pending/empty). */
+  rank: number;
+  /** Percentage delta vs visible loaded average (null if pending or avg is 0). */
+  vsAvgPct: number | null;
   labelShort: string;
   labelFull: string;
 };
@@ -152,6 +172,20 @@ export function formatSlotRange(slot: number, grain: PulsarGrain = "day", rowSta
   return `${h0}:${m0}–${h1}:${m1}`;
 }
 
+/** Return the exact DST-safe Unix `[startSec, endSec)` bounds for a 5-minute slot in `row`. */
+export function slotTimeRangeSec(row: PulsarRow, slot: number): { startSec: number; endSec: number } {
+  const clamped = Math.max(0, Math.min(row.slotCount - 1, Math.floor(slot)));
+  const dayCount = row.dayStarts.length;
+  const dayIdx = dayCount > 1 ? Math.min(dayCount - 1, Math.floor(clamped / DAY_SLOTS)) : 0;
+  const slotInDay = clamped - dayIdx * DAY_SLOTS;
+  const d0 = row.dayStarts[dayIdx];
+  const d1 = row.dayEnds[dayIdx];
+  const span5m = Math.max(60, (d1 - d0) / DAY_SLOTS);
+  const startSec = Math.floor(d0 + slotInDay * span5m);
+  const endSec = Math.max(startSec + 1, Math.floor(d0 + (slotInDay + 1) * span5m));
+  return { startSec, endSec };
+}
+
 /** Return the current local 5-minute slot index for the active grain. */
 export function currentSlotForGrain(nowSec: number, grain: PulsarGrain): number {
   const d = new Date(nowSec * 1000);
@@ -260,30 +294,41 @@ export function normalizeAmplitude(value: number, ceiling: number, scale: Pulsar
 }
 
 /**
- * Extract combined 5-minute counts (288 buckets/day) from a DayRow.
+ * Extract 5-minute human & agent counts (288 buckets/day) from a DayRow.
  * Uses native `human5m`/`agent5m` when available; falls back to an exact-sum split of legacy
  * 15-minute `human`/`agent` buckets while v7 history backfills.
  */
-function getDayCombined5m(row: DayRow): Uint32Array {
-  const out = new Uint32Array(DAY_SLOTS);
+function getDaySplit5m(row: DayRow): { human: Uint32Array; agent: Uint32Array } {
+  const human = new Uint32Array(DAY_SLOTS);
+  const agent = new Uint32Array(DAY_SLOTS);
   if (row.human5m && row.human5m.length === DAY_SLOTS && row.agent5m && row.agent5m.length === DAY_SLOTS) {
     for (let s = 0; s < DAY_SLOTS; s++) {
-      out[s] = (row.human5m[s] ?? 0) + (row.agent5m[s] ?? 0);
+      human[s] = row.human5m[s] ?? 0;
+      agent[s] = row.agent5m[s] ?? 0;
     }
-    return out;
+    return { human, agent };
   }
   const len = Math.min(SLOTS, row.human.length, row.agent.length);
   for (let q = 0; q < len; q++) {
-    const v = (row.human[q] ?? 0) + (row.agent[q] ?? 0);
-    if (v === 0) continue;
-    const base = Math.floor(v / 3);
-    const rem = v - base * 3;
+    const h = row.human[q] ?? 0;
+    const a = row.agent[q] ?? 0;
     const dst = q * 3;
-    out[dst] = base;
-    out[dst + 1] = base + rem;
-    out[dst + 2] = base;
+    if (h > 0) {
+      const base = Math.floor(h / 3);
+      const rem = h - base * 3;
+      human[dst] = base;
+      human[dst + 1] = base + rem;
+      human[dst + 2] = base;
+    }
+    if (a > 0) {
+      const base = Math.floor(a / 3);
+      const rem = a - base * 3;
+      agent[dst] = base;
+      agent[dst + 1] = base + rem;
+      agent[dst + 2] = base;
+    }
   }
-  return out;
+  return { human, agent };
 }
 
 type RawBucketRow = {
@@ -297,7 +342,11 @@ type RawBucketRow = {
   dayLoaded: boolean[];
   weekday: number;
   counts: Uint32Array;
+  humanCounts: Uint32Array;
+  agentCounts: Uint32Array;
   authors: number;
+  humanAuthors: number;
+  agentAuthors: number;
 };
 
 /** Advance a local midnight Unix timestamp by `deltaDays` calendar days (DST-safe). */
@@ -312,7 +361,7 @@ function addLocalDays(midnightSec: number, deltaDays: number): number {
  * Merge historical `dayHistory` rows with an optional live Today row, aggregate into either
  * Sunday-anchored calendar weeks (2,016 five-minute buckets) or individual days (288 five-minute buckets),
  * optionally scaffold flat pending baselines back to `earliestStartSec`, preserve raw jagged 5-minute peaks
- * across all messages, slice to the chosen window, and compute ceiling & summary.
+ * across all messages, slice to the chosen window, and compute ceiling, ranks & summary.
  */
 export function buildPulsarSeries(params: {
   historyDays: readonly DayRow[];
@@ -362,6 +411,10 @@ export function buildPulsarSeries(params: {
       {
         start: number;
         counts: Uint32Array;
+        humanCounts: Uint32Array;
+        agentCounts: Uint32Array;
+        humanSet: Set<number>;
+        agentSet: Set<number>;
         authorSet: Set<number>;
         dayStarts: number[];
         dayEnds: number[];
@@ -377,6 +430,10 @@ export function buildPulsarSeries(params: {
         wk = {
           start: ws,
           counts: new Uint32Array(WEEK_SLOTS),
+          humanCounts: new Uint32Array(WEEK_SLOTS),
+          agentCounts: new Uint32Array(WEEK_SLOTS),
+          humanSet: new Set<number>(),
+          agentSet: new Set<number>(),
           authorSet: new Set<number>(),
           dayStarts,
           dayEnds,
@@ -403,13 +460,21 @@ export function buildPulsarSeries(params: {
       wk.dayStarts[dow] = dRow.start;
       wk.dayEnds[dow] = addLocalDays(dRow.start, 1);
       wk.dayLoaded[dow] = true;
-      const fine = getDayCombined5m(dRow);
+      const split = getDaySplit5m(dRow);
       const offset = dow * DAY_SLOTS;
       for (let s = 0; s < DAY_SLOTS; s++) {
-        wk.counts[offset + s] += fine[s];
+        wk.humanCounts[offset + s] += split.human[s];
+        wk.agentCounts[offset + s] += split.agent[s];
+        wk.counts[offset + s] += split.human[s] + split.agent[s];
       }
-      for (const h of dRow.humans) wk.authorSet.add(h);
-      for (const a of dRow.agents) wk.authorSet.add(a);
+      for (const h of dRow.humans) {
+        wk.humanSet.add(h);
+        wk.authorSet.add(h);
+      }
+      for (const a of dRow.agents) {
+        wk.agentSet.add(a);
+        wk.authorSet.add(a);
+      }
     }
 
     rawRows = [...weeks.values()]
@@ -427,7 +492,11 @@ export function buildPulsarSeries(params: {
           dayLoaded: wk.dayLoaded,
           weekday: 0,
           counts: wk.counts,
+          humanCounts: wk.humanCounts,
+          agentCounts: wk.agentCounts,
           authors: wk.authorSet.size,
+          humanAuthors: wk.humanSet.size,
+          agentAuthors: wk.agentSet.size,
         };
       });
   } else {
@@ -448,14 +517,23 @@ export function buildPulsarSeries(params: {
           dayLoaded: [false],
           weekday,
           counts: new Uint32Array(DAY_SLOTS),
+          humanCounts: new Uint32Array(DAY_SLOTS),
+          agentCounts: new Uint32Array(DAY_SLOTS),
           authors: 0,
+          humanAuthors: 0,
+          agentAuthors: 0,
         });
       }
     }
 
     for (const row of sortedDays) {
       const weekday = new Date(row.start * 1000).getDay();
+      const humanSet = new Set<number>(row.humans);
+      const agentSet = new Set<number>(row.agents);
       const authorSet = new Set<number>([...row.humans, ...row.agents]);
+      const split = getDaySplit5m(row);
+      const counts = new Uint32Array(DAY_SLOTS);
+      for (let s = 0; s < DAY_SLOTS; s++) counts[s] = split.human[s] + split.agent[s];
       dayMap.set(row.start, {
         start: row.start,
         slotCount: DAY_SLOTS,
@@ -466,8 +544,12 @@ export function buildPulsarSeries(params: {
         dayEnds: [addLocalDays(row.start, 1)],
         dayLoaded: [true],
         weekday,
-        counts: getDayCombined5m(row),
+        counts,
+        humanCounts: split.human,
+        agentCounts: split.agent,
         authors: authorSet.size,
+        humanAuthors: humanSet.size,
+        agentAuthors: agentSet.size,
       });
     }
 
@@ -488,11 +570,27 @@ export function buildPulsarSeries(params: {
     const profile = sampleRidgeProfile(row.counts, 0);
 
     let total = 0;
+    let humanTotal = 0;
+    let agentTotal = 0;
     let peakSlot = 0;
     let peakCount = 0;
+    const dayCount = row.dayStarts.length;
+    const dayTotals = new Array<number>(dayCount).fill(0);
+    const dayPeaks = Array.from({ length: dayCount }, (_, d) => ({ slot: d * DAY_SLOTS, count: 0 }));
+
     for (let q = 0; q < row.slotCount; q++) {
       const c = row.counts[q];
+      const h = row.humanCounts[q];
+      const a = row.agentCounts[q];
       total += c;
+      humanTotal += h;
+      agentTotal += a;
+      const dIdx = dayCount > 1 ? Math.min(dayCount - 1, Math.floor(q / DAY_SLOTS)) : 0;
+      dayTotals[dIdx] += c;
+      if (c > dayPeaks[dIdx].count) {
+        dayPeaks[dIdx].count = c;
+        dayPeaks[dIdx].slot = q;
+      }
       if (c > peakCount) {
         peakCount = c;
         peakSlot = q;
@@ -516,13 +614,23 @@ export function buildPulsarSeries(params: {
       dayStarts: row.dayStarts,
       dayEnds: row.dayEnds,
       dayLoaded: row.dayLoaded,
+      dayTotals,
+      dayPeaks,
       weekday: row.weekday,
       counts: row.counts,
+      humanCounts: row.humanCounts,
+      agentCounts: row.agentCounts,
       total,
+      humanTotal,
+      agentTotal,
       authors: row.authors,
+      humanAuthors: row.humanAuthors,
+      agentAuthors: row.agentAuthors,
       profile,
       peakSlot,
       peakCount,
+      rank: 0,
+      vsAvgPct: null,
       labelShort: formatShortDate(row.start, row.isCurrent, grain),
       labelFull: formatFullRowLabel(row.start, row.isCurrent, grain),
     };
@@ -531,6 +639,17 @@ export function buildPulsarSeries(params: {
       busiestRow = item;
     }
     return item;
+  });
+
+  // Compute activity rank & % vs average across loaded non-pending rows.
+  const loadedRows = built.filter((r) => !r.isPending && r.total > 0);
+  const loadedAvg = loadedRows.length > 0 ? loadedRows.reduce((acc, r) => acc + r.total, 0) / loadedRows.length : 0;
+  const byTotalDesc = [...loadedRows].sort((a, b) => b.total - a.total);
+  byTotalDesc.forEach((r, idx) => {
+    r.rank = idx + 1;
+    if (loadedAvg > 0) {
+      r.vsAvgPct = Math.round(((r.total - loadedAvg) / loadedAvg) * 100);
+    }
   });
 
   const ordered = params.order === "oldest-front" ? [...built].reverse() : built;
@@ -549,7 +668,7 @@ export function buildPulsarSeries(params: {
     rowCount: built.length,
     dayCount: built.length,
     totalMessages,
-    avgPerRow: built.length > 0 ? Math.round(totalMessages / built.length) : 0,
+    avgPerRow: loadedRows.length > 0 ? Math.round(loadedAvg) : built.length > 0 ? Math.round(totalMessages / built.length) : 0,
     busiestRow,
     peakSlotOverall,
     peakSlotValue,
@@ -600,4 +719,16 @@ export function pickMarginLabelIndices(
     }
   }
   return out;
+}
+
+/** Find the nearest non-empty 5-minute bucket in direction `dir` (-1 or +1) from `fromSlot`. */
+export function findAdjacentActiveSlot(
+  counts: Uint32Array,
+  fromSlot: number,
+  dir: -1 | 1,
+): number | null {
+  for (let s = fromSlot + dir; s >= 0 && s < counts.length; s += dir) {
+    if ((counts[s] ?? 0) > 0) return s;
+  }
+  return null;
 }

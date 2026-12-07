@@ -8,12 +8,12 @@ import { NostrCard } from "./art-nostr";
 import {
   buildPulsarSeries,
   currentSlotForGrain,
-  formatSlotRange,
-  formatSlotTime,
+  findAdjacentActiveSlot,
   type PulsarGrain,
   type PulsarOrder,
   type PulsarScale,
 } from "./art-pulsar-model";
+import { PulsarInspector } from "./art-pulsar-inspector";
 import {
   computePulsarLayout,
   hitTestPulsar,
@@ -346,15 +346,25 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
     setHoverIdx((cur) => (cur !== null && cur >= series.days.length ? null : cur));
   }, [series.days.length]);
 
-  const activeIndex = hoverIdx !== null ? hoverIdx : pinnedIdx;
+  // When pinned, keep the pinned ridge & slot locked so the user can move their pointer into the
+  // interactive detail panel without hover ripping focus away. Clicking another ridge switches the pin;
+  // clicking the same ridge, empty space, ×, or Esc unpins back to live hover tracking.
+  const isPinned = pinnedIdx !== null && series.days[pinnedIdx] !== undefined;
+  const activeIndex = isPinned ? pinnedIdx : hoverIdx;
   const focusedRow = activeIndex !== null ? series.days[activeIndex] ?? null : null;
   const activeSlot = focusedRow
-    ? hoverIdx !== null && hoverSlot !== null
-      ? hoverSlot
-      : pinnedIdx === activeIndex && pinnedSlot !== null
+    ? isPinned
+      ? pinnedSlot !== null
         ? pinnedSlot
         : focusedRow.peakSlot
+      : hoverSlot !== null
+        ? hoverSlot
+        : focusedRow.peakSlot
     : null;
+  const loadedRowCount = React.useMemo(
+    () => series.days.filter((d) => !d.isPending && d.total > 0).length,
+    [series.days],
+  );
 
   // Render pure 2D canvas frame.
   const drawFrame = React.useCallback(() => {
@@ -619,11 +629,24 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
           if (cur === null) return series.days.length - 1;
           return Math.max(0, cur - 1);
         });
+        return;
+      }
+      if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && pinnedIdx !== null) {
+        const row = series.days[pinnedIdx];
+        if (!row || row.isPending) return;
+        const dir: -1 | 1 = e.key === "ArrowLeft" ? -1 : 1;
+        const curSlot = pinnedSlot !== null ? pinnedSlot : row.peakSlot;
+        const nextSlot = findAdjacentActiveSlot(row.counts, curSlot, dir);
+        if (nextSlot !== null) {
+          e.preventDefault();
+          setPinnedSlot(nextSlot);
+          setHoverSlot(nextSlot);
+        }
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [series.days.length, grain, selectGrain]);
+  }, [series.days, pinnedIdx, pinnedSlot, grain, selectGrain]);
 
   // Register subbar controls with BuzzVizzPage.
   React.useEffect(() => {
@@ -770,8 +793,6 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
     setHoverSlot(null);
   };
 
-  const slotCountValue = focusedRow && activeSlot !== null ? (focusedRow.counts[activeSlot] ?? 0) : 0;
-
   const isLoadingHistory = progress.phase === "loading";
   const isEmpty =
     series.days.length === 0 ||
@@ -843,49 +864,34 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
         </div>
       </div>
 
-      {/* Hover / pinned row inspector card */}
+      {/* Rich hover / interactive pinned detail panel */}
       {focusedRow && activeSlot !== null ? (
-        <aside className="bv-pul-inspector" aria-label={grain === "week" ? "Selected week details" : "Selected day details"}>
-          <div className="bv-pul-insp-top">
-            <strong className="bv-pul-insp-date">{focusedRow.labelFull}</strong>
-            {pinnedIdx === activeIndex && (
-              <span className="bv-pul-insp-pin">PINNED · CLICK TO UNPIN</span>
-            )}
-          </div>
-          <div className="bv-pul-insp-slot">
-            <span className="bv-pul-insp-time">{formatSlotRange(activeSlot, grain, focusedRow.start)}</span>
-            <span className="bv-pul-insp-counts">
-              {focusedRow.isPending ? (
-                <span>backfilling…</span>
-              ) : (
-                <>
-                  <strong>{slotCountValue.toLocaleString()}</strong> msgs
-                </>
-              )}
-            </span>
-          </div>
-          <div className="bv-pul-insp-day">
-            <span>
-              {grain === "week" ? "Week" : "Day"}: <strong>{focusedRow.total.toLocaleString()}</strong> msgs
-            </span>
-            <span className="bv-pul-sep">·</span>
-            <span>
-              Peak <strong>{focusedRow.peakCount.toLocaleString()}</strong> at{" "}
-              {formatSlotTime(focusedRow.peakSlot, grain)}
-            </span>
-            {focusedRow.authors > 0 && (
-              <>
-                <span className="bv-pul-sep">·</span>
-                <span>{focusedRow.authors} active</span>
-              </>
-            )}
-          </div>
-        </aside>
+        <PulsarInspector
+          row={focusedRow}
+          activeSlot={activeSlot}
+          grain={grain}
+          scale={scale}
+          ceiling={series.summary.ceiling}
+          loadedRowCount={loadedRowCount}
+          isPinned={isPinned}
+          observer={observer}
+          onSelectSlot={(slot) => {
+            setPinnedSlot(slot);
+            setHoverSlot(slot);
+          }}
+          onUnpin={() => {
+            unclickSuppressIdxRef.current = pinnedIdx;
+            setPinnedIdx(null);
+            setPinnedSlot(null);
+            setHoverIdx(null);
+            setHoverSlot(null);
+          }}
+        />
       ) : (
         !compact &&
         series.days.length > 0 && (
           <div className="bv-pul-hint" aria-hidden="true">
-            Hover ridge · Click to pin / unpin
+            Hover ridge · Click to pin &amp; inspect
           </div>
         )
       )}

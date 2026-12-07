@@ -6071,8 +6071,11 @@ var PULSAR_CSS = `
   --pul-ink: #f2f2f5;
   --pul-muted: rgba(182, 184, 192, 0.72);
   --pul-border: rgba(242, 242, 245, 0.14);
-  --pul-surface: rgba(12, 12, 15, 0.86);
+  --pul-surface: rgba(11, 11, 14, 0.9);
+  --pul-surface-2: rgba(242, 242, 245, 0.055);
   --pul-accent: #ffd400;
+  --pul-accent-soft: rgba(255, 212, 0, 0.15);
+  --pul-accent-line: rgba(255, 212, 0, 0.42);
   --bg: #050506;
   --human: #f2f2f5;
   --agent: #ffd400;
@@ -6084,8 +6087,11 @@ var PULSAR_CSS = `
   --pul-ink: #141416;
   --pul-muted: rgba(68, 70, 76, 0.78);
   --pul-border: rgba(20, 20, 22, 0.14);
-  --pul-surface: rgba(248, 247, 243, 0.9);
+  --pul-surface: rgba(248, 247, 243, 0.94);
+  --pul-surface-2: rgba(20, 20, 22, 0.055);
   --pul-accent: #b57400;
+  --pul-accent-soft: rgba(181, 116, 0, 0.12);
+  --pul-accent-line: rgba(181, 116, 0, 0.4);
   --bg: #f8f7f3;
   --human: #141416;
   --agent: #b57400;
@@ -6167,64 +6173,561 @@ var PULSAR_CSS = `
 .buzz-vizz .bv-pul-status.err {
   color: var(--bad);
 }
+.buzz-vizz .bv-pul-status.err button {
+  pointer-events: auto;
+}
 
-/* Floating row inspector */
+/* Floating row inspector & interactive pinned detail panel */
 .buzz-vizz .bv-pul-inspector {
   position: absolute;
   right: 16px;
   top: 12px;
-  z-index: 3;
+  z-index: 4;
   pointer-events: none;
+  width: min(326px, calc(100% - 32px));
+  max-height: calc(100% - 58px);
+  overflow-y: auto;
   background: var(--pul-surface);
   border: 1px solid var(--pul-border);
-  border-radius: 8px;
-  padding: 8px 11px;
+  border-radius: 10px;
+  padding: 10px 12px;
   font-family: var(--mono);
   font-size: 11px;
-  line-height: 1.5;
+  line-height: 1.45;
   color: var(--pul-muted);
   font-variant-numeric: tabular-nums;
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
-  max-width: min(360px, calc(100% - 32px));
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.buzz-vizz .bv-pul-inspector.pinned {
+  pointer-events: auto;
+  border-color: var(--pul-accent-line);
 }
 .buzz-vizz .bv-pul-insp-top {
   display: flex;
-  align-items: baseline;
+  align-items: flex-start;
   justify-content: space-between;
-  gap: 10px;
-  margin-bottom: 2px;
+  gap: 8px;
+}
+.buzz-vizz .bv-pul-insp-title-group {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
 }
 .buzz-vizz .bv-pul-insp-date {
   color: var(--pul-ink);
-  font-size: 11.5px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.buzz-vizz .bv-pul-insp-rank {
+  font-size: 10px;
+  color: var(--pul-muted);
+}
+.buzz-vizz .bv-pul-insp-delta.up {
+  color: var(--pul-accent);
   font-weight: 600;
 }
-.buzz-vizz .bv-pul-insp-pin {
-  font-size: 9.5px;
-  letter-spacing: 0.1em;
-  color: var(--pul-accent);
+.buzz-vizz .bv-pul-insp-delta.dn {
+  opacity: 0.78;
 }
-.buzz-vizz .bv-pul-insp-slot {
-  display: flex;
-  flex-wrap: wrap;
+.buzz-vizz .bv-pul-insp-actions {
+  display: inline-flex;
+  align-items: center;
   gap: 6px;
-  align-items: baseline;
+  flex-shrink: 0;
+}
+.buzz-vizz .bv-pul-insp-pin {
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  color: var(--pul-accent);
+  background: var(--pul-accent-soft);
+  padding: 2px 6px;
+  border-radius: 4px;
+}
+.buzz-vizz .bv-pul-insp-close {
+  border: 1px solid var(--pul-border);
+  background: transparent;
+  color: var(--pul-muted);
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+}
+.buzz-vizz .bv-pul-insp-close:hover {
   color: var(--pul-ink);
+  border-color: var(--pul-ink);
+}
+
+/* 5-minute spike hero readout */
+.buzz-vizz .bv-pul-insp-hero {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  background: var(--pul-surface-2);
+  border: 1px solid var(--pul-border);
+  border-radius: 7px;
+  padding: 7px 9px;
+}
+.buzz-vizz .bv-pul-insp-hero-left {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.buzz-vizz .bv-pul-insp-time-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
 }
 .buzz-vizz .bv-pul-insp-time {
   color: var(--pul-accent);
+  font-size: 11px;
   font-weight: 600;
 }
-.buzz-vizz .bv-pul-insp-counts strong,
-.buzz-vizz .bv-pul-insp-day strong {
+.buzz-vizz .bv-pul-insp-peak-badge {
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  color: var(--pul-bg);
+  background: var(--pul-accent);
+  padding: 1px 5px;
+  border-radius: 3px;
+}
+.buzz-vizz .bv-pul-insp-sub {
+  font-size: 10px;
+  color: var(--pul-muted);
+}
+.buzz-vizz .bv-pul-insp-big {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  line-height: 1.05;
+  flex-shrink: 0;
+}
+.buzz-vizz .bv-pul-insp-big strong {
+  color: var(--pul-ink);
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+.buzz-vizz .bv-pul-insp-big span {
+  font-size: 9.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--pul-muted);
+}
+
+/* Mini oscilloscope waveform */
+.buzz-vizz .bv-pul-insp-osc-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.buzz-vizz .bv-pul-insp-osc {
+  width: 100%;
+  height: 48px;
+  display: block;
+  border-radius: 5px;
+  background: var(--pul-surface-2);
+  border: 1px solid var(--pul-border);
+  touch-action: none;
+}
+.buzz-vizz .bv-pul-insp-osc.interactive {
+  cursor: ew-resize;
+}
+.buzz-vizz .bv-pul-osc-base {
+  stroke: var(--pul-border);
+  stroke-width: 1;
+}
+.buzz-vizz .bv-pul-osc-area {
+  fill: var(--pul-ink);
+  fill-opacity: 0.09;
+}
+.buzz-vizz .bv-pul-osc-line {
+  fill: none;
+  stroke: var(--pul-ink);
+  stroke-width: 1.15;
+  stroke-linejoin: miter;
+}
+.buzz-vizz .bv-pul-osc-peak {
+  fill: var(--pul-ink);
+  opacity: 0.72;
+}
+.buzz-vizz .bv-pul-osc-cursor {
+  stroke: var(--pul-accent);
+  stroke-width: 1;
+  stroke-dasharray: 2 2;
+  opacity: 0.8;
+}
+.buzz-vizz .bv-pul-osc-dot {
+  fill: var(--pul-accent);
+  stroke: var(--pul-bg);
+  stroke-width: 1.2;
+}
+.buzz-vizz .bv-pul-insp-osc-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 9.5px;
+  color: var(--pul-muted);
+}
+.buzz-vizz .bv-pul-insp-jump {
+  border: 1px solid var(--pul-accent-line);
+  background: var(--pul-accent-soft);
+  color: var(--pul-accent);
+  font-family: var(--mono);
+  font-size: 9.5px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.buzz-vizz .bv-pul-insp-jump:hover {
+  background: var(--pul-accent);
+  color: var(--pul-bg);
+}
+.buzz-vizz .bv-pul-insp-osc-btns {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.buzz-vizz .bv-pul-insp-step {
+  border: 1px solid var(--pul-border);
+  background: var(--pul-surface-2);
+  color: var(--pul-ink);
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1;
+  width: 19px;
+  height: 18px;
+  border-radius: 4px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.buzz-vizz .bv-pul-insp-step:hover:not(:disabled) {
+  border-color: var(--pul-accent-line);
+  background: var(--pul-accent-soft);
+  color: var(--pul-accent);
+}
+.buzz-vizz .bv-pul-insp-step:disabled {
+  opacity: 0.32;
+  cursor: default;
+}
+
+/* Weekday / period mini-bars */
+.buzz-vizz .bv-pul-insp-bars {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 4px;
+}
+.buzz-vizz .bv-pul-insp-bars.periods {
+  grid-template-columns: repeat(4, 1fr);
+}
+.buzz-vizz .bv-pul-bar-col {
+  border: 1px solid transparent;
+  background: var(--pul-surface-2);
+  border-radius: 5px;
+  padding: 4px 2px 3px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  color: var(--pul-muted);
+  font-family: var(--mono);
+  cursor: default;
+}
+.buzz-vizz .bv-pul-bar-col.clickable {
+  cursor: pointer;
+}
+.buzz-vizz .bv-pul-bar-col.clickable:hover {
+  border-color: var(--pul-border);
+  color: var(--pul-ink);
+}
+.buzz-vizz .bv-pul-bar-col.on {
+  border-color: var(--pul-accent-line);
+  background: var(--pul-accent-soft);
+  color: var(--pul-accent);
+}
+.buzz-vizz .bv-pul-bar-val {
+  font-size: 8.5px;
+  line-height: 1;
+}
+.buzz-vizz .bv-pul-bar-track {
+  width: 100%;
+  max-width: 18px;
+  height: 22px;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+.buzz-vizz .bv-pul-bar-fill {
+  width: 70%;
+  border-radius: 2px 2px 0 0;
+  background: var(--pul-ink);
+  opacity: 0.45;
+  transition: height 160ms ease;
+}
+.buzz-vizz .bv-pul-bar-col.on .bv-pul-bar-fill {
+  background: var(--pul-accent);
+  opacity: 0.95;
+}
+.buzz-vizz .bv-pul-bar-lbl {
+  font-size: 9px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+/* Row stats & People/Agents hairline ratio */
+.buzz-vizz .bv-pul-insp-stats {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border-top: 1px solid var(--pul-border);
+  padding-top: 7px;
+}
+.buzz-vizz .bv-pul-stat-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+.buzz-vizz .bv-pul-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.buzz-vizz .bv-pul-stat-k {
+  font-size: 9px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--pul-muted);
+}
+.buzz-vizz .bv-pul-stat-v {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--pul-ink);
+}
+.buzz-vizz .bv-pul-stat-v small {
+  font-size: 9.5px;
+  font-weight: 400;
+  color: var(--pul-muted);
+}
+.buzz-vizz .bv-pul-ratio {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.buzz-vizz .bv-pul-ratio-bar {
+  height: 4px;
+  border-radius: 99px;
+  overflow: hidden;
+  display: flex;
+  background: var(--pul-surface-2);
+}
+.buzz-vizz .bv-pul-ratio-h {
+  background: var(--pul-ink);
+  opacity: 0.85;
+}
+.buzz-vizz .bv-pul-ratio-a {
+  background: var(--pul-accent);
+  opacity: 0.88;
+}
+.buzz-vizz .bv-pul-ratio-lbls {
+  display: flex;
+  justify-content: space-between;
+  font-size: 9.5px;
+  color: var(--pul-muted);
+}
+.buzz-vizz .bv-pul-ratio-lbls strong {
   color: var(--pul-ink);
   font-weight: 600;
 }
-.buzz-vizz .bv-pul-insp-day {
-  margin-top: 2px;
-  font-size: 10.5px;
+
+/* On-demand 5-minute spike drill-down (pinned) */
+.buzz-vizz .bv-pul-insp-drill {
+  border-top: 1px solid var(--pul-border);
+  padding-top: 7px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.buzz-vizz .bv-pul-drill-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 9px;
+  letter-spacing: 0.1em;
+  font-weight: 600;
   color: var(--pul-muted);
+}
+.buzz-vizz .bv-pul-drill-loading {
+  color: var(--pul-accent);
+  font-weight: 400;
+  letter-spacing: 0.02em;
+}
+.buzz-vizz .bv-pul-drill-empty {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 10px;
+  color: var(--pul-muted);
+}
+.buzz-vizz .bv-pul-drill-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.buzz-vizz .bv-pul-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 1px solid var(--pul-border);
+  background: var(--pul-surface-2);
+  color: var(--pul-ink);
+  border-radius: 99px;
+  padding: 2px 7px;
+  font-family: var(--mono);
+  font-size: 10px;
+  max-width: 100%;
+  cursor: default;
+}
+.buzz-vizz .bv-pul-pill.clickable {
+  cursor: pointer;
+}
+.buzz-vizz .bv-pul-pill.clickable:hover {
+  border-color: var(--pul-accent-line);
+  background: var(--pul-accent-soft);
+}
+.buzz-vizz .bv-pul-pill-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 140px;
+}
+.buzz-vizz .bv-pul-pill-n {
+  color: var(--pul-accent);
+  font-weight: 600;
+}
+.buzz-vizz .bv-pul-drill-voices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.buzz-vizz .bv-pul-voice {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 9.5px;
+  color: var(--pul-muted);
+  background: var(--pul-surface-2);
+  border-radius: 4px;
+  padding: 1px 5px;
+}
+.buzz-vizz .bv-pul-voice-name {
+  color: var(--pul-ink);
+  max-width: 92px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.buzz-vizz .bv-pul-voice-tag {
+  font-size: 8px;
+  font-weight: 600;
+  color: var(--pul-accent);
+  border: 1px solid var(--pul-accent-line);
+  border-radius: 3px;
+  padding: 0 3px;
+  line-height: 1.3;
+}
+.buzz-vizz .bv-pul-voice-n {
+  opacity: 0.78;
+}
+.buzz-vizz .bv-pul-drill-msgs {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.buzz-vizz .bv-pul-msg {
+  text-align: left;
+  border: 1px solid var(--pul-border);
+  background: var(--pul-surface-2);
+  border-radius: 6px;
+  padding: 5px 7px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-family: var(--mono);
+  color: var(--pul-muted);
+  cursor: default;
+}
+.buzz-vizz .bv-pul-msg.clickable {
+  cursor: pointer;
+}
+.buzz-vizz .bv-pul-msg.clickable:hover {
+  border-color: var(--pul-accent-line);
+  background: var(--pul-accent-soft);
+}
+.buzz-vizz .bv-pul-msg-meta {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  font-size: 9.5px;
+}
+.buzz-vizz .bv-pul-msg-meta strong {
+  color: var(--pul-ink);
+  font-weight: 600;
+  max-width: 110px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.buzz-vizz .bv-pul-msg-ch {
+  color: var(--pul-accent);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 105px;
+}
+.buzz-vizz .bv-pul-msg-t {
+  margin-left: auto;
+  font-size: 9px;
+  opacity: 0.72;
+  flex-shrink: 0;
+}
+.buzz-vizz .bv-pul-msg-body {
+  font-size: 10px;
+  color: var(--pul-ink);
+  opacity: 0.88;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.buzz-vizz .bv-pul-insp-foot {
+  border-top: 1px solid var(--pul-border);
+  padding-top: 5px;
+  font-size: 9.5px;
+  color: var(--pul-muted);
+  opacity: 0.8;
 }
 .buzz-vizz .bv-pul-sep {
   margin: 0 4px;
@@ -18785,7 +19288,7 @@ function TraceVignette({ channelId, channelName, focusEventId, compact = false, 
 // src/art-pulsar-model.ts
 var DAY_SLOTS = 288;
 var WEEK_SLOTS = 2016;
-var WEEKDAY_SHORT = [
+var WEEKDAY_SHORT$1 = [
 	"Sun",
 	"Mon",
 	"Tue",
@@ -18838,7 +19341,7 @@ function formatFullRowLabel(startSec, isCurrent, grain) {
 		const span = `${`${MONTH_SHORT[d0.getMonth()]} ${d0.getDate()}`} – ${d1.getMonth() === d0.getMonth() ? `${d1.getDate()}` : `${MONTH_SHORT[d1.getMonth()]} ${d1.getDate()}`}`;
 		return isCurrent ? `This week · ${span}` : `Week of ${span}`;
 	}
-	const base = `${WEEKDAY_SHORT[d0.getDay()]} ${MONTH_SHORT[d0.getMonth()]} ${d0.getDate()}`;
+	const base = `${WEEKDAY_SHORT$1[d0.getDay()]} ${MONTH_SHORT[d0.getMonth()]} ${d0.getDate()}`;
 	return isCurrent ? `Today · ${base}` : base;
 }
 /** Format a 5-minute slot as "Wed 14:25" (week) or "14:25" (day) in 24h local time. */
@@ -18849,7 +19352,7 @@ function formatSlotTime(slot, grain = "day") {
 		const totalMin = clamped % DAY_SLOTS * 5;
 		const hh = String(Math.floor(totalMin / 60)).padStart(2, "0");
 		const mm = String(totalMin % 60).padStart(2, "0");
-		return `${WEEKDAY_SHORT[dayIdx]} ${hh}:${mm}`;
+		return `${WEEKDAY_SHORT$1[dayIdx]} ${hh}:${mm}`;
 	}
 	const totalMin = Math.max(0, Math.min(DAY_SLOTS - 1, Math.floor(slot))) * 5;
 	return `${String(Math.floor(totalMin / 60)).padStart(2, "0")}:${String(totalMin % 60).padStart(2, "0")}`;
@@ -18869,13 +19372,28 @@ function formatSlotRange(slot, grain = "day", rowStartSec) {
 			const d = /* @__PURE__ */ new Date(rowStartSec * 1e3);
 			d.setHours(0, 0, 0, 0);
 			d.setDate(d.getDate() + dayIdx);
-			return `${WEEKDAY_SHORT[d.getDay()]} ${MONTH_SHORT[d.getMonth()]} ${d.getDate()} · ${h0}:${m0}–${h1}:${m1}`;
+			return `${WEEKDAY_SHORT$1[d.getDay()]} ${MONTH_SHORT[d.getMonth()]} ${d.getDate()} · ${h0}:${m0}–${h1}:${m1}`;
 		}
-		return `${WEEKDAY_SHORT[dayIdx]} ${h0}:${m0}–${h1}:${m1}`;
+		return `${WEEKDAY_SHORT$1[dayIdx]} ${h0}:${m0}–${h1}:${m1}`;
 	}
 	const startMin = Math.max(0, Math.min(DAY_SLOTS - 1, Math.floor(slot))) * 5;
 	const endMin = startMin + 5;
 	return `${String(Math.floor(startMin / 60)).padStart(2, "0")}:${String(startMin % 60).padStart(2, "0")}–${String(Math.floor(endMin / 60)).padStart(2, "0")}:${String(endMin % 60).padStart(2, "0")}`;
+}
+/** Return the exact DST-safe Unix `[startSec, endSec)` bounds for a 5-minute slot in `row`. */
+function slotTimeRangeSec(row, slot) {
+	const clamped = Math.max(0, Math.min(row.slotCount - 1, Math.floor(slot)));
+	const dayCount = row.dayStarts.length;
+	const dayIdx = dayCount > 1 ? Math.min(dayCount - 1, Math.floor(clamped / DAY_SLOTS)) : 0;
+	const slotInDay = clamped - dayIdx * DAY_SLOTS;
+	const d0 = row.dayStarts[dayIdx];
+	const d1 = row.dayEnds[dayIdx];
+	const span5m = Math.max(60, (d1 - d0) / DAY_SLOTS);
+	const startSec = Math.floor(d0 + slotInDay * span5m);
+	return {
+		startSec,
+		endSec: Math.max(startSec + 1, Math.floor(d0 + (slotInDay + 1) * span5m))
+	};
 }
 /** Return the current local 5-minute slot index for the active grain. */
 function currentSlotForGrain(nowSec, grain) {
@@ -18986,28 +19504,47 @@ function normalizeAmplitude(value, ceiling, scale) {
 	return Math.sqrt(ratio);
 }
 /**
-* Extract combined 5-minute counts (288 buckets/day) from a DayRow.
+* Extract 5-minute human & agent counts (288 buckets/day) from a DayRow.
 * Uses native `human5m`/`agent5m` when available; falls back to an exact-sum split of legacy
 * 15-minute `human`/`agent` buckets while v7 history backfills.
 */
-function getDayCombined5m(row) {
-	const out = new Uint32Array(DAY_SLOTS);
+function getDaySplit5m(row) {
+	const human = new Uint32Array(DAY_SLOTS);
+	const agent = new Uint32Array(DAY_SLOTS);
 	if (row.human5m && row.human5m.length === DAY_SLOTS && row.agent5m && row.agent5m.length === DAY_SLOTS) {
-		for (let s = 0; s < DAY_SLOTS; s++) out[s] = (row.human5m[s] ?? 0) + (row.agent5m[s] ?? 0);
-		return out;
+		for (let s = 0; s < DAY_SLOTS; s++) {
+			human[s] = row.human5m[s] ?? 0;
+			agent[s] = row.agent5m[s] ?? 0;
+		}
+		return {
+			human,
+			agent
+		};
 	}
 	const len = Math.min(96, row.human.length, row.agent.length);
 	for (let q = 0; q < len; q++) {
-		const v = (row.human[q] ?? 0) + (row.agent[q] ?? 0);
-		if (v === 0) continue;
-		const base = Math.floor(v / 3);
-		const rem = v - base * 3;
+		const h = row.human[q] ?? 0;
+		const a = row.agent[q] ?? 0;
 		const dst = q * 3;
-		out[dst] = base;
-		out[dst + 1] = base + rem;
-		out[dst + 2] = base;
+		if (h > 0) {
+			const base = Math.floor(h / 3);
+			const rem = h - base * 3;
+			human[dst] = base;
+			human[dst + 1] = base + rem;
+			human[dst + 2] = base;
+		}
+		if (a > 0) {
+			const base = Math.floor(a / 3);
+			const rem = a - base * 3;
+			agent[dst] = base;
+			agent[dst + 1] = base + rem;
+			agent[dst + 2] = base;
+		}
 	}
-	return out;
+	return {
+		human,
+		agent
+	};
 }
 /** Advance a local midnight Unix timestamp by `deltaDays` calendar days (DST-safe). */
 function addLocalDays(midnightSec, deltaDays) {
@@ -19020,7 +19557,7 @@ function addLocalDays(midnightSec, deltaDays) {
 * Merge historical `dayHistory` rows with an optional live Today row, aggregate into either
 * Sunday-anchored calendar weeks (2,016 five-minute buckets) or individual days (288 five-minute buckets),
 * optionally scaffold flat pending baselines back to `earliestStartSec`, preserve raw jagged 5-minute peaks
-* across all messages, slice to the chosen window, and compute ceiling & summary.
+* across all messages, slice to the chosen window, and compute ceiling, ranks & summary.
 */
 function buildPulsarSeries(params) {
 	const grain = params.grain ?? "week";
@@ -19048,6 +19585,10 @@ function buildPulsarSeries(params) {
 				wk = {
 					start: ws,
 					counts: new Uint32Array(WEEK_SLOTS),
+					humanCounts: new Uint32Array(WEEK_SLOTS),
+					agentCounts: new Uint32Array(WEEK_SLOTS),
+					humanSet: /* @__PURE__ */ new Set(),
+					agentSet: /* @__PURE__ */ new Set(),
 					authorSet: /* @__PURE__ */ new Set(),
 					dayStarts,
 					dayEnds,
@@ -19075,11 +19616,21 @@ function buildPulsarSeries(params) {
 			wk.dayStarts[dow] = dRow.start;
 			wk.dayEnds[dow] = addLocalDays(dRow.start, 1);
 			wk.dayLoaded[dow] = true;
-			const fine = getDayCombined5m(dRow);
+			const split = getDaySplit5m(dRow);
 			const offset = dow * DAY_SLOTS;
-			for (let s = 0; s < DAY_SLOTS; s++) wk.counts[offset + s] += fine[s];
-			for (const h of dRow.humans) wk.authorSet.add(h);
-			for (const a of dRow.agents) wk.authorSet.add(a);
+			for (let s = 0; s < DAY_SLOTS; s++) {
+				wk.humanCounts[offset + s] += split.human[s];
+				wk.agentCounts[offset + s] += split.agent[s];
+				wk.counts[offset + s] += split.human[s] + split.agent[s];
+			}
+			for (const h of dRow.humans) {
+				wk.humanSet.add(h);
+				wk.authorSet.add(h);
+			}
+			for (const a of dRow.agents) {
+				wk.agentSet.add(a);
+				wk.authorSet.add(a);
+			}
 		}
 		rawRows = [...weeks.values()].sort((a, b) => a.start - b.start).map((wk) => {
 			const anyLoaded = wk.dayLoaded.some(Boolean);
@@ -19094,7 +19645,11 @@ function buildPulsarSeries(params) {
 				dayLoaded: wk.dayLoaded,
 				weekday: 0,
 				counts: wk.counts,
-				authors: wk.authorSet.size
+				humanCounts: wk.humanCounts,
+				agentCounts: wk.agentCounts,
+				authors: wk.authorSet.size,
+				humanAuthors: wk.humanSet.size,
+				agentAuthors: wk.agentSet.size
 			};
 		});
 	} else {
@@ -19114,13 +19669,22 @@ function buildPulsarSeries(params) {
 					dayLoaded: [false],
 					weekday,
 					counts: new Uint32Array(DAY_SLOTS),
-					authors: 0
+					humanCounts: new Uint32Array(DAY_SLOTS),
+					agentCounts: new Uint32Array(DAY_SLOTS),
+					authors: 0,
+					humanAuthors: 0,
+					agentAuthors: 0
 				});
 			}
 		}
 		for (const row of sortedDays) {
 			const weekday = (/* @__PURE__ */ new Date(row.start * 1e3)).getDay();
+			const humanSet = new Set(row.humans);
+			const agentSet = new Set(row.agents);
 			const authorSet = /* @__PURE__ */ new Set([...row.humans, ...row.agents]);
+			const split = getDaySplit5m(row);
+			const counts = new Uint32Array(DAY_SLOTS);
+			for (let s = 0; s < DAY_SLOTS; s++) counts[s] = split.human[s] + split.agent[s];
 			dayMap.set(row.start, {
 				start: row.start,
 				slotCount: DAY_SLOTS,
@@ -19131,8 +19695,12 @@ function buildPulsarSeries(params) {
 				dayEnds: [addLocalDays(row.start, 1)],
 				dayLoaded: [true],
 				weekday,
-				counts: getDayCombined5m(row),
-				authors: authorSet.size
+				counts,
+				humanCounts: split.human,
+				agentCounts: split.agent,
+				authors: authorSet.size,
+				humanAuthors: humanSet.size,
+				agentAuthors: agentSet.size
 			});
 		}
 		rawRows = [...dayMap.values()].sort((a, b) => a.start - b.start);
@@ -19146,11 +19714,29 @@ function buildPulsarSeries(params) {
 	const built = rawRows.map((row) => {
 		const profile = sampleRidgeProfile(row.counts, 0);
 		let total = 0;
+		let humanTotal = 0;
+		let agentTotal = 0;
 		let peakSlot = 0;
 		let peakCount = 0;
+		const dayCount = row.dayStarts.length;
+		const dayTotals = new Array(dayCount).fill(0);
+		const dayPeaks = Array.from({ length: dayCount }, (_, d) => ({
+			slot: d * DAY_SLOTS,
+			count: 0
+		}));
 		for (let q = 0; q < row.slotCount; q++) {
 			const c = row.counts[q];
+			const h = row.humanCounts[q];
+			const a = row.agentCounts[q];
 			total += c;
+			humanTotal += h;
+			agentTotal += a;
+			const dIdx = dayCount > 1 ? Math.min(dayCount - 1, Math.floor(q / DAY_SLOTS)) : 0;
+			dayTotals[dIdx] += c;
+			if (c > dayPeaks[dIdx].count) {
+				dayPeaks[dIdx].count = c;
+				dayPeaks[dIdx].slot = q;
+			}
 			if (c > peakCount) {
 				peakCount = c;
 				peakSlot = q;
@@ -19171,18 +19757,34 @@ function buildPulsarSeries(params) {
 			dayStarts: row.dayStarts,
 			dayEnds: row.dayEnds,
 			dayLoaded: row.dayLoaded,
+			dayTotals,
+			dayPeaks,
 			weekday: row.weekday,
 			counts: row.counts,
+			humanCounts: row.humanCounts,
+			agentCounts: row.agentCounts,
 			total,
+			humanTotal,
+			agentTotal,
 			authors: row.authors,
+			humanAuthors: row.humanAuthors,
+			agentAuthors: row.agentAuthors,
 			profile,
 			peakSlot,
 			peakCount,
+			rank: 0,
+			vsAvgPct: null,
 			labelShort: formatShortDate(row.start, row.isCurrent, grain),
 			labelFull: formatFullRowLabel(row.start, row.isCurrent, grain)
 		};
 		if (!busiestRow || item.total > busiestRow.total) busiestRow = item;
 		return item;
+	});
+	const loadedRows = built.filter((r) => !r.isPending && r.total > 0);
+	const loadedAvg = loadedRows.length > 0 ? loadedRows.reduce((acc, r) => acc + r.total, 0) / loadedRows.length : 0;
+	[...loadedRows].sort((a, b) => b.total - a.total).forEach((r, idx) => {
+		r.rank = idx + 1;
+		if (loadedAvg > 0) r.vsAvgPct = Math.round((r.total - loadedAvg) / loadedAvg * 100);
 	});
 	const ordered = params.order === "oldest-front" ? [...built].reverse() : built;
 	const firstRow = built[0];
@@ -19196,7 +19798,7 @@ function buildPulsarSeries(params) {
 			rowCount: built.length,
 			dayCount: built.length,
 			totalMessages,
-			avgPerRow: built.length > 0 ? Math.round(totalMessages / built.length) : 0,
+			avgPerRow: loadedRows.length > 0 ? Math.round(loadedAvg) : built.length > 0 ? Math.round(totalMessages / built.length) : 0,
 			busiestRow,
 			peakSlotOverall,
 			peakSlotValue,
@@ -19235,6 +19837,477 @@ function pickMarginLabelIndices(rows, rowStepPx, minLabelGapPx = 22) {
 		}
 	}
 	return out;
+}
+/** Find the nearest non-empty 5-minute bucket in direction `dir` (-1 or +1) from `fromSlot`. */
+function findAdjacentActiveSlot(counts, fromSlot, dir) {
+	for (let s = fromSlot + dir; s >= 0 && s < counts.length; s += dir) if ((counts[s] ?? 0) > 0) return s;
+	return null;
+}
+// src/art-pulsar-inspector.tsx
+var WEEKDAY_TINY = [
+	"S",
+	"M",
+	"T",
+	"W",
+	"T",
+	"F",
+	"S"
+];
+var WEEKDAY_SHORT = [
+	"Sun",
+	"Mon",
+	"Tue",
+	"Wed",
+	"Thu",
+	"Fri",
+	"Sat"
+];
+var DAY_PERIODS = [
+	{
+		label: "00–06",
+		title: "Night (00:00–06:00)",
+		startSlot: 0,
+		endSlot: 72
+	},
+	{
+		label: "06–12",
+		title: "Morning (06:00–12:00)",
+		startSlot: 72,
+		endSlot: 144
+	},
+	{
+		label: "12–18",
+		title: "Afternoon (12:00–18:00)",
+		startSlot: 144,
+		endSlot: 216
+	},
+	{
+		label: "18–24",
+		title: "Evening (18:00–24:00)",
+		startSlot: 216,
+		endSlot: DAY_SLOTS
+	}
+];
+var SPIKE_CACHE_CAP = 64;
+var spikeCacheByObserver = /* @__PURE__ */ new WeakMap();
+function getSpikeCache(observer) {
+	let cache = spikeCacheByObserver.get(observer);
+	if (!cache) {
+		cache = /* @__PURE__ */ new Map();
+		spikeCacheByObserver.set(observer, cache);
+	}
+	return cache;
+}
+function formatCompactCount(n) {
+	if (n >= 1e5) return `${Math.round(n / 1e3)}k`;
+	if (n >= 1e4) return `${(n / 1e3).toFixed(1)}k`;
+	if (n >= 1e3) return `${(n / 1e3).toFixed(1)}k`;
+	return String(n);
+}
+function formatHms(sec) {
+	const d = /* @__PURE__ */ new Date(sec * 1e3);
+	return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}:${String(d.getSeconds()).padStart(2, "0")}`;
+}
+function summarizeSnippet(raw) {
+	const cleaned = raw.replace(/\s+/g, " ").trim();
+	if (!cleaned) return "[attachment / empty]";
+	return cleaned.length > 96 ? `${cleaned.slice(0, 95)}…` : cleaned;
+}
+function buildSpikeSnapshot(events, observer) {
+	const seen = /* @__PURE__ */ new Set();
+	const chCounts = /* @__PURE__ */ new Map();
+	const voiceMap = /* @__PURE__ */ new Map();
+	const messages = [];
+	const sorted = [...events].filter((e) => e.kind === 9).sort((a, b) => b.created_at - a.created_at);
+	for (const e of sorted) {
+		if (seen.has(e.id)) continue;
+		seen.add(e.id);
+		const ch = channelOf(e);
+		if (ch) chCounts.set(ch, (chCounts.get(ch) ?? 0) + 1);
+		const prof = observer.getProfileSummary(e.pubkey);
+		const agent = isAgentEvent(e) || prof.isAgent;
+		const prev = voiceMap.get(e.pubkey);
+		if (prev) {
+			prev.count++;
+			if (agent) prev.isAgent = true;
+		} else voiceMap.set(e.pubkey, {
+			count: 1,
+			isAgent: agent
+		});
+		if (messages.length < 4) messages.push({
+			id: e.id,
+			pubkey: e.pubkey,
+			channelId: ch,
+			createdAt: e.created_at,
+			isAgent: agent,
+			snippet: summarizeSnippet(e.content ?? "")
+		});
+	}
+	const channels = [...chCounts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([id, count]) => ({
+		id,
+		count
+	}));
+	const voices = [...voiceMap.entries()].sort((a, b) => b[1].count - a[1].count).slice(0, 4).map(([pubkey, v]) => ({
+		pubkey,
+		count: v.count,
+		isAgent: v.isAgent
+	}));
+	return {
+		total: seen.size,
+		channels,
+		voices,
+		messages
+	};
+}
+function PulsarInspector({ row, activeSlot, grain, scale, ceiling, loadedRowCount, isPinned, observer, onSelectSlot, onUnpin }) {
+	const svgRef = React.useRef(null);
+	const draggingRef = React.useRef(false);
+	const [spikeData, setSpikeData] = React.useState(null);
+	const [spikeLoading, setSpikeLoading] = React.useState(false);
+	const [spikeErr, setSpikeErr] = React.useState(null);
+	const [, setMetaRev] = React.useState(0);
+	React.useEffect(() => {
+		if (!isPinned) return;
+		const offProf = observer.subscribeProfiles(() => setMetaRev((n) => n + 1));
+		const offCh = observer.subscribeChannels(() => setMetaRev((n) => n + 1));
+		return () => {
+			offProf();
+			offCh();
+		};
+	}, [isPinned, observer]);
+	const clampedSlot = Math.max(0, Math.min(row.slotCount - 1, activeSlot));
+	const slotTotal = row.counts[clampedSlot] ?? 0;
+	const slotHuman = row.humanCounts[clampedSlot] ?? 0;
+	const slotAgent = row.agentCounts[clampedSlot] ?? 0;
+	const slotRatePerMin = slotTotal / 5;
+	const isAtPeak = row.peakCount > 0 && clampedSlot === row.peakSlot;
+	const peakPct = row.peakCount > 0 ? Math.min(100, Math.round(slotTotal / row.peakCount * 100)) : 0;
+	React.useEffect(() => {
+		if (!isPinned || row.isPending || slotTotal <= 0) {
+			setSpikeData(null);
+			setSpikeLoading(false);
+			setSpikeErr(null);
+			return;
+		}
+		const { startSec, endSec } = slotTimeRangeSec(row, clampedSlot);
+		const cache = getSpikeCache(observer);
+		const cacheKey = `${startSec}-${endSec}`;
+		const cached = cache.get(cacheKey);
+		if (cached) {
+			setSpikeData(cached);
+			setSpikeLoading(false);
+			setSpikeErr(null);
+			const keys = [.../* @__PURE__ */ new Set([...cached.voices.map((v) => v.pubkey), ...cached.messages.map((m) => m.pubkey)])];
+			if (keys.length) observer.ensureProfiles(keys);
+			return;
+		}
+		const controller = new AbortController();
+		let active = true;
+		setSpikeLoading(true);
+		setSpikeErr(null);
+		const timer = window.setTimeout(() => {
+			observer.queryEvents({
+				kinds: [9],
+				since: startSec,
+				until: endSec - 1,
+				limit: 250
+			}, {
+				timeoutMs: 1e4,
+				signal: controller.signal
+			}).then((events) => {
+				if (!active || controller.signal.aborted) return;
+				const snap = buildSpikeSnapshot(events, observer);
+				if (cache.size >= SPIKE_CACHE_CAP) {
+					const firstKey = cache.keys().next().value;
+					if (firstKey) cache.delete(firstKey);
+				}
+				cache.set(cacheKey, snap);
+				const keys = [.../* @__PURE__ */ new Set([...snap.voices.map((v) => v.pubkey), ...snap.messages.map((m) => m.pubkey)])];
+				if (keys.length) observer.ensureProfiles(keys);
+				setSpikeData(snap);
+			}).catch((err) => {
+				if (!active || controller.signal.aborted) return;
+				setSpikeErr(err instanceof Error ? err.message : "Could not load burst");
+			}).finally(() => {
+				if (active) setSpikeLoading(false);
+			});
+		}, 130);
+		return () => {
+			active = false;
+			window.clearTimeout(timer);
+			controller.abort();
+		};
+	}, [
+		isPinned,
+		row,
+		clampedSlot,
+		slotTotal,
+		observer
+	]);
+	const osc = React.useMemo(() => {
+		const W = 280;
+		const H = 48;
+		const padX = 2;
+		const baseY = 44;
+		const usableW = 276;
+		const usableH = 39;
+		const bins = Math.min(160, row.slotCount);
+		const localTop = Math.max(1, row.peakCount);
+		const refCeiling = Math.max(localTop, ceiling * .45);
+		const pts = [];
+		for (let b = 0; b < bins; b++) {
+			const s0 = Math.floor(b * row.slotCount / bins);
+			const s1 = Math.max(s0 + 1, Math.floor((b + 1) * row.slotCount / bins));
+			let maxVal = 0;
+			for (let s = s0; s < s1; s++) {
+				const v = row.profile[s] ?? 0;
+				if (v > maxVal) maxVal = v;
+			}
+			const amp = normalizeAmplitude(maxVal, refCeiling, scale);
+			const x = padX + (b + .5) / bins * usableW;
+			const y = baseY - amp * usableH;
+			pts.push(`${x.toFixed(1)},${y.toFixed(1)}`);
+		}
+		const linePath = pts.length > 0 ? `M ${pts.join(" L ")}` : `M ${padX},${baseY} L 278,${baseY}`;
+		return {
+			W,
+			H,
+			padX,
+			baseY,
+			usableW,
+			linePath,
+			areaPath: `${linePath} L ${278 .toFixed(1)},${baseY} L ${padX},${baseY} Z`,
+			slotX: padX + (clampedSlot + .5) / row.slotCount * usableW,
+			slotY: baseY - normalizeAmplitude(row.profile[clampedSlot] ?? 0, refCeiling, scale) * usableH,
+			peakX: padX + (row.peakSlot + .5) / row.slotCount * usableW,
+			peakY: baseY - normalizeAmplitude(row.profile[row.peakSlot] ?? 0, refCeiling, scale) * usableH
+		};
+	}, [
+		row,
+		clampedSlot,
+		ceiling,
+		scale
+	]);
+	const scrubFromClientX = (clientX) => {
+		const svg = svgRef.current;
+		if (!svg) return;
+		const rect = svg.getBoundingClientRect();
+		if (rect.width <= 0) return;
+		const frac = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+		onSelectSlot(Math.max(0, Math.min(row.slotCount - 1, Math.floor(frac * row.slotCount))));
+	};
+	const dayPeriods = React.useMemo(() => {
+		if (grain !== "day") return null;
+		return DAY_PERIODS.map((p) => {
+			let total = 0;
+			let peakSlot = p.startSlot;
+			let peakCount = 0;
+			for (let s = p.startSlot; s < p.endSlot; s++) {
+				const c = row.counts[s] ?? 0;
+				total += c;
+				if (c > peakCount) {
+					peakCount = c;
+					peakSlot = s;
+				}
+			}
+			return {
+				...p,
+				total,
+				peakSlot,
+				peakCount
+			};
+		});
+	}, [grain, row]);
+	const activeDayIdx = grain === "week" ? Math.min(6, Math.floor(clampedSlot / DAY_SLOTS)) : 0;
+	const maxDayTotal = Math.max(1, ...row.dayTotals);
+	const maxPeriodTotal = dayPeriods ? Math.max(1, ...dayPeriods.map((p) => p.total)) : 1;
+	const humanPct = row.total > 0 ? Math.round(row.humanTotal / row.total * 100) : 0;
+	const agentPct = row.total > 0 ? 100 - humanPct : 0;
+	const canNav = observer.canNavigate();
+	const prevActiveSlot = isPinned && !row.isPending ? findAdjacentActiveSlot(row.counts, clampedSlot, -1) : null;
+	const nextActiveSlot = isPinned && !row.isPending ? findAdjacentActiveSlot(row.counts, clampedSlot, 1) : null;
+	return /* @__PURE__ */ React.createElement("aside", {
+		className: `bv-pul-inspector${isPinned ? " pinned" : ""}`,
+		"aria-label": grain === "week" ? "Selected week details" : "Selected day details"
+	}, /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-top" }, /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-title-group" }, /* @__PURE__ */ React.createElement("strong", { className: "bv-pul-insp-date" }, row.labelFull), !row.isPending && row.rank > 0 && loadedRowCount > 1 && /* @__PURE__ */ React.createElement("span", { className: "bv-pul-insp-rank" }, "#", row.rank, " of ", loadedRowCount, row.vsAvgPct !== null && /* @__PURE__ */ React.createElement("span", { className: `bv-pul-insp-delta${row.vsAvgPct >= 0 ? " up" : " dn"}` }, " ", row.vsAvgPct >= 0 ? `+${row.vsAvgPct}%` : `${row.vsAvgPct}%`, " avg"))), isPinned && /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-actions" }, /* @__PURE__ */ React.createElement("span", { className: "bv-pul-insp-pin" }, "PINNED"), /* @__PURE__ */ React.createElement("button", {
+		type: "button",
+		className: "bv-pul-insp-close",
+		"aria-label": "Unpin ridge",
+		title: "Unpin (Esc or click ridge)",
+		onClick: onUnpin
+	}, "×"))), /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-hero" }, /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-hero-left" }, /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-time-row" }, /* @__PURE__ */ React.createElement("span", { className: "bv-pul-insp-time" }, formatSlotRange(clampedSlot, grain, row.start)), isAtPeak && /* @__PURE__ */ React.createElement("span", { className: "bv-pul-insp-peak-badge" }, "★ PEAK")), row.isPending ? /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-sub" }, "Backfilling 5-minute buckets…") : slotTotal > 0 ? /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-sub" }, slotRatePerMin >= 1 ? `${slotRatePerMin.toFixed(1)}/min` : `${slotRatePerMin.toFixed(2)}/min`, /* @__PURE__ */ React.createElement("span", { className: "bv-pul-sep" }, "·"), peakPct, "% of ", grain, " peak", (slotHuman > 0 || slotAgent > 0) && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("span", { className: "bv-pul-sep" }, "·"), slotHuman, "p / ", slotAgent, "a")) : /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-sub" }, "Quiet 5-minute window")), !row.isPending && /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-big" }, /* @__PURE__ */ React.createElement("strong", null, slotTotal.toLocaleString()), /* @__PURE__ */ React.createElement("span", null, "msgs"))), !row.isPending && /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-osc-wrap" }, /* @__PURE__ */ React.createElement("svg", {
+		ref: svgRef,
+		className: `bv-pul-insp-osc${isPinned ? " interactive" : ""}`,
+		viewBox: `0 0 ${osc.W} ${osc.H}`,
+		preserveAspectRatio: "none",
+		role: isPinned ? "slider" : "img",
+		"aria-label": isPinned ? "Scrub 5-minute buckets" : "Row waveform preview",
+		"aria-valuemin": 0,
+		"aria-valuemax": row.slotCount - 1,
+		"aria-valuenow": clampedSlot,
+		onPointerDown: (e) => {
+			if (!isPinned) return;
+			draggingRef.current = true;
+			e.currentTarget.setPointerCapture?.(e.pointerId);
+			scrubFromClientX(e.clientX);
+		},
+		onPointerMove: (e) => {
+			if (!isPinned || !draggingRef.current) return;
+			scrubFromClientX(e.clientX);
+		},
+		onPointerUp: () => {
+			draggingRef.current = false;
+		},
+		onPointerCancel: () => {
+			draggingRef.current = false;
+		}
+	}, /* @__PURE__ */ React.createElement("line", {
+		x1: osc.padX,
+		y1: osc.baseY,
+		x2: osc.W - osc.padX,
+		y2: osc.baseY,
+		className: "bv-pul-osc-base"
+	}), /* @__PURE__ */ React.createElement("path", {
+		d: osc.areaPath,
+		className: "bv-pul-osc-area"
+	}), /* @__PURE__ */ React.createElement("path", {
+		d: osc.linePath,
+		className: "bv-pul-osc-line"
+	}), row.peakCount > 0 && /* @__PURE__ */ React.createElement("circle", {
+		cx: osc.peakX,
+		cy: osc.peakY,
+		r: "2.1",
+		className: "bv-pul-osc-peak"
+	}), /* @__PURE__ */ React.createElement("line", {
+		x1: osc.slotX,
+		y1: 2,
+		x2: osc.slotX,
+		y2: osc.baseY,
+		className: "bv-pul-osc-cursor"
+	}), /* @__PURE__ */ React.createElement("circle", {
+		cx: osc.slotX,
+		cy: osc.slotY,
+		r: "2.8",
+		className: "bv-pul-osc-dot"
+	})), /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-osc-foot" }, /* @__PURE__ */ React.createElement("span", null, isPinned ? "Drag to scrub · ←/→ bursts" : grain === "week" ? "Sun → Sat" : "00:00 → 24:00"), isPinned && /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-osc-btns" }, row.peakCount > 0 && !isAtPeak && /* @__PURE__ */ React.createElement("button", {
+		type: "button",
+		className: "bv-pul-insp-jump",
+		onClick: () => onSelectSlot(row.peakSlot)
+	}, "↗ Peak ", formatSlotTime(row.peakSlot, grain)), /* @__PURE__ */ React.createElement("button", {
+		type: "button",
+		className: "bv-pul-insp-step",
+		disabled: prevActiveSlot === null,
+		"aria-label": "Previous active 5-minute burst",
+		title: "Previous active burst (←)",
+		onClick: () => {
+			if (prevActiveSlot !== null) onSelectSlot(prevActiveSlot);
+		}
+	}, "‹"), /* @__PURE__ */ React.createElement("button", {
+		type: "button",
+		className: "bv-pul-insp-step",
+		disabled: nextActiveSlot === null,
+		"aria-label": "Next active 5-minute burst",
+		title: "Next active burst (→)",
+		onClick: () => {
+			if (nextActiveSlot !== null) onSelectSlot(nextActiveSlot);
+		}
+	}, "›")))), !row.isPending && grain === "week" && /* @__PURE__ */ React.createElement("div", {
+		className: "bv-pul-insp-bars",
+		"aria-label": "Daily distribution"
+	}, WEEKDAY_TINY.map((lbl, dIdx) => {
+		const val = row.dayTotals[dIdx] ?? 0;
+		const pct = Math.max(val > 0 ? 10 : 3, Math.round(val / maxDayTotal * 100));
+		const isActiveDay = dIdx === activeDayIdx;
+		const peak = row.dayPeaks[dIdx];
+		const clickable = isPinned && val > 0;
+		return /* @__PURE__ */ React.createElement("button", {
+			key: lbl + dIdx,
+			type: "button",
+			disabled: !clickable,
+			className: `bv-pul-bar-col${isActiveDay ? " on" : ""}${clickable ? " clickable" : ""}`,
+			title: `${WEEKDAY_SHORT[dIdx]}: ${val.toLocaleString()} msgs${clickable ? " (click to jump to peak)" : ""}`,
+			onClick: () => {
+				if (clickable && peak) onSelectSlot(peak.slot);
+			}
+		}, /* @__PURE__ */ React.createElement("span", { className: "bv-pul-bar-val" }, val > 0 ? formatCompactCount(val) : "·"), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-bar-track" }, /* @__PURE__ */ React.createElement("span", {
+			className: "bv-pul-bar-fill",
+			style: { height: `${pct}%` }
+		})), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-bar-lbl" }, lbl));
+	})), !row.isPending && grain === "day" && dayPeriods && /* @__PURE__ */ React.createElement("div", {
+		className: "bv-pul-insp-bars periods",
+		"aria-label": "Time-of-day distribution"
+	}, dayPeriods.map((p) => {
+		const pct = Math.max(p.total > 0 ? 10 : 3, Math.round(p.total / maxPeriodTotal * 100));
+		const isActivePeriod = clampedSlot >= p.startSlot && clampedSlot < p.endSlot;
+		const clickable = isPinned && p.total > 0;
+		return /* @__PURE__ */ React.createElement("button", {
+			key: p.label,
+			type: "button",
+			disabled: !clickable,
+			className: `bv-pul-bar-col${isActivePeriod ? " on" : ""}${clickable ? " clickable" : ""}`,
+			title: `${p.title}: ${p.total.toLocaleString()} msgs${clickable ? " (click to jump to peak)" : ""}`,
+			onClick: () => {
+				if (clickable) onSelectSlot(p.peakSlot);
+			}
+		}, /* @__PURE__ */ React.createElement("span", { className: "bv-pul-bar-val" }, p.total > 0 ? formatCompactCount(p.total) : "·"), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-bar-track" }, /* @__PURE__ */ React.createElement("span", {
+			className: "bv-pul-bar-fill",
+			style: { height: `${pct}%` }
+		})), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-bar-lbl" }, p.label));
+	})), !row.isPending && /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-stats" }, /* @__PURE__ */ React.createElement("div", { className: "bv-pul-stat-grid" }, /* @__PURE__ */ React.createElement("div", { className: "bv-pul-stat" }, /* @__PURE__ */ React.createElement("span", { className: "bv-pul-stat-k" }, grain === "week" ? "Week" : "Day"), /* @__PURE__ */ React.createElement("strong", { className: "bv-pul-stat-v" }, row.total.toLocaleString())), /* @__PURE__ */ React.createElement("div", { className: "bv-pul-stat" }, /* @__PURE__ */ React.createElement("span", { className: "bv-pul-stat-k" }, "Peak 5m"), /* @__PURE__ */ React.createElement("strong", { className: "bv-pul-stat-v" }, row.peakCount.toLocaleString(), /* @__PURE__ */ React.createElement("small", null, " ", formatSlotTime(row.peakSlot, grain)))), /* @__PURE__ */ React.createElement("div", { className: "bv-pul-stat" }, /* @__PURE__ */ React.createElement("span", { className: "bv-pul-stat-k" }, "Voices"), /* @__PURE__ */ React.createElement("strong", { className: "bv-pul-stat-v" }, row.authors.toLocaleString()))), row.total > 0 && /* @__PURE__ */ React.createElement("div", { className: "bv-pul-ratio" }, /* @__PURE__ */ React.createElement("div", {
+		className: "bv-pul-ratio-bar",
+		"aria-hidden": "true"
+	}, /* @__PURE__ */ React.createElement("span", {
+		className: "bv-pul-ratio-h",
+		style: { width: `${humanPct}%` }
+	}), /* @__PURE__ */ React.createElement("span", {
+		className: "bv-pul-ratio-a",
+		style: { width: `${agentPct}%` }
+	})), /* @__PURE__ */ React.createElement("div", { className: "bv-pul-ratio-lbls" }, /* @__PURE__ */ React.createElement("span", null, "People ", /* @__PURE__ */ React.createElement("strong", null, humanPct, "%"), " (", row.humanAuthors, ")"), /* @__PURE__ */ React.createElement("span", null, "Agents ", /* @__PURE__ */ React.createElement("strong", null, agentPct, "%"), " (", row.agentAuthors, ")")))), isPinned && !row.isPending && /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-drill" }, /* @__PURE__ */ React.createElement("div", { className: "bv-pul-drill-head" }, /* @__PURE__ */ React.createElement("span", null, "INSIDE THIS 5M WINDOW"), spikeLoading && /* @__PURE__ */ React.createElement("span", { className: "bv-pul-drill-loading" }, "reading relay…")), slotTotal <= 0 ? /* @__PURE__ */ React.createElement("div", { className: "bv-pul-drill-empty" }, /* @__PURE__ */ React.createElement("span", null, "No messages in this 5-minute slot."), row.peakCount > 0 && /* @__PURE__ */ React.createElement("button", {
+		type: "button",
+		className: "bv-pul-insp-jump",
+		onClick: () => onSelectSlot(row.peakSlot)
+	}, "Inspect peak (", row.peakCount, " msgs)")) : spikeErr ? /* @__PURE__ */ React.createElement("div", { className: "bv-pul-drill-empty" }, spikeErr) : spikeData ? /* @__PURE__ */ React.createElement(React.Fragment, null, spikeData.channels.length > 0 && /* @__PURE__ */ React.createElement("div", {
+		className: "bv-pul-drill-pills",
+		"aria-label": "Active channels in this burst"
+	}, spikeData.channels.map((ch) => {
+		const name = observer.getChannelName(ch.id) || ch.id.slice(0, 8);
+		return /* @__PURE__ */ React.createElement("button", {
+			key: ch.id,
+			type: "button",
+			disabled: !canNav,
+			className: `bv-pul-pill${canNav ? " clickable" : ""}`,
+			title: canNav ? `Open #${name} in Buzz` : `#${name}`,
+			onClick: () => {
+				if (canNav) observer.navigateToConversation(ch.id);
+			}
+		}, /* @__PURE__ */ React.createElement("span", { className: "bv-pul-pill-name" }, "#", name), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-pill-n" }, ch.count));
+	})), spikeData.voices.length > 0 && /* @__PURE__ */ React.createElement("div", {
+		className: "bv-pul-drill-voices",
+		"aria-label": "Top voices in this burst"
+	}, spikeData.voices.map((v) => {
+		const prof = observer.getProfileSummary(v.pubkey);
+		return /* @__PURE__ */ React.createElement("span", {
+			key: v.pubkey,
+			className: "bv-pul-voice"
+		}, /* @__PURE__ */ React.createElement("span", { className: "bv-pul-voice-name" }, prof.name), v.isAgent && /* @__PURE__ */ React.createElement("span", { className: "bv-pul-voice-tag" }, "AI"), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-voice-n" }, v.count));
+	})), spikeData.messages.length > 0 && /* @__PURE__ */ React.createElement("div", {
+		className: "bv-pul-drill-msgs",
+		"aria-label": "Sample messages in this burst"
+	}, spikeData.messages.map((m) => {
+		const prof = observer.getProfileSummary(m.pubkey);
+		const chName = m.channelId ? observer.getChannelName(m.channelId) || m.channelId.slice(0, 8) : null;
+		const clickable = canNav && Boolean(m.channelId);
+		return /* @__PURE__ */ React.createElement("button", {
+			key: m.id,
+			type: "button",
+			disabled: !clickable,
+			className: `bv-pul-msg${clickable ? " clickable" : ""}`,
+			title: clickable ? "Open message in Buzz" : void 0,
+			onClick: () => {
+				if (clickable && m.channelId) observer.navigateToConversation(m.channelId, { messageId: m.id });
+			}
+		}, /* @__PURE__ */ React.createElement("div", { className: "bv-pul-msg-meta" }, /* @__PURE__ */ React.createElement("strong", null, prof.name), chName && /* @__PURE__ */ React.createElement("span", { className: "bv-pul-msg-ch" }, "#", chName), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-msg-t" }, formatHms(m.createdAt))), /* @__PURE__ */ React.createElement("div", { className: "bv-pul-msg-body" }, m.snippet));
+	}))) : null), !isPinned && !row.isPending && /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-foot" }, "Click ridge to pin, scrub waveform & inspect messages"));
 }
 // src/art-pulsar-renderer.ts
 var DARK_PALETTE = {
@@ -20069,9 +21142,11 @@ function PulsarVignette({ observer, compact = false, onControls }) {
 		setPinnedIdx((cur) => cur !== null && cur >= series.days.length ? null : cur);
 		setHoverIdx((cur) => cur !== null && cur >= series.days.length ? null : cur);
 	}, [series.days.length]);
-	const activeIndex = hoverIdx !== null ? hoverIdx : pinnedIdx;
+	const isPinned = pinnedIdx !== null && series.days[pinnedIdx] !== void 0;
+	const activeIndex = isPinned ? pinnedIdx : hoverIdx;
 	const focusedRow = activeIndex !== null ? series.days[activeIndex] ?? null : null;
-	const activeSlot = focusedRow ? hoverIdx !== null && hoverSlot !== null ? hoverSlot : pinnedIdx === activeIndex && pinnedSlot !== null ? pinnedSlot : focusedRow.peakSlot : null;
+	const activeSlot = focusedRow ? isPinned ? pinnedSlot !== null ? pinnedSlot : focusedRow.peakSlot : hoverSlot !== null ? hoverSlot : focusedRow.peakSlot : null;
+	const loadedRowCount = React.useMemo(() => series.days.filter((d) => !d.isPending && d.total > 0).length, [series.days]);
 	const drawFrame = React.useCallback(() => {
 		const cv = canvasRef.current;
 		if (!cv) return;
@@ -20286,12 +21361,27 @@ function PulsarVignette({ observer, compact = false, onControls }) {
 					if (cur === null) return series.days.length - 1;
 					return Math.max(0, cur - 1);
 				});
+				return;
+			}
+			if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && pinnedIdx !== null) {
+				const row = series.days[pinnedIdx];
+				if (!row || row.isPending) return;
+				const dir = e.key === "ArrowLeft" ? -1 : 1;
+				const curSlot = pinnedSlot !== null ? pinnedSlot : row.peakSlot;
+				const nextSlot = findAdjacentActiveSlot(row.counts, curSlot, dir);
+				if (nextSlot !== null) {
+					e.preventDefault();
+					setPinnedSlot(nextSlot);
+					setHoverSlot(nextSlot);
+				}
 			}
 		};
 		window.addEventListener("keydown", onKeyDown);
 		return () => window.removeEventListener("keydown", onKeyDown);
 	}, [
-		series.days.length,
+		series.days,
+		pinnedIdx,
+		pinnedSlot,
 		grain,
 		selectGrain
 	]);
@@ -20420,7 +21510,6 @@ function PulsarVignette({ observer, compact = false, onControls }) {
 		setHoverIdx(null);
 		setHoverSlot(null);
 	};
-	const slotCountValue = focusedRow && activeSlot !== null ? focusedRow.counts[activeSlot] ?? 0 : 0;
 	const isLoadingHistory = progress.phase === "loading";
 	const isEmpty = series.days.length === 0 || series.days.length === 1 && series.summary.totalMessages === 0 && (isLoadingHistory || todayLoading);
 	const unitLabel = grain === "week" ? series.summary.rowCount === 1 ? "week" : "weeks" : series.summary.rowCount === 1 ? "day" : "days";
@@ -20455,13 +21544,30 @@ function PulsarVignette({ observer, compact = false, onControls }) {
 			fontSize: 10
 		},
 		onClick: () => void dayHistory.ensure()
-	}, "Retry")))), focusedRow && activeSlot !== null ? /* @__PURE__ */ React.createElement("aside", {
-		className: "bv-pul-inspector",
-		"aria-label": grain === "week" ? "Selected week details" : "Selected day details"
-	}, /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-top" }, /* @__PURE__ */ React.createElement("strong", { className: "bv-pul-insp-date" }, focusedRow.labelFull), pinnedIdx === activeIndex && /* @__PURE__ */ React.createElement("span", { className: "bv-pul-insp-pin" }, "PINNED · CLICK TO UNPIN")), /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-slot" }, /* @__PURE__ */ React.createElement("span", { className: "bv-pul-insp-time" }, formatSlotRange(activeSlot, grain, focusedRow.start)), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-insp-counts" }, focusedRow.isPending ? /* @__PURE__ */ React.createElement("span", null, "backfilling…") : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("strong", null, slotCountValue.toLocaleString()), " msgs"))), /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-day" }, /* @__PURE__ */ React.createElement("span", null, grain === "week" ? "Week" : "Day", ": ", /* @__PURE__ */ React.createElement("strong", null, focusedRow.total.toLocaleString()), " msgs"), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-sep" }, "·"), /* @__PURE__ */ React.createElement("span", null, "Peak ", /* @__PURE__ */ React.createElement("strong", null, focusedRow.peakCount.toLocaleString()), " at", " ", formatSlotTime(focusedRow.peakSlot, grain)), focusedRow.authors > 0 && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("span", { className: "bv-pul-sep" }, "·"), /* @__PURE__ */ React.createElement("span", null, focusedRow.authors, " active")))) : !compact && series.days.length > 0 && /* @__PURE__ */ React.createElement("div", {
+	}, "Retry")))), focusedRow && activeSlot !== null ? /* @__PURE__ */ React.createElement(PulsarInspector, {
+		row: focusedRow,
+		activeSlot,
+		grain,
+		scale,
+		ceiling: series.summary.ceiling,
+		loadedRowCount,
+		isPinned,
+		observer,
+		onSelectSlot: (slot) => {
+			setPinnedSlot(slot);
+			setHoverSlot(slot);
+		},
+		onUnpin: () => {
+			unclickSuppressIdxRef.current = pinnedIdx;
+			setPinnedIdx(null);
+			setPinnedSlot(null);
+			setHoverIdx(null);
+			setHoverSlot(null);
+		}
+	}) : !compact && series.days.length > 0 && /* @__PURE__ */ React.createElement("div", {
 		className: "bv-pul-hint",
 		"aria-hidden": "true"
-	}, "Hover ridge · Click to pin / unpin"), isEmpty && /* @__PURE__ */ React.createElement("div", {
+	}, "Hover ridge · Click to pin & inspect"), isEmpty && /* @__PURE__ */ React.createElement("div", {
 		className: "bv-pul-empty",
 		role: "status"
 	}, /* @__PURE__ */ React.createElement("div", { className: "bv-pul-empty-line" }), /* @__PURE__ */ React.createElement("div", { className: "bv-pul-empty-copy" }, isLoadingHistory || todayLoading ? grain === "week" ? "Reading weekly relay pulses…" : "Reading daily relay pulses…" : "Waiting for kind 9 messages on the relay…")), /* @__PURE__ */ React.createElement(NostrCard, {
