@@ -4250,8 +4250,7 @@ const GALLERY_CSS = `
   opacity: 0.92;
   filter: drop-shadow(0 0 8px rgba(210, 232, 255, 0.16));
 }
-.buzz-vizz .bv-metal-stage .bv-res-brand .art-logo-fill,
-.buzz-vizz[data-bv-theme="light"] .bv-metal-stage .bv-res-brand .art-logo-fill {
+.buzz-vizz .bv-metal-stage .bv-res-brand .art-logo-fill {
   fill: #eef4ff;
 }
 .buzz-vizz .bv-res-brand-rule {
@@ -4717,6 +4716,183 @@ const GALLERY_CSS = `
 }
 .buzz-vizz .bv-metal-stage.is-compact .bv-res-rate-num {
   font-size: 20px;
+}
+
+/* Resonator Light Mode — Archival Sumi-Ink on Gallery Alabaster */
+.buzz-vizz .bv-metal-stage.is-light {
+  background: #f6f5f2;
+  color: #161d29;
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-rain-canvas {
+  cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='19' height='19' viewBox='0 0 19 19'%3E%3Cg stroke='%23f6f5f2' stroke-opacity='0.72' stroke-width='2.2' stroke-linecap='round'%3E%3Cline x1='9.5' y1='2' x2='9.5' y2='6'/%3E%3Cline x1='9.5' y1='13' x2='9.5' y2='17'/%3E%3Cline x1='2' y1='9.5' x2='6' y2='9.5'/%3E%3Cline x1='13' y1='9.5' x2='17' y2='9.5'/%3E%3C/g%3E%3Cg stroke='%23161e2b' stroke-opacity='0.82' stroke-width='1' stroke-linecap='round'%3E%3Cline x1='9.5' y1='2' x2='9.5' y2='6'/%3E%3Cline x1='9.5' y1='13' x2='9.5' y2='17'/%3E%3Cline x1='2' y1='9.5' x2='6' y2='9.5'/%3E%3Cline x1='13' y1='9.5' x2='17' y2='9.5'/%3E%3C/g%3E%3Ccircle cx='9.5' cy='9.5' r='1' fill='%23161e2b' fill-opacity='0.9'/%3E%3C/svg%3E") 9 9, crosshair;
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-brand {
+  opacity: 0.9;
+  filter: none;
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-brand .art-logo-fill {
+  fill: #18202c;
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-brand-rule,
+.buzz-vizz .bv-metal-stage.is-light .bv-res-bl-rule {
+  background: linear-gradient(
+    180deg,
+    rgba(22, 30, 44, 0.04) 0%,
+    rgba(22, 30, 44, 0.24) 50%,
+    rgba(22, 30, 44, 0.04) 100%
+  );
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-idbar {
+  color: rgba(20, 28, 42, 0.84);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-beacon {
+  background: #1b2638;
+  box-shadow: 0 0 7px rgba(24, 38, 64, 0.35);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-idbar strong {
+  color: rgba(16, 22, 34, 0.92);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-wave-base {
+  stroke: rgba(22, 32, 48, 0.14);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-wave-line {
+  stroke: rgba(20, 28, 44, 0.84);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-latest {
+  color: rgba(24, 34, 50, 0.72);
+  text-shadow: 0 1px 8px rgba(246, 245, 242, 0.92);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-latest-pip {
+  box-shadow: none;
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-about-btn {
+  color: rgba(24, 34, 50, 0.58);
+  text-shadow: 0 1px 8px rgba(246, 245, 242, 0.92);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-about-btn::after {
+  background: rgba(20, 30, 46, 0.45);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-about-btn:hover,
+.buzz-vizz .bv-metal-stage.is-light .bv-res-about-btn:focus-visible,
+.buzz-vizz .bv-metal-stage.is-light .bv-res-about-btn.is-active {
+  color: rgba(12, 18, 28, 0.96);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-eq {
+  border-color: rgba(22, 32, 48, 0.12);
+  background: rgba(250, 249, 246, 0.82);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-eq-track {
+  background: rgba(22, 32, 48, 0.10);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-eq-col.is-lit .bv-res-eq-fill {
+  box-shadow: 0 0 6px color-mix(in srgb, var(--lane-col, #1b3358) 45%, transparent);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-eq-label {
+  color: rgba(28, 38, 54, 0.66);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-eq-col.is-lit .bv-res-eq-label,
+.buzz-vizz .bv-metal-stage.is-light .bv-res-eq-col:hover .bv-res-eq-label {
+  color: #101826;
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-rate-num {
+  color: rgba(18, 26, 40, 0.88);
+  text-shadow: 0 1px 10px rgba(246, 245, 242, 0.92);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-rate-unit {
+  color: rgba(34, 46, 66, 0.56);
+  text-shadow: 0 1px 8px rgba(246, 245, 242, 0.92);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-mute-btn {
+  color: rgba(26, 36, 52, 0.44);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-mute-btn.is-on {
+  color: rgba(18, 28, 44, 0.82);
+  filter: none;
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-mute-btn:hover,
+.buzz-vizz .bv-metal-stage.is-light .bv-res-mute-btn:focus-visible {
+  color: #0c121d;
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-reticle {
+  box-shadow: 0 0 0 1px rgba(246, 245, 242, 0.7);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-callout-leader {
+  background: linear-gradient(90deg, var(--tip-col, #1b3358), rgba(22, 32, 48, 0.14));
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-callout.is-flip .bv-res-callout-leader {
+  background: linear-gradient(270deg, var(--tip-col, #1b3358), rgba(22, 32, 48, 0.14));
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-callout-pip {
+  box-shadow: none;
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-callout-title {
+  color: #101826;
+  text-shadow: 0 0 10px rgba(246, 245, 242, 0.98), 0 1px 3px rgba(246, 245, 242, 0.96);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-callout-meta {
+  color: rgba(34, 46, 66, 0.72);
+  text-shadow: 0 0 10px rgba(246, 245, 242, 0.98), 0 1px 3px rgba(246, 245, 242, 0.96);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-about-backdrop {
+  background: rgba(236, 234, 228, 0.76);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-about-sheet {
+  border-color: rgba(22, 32, 48, 0.14);
+  background: rgba(251, 250, 247, 0.97);
+  box-shadow: 0 24px 64px rgba(18, 26, 40, 0.16);
+  color: #1a2230;
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-about-head {
+  border-bottom-color: rgba(22, 32, 48, 0.10);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-about-kicker {
+  color: rgba(38, 52, 74, 0.62);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-about-title {
+  color: #101826;
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-about-close {
+  color: rgba(28, 40, 58, 0.64);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-about-close:hover,
+.buzz-vizz .bv-metal-stage.is-light .bv-about-close:focus-visible {
+  color: #0b111c;
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-about-story > p {
+  color: rgba(24, 34, 50, 0.86);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-about-rule {
+  background: rgba(22, 32, 48, 0.09);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-about-note-label,
+.buzz-vizz .bv-metal-stage.is-light .bv-about-sec {
+  color: rgba(38, 52, 74, 0.60);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-about-note p {
+  color: rgba(28, 40, 58, 0.78);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-about-legend {
+  border-left-color: rgba(22, 32, 48, 0.09);
+}
+@media (max-width: 680px) {
+  .buzz-vizz .bv-metal-stage.is-light .bv-about-legend {
+    border-top-color: rgba(22, 32, 48, 0.09);
+  }
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-about-row {
+  border-bottom-color: rgba(22, 32, 48, 0.07);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-about-swatch {
+  box-shadow: none;
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-about-lane-name {
+  color: #121a28;
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-about-lane-desc {
+  color: rgba(38, 52, 74, 0.68);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-rain-error {
+  color: #1c2638;
 }
 `;
 

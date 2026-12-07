@@ -21,6 +21,7 @@ import {
   ResonatorFieldEngine,
   type ResonatorHotspot,
 } from "./art-resonator-field-webgpu";
+import { isHostLightTheme, subscribeHostTheme } from "./host-theme";
 import { isEditableTarget, isEventInPluginScope } from "./keyboard-scope";
 
 interface VisualLaneMeta {
@@ -28,6 +29,7 @@ interface VisualLaneMeta {
   short: string;
   name: string;
   color: string;
+  lightColor: string;
   brief: string;
 }
 
@@ -37,6 +39,7 @@ const VISIBLE_LANES: ReadonlyArray<VisualLaneMeta> = [
     short: "Msg",
     name: "Messages",
     color: "#f0f4ff",
+    lightColor: "#1b3358",
     brief: "Posts & replies",
   },
   {
@@ -44,6 +47,7 @@ const VISIBLE_LANES: ReadonlyArray<VisualLaneMeta> = [
     short: "Art",
     name: "Artifacts",
     color: "#5cc2ff",
+    lightColor: "#0b74b8",
     brief: "Files, docs & canvas",
   },
   {
@@ -51,6 +55,7 @@ const VISIBLE_LANES: ReadonlyArray<VisualLaneMeta> = [
     short: "React",
     name: "Reactions",
     color: "#ff9a44",
+    lightColor: "#cc5a14",
     brief: "Emoji sparks",
   },
   {
@@ -58,6 +63,7 @@ const VISIBLE_LANES: ReadonlyArray<VisualLaneMeta> = [
     short: "Status",
     name: "Status",
     color: "#ffd678",
+    lightColor: "#a6750c",
     brief: "Status & joins",
   },
   {
@@ -65,6 +71,7 @@ const VISIBLE_LANES: ReadonlyArray<VisualLaneMeta> = [
     short: "Priv",
     name: "Private & DMs",
     color: "#b47cff",
+    lightColor: "#6c3bc0",
     brief: "Direct & encrypted",
   },
   {
@@ -72,6 +79,7 @@ const VISIBLE_LANES: ReadonlyArray<VisualLaneMeta> = [
     short: "Agent",
     name: "Agents",
     color: "#f5be4f",
+    lightColor: "#b57206",
     brief: "Agent turns",
   },
 ];
@@ -85,6 +93,17 @@ const LANE_COLOR_MAP: Record<SignalLane, string> = {
   agent: "#f5be4f",
   typing: "#5cd8ff",
   pulse: "#78aaff",
+};
+
+const LANE_COLOR_MAP_LIGHT: Record<SignalLane, string> = {
+  message: "#1b3358",
+  artifact: "#0b74b8",
+  reaction: "#cc5a14",
+  status: "#a6750c",
+  private: "#6c3bc0",
+  agent: "#b57206",
+  typing: "#0c7ea8",
+  pulse: "#2a5699",
 };
 
 const SCOPE_SAMPLES = 40;
@@ -125,9 +144,12 @@ function describeHotspotMeta(h: ResonatorHotspot, nowMs: number): string {
 export function ResonatorVignette({ observer, compact, onControls }: VizComponentProps) {
   const [showAbout, setShowAbout] = React.useState<boolean>(false);
   const [soundOn, setSoundOn] = React.useState<boolean>(false);
+  const [isLight, setIsLight] = React.useState<boolean>(() => isHostLightTheme());
   const [gpuError, setGpuError] = React.useState<string | null>(null);
 
   const stageRef = React.useRef<HTMLDivElement>(null);
+  const isLightRef = React.useRef<boolean>(isLight);
+  isLightRef.current = isLight;
   const canvasRef = React.useRef<HTMLCanvasElement>(null);
   const engineRef = React.useRef<ResonatorFieldEngine | null>(null);
   const audioRef = React.useRef<ResonatorAudioEngine | null>(null);
@@ -185,7 +207,7 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
     lastHeroAt: 0,
     timestamps: [] as number[],
     latestLabel: "Listening to the live stream…",
-    latestColor: "#f0f4ff",
+    latestLane: "message" as SignalLane,
     latestDirty: false,
   });
 
@@ -291,6 +313,7 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
         }
         engine = created;
         engineRef.current = created;
+        created.setLightMode(isLightRef.current, true);
         setGpuError(null);
         updateSize(created);
 
@@ -319,6 +342,18 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
       engineRef.current = null;
       engine?.destroy();
     };
+  }, []);
+
+  // Sync live with Buzz host light/dark theme (and smoothly cross-dissolve GPU shader)
+  React.useEffect(() => {
+    const sync = () => {
+      const next = isHostLightTheme(stageRef.current);
+      setIsLight(next);
+      engineRef.current?.setLightMode(next);
+      statsRef.current.latestDirty = true;
+    };
+    sync();
+    return subscribeHostTheme(sync, stageRef.current);
   }, []);
 
   // Start the spatial foley soundscape by default (unless previously muted), stay synced
@@ -369,11 +404,11 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
           st.heroBucket = Math.min(4.5, st.heroBucket + 0.68 + sig.energy * 0.3);
           st.lastHeroAt = now;
           st.latestLabel = sig.label;
-          st.latestColor = LANE_COLOR_MAP[sig.lane];
+          st.latestLane = sig.lane;
           st.latestDirty = true;
         } else if (now - st.lastHeroAt > 6000) {
           st.latestLabel = sig.label;
-          st.latestColor = LANE_COLOR_MAP[sig.lane];
+          st.latestLane = sig.lane;
           st.latestDirty = true;
         }
       }
@@ -425,7 +460,8 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
 
       if (st.latestDirty) {
         if (latestPipRef.current) {
-          latestPipRef.current.style.setProperty("--lane-col", st.latestColor);
+          const palette = isLightRef.current ? LANE_COLOR_MAP_LIGHT : LANE_COLOR_MAP;
+          latestPipRef.current.style.setProperty("--lane-col", palette[st.latestLane]);
         }
         if (latestTextRef.current) {
           latestTextRef.current.textContent = st.latestLabel;
@@ -521,7 +557,7 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
   return (
     <div
       ref={stageRef}
-      className={`bv-rain-stage bv-metal-stage${compact ? " is-compact" : ""}`}
+      className={`bv-rain-stage bv-metal-stage${compact ? " is-compact" : ""}${isLight ? " is-light" : ""}`}
       tabIndex={0}
       aria-label="Resonator — living abstract field of luminous threads shaped by live Buzz activity"
     >
@@ -576,7 +612,7 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
                   <span
                     ref={latestPipRef}
                     className="bv-res-latest-pip"
-                    style={{ ["--lane-col" as string]: "#f0f4ff" }}
+                    style={{ ["--lane-col" as string]: isLight ? "#1b3358" : "#f0f4ff" }}
                   />
                   <span ref={latestTextRef} className="bv-res-latest-text">
                     Listening to the live stream…
@@ -595,7 +631,7 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
                     <div
                       key={spec.lane}
                       className="bv-res-eq-col"
-                      style={{ ["--lane-col" as string]: spec.color }}
+                      style={{ ["--lane-col" as string]: isLight ? spec.lightColor : spec.color }}
                       title={`${spec.name} — ${spec.brief}`}
                       onClick={() => setShowAbout(true)}
                       ref={(el) => {
@@ -732,7 +768,7 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
                   <div
                     key={spec.lane}
                     className="bv-about-row"
-                    style={{ ["--lane-col" as string]: spec.color }}
+                    style={{ ["--lane-col" as string]: isLight ? spec.lightColor : spec.color }}
                   >
                     <span className="bv-about-swatch" />
                     <span className="bv-about-lane-name">{spec.name}</span>

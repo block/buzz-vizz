@@ -6846,8 +6846,7 @@ var GALLERY_CSS = `
   opacity: 0.92;
   filter: drop-shadow(0 0 8px rgba(210, 232, 255, 0.16));
 }
-.buzz-vizz .bv-metal-stage .bv-res-brand .art-logo-fill,
-.buzz-vizz[data-bv-theme="light"] .bv-metal-stage .bv-res-brand .art-logo-fill {
+.buzz-vizz .bv-metal-stage .bv-res-brand .art-logo-fill {
   fill: #eef4ff;
 }
 .buzz-vizz .bv-res-brand-rule {
@@ -7313,6 +7312,183 @@ var GALLERY_CSS = `
 }
 .buzz-vizz .bv-metal-stage.is-compact .bv-res-rate-num {
   font-size: 20px;
+}
+
+/* Resonator Light Mode — Archival Sumi-Ink on Gallery Alabaster */
+.buzz-vizz .bv-metal-stage.is-light {
+  background: #f6f5f2;
+  color: #161d29;
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-rain-canvas {
+  cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='19' height='19' viewBox='0 0 19 19'%3E%3Cg stroke='%23f6f5f2' stroke-opacity='0.72' stroke-width='2.2' stroke-linecap='round'%3E%3Cline x1='9.5' y1='2' x2='9.5' y2='6'/%3E%3Cline x1='9.5' y1='13' x2='9.5' y2='17'/%3E%3Cline x1='2' y1='9.5' x2='6' y2='9.5'/%3E%3Cline x1='13' y1='9.5' x2='17' y2='9.5'/%3E%3C/g%3E%3Cg stroke='%23161e2b' stroke-opacity='0.82' stroke-width='1' stroke-linecap='round'%3E%3Cline x1='9.5' y1='2' x2='9.5' y2='6'/%3E%3Cline x1='9.5' y1='13' x2='9.5' y2='17'/%3E%3Cline x1='2' y1='9.5' x2='6' y2='9.5'/%3E%3Cline x1='13' y1='9.5' x2='17' y2='9.5'/%3E%3C/g%3E%3Ccircle cx='9.5' cy='9.5' r='1' fill='%23161e2b' fill-opacity='0.9'/%3E%3C/svg%3E") 9 9, crosshair;
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-brand {
+  opacity: 0.9;
+  filter: none;
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-brand .art-logo-fill {
+  fill: #18202c;
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-brand-rule,
+.buzz-vizz .bv-metal-stage.is-light .bv-res-bl-rule {
+  background: linear-gradient(
+    180deg,
+    rgba(22, 30, 44, 0.04) 0%,
+    rgba(22, 30, 44, 0.24) 50%,
+    rgba(22, 30, 44, 0.04) 100%
+  );
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-idbar {
+  color: rgba(20, 28, 42, 0.84);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-beacon {
+  background: #1b2638;
+  box-shadow: 0 0 7px rgba(24, 38, 64, 0.35);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-idbar strong {
+  color: rgba(16, 22, 34, 0.92);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-wave-base {
+  stroke: rgba(22, 32, 48, 0.14);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-wave-line {
+  stroke: rgba(20, 28, 44, 0.84);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-latest {
+  color: rgba(24, 34, 50, 0.72);
+  text-shadow: 0 1px 8px rgba(246, 245, 242, 0.92);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-latest-pip {
+  box-shadow: none;
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-about-btn {
+  color: rgba(24, 34, 50, 0.58);
+  text-shadow: 0 1px 8px rgba(246, 245, 242, 0.92);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-about-btn::after {
+  background: rgba(20, 30, 46, 0.45);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-about-btn:hover,
+.buzz-vizz .bv-metal-stage.is-light .bv-res-about-btn:focus-visible,
+.buzz-vizz .bv-metal-stage.is-light .bv-res-about-btn.is-active {
+  color: rgba(12, 18, 28, 0.96);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-eq {
+  border-color: rgba(22, 32, 48, 0.12);
+  background: rgba(250, 249, 246, 0.82);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-eq-track {
+  background: rgba(22, 32, 48, 0.10);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-eq-col.is-lit .bv-res-eq-fill {
+  box-shadow: 0 0 6px color-mix(in srgb, var(--lane-col, #1b3358) 45%, transparent);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-eq-label {
+  color: rgba(28, 38, 54, 0.66);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-eq-col.is-lit .bv-res-eq-label,
+.buzz-vizz .bv-metal-stage.is-light .bv-res-eq-col:hover .bv-res-eq-label {
+  color: #101826;
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-rate-num {
+  color: rgba(18, 26, 40, 0.88);
+  text-shadow: 0 1px 10px rgba(246, 245, 242, 0.92);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-rate-unit {
+  color: rgba(34, 46, 66, 0.56);
+  text-shadow: 0 1px 8px rgba(246, 245, 242, 0.92);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-mute-btn {
+  color: rgba(26, 36, 52, 0.44);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-mute-btn.is-on {
+  color: rgba(18, 28, 44, 0.82);
+  filter: none;
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-mute-btn:hover,
+.buzz-vizz .bv-metal-stage.is-light .bv-res-mute-btn:focus-visible {
+  color: #0c121d;
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-reticle {
+  box-shadow: 0 0 0 1px rgba(246, 245, 242, 0.7);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-callout-leader {
+  background: linear-gradient(90deg, var(--tip-col, #1b3358), rgba(22, 32, 48, 0.14));
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-callout.is-flip .bv-res-callout-leader {
+  background: linear-gradient(270deg, var(--tip-col, #1b3358), rgba(22, 32, 48, 0.14));
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-callout-pip {
+  box-shadow: none;
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-callout-title {
+  color: #101826;
+  text-shadow: 0 0 10px rgba(246, 245, 242, 0.98), 0 1px 3px rgba(246, 245, 242, 0.96);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-callout-meta {
+  color: rgba(34, 46, 66, 0.72);
+  text-shadow: 0 0 10px rgba(246, 245, 242, 0.98), 0 1px 3px rgba(246, 245, 242, 0.96);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-about-backdrop {
+  background: rgba(236, 234, 228, 0.76);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-about-sheet {
+  border-color: rgba(22, 32, 48, 0.14);
+  background: rgba(251, 250, 247, 0.97);
+  box-shadow: 0 24px 64px rgba(18, 26, 40, 0.16);
+  color: #1a2230;
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-about-head {
+  border-bottom-color: rgba(22, 32, 48, 0.10);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-about-kicker {
+  color: rgba(38, 52, 74, 0.62);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-about-title {
+  color: #101826;
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-about-close {
+  color: rgba(28, 40, 58, 0.64);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-about-close:hover,
+.buzz-vizz .bv-metal-stage.is-light .bv-about-close:focus-visible {
+  color: #0b111c;
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-about-story > p {
+  color: rgba(24, 34, 50, 0.86);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-about-rule {
+  background: rgba(22, 32, 48, 0.09);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-about-note-label,
+.buzz-vizz .bv-metal-stage.is-light .bv-about-sec {
+  color: rgba(38, 52, 74, 0.60);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-about-note p {
+  color: rgba(28, 40, 58, 0.78);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-about-legend {
+  border-left-color: rgba(22, 32, 48, 0.09);
+}
+@media (max-width: 680px) {
+  .buzz-vizz .bv-metal-stage.is-light .bv-about-legend {
+    border-top-color: rgba(22, 32, 48, 0.09);
+  }
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-about-row {
+  border-bottom-color: rgba(22, 32, 48, 0.07);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-about-swatch {
+  box-shadow: none;
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-about-lane-name {
+  color: #121a28;
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-about-lane-desc {
+  color: rgba(38, 52, 74, 0.68);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-rain-error {
+  color: #1c2638;
 }
 `;
 var PULSAR_CSS = `
@@ -28780,6 +28956,16 @@ var LANE_HEX = {
 	typing: "#5cd8ff",
 	pulse: "#78aaff"
 };
+var LANE_HEX_LIGHT = {
+	message: "#1b3358",
+	artifact: "#0b74b8",
+	reaction: "#cc5a14",
+	status: "#a6750c",
+	private: "#6c3bc0",
+	agent: "#b57206",
+	typing: "#0c7ea8",
+	pulse: "#2a5699"
+};
 var FULLSCREEN_VS = `
 struct VSOut {
   @builtin(position) pos: vec4<f32>,
@@ -29098,7 +29284,7 @@ struct FParams {
   dtScale: f32,
   heroEnergy: f32,
   bridgePull: f32,
-  _p2: f32,
+  lightMix: f32,
 };
 
 struct HeroPulse {
@@ -29130,6 +29316,18 @@ fn aces(x: vec3<f32>) -> vec3<f32> {
   return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), vec3(0.0), vec3(1.0));
 }
 
+// Map dark-mode luminous HDR colors into rich mineral ink pigments on archival paper
+fn toMineralInk(c: vec3<f32>) -> vec3<f32> {
+  let mx = max(c.r, max(c.g, c.b));
+  let mn = min(c.r, min(c.g, c.b));
+  let sat = (mx - mn) / max(mx, 0.001);
+  let norm = c / max(mx, 0.001);
+  // Chromatic signals become deep watercolor pigments; near-white silver becomes Prussian cobalt-slate
+  let chromatic = clamp(pow(norm, vec3(1.85)) * 0.68, vec3(0.04), vec3(0.76));
+  let prussian = vec3(0.11, 0.27, 0.52);
+  return mix(prussian, chromatic, smoothstep(0.08, 0.34, sat));
+}
+
 @fragment fn fs_main(inp: VSOut) -> @location(0) vec4<f32> {
   let iw = i32(u.w);
   let ih = i32(u.h);
@@ -29157,9 +29355,11 @@ fn aces(x: vec3<f32>) -> vec3<f32> {
   let aura = pow(mappedE, 1.95);
   let core = pow(mappedE, 5.0);
 
-  // Vein-masked spectral waves: ONLY illuminate existing threads so black space stays pure black
+  // Vein-masked spectral waves: ONLY illuminate existing threads so background space stays pure
   let aspect = u.w / u.h;
   var pulseGlow = vec3(0.0);
+  var lightTintSum = vec3(0.0);
+  var lightTintWt = 0.0;
   if (mappedE > 0.03) {
     for (var k: u32 = 0u; k < 8u; k = k + 1u) {
       let p = pulses[k];
@@ -29173,6 +29373,11 @@ fn aces(x: vec3<f32>) -> vec3<f32> {
       if (wave > 0.01) {
         let pCol = mix(vec3(1.0, 0.99, 0.96), p.colAmp.rgb * 1.4, 0.68);
         pulseGlow += pCol * wave * amp * (aura * 1.55 + core * 1.95);
+        if (u.lightMix > 0.001) {
+          let lw = wave * amp * 1.15;
+          lightTintSum += toMineralInk(p.colAmp.rgb) * lw;
+          lightTintWt += lw;
+        }
       }
     }
 
@@ -29193,19 +29398,49 @@ fn aces(x: vec3<f32>) -> vec3<f32> {
         if (bWave > 0.01) {
           let bCol = mix(vec3(1.0, 0.99, 0.96), br.col * 1.38, 0.72);
           pulseGlow += bCol * bWave * br.amp * (aura * 1.45 + core * 2.15);
+          if (u.lightMix > 0.001) {
+            let lw = bWave * br.amp * 1.35;
+            lightTintSum += toMineralInk(br.col) * lw;
+            lightTintWt += lw;
+          }
         }
       }
     }
   }
 
   let bg = vec3(0.002, 0.003, 0.005);
-  var col = bg
+  var darkRaw = bg
     + hue * aura * 1.52
     + vec3(1.0, 0.985, 0.95) * core * 1.05
     + pulseGlow;
-
   let vig = 1.0 - 0.26 * smoothstep(0.60, 1.40, length((inp.uv - 0.5) * 2.0));
-  return vec4(aces(col * vig), 1.0);
+  let darkOut = aces(darkRaw * vig);
+
+  if (u.lightMix <= 0.001) {
+    return vec4(darkOut, 1.0);
+  }
+
+  // Archival sumi-ink & mineral pigment on warm gallery alabaster paper
+  let paperBg = vec3(0.964, 0.960, 0.950);
+  let paperVig = 1.0 - 0.032 * smoothstep(0.55, 1.40, length((inp.uv - 0.5) * 2.0));
+  let ground = paperBg * paperVig;
+
+  let inkWash = pow(mappedE, 1.74);
+  let inkSpine = pow(mappedE, 3.4);
+  let warmBias = clamp(naturalHue.r - naturalHue.b, 0.0, 1.0);
+  let baseInk = mix(vec3(0.085, 0.102, 0.138), vec3(0.18, 0.13, 0.085), warmBias * 0.40);
+
+  let pigment = lightTintSum / max(lightTintWt, 0.001);
+  let dyeMix = clamp(lightTintWt * 0.82, 0.0, 0.90);
+  let veinInk = mix(baseInk, pigment, dyeMix);
+  let inkAlpha = clamp(
+    inkWash * 0.72 + inkSpine * 0.52 + min(0.26, lightTintWt * 0.24) * mappedE,
+    0.0,
+    0.94
+  );
+  let lightOut = mix(ground, veinInk, inkAlpha);
+
+  return vec4(mix(darkOut, lightOut, u.lightMix), 1.0);
 }
 `;
 var ResonatorFieldEngine = class ResonatorFieldEngine {
@@ -29240,6 +29475,8 @@ var ResonatorFieldEngine = class ResonatorFieldEngine {
 	nextPulse = 0;
 	nextBridge = 0;
 	hasActiveBridges = false;
+	lightMix = 0;
+	lightTarget = 0;
 	lastPresenceMs = 0;
 	lastTypingMs = 0;
 	heroEnergy = 0;
@@ -29625,7 +29862,7 @@ var ResonatorFieldEngine = class ResonatorFieldEngine {
 					y: h.y,
 					lane: h.lane,
 					label: h.label,
-					color: h.color,
+					color: this.lightTarget >= .5 ? LANE_HEX_LIGHT[h.lane] ?? "#1b3358" : h.color,
 					isPrivate: h.isPrivate,
 					createdAt: h.createdAt,
 					updatedAt: h.updatedAt,
@@ -29793,6 +30030,11 @@ var ResonatorFieldEngine = class ResonatorFieldEngine {
 		this.device.queue.writeBuffer(this.pulseBuf, 0, this.pulseUpload);
 		this.device.queue.writeBuffer(this.bridgeBuf, 0, this.bridgeUpload);
 	}
+	setLightMode(isLight, immediate = false) {
+		const target = isLight ? 1 : 0;
+		this.lightTarget = target;
+		if (immediate) this.lightMix = target;
+	}
 	getLastFrameMs() {
 		return this.lastFrameMs;
 	}
@@ -29804,6 +30046,8 @@ var ResonatorFieldEngine = class ResonatorFieldEngine {
 		const dtScale = Math.min(1.35, Math.max(.5, dt / .01667));
 		this.simTime += dt;
 		this.heroEnergy *= Math.exp(-dt * 1.1);
+		if (Math.abs(this.lightMix - this.lightTarget) > .001) this.lightMix += (this.lightTarget - this.lightMix) * Math.min(1, dt * 6.5);
+		else this.lightMix = this.lightTarget;
 		this.uploadBuffers(dt);
 		this.uniUpload[0] = MW;
 		this.uniUpload[1] = MH;
@@ -29812,7 +30056,7 @@ var ResonatorFieldEngine = class ResonatorFieldEngine {
 		this.uniUpload[4] = dtScale;
 		this.uniUpload[5] = this.heroEnergy;
 		this.uniUpload[6] = this.hasActiveBridges ? .075 : 0;
-		this.uniUpload[7] = 0;
+		this.uniUpload[7] = this.lightMix;
 		this.device.queue.writeBuffer(this.uniBuf, 0, this.uniUpload);
 		const enc = this.device.createCommandEncoder();
 		const useA = this.stepParity === 0;
@@ -29827,14 +30071,15 @@ var ResonatorFieldEngine = class ResonatorFieldEngine {
 		c2.setBindGroup(0, useA ? this.bgD_A2B : this.bgD_B2A);
 		c2.dispatchWorkgroups(Math.ceil(MW / 16), Math.ceil(MH / 16));
 		c2.end();
+		const lm = this.lightMix;
 		const rp = enc.beginRenderPass({ colorAttachments: [{
 			view: this.ctx.getCurrentTexture().createView(),
 			loadOp: "clear",
 			storeOp: "store",
 			clearValue: {
-				r: .002,
-				g: .003,
-				b: .005,
+				r: .002 + .962 * lm,
+				g: .003 + .957 * lm,
+				b: .005 + .945 * lm,
 				a: 1
 			}
 		}] });
@@ -29867,6 +30112,7 @@ var VISIBLE_LANES = [
 		short: "Msg",
 		name: "Messages",
 		color: "#f0f4ff",
+		lightColor: "#1b3358",
 		brief: "Posts & replies"
 	},
 	{
@@ -29874,6 +30120,7 @@ var VISIBLE_LANES = [
 		short: "Art",
 		name: "Artifacts",
 		color: "#5cc2ff",
+		lightColor: "#0b74b8",
 		brief: "Files, docs & canvas"
 	},
 	{
@@ -29881,6 +30128,7 @@ var VISIBLE_LANES = [
 		short: "React",
 		name: "Reactions",
 		color: "#ff9a44",
+		lightColor: "#cc5a14",
 		brief: "Emoji sparks"
 	},
 	{
@@ -29888,6 +30136,7 @@ var VISIBLE_LANES = [
 		short: "Status",
 		name: "Status",
 		color: "#ffd678",
+		lightColor: "#a6750c",
 		brief: "Status & joins"
 	},
 	{
@@ -29895,6 +30144,7 @@ var VISIBLE_LANES = [
 		short: "Priv",
 		name: "Private & DMs",
 		color: "#b47cff",
+		lightColor: "#6c3bc0",
 		brief: "Direct & encrypted"
 	},
 	{
@@ -29902,6 +30152,7 @@ var VISIBLE_LANES = [
 		short: "Agent",
 		name: "Agents",
 		color: "#f5be4f",
+		lightColor: "#b57206",
 		brief: "Agent turns"
 	}
 ];
@@ -29914,6 +30165,16 @@ var LANE_COLOR_MAP = {
 	agent: "#f5be4f",
 	typing: "#5cd8ff",
 	pulse: "#78aaff"
+};
+var LANE_COLOR_MAP_LIGHT = {
+	message: "#1b3358",
+	artifact: "#0b74b8",
+	reaction: "#cc5a14",
+	status: "#a6750c",
+	private: "#6c3bc0",
+	agent: "#b57206",
+	typing: "#0c7ea8",
+	pulse: "#2a5699"
 };
 var SCOPE_SAMPLES = 40;
 function buildPolylinePoints(samples, width, height, baselineY, scale) {
@@ -29942,8 +30203,11 @@ function describeHotspotMeta(h, nowMs) {
 function ResonatorVignette({ observer, compact, onControls }) {
 	const [showAbout, setShowAbout] = React.useState(false);
 	const [soundOn, setSoundOn] = React.useState(false);
+	const [isLight, setIsLight] = React.useState(() => isHostLightTheme());
 	const [gpuError, setGpuError] = React.useState(null);
 	const stageRef = React.useRef(null);
+	const isLightRef = React.useRef(isLight);
+	isLightRef.current = isLight;
 	const canvasRef = React.useRef(null);
 	const engineRef = React.useRef(null);
 	const audioRef = React.useRef(null);
@@ -29991,7 +30255,7 @@ function ResonatorVignette({ observer, compact, onControls }) {
 		lastHeroAt: 0,
 		timestamps: [],
 		latestLabel: "Listening to the live stream…",
-		latestColor: "#f0f4ff",
+		latestLane: "message",
 		latestDirty: false
 	});
 	const wavePolyRef = React.useRef(null);
@@ -30070,6 +30334,7 @@ function ResonatorVignette({ observer, compact, onControls }) {
 			}
 			engine = created;
 			engineRef.current = created;
+			created.setLightMode(isLightRef.current, true);
 			setGpuError(null);
 			updateSize(created);
 			if (typeof ResizeObserver !== "undefined") {
@@ -30092,6 +30357,16 @@ function ResonatorVignette({ observer, compact, onControls }) {
 			engineRef.current = null;
 			engine?.destroy();
 		};
+	}, []);
+	React.useEffect(() => {
+		const sync = () => {
+			const next = isHostLightTheme(stageRef.current);
+			setIsLight(next);
+			engineRef.current?.setLightMode(next);
+			statsRef.current.latestDirty = true;
+		};
+		sync();
+		return subscribeHostTheme(sync, stageRef.current);
 	}, []);
 	React.useEffect(() => {
 		const audio = audioRef.current;
@@ -30130,11 +30405,11 @@ function ResonatorVignette({ observer, compact, onControls }) {
 					st.heroBucket = Math.min(4.5, st.heroBucket + .68 + sig.energy * .3);
 					st.lastHeroAt = now;
 					st.latestLabel = sig.label;
-					st.latestColor = LANE_COLOR_MAP[sig.lane];
+					st.latestLane = sig.lane;
 					st.latestDirty = true;
 				} else if (now - st.lastHeroAt > 6e3) {
 					st.latestLabel = sig.label;
-					st.latestColor = LANE_COLOR_MAP[sig.lane];
+					st.latestLane = sig.lane;
 					st.latestDirty = true;
 				}
 			}
@@ -30166,7 +30441,10 @@ function ResonatorVignette({ observer, compact, onControls }) {
 				if (colEl) colEl.classList.toggle("is-lit", now - st.lastHitAt[lane] < 1400);
 			}
 			if (st.latestDirty) {
-				if (latestPipRef.current) latestPipRef.current.style.setProperty("--lane-col", st.latestColor);
+				if (latestPipRef.current) {
+					const palette = isLightRef.current ? LANE_COLOR_MAP_LIGHT : LANE_COLOR_MAP;
+					latestPipRef.current.style.setProperty("--lane-col", palette[st.latestLane]);
+				}
 				if (latestTextRef.current) latestTextRef.current.textContent = st.latestLabel;
 				st.latestDirty = false;
 			}
@@ -30234,7 +30512,7 @@ function ResonatorVignette({ observer, compact, onControls }) {
 	}, [hideHoverUi]);
 	return /* @__PURE__ */ React.createElement("div", {
 		ref: stageRef,
-		className: `bv-rain-stage bv-metal-stage${compact ? " is-compact" : ""}`,
+		className: `bv-rain-stage bv-metal-stage${compact ? " is-compact" : ""}${isLight ? " is-light" : ""}`,
 		tabIndex: 0,
 		"aria-label": "Resonator — living abstract field of luminous threads shaped by live Buzz activity"
 	}, /* @__PURE__ */ React.createElement("canvas", {
@@ -30288,7 +30566,7 @@ function ResonatorVignette({ observer, compact, onControls }) {
 	}))), !compact && /* @__PURE__ */ React.createElement("div", { className: "bv-res-latest" }, /* @__PURE__ */ React.createElement("span", {
 		ref: latestPipRef,
 		className: "bv-res-latest-pip",
-		style: { ["--lane-col"]: "#f0f4ff" }
+		style: { ["--lane-col"]: isLight ? "#1b3358" : "#f0f4ff" }
 	}), /* @__PURE__ */ React.createElement("span", {
 		ref: latestTextRef,
 		className: "bv-res-latest-text"
@@ -30298,7 +30576,7 @@ function ResonatorVignette({ observer, compact, onControls }) {
 	}, !compact && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", { className: "bv-res-eq" }, VISIBLE_LANES.map((spec) => /* @__PURE__ */ React.createElement("div", {
 		key: spec.lane,
 		className: "bv-res-eq-col",
-		style: { ["--lane-col"]: spec.color },
+		style: { ["--lane-col"]: isLight ? spec.lightColor : spec.color },
 		title: `${spec.name} — ${spec.brief}`,
 		onClick: () => setShowAbout(true),
 		ref: (el) => {
@@ -30361,7 +30639,7 @@ function ResonatorVignette({ observer, compact, onControls }) {
 	}), /* @__PURE__ */ React.createElement("div", { className: "bv-about-notes" }, /* @__PURE__ */ React.createElement("div", { className: "bv-about-note" }, /* @__PURE__ */ React.createElement("span", { className: "bv-about-note-label" }, "Explore"), /* @__PURE__ */ React.createElement("p", null, "Hover any glowing ripple to reveal what sparked that region, or use the bottom-right speaker control to mute the spatial soundscape.")))), /* @__PURE__ */ React.createElement("div", { className: "bv-about-legend" }, /* @__PURE__ */ React.createElement("div", { className: "bv-about-sec" }, "Signal Colors"), VISIBLE_LANES.map((spec) => /* @__PURE__ */ React.createElement("div", {
 		key: spec.lane,
 		className: "bv-about-row",
-		style: { ["--lane-col"]: spec.color }
+		style: { ["--lane-col"]: isLight ? spec.lightColor : spec.color }
 	}, /* @__PURE__ */ React.createElement("span", { className: "bv-about-swatch" }), /* @__PURE__ */ React.createElement("span", { className: "bv-about-lane-name" }, spec.name), /* @__PURE__ */ React.createElement("span", { className: "bv-about-lane-desc" }, spec.brief))))))));
 }
 // src/gallery/thumbnails.tsx

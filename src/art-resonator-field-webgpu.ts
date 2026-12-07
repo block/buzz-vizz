@@ -48,6 +48,17 @@ const LANE_HEX: Record<SignalLane, string> = {
   pulse: "#78aaff",
 };
 
+const LANE_HEX_LIGHT: Record<SignalLane, string> = {
+  message: "#1b3358",
+  artifact: "#0b74b8",
+  reaction: "#cc5a14",
+  status: "#a6750c",
+  private: "#6c3bc0",
+  agent: "#b57206",
+  typing: "#0c7ea8",
+  pulse: "#2a5699",
+};
+
 export interface ResonatorHotspot {
   x: number;
   y: number;
@@ -385,7 +396,7 @@ struct FParams {
   dtScale: f32,
   heroEnergy: f32,
   bridgePull: f32,
-  _p2: f32,
+  lightMix: f32,
 };
 
 struct HeroPulse {
@@ -417,6 +428,18 @@ fn aces(x: vec3<f32>) -> vec3<f32> {
   return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), vec3(0.0), vec3(1.0));
 }
 
+// Map dark-mode luminous HDR colors into rich mineral ink pigments on archival paper
+fn toMineralInk(c: vec3<f32>) -> vec3<f32> {
+  let mx = max(c.r, max(c.g, c.b));
+  let mn = min(c.r, min(c.g, c.b));
+  let sat = (mx - mn) / max(mx, 0.001);
+  let norm = c / max(mx, 0.001);
+  // Chromatic signals become deep watercolor pigments; near-white silver becomes Prussian cobalt-slate
+  let chromatic = clamp(pow(norm, vec3(1.85)) * 0.68, vec3(0.04), vec3(0.76));
+  let prussian = vec3(0.11, 0.27, 0.52);
+  return mix(prussian, chromatic, smoothstep(0.08, 0.34, sat));
+}
+
 @fragment fn fs_main(inp: VSOut) -> @location(0) vec4<f32> {
   let iw = i32(u.w);
   let ih = i32(u.h);
@@ -444,9 +467,11 @@ fn aces(x: vec3<f32>) -> vec3<f32> {
   let aura = pow(mappedE, 1.95);
   let core = pow(mappedE, 5.0);
 
-  // Vein-masked spectral waves: ONLY illuminate existing threads so black space stays pure black
+  // Vein-masked spectral waves: ONLY illuminate existing threads so background space stays pure
   let aspect = u.w / u.h;
   var pulseGlow = vec3(0.0);
+  var lightTintSum = vec3(0.0);
+  var lightTintWt = 0.0;
   if (mappedE > 0.03) {
     for (var k: u32 = 0u; k < 8u; k = k + 1u) {
       let p = pulses[k];
@@ -460,6 +485,11 @@ fn aces(x: vec3<f32>) -> vec3<f32> {
       if (wave > 0.01) {
         let pCol = mix(vec3(1.0, 0.99, 0.96), p.colAmp.rgb * 1.4, 0.68);
         pulseGlow += pCol * wave * amp * (aura * 1.55 + core * 1.95);
+        if (u.lightMix > 0.001) {
+          let lw = wave * amp * 1.15;
+          lightTintSum += toMineralInk(p.colAmp.rgb) * lw;
+          lightTintWt += lw;
+        }
       }
     }
 
@@ -480,19 +510,49 @@ fn aces(x: vec3<f32>) -> vec3<f32> {
         if (bWave > 0.01) {
           let bCol = mix(vec3(1.0, 0.99, 0.96), br.col * 1.38, 0.72);
           pulseGlow += bCol * bWave * br.amp * (aura * 1.45 + core * 2.15);
+          if (u.lightMix > 0.001) {
+            let lw = bWave * br.amp * 1.35;
+            lightTintSum += toMineralInk(br.col) * lw;
+            lightTintWt += lw;
+          }
         }
       }
     }
   }
 
   let bg = vec3(0.002, 0.003, 0.005);
-  var col = bg
+  var darkRaw = bg
     + hue * aura * 1.52
     + vec3(1.0, 0.985, 0.95) * core * 1.05
     + pulseGlow;
-
   let vig = 1.0 - 0.26 * smoothstep(0.60, 1.40, length((inp.uv - 0.5) * 2.0));
-  return vec4(aces(col * vig), 1.0);
+  let darkOut = aces(darkRaw * vig);
+
+  if (u.lightMix <= 0.001) {
+    return vec4(darkOut, 1.0);
+  }
+
+  // Archival sumi-ink & mineral pigment on warm gallery alabaster paper
+  let paperBg = vec3(0.964, 0.960, 0.950);
+  let paperVig = 1.0 - 0.032 * smoothstep(0.55, 1.40, length((inp.uv - 0.5) * 2.0));
+  let ground = paperBg * paperVig;
+
+  let inkWash = pow(mappedE, 1.74);
+  let inkSpine = pow(mappedE, 3.4);
+  let warmBias = clamp(naturalHue.r - naturalHue.b, 0.0, 1.0);
+  let baseInk = mix(vec3(0.085, 0.102, 0.138), vec3(0.18, 0.13, 0.085), warmBias * 0.40);
+
+  let pigment = lightTintSum / max(lightTintWt, 0.001);
+  let dyeMix = clamp(lightTintWt * 0.82, 0.0, 0.90);
+  let veinInk = mix(baseInk, pigment, dyeMix);
+  let inkAlpha = clamp(
+    inkWash * 0.72 + inkSpine * 0.52 + min(0.26, lightTintWt * 0.24) * mappedE,
+    0.0,
+    0.94
+  );
+  let lightOut = mix(ground, veinInk, inkAlpha);
+
+  return vec4(mix(darkOut, lightOut, u.lightMix), 1.0);
 }
 `;
 
@@ -582,6 +642,8 @@ export class ResonatorFieldEngine {
   private nextPulse = 0;
   private nextBridge = 0;
   private hasActiveBridges = false;
+  private lightMix = 0;
+  private lightTarget = 0;
   private lastPresenceMs = 0;
   private lastTypingMs = 0;
   private heroEnergy = 0;
@@ -897,7 +959,7 @@ export class ResonatorFieldEngine {
           y: h.y,
           lane: h.lane,
           label: h.label,
-          color: h.color,
+          color: this.lightTarget >= 0.5 ? (LANE_HEX_LIGHT[h.lane] ?? "#1b3358") : h.color,
           isPrivate: h.isPrivate,
           createdAt: h.createdAt,
           updatedAt: h.updatedAt,
@@ -1107,6 +1169,12 @@ export class ResonatorFieldEngine {
     this.device.queue.writeBuffer(this.bridgeBuf, 0, this.bridgeUpload);
   }
 
+  setLightMode(isLight: boolean, immediate = false): void {
+    const target = isLight ? 1 : 0;
+    this.lightTarget = target;
+    if (immediate) this.lightMix = target;
+  }
+
   getLastFrameMs(): number {
     return this.lastFrameMs;
   }
@@ -1119,6 +1187,11 @@ export class ResonatorFieldEngine {
     const dtScale = Math.min(1.35, Math.max(0.5, dt / 0.01667));
     this.simTime += dt;
     this.heroEnergy *= Math.exp(-dt * 1.1);
+    if (Math.abs(this.lightMix - this.lightTarget) > 0.001) {
+      this.lightMix += (this.lightTarget - this.lightMix) * Math.min(1, dt * 6.5);
+    } else {
+      this.lightMix = this.lightTarget;
+    }
 
     this.uploadBuffers(dt);
 
@@ -1129,7 +1202,7 @@ export class ResonatorFieldEngine {
     this.uniUpload[4] = dtScale;
     this.uniUpload[5] = this.heroEnergy;
     this.uniUpload[6] = this.hasActiveBridges ? 0.075 : 0;
-    this.uniUpload[7] = 0;
+    this.uniUpload[7] = this.lightMix;
     this.device.queue.writeBuffer(this.uniBuf, 0, this.uniUpload);
 
     const enc = this.device.createCommandEncoder();
@@ -1148,13 +1221,19 @@ export class ResonatorFieldEngine {
     c2.dispatchWorkgroups(Math.ceil(MW / 16), Math.ceil(MH / 16));
     c2.end();
 
+    const lm = this.lightMix;
     const rp = enc.beginRenderPass({
       colorAttachments: [
         {
           view: this.ctx.getCurrentTexture().createView(),
           loadOp: "clear",
           storeOp: "store",
-          clearValue: { r: 0.002, g: 0.003, b: 0.005, a: 1 },
+          clearValue: {
+            r: 0.002 + (0.964 - 0.002) * lm,
+            g: 0.003 + (0.960 - 0.003) * lm,
+            b: 0.005 + (0.950 - 0.005) * lm,
+            a: 1,
+          },
         },
       ],
     });
