@@ -21700,10 +21700,12 @@ function renderPulsarCanvas(params) {
 }
 var POSTER_LOGICAL_HEIGHT = 1200;
 var POSTER_PIXEL_WIDTH = 1800;
-var POSTER_PIXEL_HEIGHT = POSTER_LOGICAL_HEIGHT * 2;
+var POSTER_FIELD_TOP = 160;
+var POSTER_BOTTOM_TO_RULE = 78.5;
+var POSTER_FOOTER_BAND_H = 105.5;
 /** 300 DPI expressed in pixels per meter for the PNG `pHYs` chunk. */
 var PNG_PPM_300_DPI = 11811;
-/** Compute flush Swiss-grid plot geometry inside the 900×1200 logical poster mat. */
+/** Compute flush Swiss-grid plot geometry and adaptive poster height (540..1200 logical px). */
 function computePosterPlotLayout(days, ceiling, scale, relief) {
 	const frameRight = 828;
 	const plotLeft = 136;
@@ -21711,17 +21713,16 @@ function computePosterPlotLayout(days, ceiling, scale, relief) {
 	const plotW = 692;
 	const dataLeft = 162;
 	const dataRight = 802;
-	const fieldTop = 142;
-	const usableH = 902;
+	const maxUsableH = 856;
 	const count = Math.max(1, days.length);
 	const maxRowStep = Math.max(10, Math.min(14, plotW * .0205));
-	const maxPeakCap = Math.min(182, usableH * .25);
-	let topHeadroom = Math.min(maxPeakCap * .55, 84);
+	const maxPeakCap = Math.min(182, maxUsableH * .25);
+	let topHeadroom = Math.min(maxPeakCap * .55, 76);
 	let rowStep = maxRowStep;
 	let peakHeight = Math.min(maxPeakCap, Math.max(20, rowStep * relief));
 	const passes = days.length > 0 ? 2 : 1;
 	for (let p = 0; p < passes; p++) {
-		const rawStep = count > 1 ? (usableH - topHeadroom) / (count - 1) : maxRowStep;
+		const rawStep = count > 1 ? (maxUsableH - topHeadroom) / (count - 1) : maxRowStep;
 		rowStep = Math.max(3.6, Math.min(maxRowStep, rawStep));
 		peakHeight = Math.min(maxPeakCap, Math.max(20, rowStep * relief));
 		if (days.length > 0) {
@@ -21733,16 +21734,19 @@ function computePosterPlotLayout(days, ceiling, scale, relief) {
 				const aboveRow0 = normalizeAmplitude(r.peakCount, ceiling, scale) * peakHeight - i * rowStep;
 				if (aboveRow0 > maxProtrusion) maxProtrusion = aboveRow0;
 			}
-			topHeadroom = Math.min(peakHeight, Math.max(28, maxProtrusion + 14));
-		} else topHeadroom = Math.min(peakHeight, Math.max(28, topHeadroom));
+			topHeadroom = Math.min(peakHeight, Math.max(8, maxProtrusion + 10));
+		} else topHeadroom = Math.min(peakHeight, Math.max(8, topHeadroom));
 	}
 	const stackH = count > 1 ? (count - 1) * rowStep : 0;
 	const visualH = stackH + topHeadroom;
-	const slack = Math.max(0, usableH - visualH);
-	const topY = fieldTop + topHeadroom + slack * .48;
+	const rawPosterH = count > 1 && (maxUsableH - topHeadroom) / (count - 1) <= maxRowStep ? POSTER_LOGICAL_HEIGHT : POSTER_FIELD_TOP + visualH + POSTER_BOTTOM_TO_RULE + POSTER_FOOTER_BAND_H;
+	const posterHeight = Math.round(Math.max(540, Math.min(POSTER_LOGICAL_HEIGHT, rawPosterH)) / 2) * 2;
+	const actualUsableH = Math.max(60, posterHeight - POSTER_FOOTER_BAND_H - POSTER_BOTTOM_TO_RULE - POSTER_FIELD_TOP);
+	const slack = Math.max(0, actualUsableH - visualH);
+	const topY = POSTER_FIELD_TOP + topHeadroom + slack * .48;
 	return {
 		width: 900,
-		height: POSTER_LOGICAL_HEIGHT,
+		height: posterHeight,
 		compact: false,
 		plotLeft,
 		plotRight,
@@ -21867,7 +21871,7 @@ function buildPosterFilename(params) {
 	parts.push(`${yyyy}-${mm}-${dd}`);
 	return `${parts.join("-")}.png`;
 }
-/** Render the full 3:4 archival Pulse poster onto `ctx` (physical size 1800×2400 at dpr=2). */
+/** Render the archival Pulse poster onto `ctx` (adaptive height at 900 logical width, dpr=2). */
 function renderPulsePosterCanvas(ctx, params) {
 	const { days, summary, grain, scale, relief, light, redact, nowSlot, relayUrl } = params;
 	const nowSec = params.nowSec ?? Math.floor(Date.now() / 1e3);
@@ -21877,10 +21881,17 @@ function renderPulsePosterCanvas(ctx, params) {
 	const monoFont = "ui-monospace, \"SF Mono\", Menlo, monospace";
 	const frameLeft = 72;
 	const frameRight = 828;
+	const posterDays = days.map((row) => row.isCurrent ? {
+		...row,
+		isCurrent: false,
+		labelShort: formatCalendarShortDate(row.start)
+	} : row);
+	const posterLayout = computePosterPlotLayout(posterDays, summary.ceiling, scale, relief);
+	const posterHeight = posterLayout.height;
 	ctx.save();
 	ctx.setTransform(2, 0, 0, 2, 0, 0);
 	ctx.fillStyle = palette.bg;
-	ctx.fillRect(0, 0, 900, POSTER_LOGICAL_HEIGHT);
+	ctx.fillRect(0, 0, 900, posterHeight);
 	ctx.textBaseline = "alphabetic";
 	ctx.textAlign = "left";
 	ctx.font = `700 22px ${sansFont}`;
@@ -21907,16 +21918,10 @@ function renderPulsePosterCanvas(ctx, params) {
 	ctx.lineTo(frameRight, 112.5);
 	ctx.stroke();
 	ctx.restore();
-	const posterDays = days.map((row) => row.isCurrent ? {
-		...row,
-		isCurrent: false,
-		labelShort: formatCalendarShortDate(row.start)
-	} : row);
-	const posterLayout = computePosterPlotLayout(posterDays, summary.ceiling, scale, relief);
 	renderPulsarCanvas({
 		ctx,
 		width: 900,
-		height: POSTER_LOGICAL_HEIGHT,
+		height: posterHeight,
 		dpr: 2,
 		days: posterDays,
 		ceiling: summary.ceiling,
@@ -21935,21 +21940,22 @@ function renderPulsePosterCanvas(ctx, params) {
 	});
 	ctx.save();
 	ctx.setTransform(2, 0, 0, 2, 0, 0);
-	const footerRuleY = 1094.5;
+	const footerRuleY = posterHeight - POSTER_FOOTER_BAND_H;
 	ctx.strokeStyle = ruleInk;
 	ctx.lineWidth = .75;
 	ctx.beginPath();
 	ctx.moveTo(frameLeft, footerRuleY);
 	ctx.lineTo(frameRight, footerRuleY);
 	ctx.stroke();
-	drawPosterBuzzBee(ctx, frameLeft, 1124, 18, palette.inkMuted);
+	const footerCenterY = footerRuleY + 29.5;
+	drawPosterBuzzBee(ctx, frameLeft, footerCenterY, 18, palette.inkMuted);
 	const relayHost = redact ? null : formatRelayHost$1(relayUrl);
 	if (!redact && relayHost) {
 		ctx.textBaseline = "middle";
 		ctx.textAlign = "left";
 		ctx.font = `500 10px ${monoFont}`;
 		ctx.fillStyle = palette.inkMuted;
-		ctx.fillText(relayHost.toUpperCase(), 98, 1124.5);
+		ctx.fillText(relayHost.toUpperCase(), 98, footerCenterY + .5);
 	}
 	const metricsParts = [];
 	if (summary.totalMessages > 0) metricsParts.push(`${summary.totalMessages.toLocaleString()} MESSAGES`);
@@ -21959,7 +21965,7 @@ function renderPulsePosterCanvas(ctx, params) {
 		ctx.textAlign = "right";
 		ctx.font = `400 10px ${monoFont}`;
 		ctx.fillStyle = palette.inkFaint;
-		ctx.fillText(metricsParts.join(" · "), frameRight, 1124.5);
+		ctx.fillText(metricsParts.join(" · "), frameRight, footerCenterY + .5);
 	}
 	ctx.restore();
 	return posterLayout;
@@ -22235,19 +22241,22 @@ function canvasToNativePngBlob(canvas) {
 	});
 }
 /**
-* Render the current Pulse view into an offscreen 1800×2400 poster canvas and return
+* Render the current Pulse view into an offscreen 1800px-wide adaptive-height poster canvas and return
 * the smallest valid PNG blob (preferring our indexed 300-DPI PNG-8 encoder over 32-bit RGBA).
 */
 async function exportPulsePoster(params) {
+	const preLayout = computePosterPlotLayout(params.days, params.summary.ceiling, params.scale, params.relief);
+	const pixelWidth = POSTER_PIXEL_WIDTH;
+	const pixelHeight = Math.round(preLayout.height * 2);
 	const canvas = document.createElement("canvas");
-	canvas.width = POSTER_PIXEL_WIDTH;
-	canvas.height = POSTER_PIXEL_HEIGHT;
+	canvas.width = pixelWidth;
+	canvas.height = pixelHeight;
 	const ctx = canvas.getContext("2d");
 	if (!ctx) throw new Error("Could not initialize 2D canvas for poster export.");
 	renderPulsePosterCanvas(ctx, params);
 	let indexedBlob = null;
 	if (typeof ctx.getImageData === "function") try {
-		const indexedBytes = await encodeOptimizedIndexedPng(ctx.getImageData(0, 0, POSTER_PIXEL_WIDTH, POSTER_PIXEL_HEIGHT).data, POSTER_PIXEL_WIDTH, POSTER_PIXEL_HEIGHT);
+		const indexedBytes = await encodeOptimizedIndexedPng(ctx.getImageData(0, 0, pixelWidth, pixelHeight).data, pixelWidth, pixelHeight);
 		if (indexedBytes && indexedBytes.byteLength > 0) {
 			const exactBuf = indexedBytes.buffer.slice(indexedBytes.byteOffset, indexedBytes.byteOffset + indexedBytes.byteLength);
 			indexedBlob = new Blob([exactBuf], { type: "image/png" });
@@ -22284,8 +22293,8 @@ async function exportPulsePoster(params) {
 	return {
 		blob,
 		filename,
-		width: POSTER_PIXEL_WIDTH,
-		height: POSTER_PIXEL_HEIGHT,
+		width: pixelWidth,
+		height: pixelHeight,
 		bytes: blob.size,
 		optimized
 	};

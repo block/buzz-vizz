@@ -3602,12 +3602,23 @@ describe("xyz.block.buzz-vizz", () => {
       order: "newest-front",
     });
 
-    // 1. Poster layout aligns flush with the 3:4 Swiss frame [72, 828] with tight CP 1919 spacing
+    // 1. Poster layout aligns flush with the Swiss frame [72, 828], keeps tight CP 1919 spacing,
+    //    and crops poster height cleanly to the stack (instead of leaving huge vertical void)
     const posterLayout = computePosterPlotLayout(series.days, series.summary.ceiling, "linear", 7.0);
     expect(posterLayout.plotRight).toBe(828);
     expect(posterLayout.plotLeft).toBe(136);
     expect(posterLayout.rowStep).toBeLessThanOrEqual(14.5);
-    expect(posterLayout.bottomY).toBeLessThanOrEqual(1044);
+    expect(posterLayout.height).toBeGreaterThanOrEqual(540);
+    expect(posterLayout.height).toBeLessThan(1200);
+    expect(posterLayout.bottomY).toBeLessThanOrEqual(posterLayout.height - 170);
+
+    // Dense 60+ row stack expands smoothly to the full 3:4 portrait ceiling (900×1200)
+    const denseRows = Array.from({ length: 65 }, (_, i) => ({
+      ...series.days[0],
+      start: series.days[0].start + i * 86400,
+    }));
+    const densePosterLayout = computePosterPlotLayout(denseRows, series.summary.ceiling, "linear", 7.0);
+    expect(densePosterLayout.height).toBe(1200);
 
     const ctx = makeCanvasCtxMock() as unknown as CanvasRenderingContext2D;
     renderPulsePosterCanvas(ctx, {
@@ -3704,7 +3715,7 @@ describe("xyz.block.buzz-vizz", () => {
       this: HTMLCanvasElement,
     ) {
       const mockCtx = makeCanvasCtxMock() as unknown as CanvasRenderingContext2D;
-      if (this.width === POSTER_PIXEL_WIDTH && this.height === POSTER_PIXEL_HEIGHT) {
+      if (this.width === POSTER_PIXEL_WIDTH && this.height >= 1080 && this.height <= POSTER_PIXEL_HEIGHT) {
         (mockCtx as unknown as { getImageData?: () => ImageData }).getImageData = undefined;
       }
       return mockCtx;

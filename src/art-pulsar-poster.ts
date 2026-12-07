@@ -17,12 +17,21 @@ import {
   type PulsarLayout,
 } from "./art-pulsar-renderer";
 
-/** Logical poster canvas size (3:4 portrait). Scaled at 2× -> 1800×2400 px (6"×8" at 300 DPI). */
+/**
+ * Logical poster width (fixed 900 -> 1800 px at 2× / 300 DPI) and adaptive height bounds.
+ * Short stacks crop to balanced archival margins (~5:3 to 4:3) while dense stacks (60+ rows)
+ * expand up to the classic 3:4 portrait ceiling (900×1200 -> 1800×2400 px).
+ */
 export const POSTER_LOGICAL_WIDTH = 900;
+export const POSTER_MIN_LOGICAL_HEIGHT = 540;
 export const POSTER_LOGICAL_HEIGHT = 1200;
 export const POSTER_DPR = 2;
 export const POSTER_PIXEL_WIDTH = POSTER_LOGICAL_WIDTH * POSTER_DPR;
 export const POSTER_PIXEL_HEIGHT = POSTER_LOGICAL_HEIGHT * POSTER_DPR;
+
+const POSTER_FIELD_TOP = 160; // 47.5px below top masthead rule (y = 112.5)
+const POSTER_BOTTOM_TO_RULE = 78.5; // 25px X-axis labels + 53.5px breathing room above bottom rule
+const POSTER_FOOTER_BAND_H = 105.5; // bottom rule to bottom paper edge (76px below bee center)
 
 /** 300 DPI expressed in pixels per meter for the PNG `pHYs` chunk. */
 const PNG_PPM_300_DPI = 11811;
@@ -51,7 +60,7 @@ export type PulsePosterResult = {
   optimized: boolean;
 };
 
-/** Compute flush Swiss-grid plot geometry inside the 900×1200 logical poster mat. */
+/** Compute flush Swiss-grid plot geometry and adaptive poster height (540..1200 logical px). */
 export function computePosterPlotLayout(
   days: readonly PulsarRow[],
   ceiling: number,
@@ -68,25 +77,23 @@ export function computePosterPlotLayout(
   const dataLeft = plotLeft + shoulder;
   const dataRight = plotRight - shoulder;
 
-  // Vertical field between the top masthead rule (y = 112) and the bottom colophon rule (y = 1094),
-  // reserving space at the bottom for the X-axis labels (bottomY + 14..28) and breathing margin.
-  const fieldTop = 142;
-  const fieldBottom = 1044;
-  const usableH = fieldBottom - fieldTop; // 902 (692 / 902 ≈ 0.767 portrait CP 1919 ratio)
+  // Maximum plot field available at the 3:4 portrait ceiling (900×1200).
+  const maxUsableH =
+    POSTER_LOGICAL_HEIGHT - POSTER_FOOTER_BAND_H - POSTER_BOTTOM_TO_RULE - POSTER_FIELD_TOP;
 
   const count = Math.max(1, days.length);
   // Match CP 1919 / Unknown Pleasures tight baseline pitch (~2% of plot width) so ridges
   // always stack densely with crisp hidden-line overlap instead of wide empty bands.
   const maxRowStep = Math.max(10, Math.min(14, plotW * 0.0205));
-  const maxPeakCap = Math.min(182, usableH * 0.25);
+  const maxPeakCap = Math.min(182, maxUsableH * 0.25);
 
-  let topHeadroom = Math.min(maxPeakCap * 0.55, 84);
+  let topHeadroom = Math.min(maxPeakCap * 0.55, 76);
   let rowStep = maxRowStep;
   let peakHeight = Math.min(maxPeakCap, Math.max(20, rowStep * relief));
 
   const passes = days.length > 0 ? 2 : 1;
   for (let p = 0; p < passes; p++) {
-    const rawStep = count > 1 ? (usableH - topHeadroom) / (count - 1) : maxRowStep;
+    const rawStep = count > 1 ? (maxUsableH - topHeadroom) / (count - 1) : maxRowStep;
     rowStep = Math.max(3.6, Math.min(maxRowStep, rawStep));
     peakHeight = Math.min(maxPeakCap, Math.max(20, rowStep * relief));
 
@@ -100,21 +107,31 @@ export function computePosterPlotLayout(
         const aboveRow0 = amp * peakHeight - i * rowStep;
         if (aboveRow0 > maxProtrusion) maxProtrusion = aboveRow0;
       }
-      topHeadroom = Math.min(peakHeight, Math.max(28, maxProtrusion + 14));
+      topHeadroom = Math.min(peakHeight, Math.max(8, maxProtrusion + 10));
     } else {
-      topHeadroom = Math.min(peakHeight, Math.max(28, topHeadroom));
+      topHeadroom = Math.min(peakHeight, Math.max(8, topHeadroom));
     }
   }
 
   const stackH = count > 1 ? (count - 1) * rowStep : 0;
   const visualH = stackH + topHeadroom;
-  const slack = Math.max(0, usableH - visualH);
-  const topY = fieldTop + topHeadroom + slack * 0.48;
+  const hitCeiling = count > 1 && (maxUsableH - topHeadroom) / (count - 1) <= maxRowStep;
+  const rawPosterH = hitCeiling
+    ? POSTER_LOGICAL_HEIGHT
+    : POSTER_FIELD_TOP + visualH + POSTER_BOTTOM_TO_RULE + POSTER_FOOTER_BAND_H;
+  const posterHeight =
+    Math.round(Math.max(POSTER_MIN_LOGICAL_HEIGHT, Math.min(POSTER_LOGICAL_HEIGHT, rawPosterH)) / 2) * 2;
+  const actualUsableH = Math.max(
+    60,
+    posterHeight - POSTER_FOOTER_BAND_H - POSTER_BOTTOM_TO_RULE - POSTER_FIELD_TOP,
+  );
+  const slack = Math.max(0, actualUsableH - visualH);
+  const topY = POSTER_FIELD_TOP + topHeadroom + slack * 0.48;
   const bottomY = topY + stackH;
 
   return {
     width: POSTER_LOGICAL_WIDTH,
-    height: POSTER_LOGICAL_HEIGHT,
+    height: posterHeight,
     compact: false,
     plotLeft,
     plotRight,
@@ -279,7 +296,7 @@ export function buildPosterFilename(params: {
   return `${parts.join("-")}.png`;
 }
 
-/** Render the full 3:4 archival Pulse poster onto `ctx` (physical size 1800×2400 at dpr=2). */
+/** Render the archival Pulse poster onto `ctx` (adaptive height at 900 logical width, dpr=2). */
 export function renderPulsePosterCanvas(
   ctx: CanvasRenderingContext2D,
   params: PulsePosterParams,
@@ -293,12 +310,24 @@ export function renderPulsePosterCanvas(
   const frameLeft = 72;
   const frameRight = POSTER_LOGICAL_WIDTH - 72;
 
+  const posterDays: PulsarRow[] = days.map((row) =>
+    row.isCurrent
+      ? {
+          ...row,
+          isCurrent: false,
+          labelShort: formatCalendarShortDate(row.start),
+        }
+      : row,
+  );
+  const posterLayout = computePosterPlotLayout(posterDays, summary.ceiling, scale, relief);
+  const posterHeight = posterLayout.height;
+
   ctx.save();
   ctx.setTransform(POSTER_DPR, 0, 0, POSTER_DPR, 0, 0);
 
   // 1. Matte archival paper background.
   ctx.fillStyle = palette.bg;
-  ctx.fillRect(0, 0, POSTER_LOGICAL_WIDTH, POSTER_LOGICAL_HEIGHT);
+  ctx.fillRect(0, 0, POSTER_LOGICAL_WIDTH, posterHeight);
 
   // 2. Top masthead: iconic tracked title + honest date span + clean editorial caption.
   ctx.textBaseline = "alphabetic";
@@ -334,20 +363,10 @@ export function renderPulsePosterCanvas(
   ctx.restore();
 
   // 3. Centerpiece CP 1919 ridgeline stack (timeless calendar dates, uniform monochrome ink, no UI chrome).
-  const posterDays: PulsarRow[] = days.map((row) =>
-    row.isCurrent
-      ? {
-          ...row,
-          isCurrent: false,
-          labelShort: formatCalendarShortDate(row.start),
-        }
-      : row,
-  );
-  const posterLayout = computePosterPlotLayout(posterDays, summary.ceiling, scale, relief);
   renderPulsarCanvas({
     ctx,
     width: POSTER_LOGICAL_WIDTH,
-    height: POSTER_LOGICAL_HEIGHT,
+    height: posterHeight,
     dpr: POSTER_DPR,
     days: posterDays,
     ceiling: summary.ceiling,
@@ -369,7 +388,7 @@ export function renderPulsePosterCanvas(
   ctx.save();
   ctx.setTransform(POSTER_DPR, 0, 0, POSTER_DPR, 0, 0);
 
-  const footerRuleY = 1094.5;
+  const footerRuleY = posterHeight - POSTER_FOOTER_BAND_H;
   ctx.strokeStyle = ruleInk;
   ctx.lineWidth = 0.75;
   ctx.beginPath();
@@ -377,7 +396,7 @@ export function renderPulsePosterCanvas(
   ctx.lineTo(frameRight, footerRuleY);
   ctx.stroke();
 
-  const footerCenterY = 1124;
+  const footerCenterY = footerRuleY + 29.5;
   drawPosterBuzzBee(ctx, frameLeft, footerCenterY, 18, palette.inkMuted);
 
   const relayHost = redact ? null : formatRelayHost(relayUrl);
@@ -726,13 +745,17 @@ function canvasToNativePngBlob(canvas: HTMLCanvasElement): Promise<Blob | null> 
 }
 
 /**
- * Render the current Pulse view into an offscreen 1800×2400 poster canvas and return
+ * Render the current Pulse view into an offscreen 1800px-wide adaptive-height poster canvas and return
  * the smallest valid PNG blob (preferring our indexed 300-DPI PNG-8 encoder over 32-bit RGBA).
  */
 export async function exportPulsePoster(params: PulsePosterParams): Promise<PulsePosterResult> {
+  const preLayout = computePosterPlotLayout(params.days, params.summary.ceiling, params.scale, params.relief);
+  const pixelWidth = POSTER_PIXEL_WIDTH;
+  const pixelHeight = Math.round(preLayout.height * POSTER_DPR);
+
   const canvas = document.createElement("canvas");
-  canvas.width = POSTER_PIXEL_WIDTH;
-  canvas.height = POSTER_PIXEL_HEIGHT;
+  canvas.width = pixelWidth;
+  canvas.height = pixelHeight;
   const ctx = canvas.getContext("2d");
   if (!ctx) {
     throw new Error("Could not initialize 2D canvas for poster export.");
@@ -743,8 +766,8 @@ export async function exportPulsePoster(params: PulsePosterParams): Promise<Puls
   let indexedBlob: Blob | null = null;
   if (typeof ctx.getImageData === "function") {
     try {
-      const img = ctx.getImageData(0, 0, POSTER_PIXEL_WIDTH, POSTER_PIXEL_HEIGHT);
-      const indexedBytes = await encodeOptimizedIndexedPng(img.data, POSTER_PIXEL_WIDTH, POSTER_PIXEL_HEIGHT);
+      const img = ctx.getImageData(0, 0, pixelWidth, pixelHeight);
+      const indexedBytes = await encodeOptimizedIndexedPng(img.data, pixelWidth, pixelHeight);
       if (indexedBytes && indexedBytes.byteLength > 0) {
         const exactBuf = indexedBytes.buffer.slice(
           indexedBytes.byteOffset,
@@ -792,8 +815,8 @@ export async function exportPulsePoster(params: PulsePosterParams): Promise<Puls
   return {
     blob,
     filename,
-    width: POSTER_PIXEL_WIDTH,
-    height: POSTER_PIXEL_HEIGHT,
+    width: pixelWidth,
+    height: pixelHeight,
     bytes: blob.size,
     optimized,
   };
