@@ -3219,25 +3219,37 @@ describe("xyz.block.buzz-vizz", () => {
     try {
       await waitFor(() => expect(view.container.textContent).toContain("3 msgs"));
 
-      // Desktop docked rail defaults to Overview with Activity by Hour, Peak 5 Min & Busiest Weeks
-      expect(view.container.querySelector(".bv-pul-rail")).not.toBeNull();
-      expect(view.container.textContent).toContain("Overview");
-      expect(view.container.textContent).toContain("PEAK 5 MIN");
-      expect(view.container.textContent).toContain("ACTIVITY BY HOUR");
-      expect(view.container.querySelectorAll(".bv-pul-heat-cell").length).toBe(7 * 24);
-      expect(view.container.textContent).toContain("BUSIEST WEEKS");
-      expect(view.container.querySelector("svg.bv-pul-top-spark")).not.toBeNull();
-      expect(view.container.textContent?.toLowerCase()).not.toContain("sparkline");
-      expect(view.container.textContent?.toLowerCase()).not.toContain("small multiple");
+      // On load: right rail is hidden (not open), no collapse button, and no inspector mounted
+      const rail = view.container.querySelector(".bv-pul-rail") as HTMLElement;
+      expect(rail).not.toBeNull();
+      expect(rail.classList.contains("open")).toBe(false);
+      expect(view.container.querySelector(".bv-pul-rail-toggle")).toBeNull();
+      expect(view.container.querySelector(".bv-pul-inspector")).toBeNull();
 
-      // Clicking "Inspect ↗" pins that peak ridge right at its peak 5m slot
-      const inspectPeakBtn = Array.from(view.container.querySelectorAll("button")).find((b) =>
-        b.textContent?.includes("Inspect"),
-      ) as HTMLButtonElement;
-      expect(inspectPeakBtn).toBeTruthy();
-      fireEvent.click(inspectPeakBtn);
+      // Hovering a ridge highlights only the line on canvas — detail panel MUST stay closed until click
+      const canvas = view.container.querySelector("canvas.bv-pul-canvas") as HTMLCanvasElement;
+      vi.spyOn(canvas, "getBoundingClientRect").mockReturnValue({
+        left: 0,
+        top: 0,
+        right: 800,
+        bottom: 600,
+        width: 800,
+        height: 600,
+        x: 0,
+        y: 0,
+        toJSON: () => ({}),
+      });
+      fireEvent.pointerMove(canvas, { clientX: 400, clientY: 300 });
+      expect(rail.classList.contains("open")).toBe(false);
+      expect(view.container.querySelector(".bv-pul-inspector")).toBeNull();
 
-      await waitFor(() => expect(view.container.textContent).toContain("PINNED"));
+      // Pinning the week ridge via keyboard ArrowDown (pins row 0 at its peak 5m slot) animates rail open
+      const shell = view.container.querySelector(".buzz-vizz") as HTMLElement;
+      shell.focus();
+      fireEvent.keyDown(shell, { key: "ArrowDown" });
+
+      await waitFor(() => expect(rail.classList.contains("open")).toBe(true));
+      expect(view.container.textContent).toContain("PINNED");
       expect(view.container.querySelector("svg.bv-pul-insp-osc")).not.toBeNull();
       expect(view.container.querySelector('[aria-label="Activity around this moment"]')).not.toBeNull();
       expect(view.container.querySelectorAll(".bv-pul-local-col").length).toBe(25);
@@ -3275,18 +3287,11 @@ describe("xyz.block.buzz-vizz", () => {
       fireEvent.click(nextBtn);
       await waitFor(() => expect(view.container.textContent).not.toContain("★ PEAK"));
 
-      // Clicking × unpins cleanly back to Overview
+      // Clicking × closes and hides the right rail cleanly
       const closeBtn = view.container.querySelector('button[aria-label="Unpin ridge"]') as HTMLButtonElement;
       fireEvent.click(closeBtn);
-      await waitFor(() => expect(view.container.textContent).toContain("Overview"));
-
-      // Collapsing the rail switches to full-bleed poster view and restores cleanly
-      const toggleBtn = view.container.querySelector("button.bv-pul-rail-toggle") as HTMLButtonElement;
-      expect(toggleBtn).not.toBeNull();
-      fireEvent.click(toggleBtn);
-      await waitFor(() => expect(view.container.querySelector(".bv-pul-rail")).toBeNull());
-      fireEvent.click(toggleBtn);
-      await waitFor(() => expect(view.container.querySelector(".bv-pul-rail")).not.toBeNull());
+      await waitFor(() => expect(rail.classList.contains("open")).toBe(false));
+      expect(view.container.querySelector(".bv-pul-inspector")).toBeNull();
     } finally {
       view.unmount();
     }

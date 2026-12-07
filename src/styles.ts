@@ -3513,15 +3513,44 @@ const PULSAR_CSS = `
   overflow: hidden;
 }
 .buzz-vizz .bv-pul-rail {
-  flex: 0 0 336px;
-  width: 336px;
+  flex: 0 0 0px;
+  width: 0;
   height: 100%;
-  border-left: 1px solid var(--pul-border);
+  border-left: 1px solid transparent;
   background: var(--pul-rail-bg);
-  overflow-y: auto;
-  padding: 14px 15px 56px;
+  overflow: hidden;
+  opacity: 0;
+  pointer-events: none;
   box-sizing: border-box;
   z-index: 2;
+  transition:
+    flex-basis 280ms cubic-bezier(0.22, 1, 0.36, 1),
+    width 280ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 220ms ease,
+    border-color 220ms ease;
+}
+.buzz-vizz .bv-pul-rail.open {
+  flex: 0 0 336px;
+  width: 336px;
+  border-left-color: var(--pul-border);
+  overflow-y: auto;
+  overflow-x: hidden;
+  opacity: 1;
+  pointer-events: auto;
+}
+.buzz-vizz .bv-pul-rail-inner {
+  width: 336px;
+  padding: 14px 15px 56px;
+  box-sizing: border-box;
+  animation: bv-pul-rail-in 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+@keyframes bv-pul-rail-in {
+  from { opacity: 0; transform: translateX(18px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+@keyframes bv-pul-card-in {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
 }
 .buzz-vizz .bv-pul-canvas {
   cursor: crosshair;
@@ -3655,6 +3684,9 @@ const PULSAR_CSS = `
 .buzz-vizz .bv-pul-inspector.pinned {
   pointer-events: auto;
   border-color: var(--pul-accent-line);
+}
+.buzz-vizz .bv-pul-inspector:not(.docked) {
+  animation: bv-pul-card-in 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 .buzz-vizz .bv-pul-inspector.docked {
   position: static;
@@ -4695,10 +4727,15 @@ const PULSAR_CSS = `
 }
 @media (prefers-reduced-motion: reduce) {
   .buzz-vizz .bv-pul-empty-line,
+  .buzz-vizz .bv-pul-rail-inner,
+  .buzz-vizz .bv-pul-inspector:not(.docked),
   .buzz-vizz .bv-gal-pul-a,
   .buzz-vizz .bv-gal-pul-b,
   .buzz-vizz .bv-gal-pul-beacon {
     animation: none;
+  }
+  .buzz-vizz .bv-pul-rail {
+    transition: none;
   }
 }
 

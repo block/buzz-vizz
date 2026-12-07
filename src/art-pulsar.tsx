@@ -13,7 +13,7 @@ import {
   type PulsarOrder,
   type PulsarScale,
 } from "./art-pulsar-model";
-import { PulsarInspector, PulsarOverview } from "./art-pulsar-inspector";
+import { PulsarInspector } from "./art-pulsar-inspector";
 import {
   computePulsarLayout,
   hitTestPulsar,
@@ -92,8 +92,6 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
   const [hoverSlot, setHoverSlot] = React.useState<number | null>(null);
   const [pinnedIdx, setPinnedIdx] = React.useState<number | null>(null);
   const [pinnedSlot, setPinnedSlot] = React.useState<number | null>(null);
-  const [listPreviewIdx, setListPreviewIdx] = React.useState<number | null>(null);
-  const [railCollapsed, setRailCollapsed] = React.useState<boolean>(false);
   const [stageWidth, setStageWidth] = React.useState<number>(() => (compact ? 420 : 1120));
   const [size, setSize] = React.useState<{ w: number; h: number }>({ w: 800, h: 600 });
   const [isLight, setIsLight] = React.useState<boolean>(() => isHostLightTheme());
@@ -329,7 +327,7 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
     if (outer) ro.observe(outer);
     if (main) ro.observe(main);
     return () => ro.disconnect();
-  }, [railCollapsed]);
+  }, []);
 
   // Build sorted, windowed Pulsar series (all messages), scaffolding flat baselines back to earliest probed day.
   const series = React.useMemo(
@@ -358,38 +356,26 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
   React.useEffect(() => {
     setPinnedIdx((cur) => (cur !== null && cur >= series.days.length ? null : cur));
     setHoverIdx((cur) => (cur !== null && cur >= series.days.length ? null : cur));
-    setListPreviewIdx((cur) => (cur !== null && cur >= series.days.length ? null : cur));
   }, [series.days.length]);
 
-  // When pinned, keep the pinned ridge & slot locked so the user can move their pointer into the
-  // interactive detail panel without hover ripping focus away. Clicking another ridge switches the pin;
-  // clicking the same ridge, empty space, ×, or Esc unpins back to live hover tracking.
+  // Hover highlights ONLY the ridge line on the canvas; clicking opens/pins the detail panel.
+  // Clicking another ridge switches the selection; clicking the same ridge, empty space, ×, or Esc closes it.
   const isPinned = pinnedIdx !== null && series.days[pinnedIdx] !== undefined;
-  const activeIndex = isPinned ? pinnedIdx : hoverIdx;
-  const focusedRow = activeIndex !== null ? series.days[activeIndex] ?? null : null;
-  const activeSlot = focusedRow
-    ? isPinned
-      ? pinnedSlot !== null
-        ? pinnedSlot
-        : focusedRow.peakSlot
-      : hoverSlot !== null
-        ? hoverSlot
-        : focusedRow.peakSlot
+  const pinnedRow = isPinned ? series.days[pinnedIdx] : null;
+  const pinnedActiveSlot = pinnedRow
+    ? pinnedSlot !== null
+      ? pinnedSlot
+      : pinnedRow.peakSlot
     : null;
-  const canvasFocusIndex =
-    activeIndex !== null
-      ? activeIndex
-      : listPreviewIdx !== null && series.days[listPreviewIdx]
-        ? listPreviewIdx
-        : null;
-  const canvasFocusSlot =
-    activeIndex !== null
-      ? activeSlot
-      : canvasFocusIndex !== null
-        ? series.days[canvasFocusIndex]?.peakSlot ?? null
-        : null;
+  const canvasFocusIndex = isPinned ? pinnedIdx : hoverIdx;
+  const canvasFocusSlot = isPinned
+    ? pinnedActiveSlot
+    : hoverIdx !== null && series.days[hoverIdx]
+      ? hoverSlot !== null
+        ? hoverSlot
+        : series.days[hoverIdx].peakSlot
+      : null;
   const canDockRail = !compact && stageWidth >= 880;
-  const showDockedRail = canDockRail && !railCollapsed;
   const loadedRowCount = React.useMemo(
     () => series.days.filter((d) => !d.isPending && d.total > 0).length,
     [series.days],
@@ -837,7 +823,7 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
         : "days";
 
   return (
-    <div className={`art-stage bv-pul-stage${showDockedRail ? " has-rail" : ""}`} ref={wrapRef}>
+    <div className={`art-stage bv-pul-stage${canDockRail && isPinned ? " has-rail" : ""}`} ref={wrapRef}>
       <div className="bv-pul-main" ref={mainRef}>
         <canvas
           ref={canvasRef}
@@ -892,32 +878,20 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
               </span>
             )}
           </div>
-
-          {canDockRail && (
-            <button
-              type="button"
-              className="bv-pul-rail-toggle"
-              aria-pressed={!railCollapsed}
-              title={railCollapsed ? "Show right inspector panel" : "Hide right inspector panel for full-bleed view"}
-              onClick={() => setRailCollapsed((c) => !c)}
-            >
-              {railCollapsed ? "Inspector ◂" : "Hide panel ▸"}
-            </button>
-          )}
         </div>
 
-        {/* Floating detail panel on compact viewports or when the right rail is collapsed */}
-        {!showDockedRail && focusedRow && activeIndex !== null && activeSlot !== null ? (
+        {/* Floating detail panel on narrow/compact viewports only (shown on click) */}
+        {!canDockRail && isPinned && pinnedRow && pinnedIdx !== null && pinnedActiveSlot !== null && (
           <PulsarInspector
-            row={focusedRow}
-            rowIndex={activeIndex}
+            row={pinnedRow}
+            rowIndex={pinnedIdx}
             allRows={series.days}
-            activeSlot={activeSlot}
+            activeSlot={pinnedActiveSlot}
             grain={grain}
             scale={scale}
             ceiling={series.summary.ceiling}
             loadedRowCount={loadedRowCount}
-            isPinned={isPinned}
+            isPinned
             observer={observer}
             onSelectSlot={(slot) => {
               setPinnedSlot(slot);
@@ -931,14 +905,6 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
               setHoverSlot(null);
             }}
           />
-        ) : (
-          !showDockedRail &&
-          !compact &&
-          series.days.length > 0 && (
-            <div className="bv-pul-hint" aria-hidden="true">
-              Hover ridge · Click to pin &amp; inspect
-            </div>
-          )
         )}
 
         {isEmpty && (
@@ -974,51 +940,36 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
         />
       </div>
 
-      {/* Docked right-hand editorial inspector rail on desktop viewports */}
-      {showDockedRail && (
-        <div className="bv-pul-rail">
-          {focusedRow && activeIndex !== null && activeSlot !== null ? (
-            <PulsarInspector
-              docked
-              row={focusedRow}
-              rowIndex={activeIndex}
-              allRows={series.days}
-              activeSlot={activeSlot}
-              grain={grain}
-              scale={scale}
-              ceiling={series.summary.ceiling}
-              loadedRowCount={loadedRowCount}
-              isPinned={isPinned}
-              observer={observer}
-              onSelectSlot={(slot) => {
-                setPinnedSlot(slot);
-                setHoverSlot(slot);
-              }}
-              onUnpin={() => {
-                unclickSuppressIdxRef.current = pinnedIdx;
-                setPinnedIdx(null);
-                setPinnedSlot(null);
-                setHoverIdx(null);
-                setHoverSlot(null);
-              }}
-            />
-          ) : (
-            <PulsarOverview
-              days={series.days}
-              grain={grain}
-              scale={scale}
-              dateRangeLabel={series.summary.dateRangeLabel}
-              totalMessages={series.summary.totalMessages}
-              avgPerRow={series.summary.avgPerRow}
-              onPreviewRow={setListPreviewIdx}
-              onPinRow={(idx, slot) => {
-                unclickSuppressIdxRef.current = null;
-                setPinnedIdx(idx);
-                setPinnedSlot(slot);
-                setHoverIdx(idx);
-                setHoverSlot(slot);
-              }}
-            />
+      {/* Animated right detail rail on desktop: completely hidden on load/hover, slides in on click */}
+      {canDockRail && (
+        <div className={`bv-pul-rail${isPinned ? " open" : ""}`} aria-hidden={!isPinned}>
+          {isPinned && pinnedRow && pinnedIdx !== null && pinnedActiveSlot !== null && (
+            <div className="bv-pul-rail-inner" key={pinnedRow.start}>
+              <PulsarInspector
+                docked
+                row={pinnedRow}
+                rowIndex={pinnedIdx}
+                allRows={series.days}
+                activeSlot={pinnedActiveSlot}
+                grain={grain}
+                scale={scale}
+                ceiling={series.summary.ceiling}
+                loadedRowCount={loadedRowCount}
+                isPinned
+                observer={observer}
+                onSelectSlot={(slot) => {
+                  setPinnedSlot(slot);
+                  setHoverSlot(slot);
+                }}
+                onUnpin={() => {
+                  unclickSuppressIdxRef.current = pinnedIdx;
+                  setPinnedIdx(null);
+                  setPinnedSlot(null);
+                  setHoverIdx(null);
+                  setHoverSlot(null);
+                }}
+              />
+            </div>
           )}
         </div>
       )}

@@ -6108,15 +6108,44 @@ var PULSAR_CSS = `
   overflow: hidden;
 }
 .buzz-vizz .bv-pul-rail {
-  flex: 0 0 336px;
-  width: 336px;
+  flex: 0 0 0px;
+  width: 0;
   height: 100%;
-  border-left: 1px solid var(--pul-border);
+  border-left: 1px solid transparent;
   background: var(--pul-rail-bg);
-  overflow-y: auto;
-  padding: 14px 15px 56px;
+  overflow: hidden;
+  opacity: 0;
+  pointer-events: none;
   box-sizing: border-box;
   z-index: 2;
+  transition:
+    flex-basis 280ms cubic-bezier(0.22, 1, 0.36, 1),
+    width 280ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 220ms ease,
+    border-color 220ms ease;
+}
+.buzz-vizz .bv-pul-rail.open {
+  flex: 0 0 336px;
+  width: 336px;
+  border-left-color: var(--pul-border);
+  overflow-y: auto;
+  overflow-x: hidden;
+  opacity: 1;
+  pointer-events: auto;
+}
+.buzz-vizz .bv-pul-rail-inner {
+  width: 336px;
+  padding: 14px 15px 56px;
+  box-sizing: border-box;
+  animation: bv-pul-rail-in 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+@keyframes bv-pul-rail-in {
+  from { opacity: 0; transform: translateX(18px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+@keyframes bv-pul-card-in {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
 }
 .buzz-vizz .bv-pul-canvas {
   cursor: crosshair;
@@ -6250,6 +6279,9 @@ var PULSAR_CSS = `
 .buzz-vizz .bv-pul-inspector.pinned {
   pointer-events: auto;
   border-color: var(--pul-accent-line);
+}
+.buzz-vizz .bv-pul-inspector:not(.docked) {
+  animation: bv-pul-card-in 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 .buzz-vizz .bv-pul-inspector.docked {
   position: static;
@@ -7290,10 +7322,15 @@ var PULSAR_CSS = `
 }
 @media (prefers-reduced-motion: reduce) {
   .buzz-vizz .bv-pul-empty-line,
+  .buzz-vizz .bv-pul-rail-inner,
+  .buzz-vizz .bv-pul-inspector:not(.docked),
   .buzz-vizz .bv-gal-pul-a,
   .buzz-vizz .bv-gal-pul-b,
   .buzz-vizz .bv-gal-pul-beacon {
     animation: none;
+  }
+  .buzz-vizz .bv-pul-rail {
+    transition: none;
   }
 }
 
@@ -21036,249 +21073,6 @@ function PulsarInspector({ row, rowIndex, allRows, activeSlot, grain, scale, cei
 		}), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-hbar-lbl" }, prof.name, v.isAgent && /* @__PURE__ */ React.createElement("span", { className: "bv-pul-voice-tag" }, "AI")), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-hbar-val" }, v.count));
 	})))) : null), !isPinned && !row.isPending && /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-foot" }, "Click ridge to pin & inspect"));
 }
-/**
-* Tufte sparkline & small-multiple overview when no ridge is hovered/pinned:
-* macro People vs. Agents trajectory sparkline, 7×24 circadian heatmap matrix (or 24h dual cadence),
-* all-time peak 5m burst, overall voice ratio, and Top 5 busiest rows with miniature inline waveforms.
-*/
-function PulsarOverview({ days, grain, scale, dateRangeLabel, totalMessages, avgPerRow, onPinRow, onPreviewRow }) {
-	const agg = React.useMemo(() => {
-		let humanTotal = 0;
-		let agentTotal = 0;
-		let loadedRows = 0;
-		let peakRowIdx = -1;
-		let peakSlot = 0;
-		let peakCount = 0;
-		let maxRowTotal = 1;
-		const heatmap = Array.from({ length: 7 }, () => /* @__PURE__ */ new Uint32Array(24));
-		const hourHuman = /* @__PURE__ */ new Uint32Array(24);
-		const hourAgent = /* @__PURE__ */ new Uint32Array(24);
-		const ranked = [];
-		for (let i = 0; i < days.length; i++) {
-			const r = days[i];
-			if (r.isPending) continue;
-			if (r.total > 0) {
-				loadedRows++;
-				ranked.push({
-					idx: i,
-					row: r
-				});
-				if (r.total > maxRowTotal) maxRowTotal = r.total;
-			}
-			humanTotal += r.humanTotal;
-			agentTotal += r.agentTotal;
-			if (r.peakCount > peakCount) {
-				peakCount = r.peakCount;
-				peakRowIdx = i;
-				peakSlot = r.peakSlot;
-			}
-			if (grain === "week") for (let d = 0; d < 7; d++) {
-				const dayOffset = d * DAY_SLOTS;
-				for (let h = 0; h < 24; h++) {
-					const hStart = dayOffset + h * 12;
-					let sum = 0;
-					for (let k = 0; k < 12; k++) sum += r.counts[hStart + k] ?? 0;
-					heatmap[d][h] += sum;
-				}
-			}
-			else for (let h = 0; h < 24; h++) {
-				const hStart = h * 12;
-				let hSum = 0;
-				let aSum = 0;
-				for (let k = 0; k < 12; k++) {
-					hSum += r.humanCounts[hStart + k] ?? 0;
-					aSum += r.agentCounts[hStart + k] ?? 0;
-				}
-				hourHuman[h] += hSum;
-				hourAgent[h] += aSum;
-			}
-		}
-		let maxHeat = 1;
-		for (let d = 0; d < 7; d++) for (let h = 0; h < 24; h++) if (heatmap[d][h] > maxHeat) maxHeat = heatmap[d][h];
-		let maxHour = 1;
-		for (let h = 0; h < 24; h++) {
-			const s = hourHuman[h] + hourAgent[h];
-			if (s > maxHour) maxHour = s;
-		}
-		const macroW = 290;
-		const macroH = 44;
-		const padX = 2;
-		const baseY = 40;
-		const usableW = 286;
-		const usableH = 36;
-		const totalPts = [];
-		const humanPts = [];
-		const agentPts = [];
-		for (let i = 0; i < days.length; i++) {
-			const r = days[i];
-			const x = padX + (days.length > 1 ? i / (days.length - 1) : .5) * usableW;
-			const yTot = baseY - (r.isPending ? 0 : r.total / maxRowTotal * usableH);
-			const yHum = baseY - (r.isPending ? 0 : r.humanTotal / maxRowTotal * usableH);
-			const yAgt = baseY - (r.isPending ? 0 : r.agentTotal / maxRowTotal * usableH);
-			totalPts.push(`${x.toFixed(1)},${yTot.toFixed(1)}`);
-			humanPts.push(`${x.toFixed(1)},${yHum.toFixed(1)}`);
-			agentPts.push(`${x.toFixed(1)},${yAgt.toFixed(1)}`);
-		}
-		const totalLine = totalPts.length > 0 ? `M ${totalPts.join(" L ")}` : "";
-		const totalArea = totalPts.length > 0 ? `${totalLine} L ${288 .toFixed(1)},${baseY} L ${padX},${baseY} Z` : "";
-		const humanLine = humanPts.length > 0 ? `M ${humanPts.join(" L ")}` : "";
-		const agentLine = agentPts.length > 0 ? `M ${agentPts.join(" L ")}` : "";
-		const avgY = baseY - avgPerRow / maxRowTotal * usableH;
-		const hourW = 290;
-		const hourH = 42;
-		const hourHumanPath = buildSparklinePath(hourHuman, 0, 24, 24, hourW, hourH, maxHour, "linear", 2, 4, 4);
-		const hourAgentPath = buildSparklinePath(hourAgent, 0, 24, 24, hourW, hourH, maxHour, "linear", 2, 4, 4);
-		ranked.sort((a, b) => b.row.total - a.row.total);
-		const topRows = ranked.slice(0, 5).map(({ idx, row }) => {
-			const mini = buildSparklinePath(row.counts, 0, row.slotCount, 48, 64, 16, Math.max(1, row.peakCount), scale, 1, 2, 2);
-			return {
-				idx,
-				row,
-				sparkLine: mini.line,
-				sparkArea: mini.area
-			};
-		});
-		const totalMix = humanTotal + agentTotal;
-		const humanPct = totalMix > 0 ? Math.round(humanTotal / totalMix * 100) : 0;
-		const agentPct = totalMix > 0 ? 100 - humanPct : 0;
-		return {
-			humanTotal,
-			agentTotal,
-			humanPct,
-			agentPct,
-			loadedRows,
-			peakRowIdx,
-			peakRow: peakRowIdx >= 0 ? days[peakRowIdx] : null,
-			peakSlot,
-			peakCount,
-			heatmap,
-			maxHeat,
-			hourW,
-			hourH,
-			hourHumanLine: hourHumanPath.line,
-			hourAgentLine: hourAgentPath.line,
-			macroW,
-			macroH,
-			baseY,
-			padX,
-			totalArea,
-			humanLine,
-			agentLine,
-			avgY,
-			topRows
-		};
-	}, [
-		days,
-		grain,
-		scale,
-		avgPerRow
-	]);
-	const unit = grain === "week" ? "week" : "day";
-	return /* @__PURE__ */ React.createElement("aside", {
-		className: "bv-pul-inspector docked overview",
-		"aria-label": "Overview"
-	}, /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-top" }, /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-title-group" }, /* @__PURE__ */ React.createElement("strong", { className: "bv-pul-insp-date" }, "Overview"), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-insp-rank" }, dateRangeLabel, agg.loadedRows > 0 && ` · ${formatCompactCount(Math.round(avgPerRow))}/${unit} avg`)), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-ov-badge" }, days.length, " ", days.length === 1 ? unit : `${unit}s`)), days.length > 1 && /* @__PURE__ */ React.createElement("div", {
-		className: "bv-pul-ov-sec",
-		"aria-label": "Volume over time"
-	}, /* @__PURE__ */ React.createElement("div", { className: "bv-pul-drill-head" }, /* @__PURE__ */ React.createElement("span", null, "VOLUME OVER TIME"), /* @__PURE__ */ React.createElement("span", null, "people · agents")), /* @__PURE__ */ React.createElement("svg", {
-		className: "bv-pul-insp-osc",
-		viewBox: `0 0 ${agg.macroW} ${agg.macroH}`,
-		preserveAspectRatio: "none",
-		role: "img",
-		"aria-label": "People and agents volume over time"
-	}, /* @__PURE__ */ React.createElement("line", {
-		x1: agg.padX,
-		y1: agg.avgY,
-		x2: agg.macroW - agg.padX,
-		y2: agg.avgY,
-		className: "bv-pul-spark-avg"
-	}), /* @__PURE__ */ React.createElement("line", {
-		x1: agg.padX,
-		y1: agg.baseY,
-		x2: agg.macroW - agg.padX,
-		y2: agg.baseY,
-		className: "bv-pul-osc-base"
-	}), agg.totalArea && /* @__PURE__ */ React.createElement("path", {
-		d: agg.totalArea,
-		className: "bv-pul-osc-area"
-	}), agg.humanLine && /* @__PURE__ */ React.createElement("path", {
-		d: agg.humanLine,
-		className: "bv-pul-osc-human"
-	}), agg.agentLine && /* @__PURE__ */ React.createElement("path", {
-		d: agg.agentLine,
-		className: "bv-pul-osc-agent"
-	}))), agg.peakRow && agg.peakCount > 0 && /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-hero" }, /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-hero-left" }, /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-time-row" }, /* @__PURE__ */ React.createElement("span", { className: "bv-pul-insp-peak-badge" }, "PEAK 5 MIN")), /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-time" }, agg.peakRow.labelShort, " · ", formatSlotTime(agg.peakSlot, grain)), /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-sub" }, (agg.peakCount / 5).toFixed(1), "/min", /* @__PURE__ */ React.createElement("span", { className: "bv-pul-sep" }, "·"), /* @__PURE__ */ React.createElement("button", {
-		type: "button",
-		className: "bv-pul-insp-link",
-		onClick: () => onPinRow(agg.peakRowIdx, agg.peakSlot)
-	}, "Inspect ↗"))), /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-big" }, /* @__PURE__ */ React.createElement("strong", null, agg.peakCount.toLocaleString()), /* @__PURE__ */ React.createElement("span", null, "msgs"))), /* @__PURE__ */ React.createElement("div", { className: "bv-pul-ov-sec" }, /* @__PURE__ */ React.createElement("div", { className: "bv-pul-drill-head" }, /* @__PURE__ */ React.createElement("span", null, "ACTIVITY BY HOUR"), /* @__PURE__ */ React.createElement("span", null, totalMessages.toLocaleString(), " msgs")), grain === "week" ? /* @__PURE__ */ React.createElement("div", {
-		className: "bv-pul-heat-wrap",
-		"aria-label": "Hourly activity across the week"
-	}, /* @__PURE__ */ React.createElement("div", { className: "bv-pul-heat-grid" }, WEEKDAY_SHORT.map((lbl, dIdx) => /* @__PURE__ */ React.createElement("div", {
-		key: lbl,
-		className: "bv-pul-heat-row"
-	}, /* @__PURE__ */ React.createElement("span", { className: "bv-pul-heat-lbl" }, lbl.slice(0, 2)), /* @__PURE__ */ React.createElement("div", { className: "bv-pul-heat-cells" }, Array.from({ length: 24 }, (_, h) => {
-		const val = agg.heatmap[dIdx][h] ?? 0;
-		const intensity = val > 0 ? Math.pow(val / agg.maxHeat, .58) : 0;
-		return /* @__PURE__ */ React.createElement("span", {
-			key: h,
-			className: `bv-pul-heat-cell${intensity > .72 ? " hot" : ""}`,
-			style: { opacity: val > 0 ? Number((.14 + intensity * .86).toFixed(2)) : .05 },
-			title: `${lbl} ${String(h).padStart(2, "0")}:00–${String((h + 1) % 24).padStart(2, "0")}:00 · ${val.toLocaleString()} msgs`
-		});
-	}))))), /* @__PURE__ */ React.createElement("div", { className: "bv-pul-heat-axis" }, /* @__PURE__ */ React.createElement("span", null, "00h"), /* @__PURE__ */ React.createElement("span", null, "06h"), /* @__PURE__ */ React.createElement("span", null, "12h"), /* @__PURE__ */ React.createElement("span", null, "18h"), /* @__PURE__ */ React.createElement("span", null, "24h"))) : /* @__PURE__ */ React.createElement("svg", {
-		className: "bv-pul-insp-osc",
-		viewBox: `0 0 ${agg.hourW} ${agg.hourH}`,
-		preserveAspectRatio: "none",
-		"aria-label": "Hourly activity across the day"
-	}, /* @__PURE__ */ React.createElement("line", {
-		x1: 2,
-		y1: agg.hourH - 4,
-		x2: agg.hourW - 2,
-		y2: agg.hourH - 4,
-		className: "bv-pul-osc-base"
-	}), /* @__PURE__ */ React.createElement("path", {
-		d: agg.hourHumanLine,
-		className: "bv-pul-osc-human"
-	}), /* @__PURE__ */ React.createElement("path", {
-		d: agg.hourAgentLine,
-		className: "bv-pul-osc-agent"
-	}))), totalMessages > 0 && /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-stats" }, /* @__PURE__ */ React.createElement("div", { className: "bv-pul-ratio" }, /* @__PURE__ */ React.createElement("div", {
-		className: "bv-pul-ratio-bar",
-		"aria-hidden": "true"
-	}, /* @__PURE__ */ React.createElement("span", {
-		className: "bv-pul-ratio-h",
-		style: { width: `${agg.humanPct}%` }
-	}), /* @__PURE__ */ React.createElement("span", {
-		className: "bv-pul-ratio-a",
-		style: { width: `${agg.agentPct}%` }
-	})), /* @__PURE__ */ React.createElement("div", { className: "bv-pul-ratio-lbls" }, /* @__PURE__ */ React.createElement("span", null, "People ", /* @__PURE__ */ React.createElement("strong", null, agg.humanPct, "%"), " (", formatCompactCount(agg.humanTotal), ")"), /* @__PURE__ */ React.createElement("span", null, "Agents ", /* @__PURE__ */ React.createElement("strong", null, agg.agentPct, "%"), " (", formatCompactCount(agg.agentTotal), ")")))), agg.topRows.length > 0 && /* @__PURE__ */ React.createElement("div", { className: "bv-pul-ov-sec bv-pul-ov-top" }, /* @__PURE__ */ React.createElement("div", { className: "bv-pul-drill-head" }, /* @__PURE__ */ React.createElement("span", null, "BUSIEST ", grain === "week" ? "WEEKS" : "DAYS"), /* @__PURE__ */ React.createElement("span", null, "click to pin")), /* @__PURE__ */ React.createElement("div", {
-		className: "bv-pul-top-list",
-		onPointerLeave: () => onPreviewRow(null)
-	}, agg.topRows.map(({ idx, row, sparkLine, sparkArea }, rankIdx) => /* @__PURE__ */ React.createElement("button", {
-		key: row.start,
-		type: "button",
-		className: "bv-pul-top-item",
-		onPointerEnter: () => onPreviewRow(idx),
-		onFocus: () => onPreviewRow(idx),
-		onBlur: () => onPreviewRow(null),
-		onClick: () => {
-			onPreviewRow(null);
-			onPinRow(idx, row.peakSlot);
-		}
-	}, /* @__PURE__ */ React.createElement("span", { className: "bv-pul-top-rank" }, "#", rankIdx + 1), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-top-lbl" }, row.labelShort), /* @__PURE__ */ React.createElement("svg", {
-		className: "bv-pul-top-spark",
-		viewBox: "0 0 64 16",
-		preserveAspectRatio: "none",
-		"aria-hidden": "true"
-	}, /* @__PURE__ */ React.createElement("path", {
-		d: sparkArea,
-		className: "bv-pul-osc-area"
-	}), /* @__PURE__ */ React.createElement("path", {
-		d: sparkLine,
-		className: "bv-pul-osc-line"
-	})), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-top-val" }, formatCompactCount(row.total)))))), /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-foot" }, "Hover any ridge · Click to pin"));
-}
 // src/art-pulsar-renderer.ts
 var DARK_PALETTE = {
 	bg: "#050506",
@@ -21292,7 +21086,6 @@ var DARK_PALETTE = {
 	accentRgb: "255, 212, 0",
 	accentSoft: "rgba(255, 212, 0, 0.34)",
 	grid: "rgba(244, 244, 248, 0.075)",
-	focusFill: "rgba(255, 212, 0, 0.1)",
 	crosshair: "rgba(255, 212, 0, 0.48)",
 	penCore: "#ffffff"
 };
@@ -21308,7 +21101,6 @@ var LIGHT_PALETTE = {
 	accentRgb: "181, 116, 0",
 	accentSoft: "rgba(181, 116, 0, 0.3)",
 	grid: "rgba(20, 20, 22, 0.085)",
-	focusFill: "rgba(181, 116, 0, 0.1)",
 	crosshair: "rgba(181, 116, 0, 0.48)",
 	penCore: "#fff8dc"
 };
@@ -21632,14 +21424,6 @@ function renderPulsarCanvas(params) {
 		ctx.fillStyle = palette.bg;
 		ctx.fill();
 		ctx.restore();
-		if (isFocused) {
-			ctx.save();
-			traceRidgePolyline(ctx, geom.xs, geom.ys, geom.len);
-			closeRidgeToBaseline(ctx, layout, geom.baseY, 0);
-			ctx.fillStyle = palette.focusFill;
-			ctx.fill();
-			ctx.restore();
-		}
 		const activeStrokeColor = isFocused ? palette.accent : day.isPending && cursorSec === null ? palette.inkPending : day.isCurrent ? palette.todayInk : day.isWeekend ? palette.inkWeekend : palette.ink;
 		const activeStrokeWidth = isFocused ? 1.9 : day.isPending && cursorSec === null ? .85 : day.isCurrent ? 1.35 : day.isWeekend ? .9 : 1.08;
 		ctx.save();
@@ -21931,8 +21715,6 @@ function PulsarVignette({ observer, compact = false, onControls }) {
 	const [hoverSlot, setHoverSlot] = React.useState(null);
 	const [pinnedIdx, setPinnedIdx] = React.useState(null);
 	const [pinnedSlot, setPinnedSlot] = React.useState(null);
-	const [listPreviewIdx, setListPreviewIdx] = React.useState(null);
-	const [railCollapsed, setRailCollapsed] = React.useState(false);
 	const [stageWidth, setStageWidth] = React.useState(() => compact ? 420 : 1120);
 	const [size, setSize] = React.useState({
 		w: 800,
@@ -22122,7 +21904,7 @@ function PulsarVignette({ observer, compact = false, onControls }) {
 		if (outer) ro.observe(outer);
 		if (main) ro.observe(main);
 		return () => ro.disconnect();
-	}, [railCollapsed]);
+	}, []);
 	const series = React.useMemo(() => buildPulsarSeries({
 		historyDays,
 		todayRow,
@@ -22146,16 +21928,13 @@ function PulsarVignette({ observer, compact = false, onControls }) {
 	React.useEffect(() => {
 		setPinnedIdx((cur) => cur !== null && cur >= series.days.length ? null : cur);
 		setHoverIdx((cur) => cur !== null && cur >= series.days.length ? null : cur);
-		setListPreviewIdx((cur) => cur !== null && cur >= series.days.length ? null : cur);
 	}, [series.days.length]);
 	const isPinned = pinnedIdx !== null && series.days[pinnedIdx] !== void 0;
-	const activeIndex = isPinned ? pinnedIdx : hoverIdx;
-	const focusedRow = activeIndex !== null ? series.days[activeIndex] ?? null : null;
-	const activeSlot = focusedRow ? isPinned ? pinnedSlot !== null ? pinnedSlot : focusedRow.peakSlot : hoverSlot !== null ? hoverSlot : focusedRow.peakSlot : null;
-	const canvasFocusIndex = activeIndex !== null ? activeIndex : listPreviewIdx !== null && series.days[listPreviewIdx] ? listPreviewIdx : null;
-	const canvasFocusSlot = activeIndex !== null ? activeSlot : canvasFocusIndex !== null ? series.days[canvasFocusIndex]?.peakSlot ?? null : null;
+	const pinnedRow = isPinned ? series.days[pinnedIdx] : null;
+	const pinnedActiveSlot = pinnedRow ? pinnedSlot !== null ? pinnedSlot : pinnedRow.peakSlot : null;
+	const canvasFocusIndex = isPinned ? pinnedIdx : hoverIdx;
+	const canvasFocusSlot = isPinned ? pinnedActiveSlot : hoverIdx !== null && series.days[hoverIdx] ? hoverSlot !== null ? hoverSlot : series.days[hoverIdx].peakSlot : null;
 	const canDockRail = !compact && stageWidth >= 880;
-	const showDockedRail = canDockRail && !railCollapsed;
 	const loadedRowCount = React.useMemo(() => series.days.filter((d) => !d.isPending && d.total > 0).length, [series.days]);
 	const drawFrame = React.useCallback(() => {
 		const cv = canvasRef.current;
@@ -22524,7 +22303,7 @@ function PulsarVignette({ observer, compact = false, onControls }) {
 	const isEmpty = series.days.length === 0 || series.days.length === 1 && series.summary.totalMessages === 0 && (isLoadingHistory || todayLoading);
 	const unitLabel = grain === "week" ? series.summary.rowCount === 1 ? "week" : "weeks" : series.summary.rowCount === 1 ? "day" : "days";
 	return /* @__PURE__ */ React.createElement("div", {
-		className: `art-stage bv-pul-stage${showDockedRail ? " has-rail" : ""}`,
+		className: `art-stage bv-pul-stage${canDockRail && isPinned ? " has-rail" : ""}`,
 		ref: wrapRef
 	}, /* @__PURE__ */ React.createElement("div", {
 		className: "bv-pul-main",
@@ -22557,22 +22336,16 @@ function PulsarVignette({ observer, compact = false, onControls }) {
 			fontSize: 10
 		},
 		onClick: () => void dayHistory.ensure()
-	}, "Retry"))), canDockRail && /* @__PURE__ */ React.createElement("button", {
-		type: "button",
-		className: "bv-pul-rail-toggle",
-		"aria-pressed": !railCollapsed,
-		title: railCollapsed ? "Show right inspector panel" : "Hide right inspector panel for full-bleed view",
-		onClick: () => setRailCollapsed((c) => !c)
-	}, railCollapsed ? "Inspector ◂" : "Hide panel ▸")), !showDockedRail && focusedRow && activeIndex !== null && activeSlot !== null ? /* @__PURE__ */ React.createElement(PulsarInspector, {
-		row: focusedRow,
-		rowIndex: activeIndex,
+	}, "Retry")))), !canDockRail && isPinned && pinnedRow && pinnedIdx !== null && pinnedActiveSlot !== null && /* @__PURE__ */ React.createElement(PulsarInspector, {
+		row: pinnedRow,
+		rowIndex: pinnedIdx,
 		allRows: series.days,
-		activeSlot,
+		activeSlot: pinnedActiveSlot,
 		grain,
 		scale,
 		ceiling: series.summary.ceiling,
 		loadedRowCount,
-		isPinned,
+		isPinned: true,
 		observer,
 		onSelectSlot: (slot) => {
 			setPinnedSlot(slot);
@@ -22585,10 +22358,7 @@ function PulsarVignette({ observer, compact = false, onControls }) {
 			setHoverIdx(null);
 			setHoverSlot(null);
 		}
-	}) : !showDockedRail && !compact && series.days.length > 0 && /* @__PURE__ */ React.createElement("div", {
-		className: "bv-pul-hint",
-		"aria-hidden": "true"
-	}, "Hover ridge · Click to pin & inspect"), isEmpty && /* @__PURE__ */ React.createElement("div", {
+	}), isEmpty && /* @__PURE__ */ React.createElement("div", {
 		className: "bv-pul-empty",
 		role: "status"
 	}, /* @__PURE__ */ React.createElement("div", { className: "bv-pul-empty-line" }), /* @__PURE__ */ React.createElement("div", { className: "bv-pul-empty-copy" }, isLoadingHistory || todayLoading ? grain === "week" ? "Reading weekly relay pulses…" : "Reading daily relay pulses…" : "Waiting for kind 9 messages on the relay…")), /* @__PURE__ */ React.createElement(NostrCard, {
@@ -22599,17 +22369,23 @@ function PulsarVignette({ observer, compact = false, onControls }) {
 			name: "Chat messages",
 			note: grain === "week" ? "2,016 five-minute buckets per calendar week (Sun → Sat)" : "288 five-minute buckets per day"
 		}]
-	})), showDockedRail && /* @__PURE__ */ React.createElement("div", { className: "bv-pul-rail" }, focusedRow && activeIndex !== null && activeSlot !== null ? /* @__PURE__ */ React.createElement(PulsarInspector, {
+	})), canDockRail && /* @__PURE__ */ React.createElement("div", {
+		className: `bv-pul-rail${isPinned ? " open" : ""}`,
+		"aria-hidden": !isPinned
+	}, isPinned && pinnedRow && pinnedIdx !== null && pinnedActiveSlot !== null && /* @__PURE__ */ React.createElement("div", {
+		className: "bv-pul-rail-inner",
+		key: pinnedRow.start
+	}, /* @__PURE__ */ React.createElement(PulsarInspector, {
 		docked: true,
-		row: focusedRow,
-		rowIndex: activeIndex,
+		row: pinnedRow,
+		rowIndex: pinnedIdx,
 		allRows: series.days,
-		activeSlot,
+		activeSlot: pinnedActiveSlot,
 		grain,
 		scale,
 		ceiling: series.summary.ceiling,
 		loadedRowCount,
-		isPinned,
+		isPinned: true,
 		observer,
 		onSelectSlot: (slot) => {
 			setPinnedSlot(slot);
@@ -22622,22 +22398,7 @@ function PulsarVignette({ observer, compact = false, onControls }) {
 			setHoverIdx(null);
 			setHoverSlot(null);
 		}
-	}) : /* @__PURE__ */ React.createElement(PulsarOverview, {
-		days: series.days,
-		grain,
-		scale,
-		dateRangeLabel: series.summary.dateRangeLabel,
-		totalMessages: series.summary.totalMessages,
-		avgPerRow: series.summary.avgPerRow,
-		onPreviewRow: setListPreviewIdx,
-		onPinRow: (idx, slot) => {
-			unclickSuppressIdxRef.current = null;
-			setPinnedIdx(idx);
-			setPinnedSlot(slot);
-			setHoverIdx(idx);
-			setHoverSlot(slot);
-		}
-	})));
+	}))));
 }
 // src/gallery/thumbnails.tsx
 function animClass(motion, cls) {

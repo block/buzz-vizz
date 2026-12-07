@@ -23,7 +23,6 @@ export type PulsarPalette = {
   accentRgb: string;
   accentSoft: string;
   grid: string;
-  focusFill: string;
   crosshair: string;
   penCore: string;
 };
@@ -40,7 +39,6 @@ export const DARK_PALETTE: PulsarPalette = {
   accentRgb: "255, 212, 0",
   accentSoft: "rgba(255, 212, 0, 0.34)",
   grid: "rgba(244, 244, 248, 0.075)",
-  focusFill: "rgba(255, 212, 0, 0.1)",
   crosshair: "rgba(255, 212, 0, 0.48)",
   penCore: "#ffffff",
 };
@@ -57,7 +55,6 @@ export const LIGHT_PALETTE: PulsarPalette = {
   accentRgb: "181, 116, 0",
   accentSoft: "rgba(181, 116, 0, 0.3)",
   grid: "rgba(20, 20, 22, 0.085)",
-  focusFill: "rgba(181, 116, 0, 0.1)",
   crosshair: "rgba(181, 116, 0, 0.48)",
   penCore: "#fff8dc",
 };
@@ -575,7 +572,7 @@ export function renderPulsarCanvas(params: PulsarRenderParams): PulsarLayout {
 
     const cursorInsideRow = cursorSec !== null && cursorSec >= rowStart && cursorSec < rowEnd && cursorSec < todayStartSec;
 
-    // 3a. Opaque hidden-line occlusion fill.
+    // 3a. Opaque hidden-line occlusion fill (strictly the exact view background color, including on hover).
     ctx.save();
     traceRidgePolyline(ctx, geom.xs, geom.ys, geom.len);
     closeRidgeToBaseline(ctx, layout, geom.baseY, 1.6);
@@ -583,17 +580,7 @@ export function renderPulsarCanvas(params: PulsarRenderParams): PulsarLayout {
     ctx.fill();
     ctx.restore();
 
-    // 3b. Subtle highlight wash under the focused ridge only.
-    if (isFocused) {
-      ctx.save();
-      traceRidgePolyline(ctx, geom.xs, geom.ys, geom.len);
-      closeRidgeToBaseline(ctx, layout, geom.baseY, 0);
-      ctx.fillStyle = palette.focusFill;
-      ctx.fill();
-      ctx.restore();
-    }
-
-    // 3c. Crisp jagged ridge hairline stroke.
+    // 3b. Crisp jagged ridge hairline stroke.
     const activeStrokeColor = isFocused
       ? palette.accent
       : day.isPending && cursorSec === null
