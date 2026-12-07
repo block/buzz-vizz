@@ -3,6 +3,15 @@ import type { ReactNode } from "react";
 import { React } from "./react";
 import { artPref } from "./art-audio";
 import { BuzzLogo } from "./art-logo";
+import {
+  formatFileSize,
+  formatRecordDuration,
+  isRecordingSupported,
+  revokeClipUrl,
+  triggerClipDownload,
+  ViewVideoRecorder,
+  type RecordedClip,
+} from "./art-recorder";
 import { GalleryHome, getSupportedVizzes, getVizById, isVizSupported, type VizId } from "./gallery";
 import { isHostLightTheme, subscribeHostTheme } from "./host-theme";
 import { useWebGpuSupport } from "./webgpu-support";
@@ -106,8 +115,17 @@ export function BuzzVizzPage({
   }, []);
 
   const root = React.useRef<HTMLDivElement>(null);
+  const stageRef = React.useRef<HTMLDivElement>(null);
   const observerMenuRef = React.useRef<HTMLDivElement>(null);
   const cacheTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const recorderRef = React.useRef<ViewVideoRecorder | null>(null);
+  const recordedClipRef = React.useRef<RecordedClip | null>(null);
+
+  const [recordState, setRecordState] = React.useState<"idle" | "recording" | "saving">("idle");
+  const [recordMs, setRecordMs] = React.useState(0);
+  const [recordedClip, setRecordedClip] = React.useState<RecordedClip | null>(null);
+  const [recordError, setRecordError] = React.useState<string | null>(null);
+  const canRecord = isRecordingSupported();
 
   const observerState = useObserverState();
   const firehose = observerState.firehose;
@@ -122,10 +140,14 @@ export function BuzzVizzPage({
     if (initialVizId) startObserving();
   }, [initialVizId]);
 
-  // Clean up cache-cleared toast timer on unmount.
+  // Clean up cache-cleared toast timer, active recorder, and blob URLs on unmount.
   React.useEffect(() => {
     return () => {
       if (cacheTimerRef.current !== null) clearTimeout(cacheTimerRef.current);
+      recorderRef.current?.abort();
+      recorderRef.current = null;
+      revokeClipUrl(recordedClipRef.current);
+      recordedClipRef.current = null;
     };
   }, []);
 
@@ -181,15 +203,83 @@ export function BuzzVizzPage({
   const rawActiveViz = getVizById(activeVizId);
   const activeViz = rawActiveViz && isVizSupported(rawActiveViz, webgpuState) ? rawActiveViz : undefined;
 
+  const dismissRecordedClip = React.useCallback(() => {
+    revokeClipUrl(recordedClipRef.current);
+    recordedClipRef.current = null;
+    setRecordedClip(null);
+    setRecordError(null);
+  }, []);
+
+  const handleClipReady = React.useCallback((clip: RecordedClip) => {
+    recorderRef.current = null;
+    revokeClipUrl(recordedClipRef.current);
+    recordedClipRef.current = clip;
+    setRecordState("idle");
+    setRecordMs(0);
+    setRecordError(null);
+    setRecordedClip(clip);
+    triggerClipDownload(clip);
+  }, []);
+
+  const stopActiveRecording = React.useCallback(() => {
+    const rec = recorderRef.current;
+    if (!rec) return;
+    setRecordState("saving");
+    void rec
+      .stop()
+      .then((clip) => handleClipReady(clip))
+      .catch((err) => {
+        recorderRef.current = null;
+        setRecordState("idle");
+        setRecordMs(0);
+        setRecordError(err instanceof Error ? err.message : "Could not save recording.");
+      });
+  }, [handleClipReady]);
+
+  const onToggleRecord = React.useCallback(() => {
+    if (recordState === "recording") {
+      stopActiveRecording();
+      return;
+    }
+    if (recordState === "saving" || !activeViz || !stageRef.current) return;
+    dismissRecordedClip();
+    try {
+      const rec = new ViewVideoRecorder();
+      recorderRef.current = rec;
+      setRecordMs(0);
+      setRecordState("recording");
+      rec.start({
+        vizId: activeViz.id,
+        title: activeViz.title,
+        stageEl: stageRef.current,
+        isLight: isLightTheme,
+        onTick: (ms) => setRecordMs(ms),
+        onAutoStop: (clip) => handleClipReady(clip),
+        onError: (msg) => {
+          recorderRef.current = null;
+          setRecordState("idle");
+          setRecordMs(0);
+          setRecordError(msg);
+        },
+      });
+    } catch (err) {
+      recorderRef.current = null;
+      setRecordState("idle");
+      setRecordError(err instanceof Error ? err.message : "Could not start video recording.");
+    }
+  }, [recordState, activeViz, isLightTheme, stopActiveRecording, dismissRecordedClip, handleClipReady]);
+
   const openViz = (id: VizId) => {
     startObserving();
     if (id !== activeVizId) {
+      if (recorderRef.current) stopActiveRecording();
       setControls(null);
       setActiveVizId(id);
     }
   };
 
   const goHome = () => {
+    if (recorderRef.current) stopActiveRecording();
     setObserverMenuOpen(false);
     setControls(null);
     setActiveVizId(null);
@@ -344,6 +434,92 @@ export function BuzzVizzPage({
                 <span className="bv-cache-toast" role="status">
                   Cache cleared
                 </span>
+              )}
+              {canRecord && (
+                <div className="bv-rec-wrap">
+                  <button
+                    type="button"
+                    className={`bv-rec-btn${recordState === "recording" ? " is-recording" : ""}${recordState === "saving" ? " is-saving" : ""}`}
+                    onClick={onToggleRecord}
+                    disabled={recordState === "saving"}
+                    aria-pressed={recordState === "recording"}
+                    aria-label={
+                      recordState === "recording"
+                        ? "Stop recording"
+                        : recordState === "saving"
+                          ? "Saving recording"
+                          : "Record video for sharing"
+                    }
+                    title={
+                      recordState === "recording"
+                        ? "Stop recording and export 16:9 HD clip"
+                        : "Record a 16:9 HD clip ready for X / Twitter"
+                    }
+                  >
+                    <span className="bv-rec-dot" aria-hidden="true" />
+                    {recordState === "recording" ? (
+                      <>
+                        <span className="bv-rec-time">{formatRecordDuration(recordMs)}</span>
+                        <span>Stop</span>
+                      </>
+                    ) : recordState === "saving" ? (
+                      <span>Saving…</span>
+                    ) : (
+                      <span>Record</span>
+                    )}
+                  </button>
+                  {(recordedClip || recordError) && recordState === "idle" && (
+                    <div className="bv-rec-pop" role="status" aria-live="polite">
+                      {recordedClip ? (
+                        <>
+                          <div className="bv-rec-pop-head">
+                            <span className="bv-rec-pop-title">
+                              {recordedClip.formatLabel} · 16:9 HD · {formatRecordDuration(recordedClip.durationMs)} ·{" "}
+                              {formatFileSize(recordedClip.sizeBytes)}
+                              {recordedClip.hasAudio ? " · audio" : ""}
+                            </span>
+                            <button
+                              type="button"
+                              className="bv-rec-pop-close"
+                              aria-label="Dismiss recording notice"
+                              onClick={dismissRecordedClip}
+                            >
+                              ×
+                            </button>
+                          </div>
+                          <div className="bv-rec-pop-sub">
+                            Ready to share on X / Twitter
+                            {!publicMode && " · Tip: turn on Public data to hide names"}
+                          </div>
+                          <div className="bv-rec-pop-actions">
+                            <button
+                              type="button"
+                              className="bv-rec-pop-save"
+                              onClick={() => triggerClipDownload(recordedClip)}
+                            >
+                              Save {recordedClip.formatLabel}
+                            </button>
+                            <span className="bv-rec-pop-file" title={recordedClip.filename}>
+                              {recordedClip.filename}
+                            </span>
+                          </div>
+                        </>
+                      ) : (
+                        <div className="bv-rec-pop-head">
+                          <span className="bv-rec-pop-err">{recordError}</span>
+                          <button
+                            type="button"
+                            className="bv-rec-pop-close"
+                            aria-label="Dismiss recording notice"
+                            onClick={dismissRecordedClip}
+                          >
+                            ×
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
               )}
               <div className="bv-obs-wrap" ref={observerMenuRef}>
                 {!observerState.active ? (
@@ -548,7 +724,7 @@ export function BuzzVizzPage({
             onCloseFullPage={handleCloseFullPage}
           />
         ) : (
-          <div className="art-present" key={`${activeViz.id}:${cacheEpoch}`}>
+          <div className="art-present" ref={stageRef} key={`${activeViz.id}:${cacheEpoch}`}>
             <activeViz.Component
               observer={relayObserver}
               compact={compact}

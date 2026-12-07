@@ -20,6 +20,7 @@ import {
 } from "./art-neighborhoods";
 import { ResonatorAudioEngine } from "./art-resonator-audio";
 import { ResonatorFieldEngine } from "./art-resonator-field-webgpu";
+import { registerActiveCaptureBridge } from "./art-recorder";
 import {
   BRIDGE_KIND_LABELS,
   buildInterpreterSnapshot,
@@ -158,6 +159,7 @@ export function ResonatorVignette({ observer, compact, publicMode = false, onCon
   const stageSizeRef = React.useRef<{ width: number; height: number }>({ width: 960, height: 600 });
   const canvasRef = React.useRef<HTMLCanvasElement>(null);
   const engineRef = React.useRef<ResonatorFieldEngine | null>(null);
+  const frameCbRef = React.useRef<((canvas: HTMLCanvasElement) => void) | null>(null);
   const audioRef = React.useRef<ResonatorAudioEngine | null>(null);
   if (!audioRef.current) audioRef.current = new ResonatorAudioEngine();
   const trackerRef = React.useRef<RelationalTracker | null>(null);
@@ -254,6 +256,7 @@ export function ResonatorVignette({ observer, compact, publicMode = false, onCon
         }
         engine = created;
         engineRef.current = created;
+        created.setFrameCallback?.(frameCbRef.current);
         created.setLightMode(isLightRef.current, true);
         setGpuError(null);
         audioRef.current?.setPaused(pausedRef.current);
@@ -313,6 +316,30 @@ export function ResonatorVignette({ observer, compact, publicMode = false, onCon
       audio.dispose();
       audioRef.current = null;
     };
+  }, []);
+
+  // Register Resonator's synchronous WebGPU frame & spatial audio capture hooks for video export
+  React.useEffect(() => {
+    return registerActiveCaptureBridge("resonator", {
+      fitMode: "cover",
+      getBackgroundColor: () => (isLightRef.current ? "#f6f5f0" : "#020305"),
+      getAudioStream: () => audioRef.current?.getMediaStream() ?? null,
+      getLiveTelemetry: () => {
+        const rate = statsRef.current.timestamps.length / 10;
+        if (rate <= 0) return null;
+        return `${rate >= 10 ? rate.toFixed(0) : rate.toFixed(1)} Nostr events/s`;
+      },
+      subscribeCanvasFrame: (cb) => {
+        frameCbRef.current = cb;
+        engineRef.current?.setFrameCallback?.(cb);
+        return () => {
+          if (frameCbRef.current === cb) {
+            frameCbRef.current = null;
+            engineRef.current?.setFrameCallback?.(null);
+          }
+        };
+      },
+    });
   }, []);
 
   // Load community working neighborhoods once per session so regions mirror real clusters

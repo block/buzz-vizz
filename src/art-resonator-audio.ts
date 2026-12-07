@@ -203,6 +203,7 @@ interface BedNodes {
 export class ResonatorAudioEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
+  private mediaDest: MediaStreamAudioDestinationNode | null = null;
   private dryBus: GainNode | null = null;
   private wetBus: GainNode | null = null;
   private bedBus: GainNode | null = null;
@@ -250,6 +251,25 @@ export class ResonatorAudioEngine {
   /** True when audio is both enabled and actively running (not paused by autoplay policy). */
   get audible(): boolean {
     return !this._disposed && this._enabled && !!this.ctx && this.ctx.state === "running";
+  }
+
+  /**
+   * Returns a live MediaStream tap of Resonator's master audio bus when sound is active,
+   * allowing the video exporter to mux the spatial soundscape into recorded MP4 clips.
+   */
+  getMediaStream(): MediaStream | null {
+    if (!this.audible || !this.ctx || !this.masterGain) return null;
+    if (typeof this.ctx.createMediaStreamDestination !== "function") return null;
+    if (!this.mediaDest) {
+      try {
+        this.mediaDest = this.ctx.createMediaStreamDestination();
+        this.masterGain.connect(this.mediaDest);
+      } catch {
+        this.mediaDest = null;
+        return null;
+      }
+    }
+    return this.mediaDest.stream;
   }
 
   get ready(): boolean {
@@ -1287,6 +1307,7 @@ export class ResonatorAudioEngine {
     this.ctx = null;
     this.bed = null;
     this.masterGain = null;
+    this.mediaDest = null;
     this.dryBus = null;
     this.wetBus = null;
     this.bedBus = null;

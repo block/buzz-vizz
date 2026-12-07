@@ -3518,6 +3518,151 @@ var SHELL_CSS = `
   color: var(--accent, #58a6ff);
   line-height: 1.1;
 }
+@keyframes bvRecPulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.42; transform: scale(0.84); }
+}
+.buzz-vizz .bv-rec-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+.buzz-vizz .bv-rec-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 11px;
+  border-radius: var(--radius-capsule, 999px);
+  border: 1px solid var(--border-standard, var(--border));
+  background: transparent;
+  color: var(--text-subtle, var(--muted));
+  font-family: var(--font-sans, var(--sans));
+  font-size: 11.5px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+.buzz-vizz .bv-rec-btn:hover:not(:disabled) {
+  background: var(--affordance-row-hover, var(--bg-hover));
+  color: var(--text-standard, var(--text));
+}
+.buzz-vizz .bv-rec-btn.is-recording {
+  border-color: rgba(235, 77, 75, 0.58);
+  background: rgba(235, 77, 75, 0.14);
+  color: var(--text-standard, var(--text));
+}
+.buzz-vizz .bv-rec-btn:disabled {
+  opacity: 0.65;
+  cursor: default;
+}
+.buzz-vizz .bv-rec-dot {
+  width: 6.5px;
+  height: 6.5px;
+  border-radius: 50%;
+  background: #e24c4b;
+  opacity: 0.72;
+  flex: none;
+}
+.buzz-vizz .bv-rec-btn:hover .bv-rec-dot {
+  opacity: 1;
+}
+.buzz-vizz .bv-rec-btn.is-recording .bv-rec-dot {
+  opacity: 1;
+  box-shadow: 0 0 8px rgba(235, 77, 75, 0.68);
+  animation: bvRecPulse 1.15s ease-in-out infinite;
+}
+.buzz-vizz .bv-rec-time {
+  font-family: "SF Mono", ui-monospace, Menlo, monospace;
+  font-size: 11px;
+  letter-spacing: 0.02em;
+}
+.buzz-vizz .bv-rec-pop {
+  --bv-pop-radius: var(--radius-row, 1rem);
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  width: 286px;
+  padding: 10px 12px;
+  background: var(--surface-popover, var(--surface-elevated, var(--bg-raised)));
+  border: 1px solid var(--border-standard, var(--border));
+  border-radius: var(--bv-pop-radius);
+  box-shadow: var(--shadow-panel, var(--elevation-popover, 0 12px 32px rgba(0, 0, 0, 0.28)));
+  z-index: 32;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-family: var(--font-sans, var(--sans));
+}
+.buzz-vizz .bv-rec-pop-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.buzz-vizz .bv-rec-pop-title {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--text-standard, var(--text));
+  font-variant-numeric: tabular-nums;
+}
+.buzz-vizz .bv-rec-pop-err {
+  font-size: 11.5px;
+  color: var(--text-danger, var(--bad));
+  line-height: 1.35;
+}
+.buzz-vizz .bv-rec-pop-close {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--text-metadata, var(--muted));
+  font-size: 15px;
+  line-height: 1;
+  padding: 2px 4px;
+  cursor: pointer;
+}
+.buzz-vizz .bv-rec-pop-close:hover {
+  color: var(--text-standard, var(--text));
+}
+.buzz-vizz .bv-rec-pop-sub {
+  font-size: 10.5px;
+  line-height: 1.35;
+  color: var(--text-metadata, var(--muted));
+}
+.buzz-vizz .bv-rec-pop-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 2px;
+}
+.buzz-vizz .bv-rec-pop-save {
+  appearance: none;
+  border: 0;
+  border-radius: 6px;
+  padding: 5px 10px;
+  background: var(--accent, #2f81f7);
+  color: #ffffff;
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.buzz-vizz .bv-rec-pop-save:hover {
+  filter: brightness(1.08);
+}
+.buzz-vizz .bv-rec-pop-file {
+  font-family: "SF Mono", ui-monospace, Menlo, monospace;
+  font-size: 10px;
+  color: var(--text-metadata, var(--muted));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
 .buzz-vizz .bv-fh-dot {
   width: 6px;
   height: 6px;
@@ -9410,6 +9555,468 @@ function BuzzLogo({ className = "art-logo", width = 44, height = 29 } = {}) {
 		mask: `url(#${maskId})`
 	}));
 }
+// src/art-recorder.ts
+var EXPORT_WIDTH = 1280;
+var EXPORT_VIDEO_BPS = 8e6;
+var EXPORT_AUDIO_BPS = 128e3;
+var activeBridges = /* @__PURE__ */ new Map();
+/** Register a visualization's live capture hooks while mounted. */
+function registerActiveCaptureBridge(vizId, bridge) {
+	activeBridges.set(vizId, bridge);
+	return () => {
+		if (activeBridges.get(vizId) === bridge) activeBridges.delete(vizId);
+	};
+}
+function getActiveCaptureBridge(vizId) {
+	return activeBridges.get(vizId);
+}
+var AUDIO_VIDEO_MIME_CANDIDATES = [
+	{
+		mimeType: "video/mp4;codecs=avc1.640028,mp4a.40.2",
+		ext: "mp4",
+		formatLabel: "MP4"
+	},
+	{
+		mimeType: "video/mp4;codecs=avc1.42E01E,mp4a.40.2",
+		ext: "mp4",
+		formatLabel: "MP4"
+	},
+	{
+		mimeType: "video/mp4;codecs=avc1,mp4a.40.2",
+		ext: "mp4",
+		formatLabel: "MP4"
+	},
+	{
+		mimeType: "video/mp4",
+		ext: "mp4",
+		formatLabel: "MP4"
+	},
+	{
+		mimeType: "video/webm;codecs=vp9,opus",
+		ext: "webm",
+		formatLabel: "WebM"
+	},
+	{
+		mimeType: "video/webm;codecs=vp8,opus",
+		ext: "webm",
+		formatLabel: "WebM"
+	},
+	{
+		mimeType: "video/webm",
+		ext: "webm",
+		formatLabel: "WebM"
+	}
+];
+var VIDEO_ONLY_MIME_CANDIDATES = [
+	{
+		mimeType: "video/mp4;codecs=avc1.640028",
+		ext: "mp4",
+		formatLabel: "MP4"
+	},
+	{
+		mimeType: "video/mp4;codecs=avc1.42E01E",
+		ext: "mp4",
+		formatLabel: "MP4"
+	},
+	{
+		mimeType: "video/mp4;codecs=avc1",
+		ext: "mp4",
+		formatLabel: "MP4"
+	},
+	{
+		mimeType: "video/mp4",
+		ext: "mp4",
+		formatLabel: "MP4"
+	},
+	{
+		mimeType: "video/webm;codecs=vp9",
+		ext: "webm",
+		formatLabel: "WebM"
+	},
+	{
+		mimeType: "video/webm;codecs=vp8",
+		ext: "webm",
+		formatLabel: "WebM"
+	},
+	{
+		mimeType: "video/webm",
+		ext: "webm",
+		formatLabel: "WebM"
+	}
+];
+/**
+* Pick the highest-compatibility MIME type for Twitter/X sharing.
+* Strongly prefers H.264 MP4 (native on macOS WKWebView/Safari & modern Chrome)
+* and falls back cleanly to VP9/VP8 WebM.
+*/
+function pickTwitterMimeType(hasAudio) {
+	if (typeof MediaRecorder === "undefined") return null;
+	const list = hasAudio ? AUDIO_VIDEO_MIME_CANDIDATES : VIDEO_ONLY_MIME_CANDIDATES;
+	if (typeof MediaRecorder.isTypeSupported !== "function") return {
+		mimeType: "",
+		ext: "mp4",
+		formatLabel: "MP4"
+	};
+	for (const cand of list) try {
+		if (MediaRecorder.isTypeSupported(cand.mimeType)) return cand;
+	} catch {}
+	return {
+		mimeType: "",
+		ext: "webm",
+		formatLabel: "WebM"
+	};
+}
+function isRecordingSupported() {
+	if (typeof MediaRecorder === "undefined") return false;
+	if (typeof HTMLCanvasElement === "undefined") return false;
+	return typeof HTMLCanvasElement.prototype.captureStream === "function";
+}
+function formatRecordDuration(ms) {
+	const totalSec = Math.max(0, Math.floor(ms / 1e3));
+	const m = Math.floor(totalSec / 60);
+	const s = totalSec % 60;
+	return `${m}:${s < 10 ? "0" : ""}${s}`;
+}
+function formatFileSize(bytes) {
+	if (bytes < 1024) return `${bytes} B`;
+	if (bytes < 1048576) return `${(bytes / 1024).toFixed(0)} KB`;
+	return `${(bytes / 1048576).toFixed(1)} MB`;
+}
+function buildExportFilename(vizId, ext, now = /* @__PURE__ */ new Date()) {
+	const pad = (n) => n < 10 ? `0${n}` : String(n);
+	const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+	return `buzz-${vizId.toLowerCase().replace(/[^a-z0-9-]+/g, "-") || "vizz"}-${stamp}.${ext}`;
+}
+function triggerClipDownload(clip) {
+	if (typeof document === "undefined") return false;
+	try {
+		const a = document.createElement("a");
+		a.href = clip.url;
+		a.download = clip.filename;
+		a.rel = "noopener";
+		a.style.display = "none";
+		document.body.appendChild(a);
+		a.click();
+		document.body.removeChild(a);
+		return true;
+	} catch {
+		return false;
+	}
+}
+function revokeClipUrl(clip) {
+	if (!clip?.url) return;
+	try {
+		URL.revokeObjectURL(clip.url);
+	} catch {}
+}
+function findPrimaryCanvas(stageEl) {
+	const canvases = stageEl.querySelectorAll("canvas");
+	let best = null;
+	let bestArea = 0;
+	canvases.forEach((c) => {
+		const area = (c.width || c.clientWidth || 0) * (c.height || c.clientHeight || 0);
+		if (area >= bestArea) {
+			bestArea = area;
+			best = c;
+		}
+	});
+	return best;
+}
+function findPrimarySvg(stageEl) {
+	const svgs = stageEl.querySelectorAll("svg");
+	let best = null;
+	let bestArea = 0;
+	svgs.forEach((s) => {
+		if (s.classList.contains("corona-defs")) return;
+		const rect = s.getBoundingClientRect();
+		const area = rect.width * rect.height;
+		if (area > bestArea) {
+			bestArea = area;
+			best = s;
+		}
+	});
+	return best;
+}
+function resolveStageBackground(stageEl, isLight) {
+	try {
+		const bg = window.getComputedStyle(stageEl).backgroundColor;
+		if (bg && bg !== "rgba(0, 0, 0, 0)" && bg !== "transparent") return bg;
+	} catch {}
+	return isLight ? "#f6f5f0" : "#0b0d12";
+}
+function drawSourceFitted(ctx, source, srcW, srcH, fitMode) {
+	if (srcW <= 0 || srcH <= 0) return;
+	const pad = fitMode === "contain" ? 28 : 0;
+	const availW = EXPORT_WIDTH - pad * 2;
+	const availH = 720 - pad * 2;
+	const scale = fitMode === "cover" ? Math.max(availW / srcW, availH / srcH) : Math.min(availW / srcW, availH / srcH);
+	const drawW = srcW * scale;
+	const drawH = srcH * scale;
+	const dx = (EXPORT_WIDTH - drawW) * .5;
+	const dy = (720 - drawH) * .5;
+	ctx.drawImage(source, dx, dy, drawW, drawH);
+}
+/**
+* Draw a whisper-quiet architectural Buzz mark & view title in the bottom-left corner
+* of the 1280x720 export frame so shared Twitter clips look clean and intentional.
+*/
+function drawEditorialPlate(ctx, title, telemetry, isLight) {
+	ctx.save();
+	const x = 32;
+	const y = 692;
+	const fg = isLight ? "rgba(18, 28, 46, 0.78)" : "rgba(234, 241, 255, 0.82)";
+	const muted = isLight ? "rgba(38, 52, 74, 0.54)" : "rgba(186, 206, 238, 0.56)";
+	ctx.shadowColor = isLight ? "rgba(246, 245, 240, 0.65)" : "rgba(0, 0, 0, 0.72)";
+	ctx.shadowBlur = 10;
+	ctx.textBaseline = "alphabetic";
+	ctx.font = "600 13px \"SF Mono\", ui-monospace, Menlo, monospace";
+	ctx.fillStyle = fg;
+	const label = `BUZZ · ${title.toUpperCase()}`;
+	ctx.fillText(label, x, y);
+	if (telemetry) {
+		const labelW = ctx.measureText(label).width;
+		ctx.font = "400 12px -apple-system, BlinkMacSystemFont, \"SF Pro Text\", sans-serif";
+		ctx.fillStyle = muted;
+		ctx.fillText(`  ·  ${telemetry}`, x + labelW, y);
+	}
+	ctx.restore();
+}
+/**
+* Resolve CSS custom properties inside a cloned SVG string so standalone SVG -> Image
+* rasterization preserves exact light/dark theme colors (used for Coronagraph).
+*/
+function serializeThemedSvg(svgEl, stageEl) {
+	const clone = svgEl.cloneNode(true);
+	const rect = svgEl.getBoundingClientRect();
+	const w = Math.max(320, Math.round(rect.width || 1280));
+	const h = Math.max(200, Math.round(rect.height || 720));
+	clone.setAttribute("xmlns", "http://www.w3.org/2000/svg");
+	clone.setAttribute("width", String(w));
+	clone.setAttribute("height", String(h));
+	const cs = window.getComputedStyle(stageEl);
+	let xml = new XMLSerializer().serializeToString(clone);
+	xml = xml.replace(/var\(\s*(--[a-zA-Z0-9_-]+)(?:\s*,\s*([^)]+))?\)/g, (_m, name, fallback) => {
+		const resolved = cs.getPropertyValue(name).trim();
+		if (resolved) return resolved;
+		return fallback ? fallback.trim() : "#888888";
+	});
+	return xml;
+}
+var ViewVideoRecorder = class {
+	compositor;
+	ctx2d;
+	recorder = null;
+	chunks = [];
+	stream = null;
+	startedAt = 0;
+	rafId = 0;
+	tickTimer = 0;
+	unsubBridgeFrame = null;
+	lastSvgImage = null;
+	svgRasterizing = false;
+	lastSvgTick = 0;
+	stopPromise = null;
+	resolveStop = null;
+	rejectStop = null;
+	activeOptions = null;
+	mime = {
+		mimeType: "",
+		ext: "mp4",
+		formatLabel: "MP4"
+	};
+	hasAudio = false;
+	stopped = false;
+	constructor() {
+		this.compositor = document.createElement("canvas");
+		this.compositor.width = EXPORT_WIDTH;
+		this.compositor.height = 720;
+		const ctx = this.compositor.getContext("2d");
+		if (!ctx) throw new Error("Could not initialize 2D compositor canvas for recording.");
+		this.ctx2d = ctx;
+	}
+	start(options) {
+		if (!isRecordingSupported()) throw new Error("Video recording is not supported in this browser environment.");
+		this.activeOptions = options;
+		this.stopped = false;
+		this.chunks = [];
+		const bridge = getActiveCaptureBridge(options.vizId);
+		const fitMode = bridge?.fitMode ?? (options.vizId === "resonator" ? "cover" : "contain");
+		const audioStream = bridge?.getAudioStream?.() ?? null;
+		const audioTracks = audioStream ? audioStream.getAudioTracks().filter((t) => t.readyState === "live") : [];
+		this.hasAudio = audioTracks.length > 0;
+		const mime = pickTwitterMimeType(this.hasAudio);
+		if (!mime) throw new Error("No supported MP4 or WebM video encoder found.");
+		this.mime = mime;
+		this.compositeFrame(options, bridge, fitMode);
+		const combinedTracks = [...this.compositor.captureStream(60).getVideoTracks(), ...audioTracks];
+		this.stream = new MediaStream(combinedTracks);
+		const recOptions = { videoBitsPerSecond: EXPORT_VIDEO_BPS };
+		if (mime.mimeType) recOptions.mimeType = mime.mimeType;
+		if (this.hasAudio) recOptions.audioBitsPerSecond = EXPORT_AUDIO_BPS;
+		const recorder = new MediaRecorder(this.stream, recOptions);
+		this.recorder = recorder;
+		recorder.ondataavailable = (ev) => {
+			if (ev.data && ev.data.size > 0) this.chunks.push(ev.data);
+		};
+		recorder.onerror = () => {
+			const err = /* @__PURE__ */ new Error("Video recording encountered an encoding error.");
+			this.cleanupCapture();
+			if (this.rejectStop) this.rejectStop(err);
+			else options.onError?.(err.message);
+		};
+		recorder.onstop = () => {
+			const durationMs = Math.max(250, Date.now() - this.startedAt);
+			const outMime = recorder.mimeType || this.mime.mimeType || (this.mime.ext === "mp4" ? "video/mp4" : "video/webm");
+			const outExt = outMime.toLowerCase().includes("mp4") ? "mp4" : this.mime.ext;
+			const outLabel = outExt === "mp4" ? "MP4" : "WebM";
+			const blob = new Blob(this.chunks, { type: outMime });
+			const clip = {
+				blob,
+				url: URL.createObjectURL(blob),
+				filename: buildExportFilename(options.vizId, outExt),
+				mimeType: outMime,
+				ext: outExt,
+				formatLabel: outLabel,
+				durationMs,
+				sizeBytes: blob.size,
+				width: EXPORT_WIDTH,
+				height: 720,
+				hasAudio: this.hasAudio
+			};
+			this.cleanupCapture();
+			if (this.resolveStop) this.resolveStop(clip);
+			else options.onAutoStop?.(clip);
+		};
+		this.startedAt = Date.now();
+		recorder.start(250);
+		if (bridge?.subscribeCanvasFrame) this.unsubBridgeFrame = bridge.subscribeCanvasFrame((sourceCanvas) => {
+			if (this.stopped) return;
+			this.compositeExplicitCanvas(sourceCanvas, options, bridge, fitMode);
+		});
+		else {
+			const loop = () => {
+				if (this.stopped) return;
+				this.compositeFrame(options, bridge, fitMode);
+				this.rafId = requestAnimationFrame(loop);
+			};
+			this.rafId = requestAnimationFrame(loop);
+		}
+		this.tickTimer = window.setInterval(() => {
+			if (this.stopped) return;
+			const elapsed = Date.now() - this.startedAt;
+			options.onTick?.(elapsed);
+			if (elapsed >= 14e4) this.stop().catch(() => {});
+		}, 250);
+	}
+	stop() {
+		if (this.stopPromise) return this.stopPromise;
+		this.stopped = true;
+		const rec = this.recorder;
+		if (!rec || rec.state === "inactive") {
+			this.cleanupCapture();
+			return Promise.reject(/* @__PURE__ */ new Error("No active recording to stop."));
+		}
+		this.stopPromise = new Promise((resolve, reject) => {
+			this.resolveStop = resolve;
+			this.rejectStop = reject;
+			try {
+				rec.stop();
+			} catch (err) {
+				this.cleanupCapture();
+				reject(err instanceof Error ? err : /* @__PURE__ */ new Error("Could not stop video recorder."));
+			}
+		});
+		return this.stopPromise;
+	}
+	abort() {
+		this.stopped = true;
+		this.resolveStop = null;
+		this.rejectStop = null;
+		try {
+			if (this.recorder && this.recorder.state !== "inactive") {
+				this.recorder.onstop = null;
+				this.recorder.onerror = null;
+				this.recorder.stop();
+			}
+		} catch {}
+		this.cleanupCapture();
+	}
+	compositeExplicitCanvas(sourceCanvas, options, bridge, fitMode) {
+		const ctx = this.ctx2d;
+		ctx.fillStyle = bridge?.getBackgroundColor?.() ?? resolveStageBackground(options.stageEl, options.isLight);
+		ctx.fillRect(0, 0, EXPORT_WIDTH, 720);
+		try {
+			drawSourceFitted(ctx, sourceCanvas, sourceCanvas.width || sourceCanvas.clientWidth, sourceCanvas.height || sourceCanvas.clientHeight, fitMode);
+		} catch {}
+		drawEditorialPlate(ctx, options.title, bridge?.getLiveTelemetry?.() ?? null, options.isLight);
+	}
+	compositeFrame(options, bridge, fitMode) {
+		const ctx = this.ctx2d;
+		ctx.fillStyle = bridge?.getBackgroundColor?.() ?? resolveStageBackground(options.stageEl, options.isLight);
+		ctx.fillRect(0, 0, EXPORT_WIDTH, 720);
+		const canvas = findPrimaryCanvas(options.stageEl);
+		if (canvas && (canvas.width > 0 || canvas.clientWidth > 0)) try {
+			drawSourceFitted(ctx, canvas, canvas.width || canvas.clientWidth, canvas.height || canvas.clientHeight, fitMode);
+		} catch {}
+		else {
+			if (this.lastSvgImage && this.lastSvgImage.complete && this.lastSvgImage.naturalWidth > 0) drawSourceFitted(ctx, this.lastSvgImage, this.lastSvgImage.naturalWidth, this.lastSvgImage.naturalHeight, "contain");
+			const now = performance.now();
+			if (!this.svgRasterizing && now - this.lastSvgTick >= 80) {
+				const svg = findPrimarySvg(options.stageEl);
+				if (svg) {
+					this.svgRasterizing = true;
+					this.lastSvgTick = now;
+					try {
+						const xml = serializeThemedSvg(svg, options.stageEl);
+						const blob = new Blob([xml], { type: "image/svg+xml;charset=utf-8" });
+						const url = URL.createObjectURL(blob);
+						const img = new Image();
+						img.onload = () => {
+							this.lastSvgImage = img;
+							this.svgRasterizing = false;
+							URL.revokeObjectURL(url);
+						};
+						img.onerror = () => {
+							this.svgRasterizing = false;
+							URL.revokeObjectURL(url);
+						};
+						img.src = url;
+					} catch {
+						this.svgRasterizing = false;
+					}
+				}
+			}
+		}
+		drawEditorialPlate(ctx, options.title, bridge?.getLiveTelemetry?.() ?? null, options.isLight);
+	}
+	cleanupCapture() {
+		this.stopped = true;
+		if (this.rafId) {
+			cancelAnimationFrame(this.rafId);
+			this.rafId = 0;
+		}
+		if (this.tickTimer) {
+			window.clearInterval(this.tickTimer);
+			this.tickTimer = 0;
+		}
+		if (this.unsubBridgeFrame) {
+			try {
+				this.unsubBridgeFrame();
+			} catch {}
+			this.unsubBridgeFrame = null;
+		}
+		if (this.stream) {
+			this.stream.getVideoTracks().forEach((t) => {
+				try {
+					t.stop();
+				} catch {}
+			});
+			this.stream = null;
+		}
+		this.recorder = null;
+		this.activeOptions = null;
+	}
+};
 // src/keyboard-scope.ts
 function isEditableTarget(target) {
 	if (!(target instanceof HTMLElement)) return false;
@@ -25605,6 +26212,7 @@ function createDarkChamberIR(ctx, seconds = 2.5) {
 var ResonatorAudioEngine = class {
 	ctx = null;
 	masterGain = null;
+	mediaDest = null;
 	dryBus = null;
 	wetBus = null;
 	bedBus = null;
@@ -25640,6 +26248,22 @@ var ResonatorAudioEngine = class {
 	/** True when audio is both enabled and actively running (not paused by autoplay policy). */
 	get audible() {
 		return !this._disposed && this._enabled && !!this.ctx && this.ctx.state === "running";
+	}
+	/**
+	* Returns a live MediaStream tap of Resonator's master audio bus when sound is active,
+	* allowing the video exporter to mux the spatial soundscape into recorded MP4 clips.
+	*/
+	getMediaStream() {
+		if (!this.audible || !this.ctx || !this.masterGain) return null;
+		if (typeof this.ctx.createMediaStreamDestination !== "function") return null;
+		if (!this.mediaDest) try {
+			this.mediaDest = this.ctx.createMediaStreamDestination();
+			this.masterGain.connect(this.mediaDest);
+		} catch {
+			this.mediaDest = null;
+			return null;
+		}
+		return this.mediaDest.stream;
 	}
 	get ready() {
 		return !this._disposed && this._enabled && !!this.ctx && this.ctx.state === "running" && (typeof document === "undefined" || !document.hidden);
@@ -26484,6 +27108,7 @@ var ResonatorAudioEngine = class {
 		this.ctx = null;
 		this.bed = null;
 		this.masterGain = null;
+		this.mediaDest = null;
 		this.dryBus = null;
 		this.wetBus = null;
 		this.bedBus = null;
@@ -27212,6 +27837,7 @@ var ResonatorFieldEngine = class ResonatorFieldEngine {
 	paused = false;
 	destroyed = false;
 	onLost;
+	onFrame = null;
 	constructor(canvas, device, ctx, format, onLost) {
 		this.canvas = canvas;
 		this.device = device;
@@ -27480,12 +28106,24 @@ var ResonatorFieldEngine = class ResonatorFieldEngine {
 			throw new Error("Could not acquire a WebGPU canvas context.");
 		}
 		const format = navigator.gpu.getPreferredCanvasFormat();
-		ctx.configure({
-			device,
-			format,
-			alphaMode: "opaque"
-		});
+		try {
+			ctx.configure({
+				device,
+				format,
+				alphaMode: "opaque",
+				usage: 17
+			});
+		} catch {
+			ctx.configure({
+				device,
+				format,
+				alphaMode: "opaque"
+			});
+		}
 		return new ResonatorFieldEngine(canvas, device, ctx, format, options?.onLost);
+	}
+	setFrameCallback(cb) {
+		this.onFrame = cb;
 	}
 	resize(cssW, cssH, dpr) {
 		if (this.destroyed) return;
@@ -27855,6 +28493,7 @@ var ResonatorFieldEngine = class ResonatorFieldEngine {
 			rp.draw(3);
 			rp.end();
 			this.device.queue.submit([enc.finish()]);
+			this.onFrame?.(this.canvas);
 			this.lastFrameMs = performance.now() - t0;
 		} catch (err) {
 			if (!this.destroyed) {
@@ -28255,6 +28894,7 @@ function ResonatorVignette({ observer, compact, publicMode = false, onControls }
 	});
 	const canvasRef = React.useRef(null);
 	const engineRef = React.useRef(null);
+	const frameCbRef = React.useRef(null);
 	const audioRef = React.useRef(null);
 	if (!audioRef.current) audioRef.current = new ResonatorAudioEngine();
 	const trackerRef = React.useRef(null);
@@ -28341,6 +28981,7 @@ function ResonatorVignette({ observer, compact, publicMode = false, onControls }
 			}
 			engine = created;
 			engineRef.current = created;
+			created.setFrameCallback?.(frameCbRef.current);
 			created.setLightMode(isLightRef.current, true);
 			setGpuError(null);
 			audioRef.current?.setPaused(pausedRef.current);
@@ -28391,6 +29032,28 @@ function ResonatorVignette({ observer, compact, publicMode = false, onControls }
 			audio.dispose();
 			audioRef.current = null;
 		};
+	}, []);
+	React.useEffect(() => {
+		return registerActiveCaptureBridge("resonator", {
+			fitMode: "cover",
+			getBackgroundColor: () => isLightRef.current ? "#f6f5f0" : "#020305",
+			getAudioStream: () => audioRef.current?.getMediaStream() ?? null,
+			getLiveTelemetry: () => {
+				const rate = statsRef.current.timestamps.length / 10;
+				if (rate <= 0) return null;
+				return `${rate >= 10 ? rate.toFixed(0) : rate.toFixed(1)} Nostr events/s`;
+			},
+			subscribeCanvasFrame: (cb) => {
+				frameCbRef.current = cb;
+				engineRef.current?.setFrameCallback?.(cb);
+				return () => {
+					if (frameCbRef.current === cb) {
+						frameCbRef.current = null;
+						engineRef.current?.setFrameCallback?.(null);
+					}
+				};
+			}
+		});
 	}, []);
 	React.useEffect(() => {
 		return followNeighborhoods(() => knownNeighborhoodPeople(), () => {});
@@ -30805,8 +31468,16 @@ function BuzzVizzPage({ compact = false, initialVizId = null, channelId, channel
 		});
 	}, []);
 	const root = React.useRef(null);
+	const stageRef = React.useRef(null);
 	const observerMenuRef = React.useRef(null);
 	const cacheTimerRef = React.useRef(null);
+	const recorderRef = React.useRef(null);
+	const recordedClipRef = React.useRef(null);
+	const [recordState, setRecordState] = React.useState("idle");
+	const [recordMs, setRecordMs] = React.useState(0);
+	const [recordedClip, setRecordedClip] = React.useState(null);
+	const [recordError, setRecordError] = React.useState(null);
+	const canRecord = isRecordingSupported();
 	const observerState = useObserverState();
 	const firehose = observerState.firehose;
 	const webgpuState = useWebGpuSupport();
@@ -30818,6 +31489,10 @@ function BuzzVizzPage({ compact = false, initialVizId = null, channelId, channel
 	React.useEffect(() => {
 		return () => {
 			if (cacheTimerRef.current !== null) clearTimeout(cacheTimerRef.current);
+			recorderRef.current?.abort();
+			recorderRef.current = null;
+			revokeClipUrl(recordedClipRef.current);
+			recordedClipRef.current = null;
 		};
 	}, []);
 	const prevFocusRef = React.useRef(void 0);
@@ -30863,14 +31538,82 @@ function BuzzVizzPage({ compact = false, initialVizId = null, channelId, channel
 	}, []);
 	const rawActiveViz = getVizById(activeVizId);
 	const activeViz = rawActiveViz && isVizSupported(rawActiveViz, webgpuState) ? rawActiveViz : void 0;
+	const dismissRecordedClip = React.useCallback(() => {
+		revokeClipUrl(recordedClipRef.current);
+		recordedClipRef.current = null;
+		setRecordedClip(null);
+		setRecordError(null);
+	}, []);
+	const handleClipReady = React.useCallback((clip) => {
+		recorderRef.current = null;
+		revokeClipUrl(recordedClipRef.current);
+		recordedClipRef.current = clip;
+		setRecordState("idle");
+		setRecordMs(0);
+		setRecordError(null);
+		setRecordedClip(clip);
+		triggerClipDownload(clip);
+	}, []);
+	const stopActiveRecording = React.useCallback(() => {
+		const rec = recorderRef.current;
+		if (!rec) return;
+		setRecordState("saving");
+		rec.stop().then((clip) => handleClipReady(clip)).catch((err) => {
+			recorderRef.current = null;
+			setRecordState("idle");
+			setRecordMs(0);
+			setRecordError(err instanceof Error ? err.message : "Could not save recording.");
+		});
+	}, [handleClipReady]);
+	const onToggleRecord = React.useCallback(() => {
+		if (recordState === "recording") {
+			stopActiveRecording();
+			return;
+		}
+		if (recordState === "saving" || !activeViz || !stageRef.current) return;
+		dismissRecordedClip();
+		try {
+			const rec = new ViewVideoRecorder();
+			recorderRef.current = rec;
+			setRecordMs(0);
+			setRecordState("recording");
+			rec.start({
+				vizId: activeViz.id,
+				title: activeViz.title,
+				stageEl: stageRef.current,
+				isLight: isLightTheme,
+				onTick: (ms) => setRecordMs(ms),
+				onAutoStop: (clip) => handleClipReady(clip),
+				onError: (msg) => {
+					recorderRef.current = null;
+					setRecordState("idle");
+					setRecordMs(0);
+					setRecordError(msg);
+				}
+			});
+		} catch (err) {
+			recorderRef.current = null;
+			setRecordState("idle");
+			setRecordError(err instanceof Error ? err.message : "Could not start video recording.");
+		}
+	}, [
+		recordState,
+		activeViz,
+		isLightTheme,
+		stopActiveRecording,
+		dismissRecordedClip,
+		handleClipReady
+	]);
 	const openViz = (id) => {
 		startObserving();
 		if (id !== activeVizId) {
+			if (recorderRef.current) stopActiveRecording();
 			setControls(null);
 			setActiveVizId(id);
 		}
 	};
 	const goHome = () => {
+		if (recorderRef.current) stopActiveRecording();
 		setObserverMenuOpen(false);
 		setControls(null);
 		setActiveVizId(null);
@@ -30957,7 +31700,39 @@ function BuzzVizzPage({ compact = false, initialVizId = null, channelId, channel
 	}, item.title)))), /* @__PURE__ */ React.createElement("div", { className: "bv-bar-right" }, cacheState === "cleared" && /* @__PURE__ */ React.createElement("span", {
 		className: "bv-cache-toast",
 		role: "status"
-	}, "Cache cleared"), /* @__PURE__ */ React.createElement("div", {
+	}, "Cache cleared"), canRecord && /* @__PURE__ */ React.createElement("div", { className: "bv-rec-wrap" }, /* @__PURE__ */ React.createElement("button", {
+		type: "button",
+		className: `bv-rec-btn${recordState === "recording" ? " is-recording" : ""}${recordState === "saving" ? " is-saving" : ""}`,
+		onClick: onToggleRecord,
+		disabled: recordState === "saving",
+		"aria-pressed": recordState === "recording",
+		"aria-label": recordState === "recording" ? "Stop recording" : recordState === "saving" ? "Saving recording" : "Record video for sharing",
+		title: recordState === "recording" ? "Stop recording and export 16:9 HD clip" : "Record a 16:9 HD clip ready for X / Twitter"
+	}, /* @__PURE__ */ React.createElement("span", {
+		className: "bv-rec-dot",
+		"aria-hidden": "true"
+	}), recordState === "recording" ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("span", { className: "bv-rec-time" }, formatRecordDuration(recordMs)), /* @__PURE__ */ React.createElement("span", null, "Stop")) : recordState === "saving" ? /* @__PURE__ */ React.createElement("span", null, "Saving…") : /* @__PURE__ */ React.createElement("span", null, "Record")), (recordedClip || recordError) && recordState === "idle" && /* @__PURE__ */ React.createElement("div", {
+		className: "bv-rec-pop",
+		role: "status",
+		"aria-live": "polite"
+	}, recordedClip ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", { className: "bv-rec-pop-head" }, /* @__PURE__ */ React.createElement("span", { className: "bv-rec-pop-title" }, recordedClip.formatLabel, " · 16:9 HD · ", formatRecordDuration(recordedClip.durationMs), " ·", " ", formatFileSize(recordedClip.sizeBytes), recordedClip.hasAudio ? " · audio" : ""), /* @__PURE__ */ React.createElement("button", {
+		type: "button",
+		className: "bv-rec-pop-close",
+		"aria-label": "Dismiss recording notice",
+		onClick: dismissRecordedClip
+	}, "×")), /* @__PURE__ */ React.createElement("div", { className: "bv-rec-pop-sub" }, "Ready to share on X / Twitter", !publicMode && " · Tip: turn on Public data to hide names"), /* @__PURE__ */ React.createElement("div", { className: "bv-rec-pop-actions" }, /* @__PURE__ */ React.createElement("button", {
+		type: "button",
+		className: "bv-rec-pop-save",
+		onClick: () => triggerClipDownload(recordedClip)
+	}, "Save ", recordedClip.formatLabel), /* @__PURE__ */ React.createElement("span", {
+		className: "bv-rec-pop-file",
+		title: recordedClip.filename
+	}, recordedClip.filename))) : /* @__PURE__ */ React.createElement("div", { className: "bv-rec-pop-head" }, /* @__PURE__ */ React.createElement("span", { className: "bv-rec-pop-err" }, recordError), /* @__PURE__ */ React.createElement("button", {
+		type: "button",
+		className: "bv-rec-pop-close",
+		"aria-label": "Dismiss recording notice",
+		onClick: dismissRecordedClip
+	}, "×")))), /* @__PURE__ */ React.createElement("div", {
 		className: "bv-obs-wrap",
 		ref: observerMenuRef
 	}, !observerState.active ? /* @__PURE__ */ React.createElement("button", {
@@ -31071,6 +31846,7 @@ function BuzzVizzPage({ compact = false, initialVizId = null, channelId, channel
 		onCloseFullPage: handleCloseFullPage
 	}) : /* @__PURE__ */ React.createElement("div", {
 		className: "art-present",
+		ref: stageRef,
 		key: `${activeViz.id}:${cacheEpoch}`
 	}, /* @__PURE__ */ React.createElement(activeViz.Component, {
 		observer: relayObserver,

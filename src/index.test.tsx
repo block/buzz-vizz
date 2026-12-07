@@ -4655,4 +4655,148 @@ describe("xyz.block.buzz-vizz", () => {
       setWebGpuSupportForTest("unknown");
     }
   });
+
+  it("exports Twitter/X-ready 16:9 HD MP4 recordings (with audio & synchronous WebGPU capture) and WebM fallback", async () => {
+    const {
+      pickTwitterMimeType,
+      buildExportFilename,
+      formatRecordDuration,
+      formatFileSize,
+      registerActiveCaptureBridge,
+      ViewVideoRecorder,
+      EXPORT_WIDTH,
+      EXPORT_HEIGHT,
+    } = await import("./art-recorder");
+
+    expect(formatRecordDuration(0)).toBe("0:00");
+    expect(formatRecordDuration(12_400)).toBe("0:12");
+    expect(formatRecordDuration(140_000)).toBe("2:20");
+    expect(formatFileSize(512)).toBe("512 B");
+    expect(formatFileSize(1024 * 1024 * 4.5)).toBe("4.5 MB");
+    expect(buildExportFilename("resonator", "mp4", new Date(2026, 11, 7, 15, 30, 5))).toBe(
+      "buzz-resonator-20261207-153005.mp4",
+    );
+
+    const origMR = (globalThis as unknown as { MediaRecorder?: unknown }).MediaRecorder;
+    const origMS = (globalThis as unknown as { MediaStream?: unknown }).MediaStream;
+    const origCapture = HTMLCanvasElement.prototype.captureStream;
+    const origCreateUrl = URL.createObjectURL;
+    const origRevokeUrl = URL.revokeObjectURL;
+
+    const videoTrackStop = vi.fn();
+    const audioTrackStop = vi.fn();
+    let supportedTypes = new Set<string>(["video/mp4;codecs=avc1.640028,mp4a.40.2", "video/mp4;codecs=avc1.640028"]);
+    let capturedTracks: unknown[] = [];
+
+    class MockMediaStream {
+      tracks: Array<{ kind: string; readyState: string; stop: () => void }>;
+      constructor(tracks: Array<{ kind: string; readyState: string; stop: () => void }> = []) {
+        this.tracks = tracks;
+        capturedTracks = tracks;
+      }
+      getVideoTracks() {
+        return this.tracks.filter((t) => t.kind === "video");
+      }
+      getAudioTracks() {
+        return this.tracks.filter((t) => t.kind === "audio");
+      }
+    }
+
+    class MockMediaRecorder {
+      static isTypeSupported(mime: string) {
+        return supportedTypes.has(mime);
+      }
+      state: "inactive" | "recording" = "inactive";
+      mimeType: string;
+      ondataavailable: ((ev: { data: Blob }) => void) | null = null;
+      onstop: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      constructor(_stream: unknown, opts?: { mimeType?: string }) {
+        this.mimeType = opts?.mimeType || "video/mp4";
+      }
+      start() {
+        this.state = "recording";
+      }
+      stop() {
+        this.state = "inactive";
+        this.ondataavailable?.({ data: new Blob([new Uint8Array(2048)], { type: this.mimeType }) });
+        this.onstop?.();
+      }
+    }
+
+    try {
+      (globalThis as unknown as { MediaRecorder: unknown }).MediaRecorder = MockMediaRecorder;
+      (globalThis as unknown as { MediaStream: unknown }).MediaStream = MockMediaStream;
+      HTMLCanvasElement.prototype.captureStream = vi.fn(
+        () => new MockMediaStream([{ kind: "video", readyState: "live", stop: videoTrackStop }]) as unknown as MediaStream,
+      );
+      URL.createObjectURL = vi.fn(() => "blob:mock-clip");
+      URL.revokeObjectURL = vi.fn();
+
+      // Prefers native H.264 MP4 (with AAC when audio present, video-only when silent)
+      expect(pickTwitterMimeType(true)?.mimeType).toBe("video/mp4;codecs=avc1.640028,mp4a.40.2");
+      expect(pickTwitterMimeType(false)?.mimeType).toBe("video/mp4;codecs=avc1.640028");
+
+      // Falls back cleanly to WebM VP9 when MP4 isn't supported
+      supportedTypes = new Set(["video/webm;codecs=vp9,opus", "video/webm;codecs=vp9"]);
+      expect(pickTwitterMimeType(true)?.ext).toBe("webm");
+
+      // Restore MP4 support & verify full synchronous bridge + audio muxing flow
+      supportedTypes = new Set(["video/mp4;codecs=avc1.640028,mp4a.40.2"]);
+      let pushFrame: ((c: HTMLCanvasElement) => void) | null = null;
+      const unregister = registerActiveCaptureBridge("resonator", {
+        fitMode: "cover",
+        getBackgroundColor: () => "#020305",
+        getLiveTelemetry: () => "14.2 Nostr events/s",
+        getAudioStream: () =>
+          new MockMediaStream([{ kind: "audio", readyState: "live", stop: audioTrackStop }]) as unknown as MediaStream,
+        subscribeCanvasFrame: (cb) => {
+          pushFrame = cb;
+          return () => {
+            pushFrame = null;
+          };
+        },
+      });
+
+      const stageEl = document.createElement("div");
+      const srcCanvas = document.createElement("canvas");
+      srcCanvas.width = 1280;
+      srcCanvas.height = 720;
+      stageEl.appendChild(srcCanvas);
+
+      const recorder = new ViewVideoRecorder();
+      recorder.start({
+        vizId: "resonator",
+        title: "Resonator",
+        stageEl,
+        isLight: false,
+      });
+
+      expect(pushFrame).not.toBeNull();
+      expect(capturedTracks.length).toBe(2); // 1 video + 1 audio track muxed
+      pushFrame!(srcCanvas);
+
+      const clip = await recorder.stop();
+      expect(clip.formatLabel).toBe("MP4");
+      expect(clip.ext).toBe("mp4");
+      expect(clip.width).toBe(EXPORT_WIDTH);
+      expect(clip.height).toBe(EXPORT_HEIGHT);
+      expect(clip.hasAudio).toBe(true);
+      expect(clip.sizeBytes).toBe(2048);
+      expect(clip.filename).toMatch(/^buzz-resonator-\d{8}-\d{6}\.mp4$/);
+      // Stops compositor video track, leaves shared live Web Audio track running
+      expect(videoTrackStop).toHaveBeenCalledTimes(1);
+      expect(audioTrackStop).not.toHaveBeenCalled();
+
+      unregister();
+    } finally {
+      if (origMR === undefined) delete (globalThis as unknown as { MediaRecorder?: unknown }).MediaRecorder;
+      else (globalThis as unknown as { MediaRecorder: unknown }).MediaRecorder = origMR;
+      if (origMS === undefined) delete (globalThis as unknown as { MediaStream?: unknown }).MediaStream;
+      else (globalThis as unknown as { MediaStream: unknown }).MediaStream = origMS;
+      HTMLCanvasElement.prototype.captureStream = origCapture;
+      URL.createObjectURL = origCreateUrl;
+      URL.revokeObjectURL = origRevokeUrl;
+    }
+  });
 });

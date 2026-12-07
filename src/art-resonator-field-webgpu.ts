@@ -657,6 +657,7 @@ export class ResonatorFieldEngine {
   private paused = false;
   private destroyed = false;
   private readonly onLost?: (reason: string) => void;
+  private onFrame: ((canvas: HTMLCanvasElement) => void) | null = null;
 
   private constructor(
     canvas: HTMLCanvasElement,
@@ -857,8 +858,18 @@ export class ResonatorFieldEngine {
       throw new Error("Could not acquire a WebGPU canvas context.");
     }
     const format = navigator.gpu.getPreferredCanvasFormat();
-    ctx.configure({ device, format, alphaMode: "opaque" });
+    try {
+      // Include COPY_SRC (0x01) alongside RENDER_ATTACHMENT (0x10) so synchronous 2D canvas
+      // capture (video export) can read the swapchain cleanly across WKWebView & Chromium.
+      ctx.configure({ device, format, alphaMode: "opaque", usage: 0x10 | 0x01 });
+    } catch {
+      ctx.configure({ device, format, alphaMode: "opaque" });
+    }
     return new ResonatorFieldEngine(canvas, device, ctx, format, options?.onLost);
+  }
+
+  setFrameCallback(cb: ((canvas: HTMLCanvasElement) => void) | null): void {
+    this.onFrame = cb;
   }
 
   resize(cssW: number, cssH: number, dpr: number): void {
@@ -1316,6 +1327,7 @@ export class ResonatorFieldEngine {
       rp.end();
 
       this.device.queue.submit([enc.finish()]);
+      this.onFrame?.(this.canvas);
       this.lastFrameMs = performance.now() - t0;
     } catch (err) {
       if (!this.destroyed) {
