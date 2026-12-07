@@ -12,7 +12,48 @@ export type GalleryHomeProps = {
   onPairDirectStream: () => void;
   onUnpairDirectStream?: () => void;
   onClearCache: () => void;
+  onOpenFullPage?: () => void;
+  onCloseFullPage?: () => void;
 };
+
+function ExpandIcon() {
+  return (
+    <svg
+      width="13"
+      height="13"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M9.5 2.5H13.5V6.5" />
+      <path d="M13.5 2.5L8.75 7.25" />
+      <path d="M6.5 13.5H2.5V9.5" />
+      <path d="M2.5 13.5L7.25 8.75" />
+    </svg>
+  );
+}
+
+function CloseIcon() {
+  return (
+    <svg
+      width="13"
+      height="13"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.6"
+      strokeLinecap="round"
+      aria-hidden="true"
+    >
+      <path d="M4 4L12 12" />
+      <path d="M12 4L4 12" />
+    </svg>
+  );
+}
 
 function formatRelayHost(url: string | null | undefined): string | null {
   if (!url) return null;
@@ -85,6 +126,8 @@ export function GalleryHome({
   onPairDirectStream,
   onUnpairDirectStream,
   onClearCache,
+  onOpenFullPage,
+  onCloseFullPage,
 }: GalleryHomeProps) {
   const obs = describeObservation(observerState);
   const relayHost = formatRelayHost(observerState.relayUrl);
@@ -169,6 +212,31 @@ export function GalleryHome({
               </button>
             </div>
           </div>
+
+          {onOpenFullPage && (
+            <button
+              type="button"
+              className="bv-view-btn"
+              onClick={onOpenFullPage}
+              aria-label="Open full page view"
+              title="Open full page view"
+            >
+              <ExpandIcon />
+              <span>Full page</span>
+            </button>
+          )}
+          {onCloseFullPage && (
+            <button
+              type="button"
+              className="bv-view-btn bv-close-btn"
+              onClick={onCloseFullPage}
+              aria-label="Close full page view"
+              title="Close full page view"
+            >
+              <CloseIcon />
+              <span>Close</span>
+            </button>
+          )}
         </header>
 
         <main className="bv-gal-wall">

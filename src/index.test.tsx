@@ -151,7 +151,7 @@ describe("xyz.block.buzz-vizz", () => {
     expect(inject).toEqual(["react", "pages", "panels", "relay", "host", "conversation", "navigation"]);
   });
 
-  it("registers Buzz Vizz page on left app rail and contextual-only side panel, uses snapshotRead, and switches between Presence, Typing, and Coronagraph", () => {
+  it("registers Buzz Vizz on the left app dock (no top-right launcher) and side panel, uses snapshotRead, and switches between Presence, Typing, and Coronagraph", () => {
     setupDomMocks();
     const pages: {
       id: string;
@@ -163,7 +163,7 @@ describe("xyz.block.buzz-vizz", () => {
     const panels: {
       id: string;
       title: string;
-      launcher?: unknown;
+      launcher?: { icon: string; target: string };
       channelPlacement?: string;
       channelLauncher?: React.ComponentType;
       channelMenu?: { label: string };
@@ -208,6 +208,9 @@ describe("xyz.block.buzz-vizz", () => {
     expect(panels[0].launcher).toBeUndefined();
     expect(panels[0].channelLauncher).toBeUndefined();
     expect(panels[0].channelMenu).toBeUndefined();
+    expect(panels[0].matches("buzz-vizz-panel:xyz.block.buzz-vizz")).toBe(true);
+    expect(panels[0].matches("buzz-vizz-panel:other.plugin")).toBe(false);
+    expect(panels[0].matches("buzz-vizz:panel")).toBe(true);
     expect(panels[0].matches("buzz-vizz:trace:abc123")).toBe(true);
     expect(panels[0].matches("other")).toBe(false);
     expect(document.querySelector("style[data-buzz-vizz]")).not.toBeNull();
@@ -272,6 +275,202 @@ describe("xyz.block.buzz-vizz", () => {
     // Teardown removes injected stylesheet
     for (const stop of cleanups) stop();
     expect(document.querySelector("style[data-buzz-vizz]")).toBeNull();
+  });
+
+  it("opens in side panel by default from the left dock, expands into full page preserving active viz, and closes back to previous Buzz visit", async () => {
+    setupDomMocks();
+    const pages: {
+      id: string;
+      pluginId?: string;
+      component: React.ComponentType<{ navigation?: { entryId?: string } }>;
+    }[] = [];
+    const panels: {
+      id: string;
+      component: React.ComponentType<{
+        target?: string;
+        channelContext?: { channelId?: string; channelName?: string };
+        context?: { channelId?: string };
+        close?: () => void;
+      }>;
+    }[] = [];
+    const cleanups: (() => void)[] = [];
+    const { relay } = makeRelayMock();
+
+    const previousTarget = {
+      version: 1 as const,
+      kind: "conversation" as const,
+      scope: { viewer: "a".repeat(64), communityOrigin: "https://relay.example.org" },
+      channelId: "ch-general",
+    };
+    let currentEntry = { id: "visit-channel", target: previousTarget as Record<string, unknown> };
+    const navListeners = new Set<() => void>();
+    const open = vi.fn(async (target: Record<string, unknown>) => {
+      currentEntry = { id: "visit-vizz-page", target };
+      navListeners.forEach((cb) => cb());
+      return { status: "opened" as const };
+    });
+    const dismiss = vi.fn();
+    const back = vi.fn();
+    const requestOpen = vi.fn(() => true);
+
+    apply({
+      react: React,
+      relay,
+      navigation: {
+        snapshot: () => ({ entry: currentEntry, canGoBack: true, canGoForward: false }),
+        subscribe: (cb: () => void) => {
+          navListeners.add(cb);
+          return () => navListeners.delete(cb);
+        },
+        open,
+        dismiss,
+        back,
+      },
+      effect: (fn: () => () => void) => {
+        const stop = fn();
+        if (stop) cleanups.push(stop);
+      },
+      pages: {
+        register: (p: (typeof pages)[number]) => {
+          pages.push({ ...p, pluginId: "xyz.block.buzz-vizz.dev" });
+        },
+        snapshot: () => pages,
+      },
+      panels: {
+        register: (p: (typeof panels)[number]) => {
+          panels.push(p);
+        },
+        requestOpen,
+      },
+    } as never);
+
+    const Panel = panels[0].component;
+    const Page = pages[0].component;
+
+    // 0. Clicking the left-dock icon from a conversation redirects back to the conversation and opens the side panel
+    const { unmount: unmountRedirect } = render(
+      React.createElement(Page, { navigation: { entryId: "visit-dock-click" } }),
+    );
+    await waitFor(() => {
+      expect(open).toHaveBeenCalledWith(previousTarget, { replace: true });
+      expect(requestOpen).toHaveBeenCalledWith({
+        target: "buzz-vizz-panel:xyz.block.buzz-vizz.dev",
+        channelId: "ch-general",
+      });
+    });
+    unmountRedirect();
+    open.mockClear();
+
+    // 1. Side panel shows "Full page" on Gallery home and inside active views
+    const closeCompanion = vi.fn();
+    const { unmount: unmountPanel } = render(
+      React.createElement(Panel, { target: "buzz-vizz:panel", close: closeCompanion }),
+    );
+    expect(screen.getByRole("button", { name: "Open full page view" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Close full page view" })).toBeNull();
+
+    // Open Coronagraph in side panel, then click "Full page"
+    fireEvent.click(screen.getByRole("button", { name: /Coronagraph/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Open full page view" }));
+
+    expect(closeCompanion).toHaveBeenCalledTimes(1);
+    expect(open).toHaveBeenCalledWith({
+      version: 1,
+      kind: "page",
+      pluginId: "xyz.block.buzz-vizz.dev",
+      pageId: "main",
+    });
+    unmountPanel();
+
+    // 2. Full page opens directly into Coronagraph (preserved from side panel) and shows Close button
+    const { unmount: unmountPage } = render(
+      React.createElement(Page, { navigation: { entryId: "visit-vizz-page" } }),
+    );
+    expect(screen.getByRole("button", { name: "Coronagraph" }).getAttribute("aria-current")).toBe("page");
+    expect(screen.queryByRole("button", { name: "Open full page view" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Close full page view" })).toBeTruthy();
+
+    // Return to Gallery home in full page — Close button remains available
+    fireEvent.click(screen.getByRole("button", { name: /Gallery/i }));
+    fireEvent.click(screen.getByRole("button", { name: "Close full page view" }));
+
+    expect(dismiss).toHaveBeenCalledWith(["visit-vizz-page"], previousTarget);
+    unmountPage();
+
+    // 3. Channel side-pane tab ("Trace in Buzz Vizz") expands without calling tab close() (avoiding history race)
+    open.mockClear();
+    const closeChannelTab = vi.fn();
+    const traceEventId = "e".repeat(64);
+    const { unmount: unmountChannelPanel } = render(
+      React.createElement(Panel, {
+        target: `buzz-vizz:trace:${traceEventId}?h=ch-general`,
+        channelContext: { channelId: "ch-general", channelName: "general" },
+        close: closeChannelTab,
+      }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Open full page view" }));
+    expect(closeChannelTab).not.toHaveBeenCalled();
+    expect(open).toHaveBeenCalledWith({
+      version: 1,
+      kind: "page",
+      pluginId: "xyz.block.buzz-vizz.dev",
+      pageId: "main",
+    });
+    unmountChannelPanel();
+
+    // Full page mounts straight into Trace with the handed-off focus event
+    const { unmount: unmountTracePage } = render(
+      React.createElement(Page, { navigation: { entryId: "visit-vizz-trace" } }),
+    );
+    expect(screen.getByRole("button", { name: "Trace" }).getAttribute("aria-current")).toBe("page");
+    unmountTracePage();
+
+    for (const stop of cleanups) stop();
+  });
+
+  it("falls back to navigation.back() or home when closing full page without dismiss", () => {
+    setupDomMocks();
+    const pages: {
+      id: string;
+      component: React.ComponentType<{ navigation?: { entryId?: string } }>;
+    }[] = [];
+    const cleanups: (() => void)[] = [];
+    const { relay } = makeRelayMock();
+    const back = vi.fn();
+    const open = vi.fn(async () => ({ status: "opened" as const }));
+
+    apply({
+      react: React,
+      relay,
+      navigation: {
+        snapshot: () => ({
+          entry: { id: "v1", target: { version: 1, kind: "page", pluginId: "xyz.block.buzz-vizz", pageId: "main" } },
+          canGoBack: true,
+          canGoForward: false,
+        }),
+        subscribe: () => () => {},
+        open,
+        back,
+      },
+      effect: (fn: () => () => void) => {
+        const stop = fn();
+        if (stop) cleanups.push(stop);
+      },
+      pages: {
+        register: (p: (typeof pages)[number]) => pages.push(p),
+      },
+      panels: {
+        register: () => {},
+      },
+    } as never);
+
+    const Page = pages[0].component;
+    const { unmount } = render(React.createElement(Page));
+    fireEvent.click(screen.getByRole("button", { name: "Close full page view" }));
+    expect(back).toHaveBeenCalledTimes(1);
+    unmount();
+
+    for (const stop of cleanups) stop();
   });
 
   it("unwraps relay-synthesized kind 20001 p-tags onto subject pubkeys", async () => {
