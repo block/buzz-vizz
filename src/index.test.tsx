@@ -2965,23 +2965,31 @@ describe("xyz.block.buzz-vizz", () => {
     expect(hitToday!.slot).toBe(169);
     expect(computePulsarLayout(380, 500, 80, 4.6, true).compact).toBe(true);
 
-    // Portrait framing & generous bottom footer clearance on wide desktop and side-panel viewports
-    const desktopLayout = computePulsarLayout(1440, 820, 24, 4.6, false);
+    // Tight CP 1919 baseline pitch & generous bottom footer clearance on wide desktop and side-panel viewports
+    const desktopLayout = computePulsarLayout(1440, 820, 24, 7.0, false);
     const desktopPlotW = desktopLayout.plotRight - desktopLayout.plotLeft;
-    const desktopStackH = desktopLayout.bottomY - desktopLayout.topY;
     expect(desktopPlotW).toBeLessThanOrEqual(1440 * 0.72);
-    expect(desktopPlotW / Math.max(1, desktopStackH)).toBeLessThan(0.95);
+    expect(desktopLayout.rowStep).toBeLessThanOrEqual(14);
+    expect(desktopLayout.rowStep / desktopPlotW).toBeLessThanOrEqual(0.025);
     expect(820 - desktopLayout.bottomY).toBeGreaterThanOrEqual(80);
 
+    // Full multi-month stack fills the 3:4 portrait aspect ratio cleanly
+    const fullPortraitLayout = computePulsarLayout(1440, 820, 60, 7.0, false);
+    const fullPlotW = fullPortraitLayout.plotRight - fullPortraitLayout.plotLeft;
+    const fullStackH = fullPortraitLayout.bottomY - fullPortraitLayout.topY;
+    expect(fullPlotW / Math.max(1, fullStackH)).toBeLessThan(0.95);
+
     // Tall narrow viewport still caps plot width as a percentage of view width
-    const tallLayout = computePulsarLayout(720, 1200, 24, 4.6, true);
+    const tallLayout = computePulsarLayout(720, 1200, 24, 7.0, true);
     expect(tallLayout.plotRight - tallLayout.plotLeft).toBeLessThanOrEqual(720 * 0.72);
+    expect(tallLayout.rowStep).toBeLessThanOrEqual(14);
 
     // Edge case: very few rows still maintains a readable plot width without stretching across the screen
-    const fewRowsLayout = computePulsarLayout(1200, 700, 3, 4.6, false);
+    const fewRowsLayout = computePulsarLayout(1200, 700, 3, 7.0, false);
     const fewW = fewRowsLayout.plotRight - fewRowsLayout.plotLeft;
     expect(fewW).toBeGreaterThanOrEqual(280);
     expect(fewW).toBeLessThanOrEqual(1200 * 0.72);
+    expect(fewRowsLayout.rowStep).toBeLessThanOrEqual(14);
   });
 
   it("23. PulsarVignette renders pure-2D subbar controls, supports click/unclick pinning, folds live kind 9 events, and scopes keyboard shortcuts", async () => {
@@ -3594,10 +3602,11 @@ describe("xyz.block.buzz-vizz", () => {
       order: "newest-front",
     });
 
-    // 1. Poster layout aligns flush with the 3:4 Swiss frame [72, 828] and renders cleanly without live beacon
-    const posterLayout = computePosterPlotLayout(series.days, series.summary.ceiling, "linear", 4.6);
+    // 1. Poster layout aligns flush with the 3:4 Swiss frame [72, 828] with tight CP 1919 spacing
+    const posterLayout = computePosterPlotLayout(series.days, series.summary.ceiling, "linear", 7.0);
     expect(posterLayout.plotRight).toBe(828);
     expect(posterLayout.plotLeft).toBe(136);
+    expect(posterLayout.rowStep).toBeLessThanOrEqual(14.5);
     expect(posterLayout.bottomY).toBeLessThanOrEqual(1044);
 
     const ctx = makeCanvasCtxMock() as unknown as CanvasRenderingContext2D;

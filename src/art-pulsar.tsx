@@ -87,7 +87,7 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
   const [grain, setGrain] = React.useState<PulsarGrain>("week");
   const [windowCount, setWindowCount] = React.useState<number>(0);
   const [scale, setScale] = React.useState<PulsarScale>("linear");
-  const [relief, setRelief] = React.useState<number>(4.6);
+  const [relief, setRelief] = React.useState<number>(7.0);
   const [order, setOrder] = React.useState<PulsarOrder>("newest-front");
   const [redact, setRedact] = React.useState<boolean>(() => artPref.get("pulse-redact", "0") === "1");
   const toggleRedact = React.useCallback(() => {
@@ -874,8 +874,8 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
           <input
             type="range"
             className="bv-pul-slider"
-            min={1.8}
-            max={8.2}
+            min={2.0}
+            max={12.0}
             step={0.2}
             value={relief}
             aria-label="Peak relief"

@@ -155,19 +155,36 @@ export function computePulsarLayout(
 
   const usableH = Math.max(120, safeH - topHeaderPad - bottomPad);
   const count = Math.max(1, rowCount);
+
+  // Frame the plot width in a classic portrait CP 1919 (~3:4) aspect ratio capped as a
+  // percentage of view width so wide windows never stretch the ridgelines horizontally.
+  const innerW = Math.max(160, safeW - leftEdgeMin - rightPad);
+  const availPlotW = Math.max(120, innerW - leftGutter);
+  const PORTRAIT_ASPECT = 0.76;
+  const MAX_VIEW_WIDTH_FRAC = 0.72;
+  const viewMaxW = isNarrow ? availPlotW : Math.floor(safeW * MAX_VIEW_WIDTH_FRAC);
+  const framePortraitW = usableH * PORTRAIT_ASPECT;
+  const maxPrintW = isNarrow
+    ? Math.min(availPlotW, Math.max(260, framePortraitW))
+    : Math.min(availPlotW, Math.max(300, Math.min(viewMaxW, framePortraitW)));
+
+  // Authentic CP 1919 / Unknown Pleasures tight baseline pitch (~2% of plot width):
+  // lines always stay closely stacked rather than stretching apart on shorter windows.
+  const CP1919_PITCH_RATIO = 0.021;
+  const maxRowStep = Math.max(7.5, Math.min(13.5, maxPrintW * CP1919_PITCH_RATIO));
   const maxPeakCap = Math.min(168, usableH * 0.27);
 
   // Measure actual headroom needed above row 0's baseline so quiet oldest rows don't
   // leave an awkward empty void at the top, while tall peaks at the top never clip.
   let topHeadroom = Math.min(maxPeakCap * 0.55, 76);
-  let rowStep = 28;
-  let peakHeight = 48;
+  let rowStep = maxRowStep;
+  let peakHeight = Math.min(maxPeakCap, Math.max(18, rowStep * relief));
 
   const passes = topContext && topContext.days.length > 0 ? 2 : 1;
   for (let p = 0; p < passes; p++) {
-    const rawStep = count > 1 ? (usableH - topHeadroom) / (count - 1) : 28;
-    rowStep = Math.max(3.4, Math.min(44, rawStep));
-    peakHeight = Math.min(maxPeakCap, Math.max(30, rowStep * relief));
+    const rawStep = count > 1 ? (usableH - topHeadroom) / (count - 1) : maxRowStep;
+    rowStep = Math.max(3.4, Math.min(maxRowStep, rawStep));
+    peakHeight = Math.min(maxPeakCap, Math.max(18, rowStep * relief));
 
     if (topContext && topContext.days.length > 0) {
       const checkRows = Math.min(10, topContext.days.length);
@@ -190,20 +207,6 @@ export function computePulsarLayout(
   const slack = Math.max(0, usableH - visualH);
   const topY = topHeaderPad + topHeadroom + slack * 0.48;
   const bottomY = topY + stackH;
-
-  // Frame the plot in a classic portrait aspect ratio (CP 1919 ~3:4) capped as a percentage
-  // of view width so wide windows never stretch the ridgelines horizontally. When very few
-  // rows exist, keep a comfortable minimum width so the horizontal time axis stays legible.
-  const innerW = Math.max(160, safeW - leftEdgeMin - rightPad);
-  const availPlotW = Math.max(120, innerW - leftGutter);
-  const PORTRAIT_ASPECT = 0.76;
-  const MAX_VIEW_WIDTH_FRAC = 0.72;
-  const viewMaxW = isNarrow ? availPlotW : Math.floor(safeW * MAX_VIEW_WIDTH_FRAC);
-  const targetH = Math.max(visualH, usableH * 0.55);
-  const portraitW = targetH * PORTRAIT_ASPECT;
-  const maxPrintW = isNarrow
-    ? Math.min(availPlotW, Math.max(260, portraitW))
-    : Math.min(availPlotW, Math.max(300, Math.min(viewMaxW, portraitW)));
 
   const totalBlockW = maxPrintW + leftGutter;
   const blockLeft = leftEdgeMin + Math.max(0, (innerW - totalBlockW) / 2);
@@ -683,8 +686,12 @@ export function renderPulsarCanvas(params: PulsarRenderParams): PulsarLayout {
       }
     }
 
-    // 3d. Quiet left-margin date label.
-    if (labelIndices.has(i) || isFocused || cursorInsideRow) {
+    // 3d. Quiet left-margin date label (hide static neighbors that would collide with the focused label).
+    const occludedByFocus =
+      focusIndex !== null &&
+      !isFocused &&
+      Math.abs(i - focusIndex) * layout.rowStep < labelFontSize + 6;
+    if (!occludedByFocus && (labelIndices.has(i) || isFocused || cursorInsideRow)) {
       ctx.save();
       ctx.font = `${isFocused || day.isCurrent || cursorInsideRow ? "600 " : "400 "}${labelFontSize}px ${monoFont}`;
       ctx.textAlign = "right";

@@ -75,17 +75,20 @@ export function computePosterPlotLayout(
   const usableH = fieldBottom - fieldTop; // 902 (692 / 902 ≈ 0.767 portrait CP 1919 ratio)
 
   const count = Math.max(1, days.length);
+  // Match CP 1919 / Unknown Pleasures tight baseline pitch (~2% of plot width) so ridges
+  // always stack densely with crisp hidden-line overlap instead of wide empty bands.
+  const maxRowStep = Math.max(10, Math.min(14, plotW * 0.0205));
   const maxPeakCap = Math.min(182, usableH * 0.25);
 
   let topHeadroom = Math.min(maxPeakCap * 0.55, 84);
-  let rowStep = 32;
-  let peakHeight = 56;
+  let rowStep = maxRowStep;
+  let peakHeight = Math.min(maxPeakCap, Math.max(20, rowStep * relief));
 
   const passes = days.length > 0 ? 2 : 1;
   for (let p = 0; p < passes; p++) {
-    const rawStep = count > 1 ? (usableH - topHeadroom) / (count - 1) : 32;
-    rowStep = Math.max(3.6, Math.min(46, rawStep));
-    peakHeight = Math.min(maxPeakCap, Math.max(34, rowStep * relief));
+    const rawStep = count > 1 ? (usableH - topHeadroom) / (count - 1) : maxRowStep;
+    rowStep = Math.max(3.6, Math.min(maxRowStep, rawStep));
+    peakHeight = Math.min(maxPeakCap, Math.max(20, rowStep * relief));
 
     if (days.length > 0) {
       const checkRows = Math.min(10, days.length);

@@ -20364,10 +20364,11 @@ function pickMarginLabelIndices(rows, rowStepPx, minLabelGapPx = 22) {
 	if (rows.length === 0) return out;
 	const stride = Math.max(1, Math.ceil(minLabelGapPx / Math.max(1, rowStepPx)));
 	const currentIdx = rows.findIndex((r) => r.isCurrent);
-	if (currentIdx >= 0) out.add(currentIdx);
+	const anchorIdx = currentIdx >= 0 ? currentIdx : rows.length - 1;
+	if (anchorIdx >= 0) out.add(anchorIdx);
 	let lastPicked = -1e400;
 	for (let i = 0; i < rows.length; i++) {
-		if (currentIdx >= 0 && Math.abs(i - currentIdx) * rowStepPx < minLabelGapPx && i !== currentIdx) continue;
+		if (anchorIdx >= 0 && Math.abs(i - anchorIdx) * rowStepPx < minLabelGapPx && i !== anchorIdx) continue;
 		const isBoundary = i === 0 || i === rows.length - 1;
 		const isMonday = rows[i].weekday === 1;
 		const farEnough = (i - lastPicked) * rowStepPx >= minLabelGapPx;
@@ -21165,15 +21166,22 @@ function computePulsarLayout(width, height, rowCount, relief, _compact, topConte
 	const topHeaderPad = isNarrow ? 44 : 52;
 	const usableH = Math.max(120, safeH - topHeaderPad - bottomPad);
 	const count = Math.max(1, rowCount);
+	const innerW = Math.max(160, safeW - leftEdgeMin - rightPad);
+	const availPlotW = Math.max(120, innerW - leftGutter);
+	const PORTRAIT_ASPECT = .76;
+	const viewMaxW = isNarrow ? availPlotW : Math.floor(safeW * .72);
+	const framePortraitW = usableH * PORTRAIT_ASPECT;
+	const maxPrintW = isNarrow ? Math.min(availPlotW, Math.max(260, framePortraitW)) : Math.min(availPlotW, Math.max(300, Math.min(viewMaxW, framePortraitW)));
+	const maxRowStep = Math.max(7.5, Math.min(13.5, maxPrintW * .021));
 	const maxPeakCap = Math.min(168, usableH * .27);
 	let topHeadroom = Math.min(maxPeakCap * .55, 76);
-	let rowStep = 28;
-	let peakHeight = 48;
+	let rowStep = maxRowStep;
+	let peakHeight = Math.min(maxPeakCap, Math.max(18, rowStep * relief));
 	const passes = topContext && topContext.days.length > 0 ? 2 : 1;
 	for (let p = 0; p < passes; p++) {
-		const rawStep = count > 1 ? (usableH - topHeadroom) / (count - 1) : 28;
-		rowStep = Math.max(3.4, Math.min(44, rawStep));
-		peakHeight = Math.min(maxPeakCap, Math.max(30, rowStep * relief));
+		const rawStep = count > 1 ? (usableH - topHeadroom) / (count - 1) : maxRowStep;
+		rowStep = Math.max(3.4, Math.min(maxRowStep, rawStep));
+		peakHeight = Math.min(maxPeakCap, Math.max(18, rowStep * relief));
 		if (topContext && topContext.days.length > 0) {
 			const checkRows = Math.min(10, topContext.days.length);
 			let maxProtrusion = 0;
@@ -21191,12 +21199,6 @@ function computePulsarLayout(width, height, rowCount, relief, _compact, topConte
 	const slack = Math.max(0, usableH - visualH);
 	const topY = topHeaderPad + topHeadroom + slack * .48;
 	const bottomY = topY + stackH;
-	const innerW = Math.max(160, safeW - leftEdgeMin - rightPad);
-	const availPlotW = Math.max(120, innerW - leftGutter);
-	const PORTRAIT_ASPECT = .76;
-	const viewMaxW = isNarrow ? availPlotW : Math.floor(safeW * .72);
-	const portraitW = Math.max(visualH, usableH * .55) * PORTRAIT_ASPECT;
-	const maxPrintW = isNarrow ? Math.min(availPlotW, Math.max(260, portraitW)) : Math.min(availPlotW, Math.max(300, Math.min(viewMaxW, portraitW)));
 	const totalBlockW = maxPrintW + leftGutter;
 	const plotLeft = leftEdgeMin + Math.max(0, (innerW - totalBlockW) / 2) + leftGutter;
 	const plotRight = plotLeft + maxPrintW;
@@ -21538,7 +21540,7 @@ function renderPulsarCanvas(params) {
 				}
 			}
 		}
-		if (labelIndices.has(i) || isFocused || cursorInsideRow) {
+		if (!(focusIndex !== null && !isFocused && Math.abs(i - focusIndex) * layout.rowStep < labelFontSize + 6) && (labelIndices.has(i) || isFocused || cursorInsideRow)) {
 			ctx.save();
 			ctx.font = `${isFocused || day.isCurrent || cursorInsideRow ? "600 " : "400 "}${labelFontSize}px ${monoFont}`;
 			ctx.textAlign = "right";
@@ -21706,20 +21708,22 @@ function computePosterPlotLayout(days, ceiling, scale, relief) {
 	const frameRight = 828;
 	const plotLeft = 136;
 	const plotRight = frameRight;
+	const plotW = 692;
 	const dataLeft = 162;
 	const dataRight = 802;
 	const fieldTop = 142;
 	const usableH = 902;
 	const count = Math.max(1, days.length);
+	const maxRowStep = Math.max(10, Math.min(14, plotW * .0205));
 	const maxPeakCap = Math.min(182, usableH * .25);
 	let topHeadroom = Math.min(maxPeakCap * .55, 84);
-	let rowStep = 32;
-	let peakHeight = 56;
+	let rowStep = maxRowStep;
+	let peakHeight = Math.min(maxPeakCap, Math.max(20, rowStep * relief));
 	const passes = days.length > 0 ? 2 : 1;
 	for (let p = 0; p < passes; p++) {
-		const rawStep = count > 1 ? (usableH - topHeadroom) / (count - 1) : 32;
-		rowStep = Math.max(3.6, Math.min(46, rawStep));
-		peakHeight = Math.min(maxPeakCap, Math.max(34, rowStep * relief));
+		const rawStep = count > 1 ? (usableH - topHeadroom) / (count - 1) : maxRowStep;
+		rowStep = Math.max(3.6, Math.min(maxRowStep, rawStep));
+		peakHeight = Math.min(maxPeakCap, Math.max(20, rowStep * relief));
 		if (days.length > 0) {
 			const checkRows = Math.min(10, days.length);
 			let maxProtrusion = 0;
@@ -22409,7 +22413,7 @@ function PulsarVignette({ observer, compact = false, onControls }) {
 	const [grain, setGrain] = React.useState("week");
 	const [windowCount, setWindowCount] = React.useState(0);
 	const [scale, setScale] = React.useState("linear");
-	const [relief, setRelief] = React.useState(4.6);
+	const [relief, setRelief] = React.useState(7);
 	const [order, setOrder] = React.useState("newest-front");
 	const [redact, setRedact] = React.useState(() => artPref.get("pulse-redact", "0") === "1");
 	const toggleRedact = React.useCallback(() => {
@@ -23069,8 +23073,8 @@ function PulsarVignette({ observer, compact = false, onControls }) {
 		}, /* @__PURE__ */ React.createElement("span", { className: "bv-pul-slider-lbl" }, "Relief"), /* @__PURE__ */ React.createElement("input", {
 			type: "range",
 			className: "bv-pul-slider",
-			min: 1.8,
-			max: 8.2,
+			min: 2,
+			max: 12,
 			step: .2,
 			value: relief,
 			"aria-label": "Peak relief",

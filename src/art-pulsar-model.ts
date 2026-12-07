@@ -692,13 +692,14 @@ export function pickMarginLabelIndices(
   if (rows.length === 0) return out;
   const stride = Math.max(1, Math.ceil(minLabelGapPx / Math.max(1, rowStepPx)));
 
-  // Always show the current week/day if present.
+  // Always anchor the current week/day if present, otherwise the bottommost row.
   const currentIdx = rows.findIndex((r) => r.isCurrent);
-  if (currentIdx >= 0) out.add(currentIdx);
+  const anchorIdx = currentIdx >= 0 ? currentIdx : rows.length - 1;
+  if (anchorIdx >= 0) out.add(anchorIdx);
 
   let lastPicked = -Infinity;
   for (let i = 0; i < rows.length; i++) {
-    if (currentIdx >= 0 && Math.abs(i - currentIdx) * rowStepPx < minLabelGapPx && i !== currentIdx) {
+    if (anchorIdx >= 0 && Math.abs(i - anchorIdx) * rowStepPx < minLabelGapPx && i !== anchorIdx) {
       continue;
     }
     const isBoundary = i === 0 || i === rows.length - 1;
