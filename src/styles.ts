@@ -3473,10 +3473,11 @@ const PULSAR_CSS = `
 /* Pulsar: Unknown Pleasures (CP 1919) stacked daily ridgeline visualization */
 .buzz-vizz .bv-pul-stage {
   --pul-bg: #050506;
+  --pul-rail-bg: #08080b;
   --pul-ink: #f2f2f5;
   --pul-muted: rgba(182, 184, 192, 0.72);
-  --pul-border: rgba(242, 242, 245, 0.14);
-  --pul-surface: rgba(11, 11, 14, 0.9);
+  --pul-border: rgba(242, 242, 245, 0.13);
+  --pul-surface: rgba(11, 11, 14, 0.92);
   --pul-surface-2: rgba(242, 242, 245, 0.055);
   --pul-accent: #ffd400;
   --pul-accent-soft: rgba(255, 212, 0, 0.15);
@@ -3486,13 +3487,16 @@ const PULSAR_CSS = `
   --agent: #ffd400;
   background: var(--pul-bg);
   color: var(--pul-ink);
+  display: flex;
+  flex-direction: row;
 }
 .buzz-vizz[data-bv-theme="light"] .bv-pul-stage {
   --pul-bg: #f8f7f3;
+  --pul-rail-bg: #f2f0ea;
   --pul-ink: #141416;
   --pul-muted: rgba(68, 70, 76, 0.78);
-  --pul-border: rgba(20, 20, 22, 0.14);
-  --pul-surface: rgba(248, 247, 243, 0.94);
+  --pul-border: rgba(20, 20, 22, 0.13);
+  --pul-surface: rgba(248, 247, 243, 0.95);
   --pul-surface-2: rgba(20, 20, 22, 0.055);
   --pul-accent: #b57400;
   --pul-accent-soft: rgba(181, 116, 0, 0.12);
@@ -3500,6 +3504,24 @@ const PULSAR_CSS = `
   --bg: #f8f7f3;
   --human: #141416;
   --agent: #b57400;
+}
+.buzz-vizz .bv-pul-main {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+  overflow: hidden;
+}
+.buzz-vizz .bv-pul-rail {
+  flex: 0 0 336px;
+  width: 336px;
+  height: 100%;
+  border-left: 1px solid var(--pul-border);
+  background: var(--pul-rail-bg);
+  overflow-y: auto;
+  padding: 14px 15px 56px;
+  box-sizing: border-box;
+  z-index: 2;
 }
 .buzz-vizz .bv-pul-canvas {
   cursor: crosshair;
@@ -3550,6 +3572,28 @@ const PULSAR_CSS = `
   right: 16px;
   pointer-events: none;
   z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.buzz-vizz .bv-pul-rail-toggle {
+  pointer-events: auto;
+  flex-shrink: 0;
+  border: 1px solid var(--pul-border);
+  background: var(--pul-surface-2);
+  color: var(--pul-muted);
+  font-family: var(--mono);
+  font-size: 10px;
+  line-height: 1;
+  padding: 5px 8px;
+  border-radius: 5px;
+  cursor: pointer;
+  transition: border-color 140ms ease, color 140ms ease, background 140ms ease;
+}
+.buzz-vizz .bv-pul-rail-toggle:hover {
+  color: var(--pul-ink);
+  border-color: var(--pul-ink);
 }
 .buzz-vizz .bv-pul-title-row {
   display: flex;
@@ -3582,15 +3626,15 @@ const PULSAR_CSS = `
   pointer-events: auto;
 }
 
-/* Floating row inspector & interactive pinned detail panel */
+/* Row inspector: floating overlay on compact viewports, flat editorial panel when docked in right rail */
 .buzz-vizz .bv-pul-inspector {
   position: absolute;
   right: 16px;
-  top: 12px;
+  top: 44px;
   z-index: 4;
   pointer-events: none;
   width: min(326px, calc(100% - 32px));
-  max-height: calc(100% - 58px);
+  max-height: calc(100% - 92px);
   overflow-y: auto;
   background: var(--pul-surface);
   border: 1px solid var(--pul-border);
@@ -3606,11 +3650,26 @@ const PULSAR_CSS = `
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28);
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
 }
 .buzz-vizz .bv-pul-inspector.pinned {
   pointer-events: auto;
   border-color: var(--pul-accent-line);
+}
+.buzz-vizz .bv-pul-inspector.docked {
+  position: static;
+  width: 100%;
+  max-height: none;
+  overflow: visible;
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  padding: 0;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  pointer-events: auto;
+  gap: 11px;
 }
 .buzz-vizz .bv-pul-insp-top {
   display: flex;
@@ -4127,9 +4186,111 @@ const PULSAR_CSS = `
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.buzz-vizz .bv-pul-insp-osc-hint {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.buzz-vizz .bv-pul-insp-link {
+  border: none;
+  background: transparent;
+  padding: 0;
+  font-family: var(--mono);
+  font-size: inherit;
+  color: var(--pul-accent);
+  font-weight: 600;
+  cursor: pointer;
+}
+.buzz-vizz .bv-pul-insp-link:hover {
+  text-decoration: underline;
+}
+
+/* Overview state inside docked right rail */
+.buzz-vizz .bv-pul-ov-badge {
+  font-size: 9.5px;
+  color: var(--pul-muted);
+  background: var(--pul-surface-2);
+  border: 1px solid var(--pul-border);
+  border-radius: 4px;
+  padding: 2px 6px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.buzz-vizz .bv-pul-ov-sec {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.buzz-vizz .bv-pul-ov-top {
+  border-top: 1px solid var(--pul-border);
+  padding-top: 9px;
+}
+.buzz-vizz .bv-pul-top-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.buzz-vizz .bv-pul-top-item {
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  border: 1px solid var(--pul-border);
+  background: var(--pul-surface-2);
+  color: var(--pul-ink);
+  font-family: var(--mono);
+  font-size: 10.5px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 120ms ease;
+}
+.buzz-vizz .bv-pul-top-item:hover,
+.buzz-vizz .bv-pul-top-item:focus-visible {
+  border-color: var(--pul-accent-line);
+}
+.buzz-vizz .bv-pul-top-bar {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  background: var(--pul-accent-soft);
+  pointer-events: none;
+  z-index: 0;
+}
+.buzz-vizz .bv-pul-top-rank {
+  position: relative;
+  z-index: 1;
+  color: var(--pul-accent);
+  font-weight: 600;
+  font-size: 9.5px;
+  min-width: 18px;
+}
+.buzz-vizz .bv-pul-top-lbl {
+  position: relative;
+  z-index: 1;
+  color: var(--pul-ink);
+  font-weight: 500;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.buzz-vizz .bv-pul-top-val {
+  position: relative;
+  z-index: 1;
+  color: var(--pul-muted);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+
 .buzz-vizz .bv-pul-insp-foot {
   border-top: 1px solid var(--pul-border);
-  padding-top: 5px;
+  padding-top: 6px;
   font-size: 9.5px;
   color: var(--pul-muted);
   opacity: 0.8;

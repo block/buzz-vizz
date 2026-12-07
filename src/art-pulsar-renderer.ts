@@ -133,40 +133,68 @@ export function computePulsarLayout(
   rowCount: number,
   relief: number,
   compact: boolean,
+  topContext?: { days: readonly PulsarRow[]; ceiling: number; scale: PulsarScale },
 ): PulsarLayout {
   const safeW = Math.max(240, width);
   const safeH = Math.max(220, height);
   const isNarrow = compact || safeW < 540;
 
-  const leftGutter = isNarrow ? 54 : 80;
-  const rightPad = isNarrow ? 18 : 44;
-  const bottomPad = isNarrow ? 44 : 52;
-  const topHeaderPad = isNarrow ? 56 : 64;
+  const leftEdgeMin = isNarrow ? 10 : 18;
+  const leftGutter = isNarrow ? 50 : 66;
+  const rightPad = isNarrow ? 16 : 36;
+  const bottomPad = isNarrow ? 42 : 56;
+  const topHeaderPad = isNarrow ? 44 : 52;
 
-  const availW = Math.max(160, safeW - leftGutter - rightPad);
-  // Preserve a balanced editorial print proportion on wide monitors.
-  const maxPrintW = isNarrow ? availW : Math.min(availW, Math.max(560, Math.min(880, safeH * 1.05)));
+  const innerW = Math.max(160, safeW - leftEdgeMin - rightPad);
+  const availPlotW = Math.max(120, innerW - leftGutter);
+  // Generous balanced print proportion centered inside the dedicated canvas pane.
+  const maxPrintW = isNarrow
+    ? availPlotW
+    : Math.min(availPlotW, Math.max(640, Math.min(1080, safeH * 1.32)));
   const totalBlockW = maxPrintW + leftGutter;
-  const blockLeft = Math.max(12, (safeW - totalBlockW) / 2);
+  const blockLeft = leftEdgeMin + Math.max(0, (innerW - totalBlockW) / 2);
 
   const plotLeft = blockLeft + leftGutter;
   const plotRight = plotLeft + maxPrintW;
-  const shoulder = Math.max(10, Math.min(34, maxPrintW * 0.042));
+  const shoulder = Math.max(10, Math.min(34, maxPrintW * 0.04));
   const dataLeft = plotLeft + shoulder;
   const dataRight = plotRight - shoulder;
 
   const usableH = Math.max(120, safeH - topHeaderPad - bottomPad);
   const count = Math.max(1, rowCount);
+  const maxPeakCap = Math.min(168, usableH * 0.27);
 
-  // Reserve generous headroom above row 0 so the topmost peaks never clip.
-  const maxPeakCap = Math.min(176, usableH * 0.29);
-  const rawStep = count > 1 ? (usableH - maxPeakCap) / (count - 1) : 28;
-  const rowStep = Math.max(3.4, Math.min(34, rawStep));
-  const peakHeight = Math.min(maxPeakCap, Math.max(30, rowStep * relief));
+  // Measure actual headroom needed above row 0's baseline so quiet oldest rows don't
+  // leave an awkward empty void at the top, while tall peaks at the top never clip.
+  let topHeadroom = Math.min(maxPeakCap * 0.55, 76);
+  let rowStep = 28;
+  let peakHeight = 48;
+
+  const passes = topContext && topContext.days.length > 0 ? 2 : 1;
+  for (let p = 0; p < passes; p++) {
+    const rawStep = count > 1 ? (usableH - topHeadroom) / (count - 1) : 28;
+    rowStep = Math.max(3.4, Math.min(44, rawStep));
+    peakHeight = Math.min(maxPeakCap, Math.max(30, rowStep * relief));
+
+    if (topContext && topContext.days.length > 0) {
+      const checkRows = Math.min(10, topContext.days.length);
+      let maxProtrusion = 0;
+      for (let i = 0; i < checkRows; i++) {
+        const r = topContext.days[i];
+        if (r.isPending || r.peakCount <= 0) continue;
+        const amp = normalizeAmplitude(r.peakCount, topContext.ceiling, topContext.scale);
+        const aboveRow0 = amp * peakHeight - i * rowStep;
+        if (aboveRow0 > maxProtrusion) maxProtrusion = aboveRow0;
+      }
+      topHeadroom = Math.min(peakHeight, Math.max(24, maxProtrusion + 10));
+    } else {
+      topHeadroom = Math.min(peakHeight, Math.max(24, topHeadroom));
+    }
+  }
 
   const stackH = count > 1 ? (count - 1) * rowStep : 0;
-  const slack = Math.max(0, usableH - (stackH + peakHeight));
-  const topY = topHeaderPad + peakHeight + slack * 0.42;
+  const slack = Math.max(0, usableH - (stackH + topHeadroom));
+  const topY = topHeaderPad + topHeadroom + slack * 0.48;
   const bottomY = topY + stackH;
 
   return {
@@ -456,7 +484,11 @@ export function renderPulsarCanvas(params: PulsarRenderParams): PulsarLayout {
   const todayStartSec = params.todayStartSec ?? Number.POSITIVE_INFINITY;
 
   const palette = light ? LIGHT_PALETTE : DARK_PALETTE;
-  const layout = computePulsarLayout(width, height, days.length, relief, compact);
+  const layout = computePulsarLayout(width, height, days.length, relief, compact, {
+    days,
+    ceiling,
+    scale,
+  });
 
   ctx.save();
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);

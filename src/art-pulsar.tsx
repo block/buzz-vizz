@@ -13,7 +13,7 @@ import {
   type PulsarOrder,
   type PulsarScale,
 } from "./art-pulsar-model";
-import { PulsarInspector } from "./art-pulsar-inspector";
+import { PulsarInspector, PulsarOverview } from "./art-pulsar-inspector";
 import {
   computePulsarLayout,
   hitTestPulsar,
@@ -73,6 +73,7 @@ function hashAuthor(pubkey: string): number {
 
 export function PulsarVignette({ observer, compact = false, onControls }: VizComponentProps) {
   const wrapRef = React.useRef<HTMLDivElement>(null);
+  const mainRef = React.useRef<HTMLDivElement>(null);
   const canvasRef = React.useRef<HTMLCanvasElement>(null);
   const layoutRef = React.useRef<PulsarLayout | null>(null);
 
@@ -91,6 +92,9 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
   const [hoverSlot, setHoverSlot] = React.useState<number | null>(null);
   const [pinnedIdx, setPinnedIdx] = React.useState<number | null>(null);
   const [pinnedSlot, setPinnedSlot] = React.useState<number | null>(null);
+  const [listPreviewIdx, setListPreviewIdx] = React.useState<number | null>(null);
+  const [railCollapsed, setRailCollapsed] = React.useState<boolean>(false);
+  const [stageWidth, setStageWidth] = React.useState<number>(() => (compact ? 420 : 1120));
   const [size, setSize] = React.useState<{ w: number; h: number }>({ w: 800, h: 600 });
   const [isLight, setIsLight] = React.useState<boolean>(() => isHostLightTheme());
   const [nowSlot, setNowSlot] = React.useState<number>(() => {
@@ -296,26 +300,36 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
     return () => window.clearInterval(id);
   }, [grain]);
 
-  // Measure canvas stage via ResizeObserver.
+  // Measure outer stage width (for docked rail breakpoint) and inner canvas pane size.
   React.useEffect(() => {
-    const el = wrapRef.current;
-    if (!el) return;
+    const outer = wrapRef.current;
+    const main = mainRef.current;
+    if (!outer && !main) return;
     const update = () => {
-      const rect = el.getBoundingClientRect();
-      if (rect.width > 0 && rect.height > 0) {
-        setSize((prev) =>
-          Math.abs(prev.w - rect.width) > 0.5 || Math.abs(prev.h - rect.height) > 0.5
-            ? { w: rect.width, h: rect.height }
-            : prev,
-        );
+      if (outer) {
+        const oRect = outer.getBoundingClientRect();
+        if (oRect.width > 0) {
+          setStageWidth((prev) => (Math.abs(prev - oRect.width) > 0.5 ? oRect.width : prev));
+        }
+      }
+      if (main) {
+        const mRect = main.getBoundingClientRect();
+        if (mRect.width > 0 && mRect.height > 0) {
+          setSize((prev) =>
+            Math.abs(prev.w - mRect.width) > 0.5 || Math.abs(prev.h - mRect.height) > 0.5
+              ? { w: mRect.width, h: mRect.height }
+              : prev,
+          );
+        }
       }
     };
     update();
     if (typeof ResizeObserver === "undefined") return;
     const ro = new ResizeObserver(update);
-    ro.observe(el);
+    if (outer) ro.observe(outer);
+    if (main) ro.observe(main);
     return () => ro.disconnect();
-  }, []);
+  }, [railCollapsed]);
 
   // Build sorted, windowed Pulsar series (all messages), scaffolding flat baselines back to earliest probed day.
   const series = React.useMemo(
@@ -344,6 +358,7 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
   React.useEffect(() => {
     setPinnedIdx((cur) => (cur !== null && cur >= series.days.length ? null : cur));
     setHoverIdx((cur) => (cur !== null && cur >= series.days.length ? null : cur));
+    setListPreviewIdx((cur) => (cur !== null && cur >= series.days.length ? null : cur));
   }, [series.days.length]);
 
   // When pinned, keep the pinned ridge & slot locked so the user can move their pointer into the
@@ -361,6 +376,20 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
         ? hoverSlot
         : focusedRow.peakSlot
     : null;
+  const canvasFocusIndex =
+    activeIndex !== null
+      ? activeIndex
+      : listPreviewIdx !== null && series.days[listPreviewIdx]
+        ? listPreviewIdx
+        : null;
+  const canvasFocusSlot =
+    activeIndex !== null
+      ? activeSlot
+      : canvasFocusIndex !== null
+        ? series.days[canvasFocusIndex]?.peakSlot ?? null
+        : null;
+  const canDockRail = !compact && stageWidth >= 880;
+  const showDockedRail = canDockRail && !railCollapsed;
   const loadedRowCount = React.useMemo(
     () => series.days.filter((d) => !d.isPending && d.total > 0).length,
     [series.days],
@@ -397,8 +426,8 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
       relief,
       light: isLight,
       compact,
-      focusIndex: activeIndex,
-      focusSlot: activeSlot,
+      focusIndex: canvasFocusIndex,
+      focusSlot: canvasFocusSlot,
       nowSlot,
       livePulse: pulseRef.current,
       cursorSec: cursorSecRef.current,
@@ -417,8 +446,8 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
     relief,
     isLight,
     compact,
-    activeIndex,
-    activeSlot,
+    canvasFocusIndex,
+    canvasFocusSlot,
     nowSlot,
   ]);
 
@@ -808,125 +837,186 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
         : "days";
 
   return (
-    <div className="art-stage bv-pul-stage" ref={wrapRef}>
-      <canvas
-        ref={canvasRef}
-        className="art-canvas bv-pul-canvas"
-        role="img"
-        aria-label={`Pulsar ${grain === "week" ? "weekly" : "daily"} ridgeline across ${series.summary.rowCount} ${unitLabel}`}
-        onPointerMove={handlePointerMove}
-        onClick={handlePointerClick}
-        onPointerLeave={handlePointerLeave}
-      />
+    <div className={`art-stage bv-pul-stage${showDockedRail ? " has-rail" : ""}`} ref={wrapRef}>
+      <div className="bv-pul-main" ref={mainRef}>
+        <canvas
+          ref={canvasRef}
+          className="art-canvas bv-pul-canvas"
+          role="img"
+          aria-label={`Pulsar ${grain === "week" ? "weekly" : "daily"} ridgeline across ${series.summary.rowCount} ${unitLabel}`}
+          onPointerMove={handlePointerMove}
+          onClick={handlePointerClick}
+          onPointerLeave={handlePointerLeave}
+        />
 
-      {/* Quiet top-left editorial plate header */}
-      <div className="bv-pul-header" aria-live="off">
-        <div className="bv-pul-title-row">
-          <span className="bv-pul-kicker">PULSAR</span>
-          <span className="bv-pul-meta">{series.summary.dateRangeLabel}</span>
-          <span className="bv-pul-meta">
-            <strong>{series.summary.rowCount}</strong> {unitLabel}
-          </span>
-          <span className="bv-pul-meta">
-            <strong>{series.summary.totalMessages.toLocaleString()}</strong> msgs
-          </span>
-          {isLoadingHistory && (
-            <span className="bv-pul-status">
-              {progress.probing
-                ? "probing history…"
-                : (() => {
-                    const frontierLabel =
-                      progress.frontierSec != null
-                        ? new Date(progress.frontierSec * 1000).toLocaleDateString("en-US", {
-                            month: "short",
-                            day: "numeric",
-                          })
-                        : "";
-                    const evCount = progress.eventsFetched ?? 0;
-                    const evSuffix = evCount > 0 ? ` · ${evCount.toLocaleString()} read` : "";
-                    return `scanning ${frontierLabel ? `${frontierLabel} · ` : ""}${progress.daysDone}/${Math.max(progress.daysDone, progress.daysWanted)}d${evSuffix}`;
-                  })()}
+        {/* Quiet top editorial plate header */}
+        <div className="bv-pul-header" aria-live="off">
+          <div className="bv-pul-title-row">
+            <span className="bv-pul-kicker">PULSAR</span>
+            <span className="bv-pul-meta">{series.summary.dateRangeLabel}</span>
+            <span className="bv-pul-meta">
+              <strong>{series.summary.rowCount}</strong> {unitLabel}
             </span>
-          )}
-          {progress.phase === "failed" && (
-            <span className="bv-pul-status err">
-              {progress.error ?? "Backfill interrupted"}{" "}
-              <button
-                type="button"
-                className="bv-btn"
-                style={{ marginLeft: 6, padding: "1px 6px", fontSize: 10 }}
-                onClick={() => void dayHistory.ensure()}
-              >
-                Retry
-              </button>
+            <span className="bv-pul-meta">
+              <strong>{series.summary.totalMessages.toLocaleString()}</strong> msgs
             </span>
+            {isLoadingHistory && (
+              <span className="bv-pul-status">
+                {progress.probing
+                  ? "probing history…"
+                  : (() => {
+                      const frontierLabel =
+                        progress.frontierSec != null
+                          ? new Date(progress.frontierSec * 1000).toLocaleDateString("en-US", {
+                              month: "short",
+                              day: "numeric",
+                            })
+                          : "";
+                      const evCount = progress.eventsFetched ?? 0;
+                      const evSuffix = evCount > 0 ? ` · ${evCount.toLocaleString()} read` : "";
+                      return `scanning ${frontierLabel ? `${frontierLabel} · ` : ""}${progress.daysDone}/${Math.max(progress.daysDone, progress.daysWanted)}d${evSuffix}`;
+                    })()}
+              </span>
+            )}
+            {progress.phase === "failed" && (
+              <span className="bv-pul-status err">
+                {progress.error ?? "Backfill interrupted"}{" "}
+                <button
+                  type="button"
+                  className="bv-btn"
+                  style={{ marginLeft: 6, padding: "1px 6px", fontSize: 10 }}
+                  onClick={() => void dayHistory.ensure()}
+                >
+                  Retry
+                </button>
+              </span>
+            )}
+          </div>
+
+          {canDockRail && (
+            <button
+              type="button"
+              className="bv-pul-rail-toggle"
+              aria-pressed={!railCollapsed}
+              title={railCollapsed ? "Show right inspector panel" : "Hide right inspector panel for full-bleed view"}
+              onClick={() => setRailCollapsed((c) => !c)}
+            >
+              {railCollapsed ? "Inspector ◂" : "Hide panel ▸"}
+            </button>
           )}
         </div>
+
+        {/* Floating detail panel on compact viewports or when the right rail is collapsed */}
+        {!showDockedRail && focusedRow && activeSlot !== null ? (
+          <PulsarInspector
+            row={focusedRow}
+            activeSlot={activeSlot}
+            grain={grain}
+            scale={scale}
+            ceiling={series.summary.ceiling}
+            loadedRowCount={loadedRowCount}
+            isPinned={isPinned}
+            observer={observer}
+            onSelectSlot={(slot) => {
+              setPinnedSlot(slot);
+              setHoverSlot(slot);
+            }}
+            onUnpin={() => {
+              unclickSuppressIdxRef.current = pinnedIdx;
+              setPinnedIdx(null);
+              setPinnedSlot(null);
+              setHoverIdx(null);
+              setHoverSlot(null);
+            }}
+          />
+        ) : (
+          !showDockedRail &&
+          !compact &&
+          series.days.length > 0 && (
+            <div className="bv-pul-hint" aria-hidden="true">
+              Hover ridge · Click to pin &amp; inspect
+            </div>
+          )
+        )}
+
+        {isEmpty && (
+          <div className="bv-pul-empty" role="status">
+            <div className="bv-pul-empty-line" />
+            <div className="bv-pul-empty-copy">
+              {isLoadingHistory || todayLoading
+                ? grain === "week"
+                  ? "Reading weekly relay pulses…"
+                  : "Reading daily relay pulses…"
+                : "Waiting for kind 9 messages on the relay…"}
+            </div>
+          </div>
+        )}
+
+        <NostrCard
+          title={grain === "week" ? "kind 9 · weekly 5m pulse" : "kind 9 · daily 5m pulse"}
+          tag={
+            grain === "week"
+              ? "kind 9 · 1 week / line (5m buckets, Sun–Sat)"
+              : "kind 9 · 1 day / line (5m buckets)"
+          }
+          kinds={[
+            {
+              kind: 9,
+              name: "Chat messages",
+              note:
+                grain === "week"
+                  ? "2,016 five-minute buckets per calendar week (Sun → Sat)"
+                  : "288 five-minute buckets per day",
+            },
+          ]}
+        />
       </div>
 
-      {/* Rich hover / interactive pinned detail panel */}
-      {focusedRow && activeSlot !== null ? (
-        <PulsarInspector
-          row={focusedRow}
-          activeSlot={activeSlot}
-          grain={grain}
-          scale={scale}
-          ceiling={series.summary.ceiling}
-          loadedRowCount={loadedRowCount}
-          isPinned={isPinned}
-          observer={observer}
-          onSelectSlot={(slot) => {
-            setPinnedSlot(slot);
-            setHoverSlot(slot);
-          }}
-          onUnpin={() => {
-            unclickSuppressIdxRef.current = pinnedIdx;
-            setPinnedIdx(null);
-            setPinnedSlot(null);
-            setHoverIdx(null);
-            setHoverSlot(null);
-          }}
-        />
-      ) : (
-        !compact &&
-        series.days.length > 0 && (
-          <div className="bv-pul-hint" aria-hidden="true">
-            Hover ridge · Click to pin &amp; inspect
-          </div>
-        )
-      )}
-
-      {isEmpty && (
-        <div className="bv-pul-empty" role="status">
-          <div className="bv-pul-empty-line" />
-          <div className="bv-pul-empty-copy">
-            {isLoadingHistory || todayLoading
-              ? grain === "week"
-                ? "Reading weekly relay pulses…"
-                : "Reading daily relay pulses…"
-              : "Waiting for kind 9 messages on the relay…"}
-          </div>
+      {/* Docked right-hand editorial inspector rail on desktop viewports */}
+      {showDockedRail && (
+        <div className="bv-pul-rail">
+          {focusedRow && activeSlot !== null ? (
+            <PulsarInspector
+              docked
+              row={focusedRow}
+              activeSlot={activeSlot}
+              grain={grain}
+              scale={scale}
+              ceiling={series.summary.ceiling}
+              loadedRowCount={loadedRowCount}
+              isPinned={isPinned}
+              observer={observer}
+              onSelectSlot={(slot) => {
+                setPinnedSlot(slot);
+                setHoverSlot(slot);
+              }}
+              onUnpin={() => {
+                unclickSuppressIdxRef.current = pinnedIdx;
+                setPinnedIdx(null);
+                setPinnedSlot(null);
+                setHoverIdx(null);
+                setHoverSlot(null);
+              }}
+            />
+          ) : (
+            <PulsarOverview
+              days={series.days}
+              grain={grain}
+              dateRangeLabel={series.summary.dateRangeLabel}
+              totalMessages={series.summary.totalMessages}
+              avgPerRow={series.summary.avgPerRow}
+              onPreviewRow={setListPreviewIdx}
+              onPinRow={(idx, slot) => {
+                unclickSuppressIdxRef.current = null;
+                setPinnedIdx(idx);
+                setPinnedSlot(slot);
+                setHoverIdx(idx);
+                setHoverSlot(slot);
+              }}
+            />
+          )}
         </div>
       )}
-
-      <NostrCard
-        title={grain === "week" ? "kind 9 · weekly 5m pulse" : "kind 9 · daily 5m pulse"}
-        tag={
-          grain === "week"
-            ? "kind 9 · 1 week / line (5m buckets, Sun–Sat)"
-            : "kind 9 · 1 day / line (5m buckets)"
-        }
-        kinds={[
-          {
-            kind: 9,
-            name: "Chat messages",
-            note:
-              grain === "week"
-                ? "2,016 five-minute buckets per calendar week (Sun → Sat)"
-                : "288 five-minute buckets per day",
-          },
-        ]}
-      />
     </div>
   );
 }

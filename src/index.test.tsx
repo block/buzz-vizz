@@ -3219,10 +3219,19 @@ describe("xyz.block.buzz-vizz", () => {
     try {
       await waitFor(() => expect(view.container.textContent).toContain("3 msgs"));
 
-      // Pin the current week ridge via keyboard ArrowDown (pins row 0 at its peak 5m slot: burstOneSec)
-      const shell = view.container.querySelector(".buzz-vizz") as HTMLElement;
-      shell.focus();
-      fireEvent.keyDown(shell, { key: "ArrowDown" });
+      // Desktop docked rail defaults to Relay Overview with Top 5m Spike, Weekday Rhythm, and Busiest Weeks
+      expect(view.container.querySelector(".bv-pul-rail")).not.toBeNull();
+      expect(view.container.textContent).toContain("Relay Overview");
+      expect(view.container.textContent).toContain("TOP 5M SPIKE");
+      expect(view.container.textContent).toContain("WEEKDAY RHYTHM");
+      expect(view.container.textContent).toContain("BUSIEST WEEKS");
+
+      // Clicking "Inspect burst ↗" pins that peak ridge right at its peak 5m slot
+      const inspectPeakBtn = Array.from(view.container.querySelectorAll("button")).find((b) =>
+        b.textContent?.includes("Inspect burst"),
+      ) as HTMLButtonElement;
+      expect(inspectPeakBtn).toBeTruthy();
+      fireEvent.click(inspectPeakBtn);
 
       await waitFor(() => expect(view.container.textContent).toContain("PINNED"));
       expect(view.container.querySelector("svg.bv-pul-insp-osc")).not.toBeNull();
@@ -3257,10 +3266,18 @@ describe("xyz.block.buzz-vizz", () => {
       fireEvent.click(nextBtn);
       await waitFor(() => expect(view.container.textContent).not.toContain("★ PEAK"));
 
-      // Clicking × unpins cleanly
+      // Clicking × unpins cleanly back to Relay Overview
       const closeBtn = view.container.querySelector('button[aria-label="Unpin ridge"]') as HTMLButtonElement;
       fireEvent.click(closeBtn);
-      await waitFor(() => expect(view.container.textContent).not.toContain("PINNED"));
+      await waitFor(() => expect(view.container.textContent).toContain("Relay Overview"));
+
+      // Collapsing the rail switches to full-bleed poster view and restores cleanly
+      const toggleBtn = view.container.querySelector("button.bv-pul-rail-toggle") as HTMLButtonElement;
+      expect(toggleBtn).not.toBeNull();
+      fireEvent.click(toggleBtn);
+      await waitFor(() => expect(view.container.querySelector(".bv-pul-rail")).toBeNull());
+      fireEvent.click(toggleBtn);
+      await waitFor(() => expect(view.container.querySelector(".bv-pul-rail")).not.toBeNull());
     } finally {
       view.unmount();
     }

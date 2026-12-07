@@ -111,7 +111,7 @@ function buildSpikeSnapshot(events: readonly NostrEvent[], observer: RelayObserv
     } else {
       voiceMap.set(e.pubkey, { count: 1, isAgent: agent });
     }
-    if (messages.length < 4) {
+    if (messages.length < 5) {
       messages.push({
         id: e.id,
         pubkey: e.pubkey,
@@ -149,6 +149,7 @@ export type PulsarInspectorProps = {
   ceiling: number;
   loadedRowCount: number;
   isPinned: boolean;
+  docked?: boolean;
   observer: RelayObserver;
   onSelectSlot: (slot: number) => void;
   onUnpin: () => void;
@@ -162,6 +163,7 @@ export function PulsarInspector({
   ceiling,
   loadedRowCount,
   isPinned,
+  docked = false,
   observer,
   onSelectSlot,
   onUnpin,
@@ -338,7 +340,7 @@ export function PulsarInspector({
 
   return (
     <aside
-      className={`bv-pul-inspector${isPinned ? " pinned" : ""}`}
+      className={`bv-pul-inspector${docked ? " docked" : ""}${isPinned ? " pinned" : ""}`}
       aria-label={grain === "week" ? "Selected week details" : "Selected day details"}
     >
       {/* 1. Header: date + rank & vs-average delta + unpin action */}
@@ -453,7 +455,9 @@ export function PulsarInspector({
           </svg>
 
           <div className="bv-pul-insp-osc-foot">
-            <span>{isPinned ? "Drag to scrub · ←/→ bursts" : grain === "week" ? "Sun → Sat" : "00:00 → 24:00"}</span>
+            <span className="bv-pul-insp-osc-hint">
+              {isPinned ? "Scrub · ←/→" : grain === "week" ? "Sun → Sat" : "00:00 → 24:00"}
+            </span>
             {isPinned && (
               <div className="bv-pul-insp-osc-btns">
                 {row.peakCount > 0 && !isAtPeak && (
@@ -695,6 +699,250 @@ export function PulsarInspector({
       {!isPinned && !row.isPending && (
         <div className="bv-pul-insp-foot">Click ridge to pin, scrub waveform &amp; inspect messages</div>
       )}
+    </aside>
+  );
+}
+
+export type PulsarOverviewProps = {
+  days: readonly PulsarRow[];
+  grain: PulsarGrain;
+  dateRangeLabel: string;
+  totalMessages: number;
+  avgPerRow: number;
+  onPinRow: (rowIndex: number, slot: number) => void;
+  onPreviewRow: (rowIndex: number | null) => void;
+};
+
+/**
+ * Balanced default docked rail view when no ridge is hovered or pinned:
+ * aggregate cadence, all-time peak 5-minute burst, People/Agents mix, and clickable Top 5 rows.
+ */
+export function PulsarOverview({
+  days,
+  grain,
+  dateRangeLabel,
+  totalMessages,
+  avgPerRow,
+  onPinRow,
+  onPreviewRow,
+}: PulsarOverviewProps) {
+  const agg = React.useMemo(() => {
+    let humanTotal = 0;
+    let agentTotal = 0;
+    let loadedRows = 0;
+    let peakRowIdx = -1;
+    let peakSlot = 0;
+    let peakCount = 0;
+    const weekdayTotals = [0, 0, 0, 0, 0, 0, 0];
+    const periodTotals = [0, 0, 0, 0];
+    const ranked: { idx: number; row: PulsarRow }[] = [];
+
+    for (let i = 0; i < days.length; i++) {
+      const r = days[i];
+      if (r.isPending) continue;
+      if (r.total > 0) {
+        loadedRows++;
+        ranked.push({ idx: i, row: r });
+      }
+      humanTotal += r.humanTotal;
+      agentTotal += r.agentTotal;
+      if (r.peakCount > peakCount) {
+        peakCount = r.peakCount;
+        peakRowIdx = i;
+        peakSlot = r.peakSlot;
+      }
+      if (grain === "week") {
+        for (let d = 0; d < 7; d++) {
+          weekdayTotals[d] += r.dayTotals[d] ?? 0;
+        }
+      } else {
+        for (let p = 0; p < DAY_PERIODS.length; p++) {
+          const { startSlot, endSlot } = DAY_PERIODS[p];
+          let sum = 0;
+          for (let s = startSlot; s < endSlot; s++) sum += r.counts[s] ?? 0;
+          periodTotals[p] += sum;
+        }
+      }
+    }
+
+    ranked.sort((a, b) => b.row.total - a.row.total);
+    const topRows = ranked.slice(0, 5);
+    const maxWeekday = Math.max(1, ...weekdayTotals);
+    const maxPeriod = Math.max(1, ...periodTotals);
+    const maxTop = Math.max(1, topRows[0]?.row.total ?? 1);
+    const totalMix = humanTotal + agentTotal;
+    const humanPct = totalMix > 0 ? Math.round((humanTotal / totalMix) * 100) : 0;
+    const agentPct = totalMix > 0 ? 100 - humanPct : 0;
+
+    return {
+      humanTotal,
+      agentTotal,
+      humanPct,
+      agentPct,
+      loadedRows,
+      peakRowIdx,
+      peakRow: peakRowIdx >= 0 ? days[peakRowIdx] : null,
+      peakSlot,
+      peakCount,
+      weekdayTotals,
+      periodTotals,
+      maxWeekday,
+      maxPeriod,
+      topRows,
+      maxTop,
+    };
+  }, [days, grain]);
+
+  const unit = grain === "week" ? "week" : "day";
+
+  return (
+    <aside className="bv-pul-inspector docked overview" aria-label="Relay pulse overview">
+      <div className="bv-pul-insp-top">
+        <div className="bv-pul-insp-title-group">
+          <strong className="bv-pul-insp-date">Relay Overview</strong>
+          <span className="bv-pul-insp-rank">
+            {dateRangeLabel}
+            {agg.loadedRows > 0 && ` · ${formatCompactCount(Math.round(avgPerRow))}/${unit} avg`}
+          </span>
+        </div>
+        <span className="bv-pul-ov-badge">{days.length} {days.length === 1 ? unit : `${unit}s`}</span>
+      </div>
+
+      {/* All-time Peak 5m spike hero */}
+      {agg.peakRow && agg.peakCount > 0 && (
+        <div className="bv-pul-insp-hero">
+          <div className="bv-pul-insp-hero-left">
+            <div className="bv-pul-insp-time-row">
+              <span className="bv-pul-insp-peak-badge">★ TOP 5M SPIKE</span>
+            </div>
+            <div className="bv-pul-insp-time">
+              {agg.peakRow.labelShort} · {formatSlotTime(agg.peakSlot, grain)}
+            </div>
+            <div className="bv-pul-insp-sub">
+              {(agg.peakCount / 5).toFixed(1)}/min
+              <span className="bv-pul-sep">·</span>
+              <button
+                type="button"
+                className="bv-pul-insp-link"
+                onClick={() => onPinRow(agg.peakRowIdx, agg.peakSlot)}
+              >
+                Inspect burst ↗
+              </button>
+            </div>
+          </div>
+          <div className="bv-pul-insp-big">
+            <strong>{agg.peakCount.toLocaleString()}</strong>
+            <span>msgs</span>
+          </div>
+        </div>
+      )}
+
+      {/* Aggregate weekday or 6h-period cadence */}
+      <div className="bv-pul-ov-sec">
+        <div className="bv-pul-drill-head">
+          <span>{grain === "week" ? "WEEKDAY RHYTHM" : "TIME-OF-DAY RHYTHM"}</span>
+          <span>{totalMessages.toLocaleString()} total</span>
+        </div>
+        {grain === "week" ? (
+          <div className="bv-pul-insp-bars" aria-label="Aggregate weekday rhythm">
+            {WEEKDAY_TINY.map((lbl, dIdx) => {
+              const val = agg.weekdayTotals[dIdx] ?? 0;
+              const pct = Math.max(val > 0 ? 10 : 3, Math.round((val / agg.maxWeekday) * 100));
+              const isMax = val > 0 && val === agg.maxWeekday;
+              return (
+                <div
+                  key={lbl + dIdx}
+                  className={`bv-pul-bar-col${isMax ? " on" : ""}`}
+                  title={`${WEEKDAY_SHORT[dIdx]}: ${val.toLocaleString()} msgs across visible weeks`}
+                >
+                  <span className="bv-pul-bar-val">{val > 0 ? formatCompactCount(val) : "·"}</span>
+                  <span className="bv-pul-bar-track">
+                    <span className="bv-pul-bar-fill" style={{ height: `${pct}%` }} />
+                  </span>
+                  <span className="bv-pul-bar-lbl">{lbl}</span>
+                </div>
+              );
+            })}
+          </div>
+        ) : (
+          <div className="bv-pul-insp-bars periods" aria-label="Aggregate time-of-day rhythm">
+            {DAY_PERIODS.map((p, idx) => {
+              const val = agg.periodTotals[idx] ?? 0;
+              const pct = Math.max(val > 0 ? 10 : 3, Math.round((val / agg.maxPeriod) * 100));
+              const isMax = val > 0 && val === agg.maxPeriod;
+              return (
+                <div
+                  key={p.label}
+                  className={`bv-pul-bar-col${isMax ? " on" : ""}`}
+                  title={`${p.title}: ${val.toLocaleString()} msgs across visible days`}
+                >
+                  <span className="bv-pul-bar-val">{val > 0 ? formatCompactCount(val) : "·"}</span>
+                  <span className="bv-pul-bar-track">
+                    <span className="bv-pul-bar-fill" style={{ height: `${pct}%` }} />
+                  </span>
+                  <span className="bv-pul-bar-lbl">{p.label}</span>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {/* Overall People vs Agents ratio */}
+      {totalMessages > 0 && (
+        <div className="bv-pul-insp-stats">
+          <div className="bv-pul-ratio">
+            <div className="bv-pul-ratio-bar" aria-hidden="true">
+              <span className="bv-pul-ratio-h" style={{ width: `${agg.humanPct}%` }} />
+              <span className="bv-pul-ratio-a" style={{ width: `${agg.agentPct}%` }} />
+            </div>
+            <div className="bv-pul-ratio-lbls">
+              <span>
+                People <strong>{agg.humanPct}%</strong> ({formatCompactCount(agg.humanTotal)})
+              </span>
+              <span>
+                Agents <strong>{agg.agentPct}%</strong> ({formatCompactCount(agg.agentTotal)})
+              </span>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Busiest rows leaderboard — hover highlights on canvas, click pins & drills in */}
+      {agg.topRows.length > 0 && (
+        <div className="bv-pul-ov-sec bv-pul-ov-top">
+          <div className="bv-pul-drill-head">
+            <span>BUSIEST {grain === "week" ? "WEEKS" : "DAYS"}</span>
+            <span>click to pin</span>
+          </div>
+          <div className="bv-pul-top-list" onPointerLeave={() => onPreviewRow(null)}>
+            {agg.topRows.map(({ idx, row }, rankIdx) => {
+              const barW = Math.max(8, Math.round((row.total / agg.maxTop) * 100));
+              return (
+                <button
+                  key={row.start}
+                  type="button"
+                  className="bv-pul-top-item"
+                  onPointerEnter={() => onPreviewRow(idx)}
+                  onFocus={() => onPreviewRow(idx)}
+                  onBlur={() => onPreviewRow(null)}
+                  onClick={() => {
+                    onPreviewRow(null);
+                    onPinRow(idx, row.peakSlot);
+                  }}
+                >
+                  <span className="bv-pul-top-bar" style={{ width: `${barW}%` }} aria-hidden="true" />
+                  <span className="bv-pul-top-rank">#{rankIdx + 1}</span>
+                  <span className="bv-pul-top-lbl">{row.labelShort}</span>
+                  <span className="bv-pul-top-val">{row.total.toLocaleString()}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      <div className="bv-pul-insp-foot">Hover any ridge to inspect · Click to pin &amp; read messages</div>
     </aside>
   );
 }
