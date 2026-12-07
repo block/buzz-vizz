@@ -6511,7 +6511,7 @@ var GALLERY_CSS = `
   touch-action: none;
 }
 .buzz-vizz .bv-metal-stage .bv-rain-canvas {
-  cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='19' height='19' viewBox='0 0 19 19'%3E%3Cg stroke='%2304060c' stroke-opacity='0.55' stroke-width='2' stroke-linecap='round'%3E%3Cline x1='9.5' y1='2' x2='9.5' y2='6'/%3E%3Cline x1='9.5' y1='13' x2='9.5' y2='17'/%3E%3Cline x1='2' y1='9.5' x2='6' y2='9.5'/%3E%3Cline x1='13' y1='9.5' x2='17' y2='9.5'/%3E%3C/g%3E%3Cg stroke='%23e8f2ff' stroke-opacity='0.82' stroke-width='1' stroke-linecap='round'%3E%3Cline x1='9.5' y1='2' x2='9.5' y2='6'/%3E%3Cline x1='9.5' y1='13' x2='9.5' y2='17'/%3E%3Cline x1='2' y1='9.5' x2='6' y2='9.5'/%3E%3Cline x1='13' y1='9.5' x2='17' y2='9.5'/%3E%3C/g%3E%3Ccircle cx='9.5' cy='9.5' r='1' fill='%23eef5ff' fill-opacity='0.9'/%3E%3C/svg%3E") 9 9, crosshair;
+  cursor: default;
 }
 .buzz-vizz .bv-rain-controls {
   display: inline-flex;
@@ -6689,142 +6689,9 @@ var GALLERY_CSS = `
   0%, 100% { opacity: 0.95; transform: scale(1); }
   50% { opacity: 0.35; transform: scale(0.8); }
 }
-@keyframes bvResReticle {
-  0%, 100% { transform: translate(-50%, -50%) scale(1); opacity: 0.82; }
-  50% { transform: translate(-50%, -50%) scale(1.16); opacity: 0.42; }
-}
 @keyframes bvAboutIn {
   from { opacity: 0; transform: translateY(8px) scale(0.985); }
   to { opacity: 1; transform: translateY(0) scale(1); }
-}
-
-/* Soft Spatial Hover Reticle & Floating Whisper Tooltip */
-.buzz-vizz .bv-res-reticle {
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: 0;
-  height: 0;
-  z-index: 6;
-  pointer-events: none;
-  opacity: 0;
-  will-change: transform, opacity;
-  transition: opacity 220ms ease;
-}
-.buzz-vizz .bv-res-reticle::before {
-  content: "";
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: 28px;
-  height: 28px;
-  border-radius: 50%;
-  border: 1px solid var(--tip-col, #f0f4ff);
-  box-shadow: 0 0 14px var(--tip-col, #f0f4ff);
-  transform: translate(-50%, -50%);
-  animation: bvResReticle 2.4s ease-in-out infinite;
-}
-.buzz-vizz .bv-res-reticle::after {
-  content: "";
-  position: absolute;
-  top: 0;
-  left: 0;
-  width: 4px;
-  height: 4px;
-  border-radius: 50%;
-  background: var(--tip-col, #f0f4ff);
-  box-shadow: 0 0 8px var(--tip-col, #f0f4ff);
-  transform: translate(-50%, -50%);
-}
-.buzz-vizz .bv-res-reticle.is-visible {
-  opacity: 1;
-}
-
-/* Bare HUD Leader Callout — matches the corner HUD language, zero box clutter */
-.buzz-vizz .bv-res-callout {
-  position: absolute;
-  top: 0;
-  left: 0;
-  z-index: 8;
-  display: inline-flex;
-  align-items: center;
-  gap: 0;
-  pointer-events: none;
-  opacity: 0;
-  will-change: transform, opacity;
-  transition: opacity 170ms ease;
-}
-.buzz-vizz .bv-res-callout.is-visible {
-  opacity: 1;
-}
-.buzz-vizz .bv-res-callout-leader {
-  position: absolute;
-  top: 0;
-  left: 16px;
-  width: 24px;
-  height: 1px;
-  background: linear-gradient(90deg, var(--tip-col, #f0f4ff), rgba(220, 234, 255, 0.25));
-  box-shadow: 0 0 6px var(--tip-col, #f0f4ff);
-}
-.buzz-vizz .bv-res-callout-body {
-  position: absolute;
-  left: 44px;
-  top: 0;
-  transform: translateY(-50%);
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  padding: 4px 10px 4px 8px;
-  background: linear-gradient(90deg, rgba(4, 7, 13, 0.78) 0%, rgba(4, 7, 13, 0.56) 72%, rgba(4, 7, 13, 0) 100%);
-  white-space: nowrap;
-}
-.buzz-vizz .bv-res-callout.is-flip .bv-res-callout-leader {
-  left: auto;
-  right: 16px;
-  background: linear-gradient(270deg, var(--tip-col, #f0f4ff), rgba(220, 234, 255, 0.25));
-}
-.buzz-vizz .bv-res-callout.is-flip .bv-res-callout-body {
-  left: auto;
-  right: 44px;
-  align-items: flex-end;
-  padding: 4px 8px 4px 10px;
-  background: linear-gradient(270deg, rgba(4, 7, 13, 0.78) 0%, rgba(4, 7, 13, 0.56) 72%, rgba(4, 7, 13, 0) 100%);
-}
-.buzz-vizz .bv-res-callout-row {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-}
-.buzz-vizz .bv-res-callout.is-flip .bv-res-callout-row {
-  flex-direction: row-reverse;
-}
-.buzz-vizz .bv-res-callout-pip {
-  width: 2px;
-  height: 11px;
-  border-radius: 1px;
-  flex: none;
-  background: var(--tip-col, #f0f4ff);
-  box-shadow: 0 0 8px var(--tip-col, #f0f4ff);
-}
-.buzz-vizz .bv-res-callout-title {
-  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
-  font-size: 11.5px;
-  font-weight: 500;
-  color: #f4f8ff;
-  letter-spacing: -0.005em;
-  text-shadow: 0 1px 10px rgba(0, 0, 0, 0.96);
-}
-.buzz-vizz .bv-res-callout-meta {
-  padding-left: 9px;
-  font-family: "SF Mono", ui-monospace, Menlo, monospace;
-  font-size: 9px;
-  letter-spacing: 0.14em;
-  color: rgba(206, 224, 248, 0.68);
-  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.96);
-}
-.buzz-vizz .bv-res-callout.is-flip .bv-res-callout-meta {
-  padding-left: 0;
-  padding-right: 9px;
 }
 
 /* Top-Left: Buzz Mark + Quiet Title + Micro Pulse Wave + Single Redacted Line */
@@ -7320,9 +7187,6 @@ var GALLERY_CSS = `
   background: #f6f5f2;
   color: #161d29;
 }
-.buzz-vizz .bv-metal-stage.is-light .bv-rain-canvas {
-  cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='19' height='19' viewBox='0 0 19 19'%3E%3Cg stroke='%23f6f5f2' stroke-opacity='0.72' stroke-width='2.2' stroke-linecap='round'%3E%3Cline x1='9.5' y1='2' x2='9.5' y2='6'/%3E%3Cline x1='9.5' y1='13' x2='9.5' y2='17'/%3E%3Cline x1='2' y1='9.5' x2='6' y2='9.5'/%3E%3Cline x1='13' y1='9.5' x2='17' y2='9.5'/%3E%3C/g%3E%3Cg stroke='%23161e2b' stroke-opacity='0.82' stroke-width='1' stroke-linecap='round'%3E%3Cline x1='9.5' y1='2' x2='9.5' y2='6'/%3E%3Cline x1='9.5' y1='13' x2='9.5' y2='17'/%3E%3Cline x1='2' y1='9.5' x2='6' y2='9.5'/%3E%3Cline x1='13' y1='9.5' x2='17' y2='9.5'/%3E%3C/g%3E%3Ccircle cx='9.5' cy='9.5' r='1' fill='%23161e2b' fill-opacity='0.9'/%3E%3C/svg%3E") 9 9, crosshair;
-}
 .buzz-vizz .bv-metal-stage.is-light .bv-res-brand {
   opacity: 0.9;
   filter: none;
@@ -7409,26 +7273,6 @@ var GALLERY_CSS = `
 .buzz-vizz .bv-metal-stage.is-light .bv-res-mute-btn:hover,
 .buzz-vizz .bv-metal-stage.is-light .bv-res-mute-btn:focus-visible {
   color: #0c121d;
-}
-.buzz-vizz .bv-metal-stage.is-light .bv-res-reticle {
-  box-shadow: 0 0 0 1px rgba(246, 245, 242, 0.7);
-}
-.buzz-vizz .bv-metal-stage.is-light .bv-res-callout-leader {
-  background: linear-gradient(90deg, var(--tip-col, #1b3358), rgba(22, 32, 48, 0.14));
-}
-.buzz-vizz .bv-metal-stage.is-light .bv-res-callout.is-flip .bv-res-callout-leader {
-  background: linear-gradient(270deg, var(--tip-col, #1b3358), rgba(22, 32, 48, 0.14));
-}
-.buzz-vizz .bv-metal-stage.is-light .bv-res-callout-pip {
-  box-shadow: none;
-}
-.buzz-vizz .bv-metal-stage.is-light .bv-res-callout-title {
-  color: #101826;
-  text-shadow: 0 0 10px rgba(246, 245, 242, 0.98), 0 1px 3px rgba(246, 245, 242, 0.96);
-}
-.buzz-vizz .bv-metal-stage.is-light .bv-res-callout-meta {
-  color: rgba(34, 46, 66, 0.72);
-  text-shadow: 0 0 10px rgba(246, 245, 242, 0.98), 0 1px 3px rgba(246, 245, 242, 0.96);
 }
 .buzz-vizz .bv-metal-stage.is-light .bv-about-backdrop {
   background: rgba(236, 234, 228, 0.76);
@@ -30190,17 +30034,6 @@ function buildPolylinePoints(samples, width, height, baselineY, scale) {
 	}
 	return out;
 }
-function formatAgoHud(msAgo) {
-	const sec = Math.max(0, Math.round(msAgo / 1e3));
-	if (sec <= 1) return "NOW";
-	return `${sec}S AGO`;
-}
-function describeHotspotMeta(h, nowMs) {
-	const parts = [];
-	if (h.hits > 1) parts.push(`${h.hits}×`);
-	parts.push(formatAgoHud(nowMs - h.updatedAt));
-	return parts.join(" · ");
-}
 function ResonatorVignette({ observer, compact, onControls }) {
 	const [showAbout, setShowAbout] = React.useState(false);
 	const [soundOn, setSoundOn] = React.useState(false);
@@ -30215,21 +30048,6 @@ function ResonatorVignette({ observer, compact, onControls }) {
 	if (!audioRef.current) audioRef.current = new ResonatorAudioEngine();
 	const trackerRef = React.useRef(null);
 	if (!trackerRef.current) trackerRef.current = new RelationalTracker();
-	const rectRef = React.useRef({
-		left: 0,
-		top: 0,
-		width: 1,
-		height: 1
-	});
-	const showAboutRef = React.useRef(showAbout);
-	showAboutRef.current = showAbout;
-	const hoverRef = React.useRef({
-		active: false,
-		px: 0,
-		py: 0,
-		u: .5,
-		v: .5
-	});
 	const statsRef = React.useRef({
 		heroBucket: 0,
 		wave: new Array(SCOPE_SAMPLES).fill(0),
@@ -30266,50 +30084,6 @@ function ResonatorVignette({ observer, compact, onControls }) {
 	const vuFillRefs = React.useRef({});
 	const rateNumRef = React.useRef(null);
 	const rateUnitRef = React.useRef(null);
-	const tooltipRef = React.useRef(null);
-	const tooltipTitleRef = React.useRef(null);
-	const tooltipDetailRef = React.useRef(null);
-	const reticleRef = React.useRef(null);
-	const hideHoverUi = React.useCallback(() => {
-		if (tooltipRef.current) tooltipRef.current.classList.remove("is-visible", "is-flip");
-		if (reticleRef.current) reticleRef.current.classList.remove("is-visible");
-	}, []);
-	const paintHoverUi = React.useCallback(() => {
-		const h = hoverRef.current;
-		const tip = tooltipRef.current;
-		const ret = reticleRef.current;
-		if (!tip || !ret) return;
-		if (!h.active || showAboutRef.current || compact) {
-			tip.classList.remove("is-visible", "is-flip");
-			ret.classList.remove("is-visible");
-			return;
-		}
-		const eng = engineRef.current;
-		const rect = rectRef.current;
-		const nowWall = Date.now();
-		const spot = eng ? eng.getHotspotAt(h.u, h.v, nowWall) : null;
-		if (!spot) {
-			tip.classList.remove("is-visible", "is-flip");
-			ret.classList.remove("is-visible");
-			return;
-		}
-		const rx = Math.round(spot.x * rect.width);
-		const ry = Math.round(spot.y * rect.height);
-		ret.style.setProperty("--tip-col", spot.color);
-		ret.style.transform = `translate3d(${rx}px, ${ry}px, 0)`;
-		ret.classList.add("is-visible");
-		const flipLeft = rx > rect.width - 260;
-		const clampedY = Math.max(48, Math.min(rect.height - 56, ry));
-		tip.style.setProperty("--tip-col", spot.color);
-		tip.style.transform = `translate3d(${rx}px, ${clampedY}px, 0)`;
-		tip.classList.toggle("is-flip", flipLeft);
-		tip.classList.add("is-visible");
-		if (tooltipTitleRef.current) tooltipTitleRef.current.textContent = spot.label;
-		if (tooltipDetailRef.current) tooltipDetailRef.current.textContent = describeHotspotMeta(spot, nowWall);
-	}, [compact]);
-	React.useEffect(() => {
-		if (showAbout) hideHoverUi();
-	}, [showAbout, hideHoverUi]);
 	React.useEffect(() => {
 		const canvas = canvasRef.current;
 		const stage = stageRef.current;
@@ -30320,12 +30094,6 @@ function ResonatorVignette({ observer, compact, onControls }) {
 		let ro = null;
 		const updateSize = (eng) => {
 			const rect = stage.getBoundingClientRect();
-			rectRef.current = {
-				left: rect.left,
-				top: rect.top,
-				width: Math.max(1, rect.width),
-				height: Math.max(1, rect.height)
-			};
 			eng.resize(rect.width || 960, rect.height || 600, window.devicePixelRatio || 1);
 		};
 		ResonatorFieldEngine.create(canvas).then((created) => {
@@ -30453,12 +30221,11 @@ function ResonatorVignette({ observer, compact, onControls }) {
 			audioRef.current?.setActivity(ratePerSec);
 			if (rateNumRef.current) rateNumRef.current.textContent = ratePerSec >= 10 ? ratePerSec.toFixed(0) : ratePerSec > 0 ? ratePerSec.toFixed(1) : "";
 			if (rateUnitRef.current) rateUnitRef.current.textContent = ratePerSec > 0 ? "Nostr events/s" : "quiet";
-			if (hoverRef.current.active) paintHoverUi();
 		};
 		flush();
 		const timer = window.setInterval(flush, 125);
 		return () => window.clearInterval(timer);
-	}, [paintHoverUi]);
+	}, []);
 	React.useEffect(() => {
 		const onKey = (ev) => {
 			if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
@@ -30484,33 +30251,6 @@ function ResonatorVignette({ observer, compact, onControls }) {
 		onControls?.(null);
 		return () => onControls?.(null);
 	}, [onControls]);
-	const onPointerMove = React.useCallback((ev) => {
-		const stage = stageRef.current;
-		if (stage) {
-			const rect = stage.getBoundingClientRect();
-			rectRef.current = {
-				left: rect.left,
-				top: rect.top,
-				width: Math.max(1, rect.width),
-				height: Math.max(1, rect.height)
-			};
-		}
-		const r = rectRef.current;
-		const px = Math.max(0, Math.min(r.width, ev.clientX - r.left));
-		const py = Math.max(0, Math.min(r.height, ev.clientY - r.top));
-		hoverRef.current = {
-			active: true,
-			px,
-			py,
-			u: px / Math.max(1, r.width),
-			v: py / Math.max(1, r.height)
-		};
-		paintHoverUi();
-	}, [paintHoverUi]);
-	const onPointerLeave = React.useCallback(() => {
-		hoverRef.current.active = false;
-		hideHoverUi();
-	}, [hideHoverUi]);
 	return /* @__PURE__ */ React.createElement("div", {
 		ref: stageRef,
 		className: `bv-rain-stage bv-metal-stage${compact ? " is-compact" : ""}${isLight ? " is-light" : ""}`,
@@ -30518,28 +30258,8 @@ function ResonatorVignette({ observer, compact, onControls }) {
 		"aria-label": "Resonator — living abstract field of luminous threads shaped by live Buzz activity"
 	}, /* @__PURE__ */ React.createElement("canvas", {
 		ref: canvasRef,
-		className: "bv-rain-canvas",
-		onPointerMove,
-		onPointerLeave
+		className: "bv-rain-canvas"
 	}), gpuError ? /* @__PURE__ */ React.createElement("div", { className: "bv-rain-error" }, gpuError) : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", {
-		ref: reticleRef,
-		className: "bv-res-reticle",
-		"aria-hidden": "true"
-	}), /* @__PURE__ */ React.createElement("div", {
-		ref: tooltipRef,
-		className: "bv-res-callout",
-		role: "status",
-		"aria-live": "off"
-	}, /* @__PURE__ */ React.createElement("span", {
-		className: "bv-res-callout-leader",
-		"aria-hidden": "true"
-	}), /* @__PURE__ */ React.createElement("div", { className: "bv-res-callout-body" }, /* @__PURE__ */ React.createElement("div", { className: "bv-res-callout-row" }, /* @__PURE__ */ React.createElement("span", { className: "bv-res-callout-pip" }), /* @__PURE__ */ React.createElement("span", {
-		ref: tooltipTitleRef,
-		className: "bv-res-callout-title"
-	})), /* @__PURE__ */ React.createElement("div", {
-		ref: tooltipDetailRef,
-		className: "bv-res-callout-meta"
-	}))), /* @__PURE__ */ React.createElement("div", {
 		className: "bv-res-tl",
 		"aria-live": "off"
 	}, /* @__PURE__ */ React.createElement(BuzzLogo, {
@@ -30637,7 +30357,7 @@ function ResonatorVignette({ observer, compact, onControls }) {
 	}, "Close")), /* @__PURE__ */ React.createElement("div", { className: "bv-about-body" }, /* @__PURE__ */ React.createElement("div", { className: "bv-about-story" }, /* @__PURE__ */ React.createElement("p", null, "Regions mirror the community’s working neighborhoods. When someone replies, mentions, hands work to an agent, or links across channels, a pulse of light travels along the threads between those regions and gently weaves living filaments along the connection."), /* @__PURE__ */ React.createElement("div", {
 		className: "bv-about-rule",
 		"aria-hidden": "true"
-	}), /* @__PURE__ */ React.createElement("div", { className: "bv-about-notes" }, /* @__PURE__ */ React.createElement("div", { className: "bv-about-note" }, /* @__PURE__ */ React.createElement("span", { className: "bv-about-note-label" }, "Explore"), /* @__PURE__ */ React.createElement("p", null, "Hover any glowing ripple to reveal what sparked that region, or use the bottom-right speaker control to mute the spatial soundscape.")))), /* @__PURE__ */ React.createElement("div", { className: "bv-about-legend" }, /* @__PURE__ */ React.createElement("div", { className: "bv-about-sec" }, "Signal Colors"), VISIBLE_LANES.map((spec) => /* @__PURE__ */ React.createElement("div", {
+	}), /* @__PURE__ */ React.createElement("div", { className: "bv-about-notes" }, /* @__PURE__ */ React.createElement("div", { className: "bv-about-note" }, /* @__PURE__ */ React.createElement("span", { className: "bv-about-note-label" }, "Sound"), /* @__PURE__ */ React.createElement("p", null, "Each pulse triggers a spatial texture in the room soundscape. Use the bottom-right speaker control (or press M) to mute or unmute.")))), /* @__PURE__ */ React.createElement("div", { className: "bv-about-legend" }, /* @__PURE__ */ React.createElement("div", { className: "bv-about-sec" }, "Signal Colors"), VISIBLE_LANES.map((spec) => /* @__PURE__ */ React.createElement("div", {
 		key: spec.lane,
 		className: "bv-about-row",
 		style: { ["--lane-col"]: isLight ? spec.lightColor : spec.color }

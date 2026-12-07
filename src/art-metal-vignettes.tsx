@@ -5,8 +5,6 @@
 //
 // Features:
 //   - Whisper-clean abstract-art chrome with a single minimal About trigger.
-//   - Bare HUD hover reticle & leader callout describing what sparked the
-//     hovered area in plain English (zero React re-renders on move).
 //   - Plain-English About overlay with zero protocol jargon.
 //   - Zero `backdrop-filter` on live HUD layers so macOS WKWebView stays locked
 //     at silky 60 FPS on Retina displays.
@@ -17,10 +15,7 @@ import { BuzzLogo } from "./art-logo";
 import { RelationalTracker, type SignalLane } from "./art-metal-events";
 import { followNeighborhoods, knownNeighborhoodPeople } from "./art-neighborhoods";
 import { ResonatorAudioEngine } from "./art-resonator-audio";
-import {
-  ResonatorFieldEngine,
-  type ResonatorHotspot,
-} from "./art-resonator-field-webgpu";
+import { ResonatorFieldEngine } from "./art-resonator-field-webgpu";
 import { isHostLightTheme, subscribeHostTheme } from "./host-theme";
 import { isEditableTarget, isEventInPluginScope } from "./keyboard-scope";
 
@@ -128,19 +123,6 @@ function buildPolylinePoints(
   return out;
 }
 
-function formatAgoHud(msAgo: number): string {
-  const sec = Math.max(0, Math.round(msAgo / 1000));
-  if (sec <= 1) return "NOW";
-  return `${sec}S AGO`;
-}
-
-function describeHotspotMeta(h: ResonatorHotspot, nowMs: number): string {
-  const parts: string[] = [];
-  if (h.hits > 1) parts.push(`${h.hits}×`);
-  parts.push(formatAgoHud(nowMs - h.updatedAt));
-  return parts.join(" · ");
-}
-
 export function ResonatorVignette({ observer, compact, onControls }: VizComponentProps) {
   const [showAbout, setShowAbout] = React.useState<boolean>(false);
   const [soundOn, setSoundOn] = React.useState<boolean>(false);
@@ -156,30 +138,6 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
   if (!audioRef.current) audioRef.current = new ResonatorAudioEngine();
   const trackerRef = React.useRef<RelationalTracker | null>(null);
   if (!trackerRef.current) trackerRef.current = new RelationalTracker();
-  const rectRef = React.useRef<{ left: number; top: number; width: number; height: number }>({
-    left: 0,
-    top: 0,
-    width: 1,
-    height: 1,
-  });
-
-  const showAboutRef = React.useRef(showAbout);
-  showAboutRef.current = showAbout;
-
-  // Hover state kept strictly in refs so pointermove causes zero React re-renders
-  const hoverRef = React.useRef<{
-    active: boolean;
-    px: number;
-    py: number;
-    u: number;
-    v: number;
-  }>({
-    active: false,
-    px: 0,
-    py: 0,
-    u: 0.5,
-    v: 0.5,
-  });
 
   const statsRef = React.useRef({
     heroBucket: 0,
@@ -211,7 +169,7 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
     latestDirty: false,
   });
 
-  // Direct DOM refs for zero-re-render HUD & bare hover callout
+  // Direct DOM refs for zero-re-render HUD
   const wavePolyRef = React.useRef<SVGPolylineElement>(null);
   const latestPipRef = React.useRef<HTMLSpanElement>(null);
   const latestTextRef = React.useRef<HTMLSpanElement>(null);
@@ -219,69 +177,6 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
   const vuFillRefs = React.useRef<Record<string, HTMLDivElement | null>>({});
   const rateNumRef = React.useRef<HTMLSpanElement>(null);
   const rateUnitRef = React.useRef<HTMLSpanElement>(null);
-
-  const tooltipRef = React.useRef<HTMLDivElement>(null);
-  const tooltipTitleRef = React.useRef<HTMLSpanElement>(null);
-  const tooltipDetailRef = React.useRef<HTMLDivElement>(null);
-  const reticleRef = React.useRef<HTMLDivElement>(null);
-
-  const hideHoverUi = React.useCallback(() => {
-    if (tooltipRef.current) {
-      tooltipRef.current.classList.remove("is-visible", "is-flip");
-    }
-    if (reticleRef.current) {
-      reticleRef.current.classList.remove("is-visible");
-    }
-  }, []);
-
-  const paintHoverUi = React.useCallback(() => {
-    const h = hoverRef.current;
-    const tip = tooltipRef.current;
-    const ret = reticleRef.current;
-    if (!tip || !ret) return;
-
-    if (!h.active || showAboutRef.current || compact) {
-      tip.classList.remove("is-visible", "is-flip");
-      ret.classList.remove("is-visible");
-      return;
-    }
-
-    const eng = engineRef.current;
-    const rect = rectRef.current;
-    const nowWall = Date.now();
-    const spot = eng ? eng.getHotspotAt(h.u, h.v, nowWall) : null;
-
-    if (!spot) {
-      tip.classList.remove("is-visible", "is-flip");
-      ret.classList.remove("is-visible");
-      return;
-    }
-
-    // Anchor optical reticle & HUD callout cleanly to the hotspot itself
-    const rx = Math.round(spot.x * rect.width);
-    const ry = Math.round(spot.y * rect.height);
-    ret.style.setProperty("--tip-col", spot.color);
-    ret.style.transform = `translate3d(${rx}px, ${ry}px, 0)`;
-    ret.classList.add("is-visible");
-
-    const flipLeft = rx > rect.width - 260;
-    const clampedY = Math.max(48, Math.min(rect.height - 56, ry));
-    tip.style.setProperty("--tip-col", spot.color);
-    tip.style.transform = `translate3d(${rx}px, ${clampedY}px, 0)`;
-    tip.classList.toggle("is-flip", flipLeft);
-    tip.classList.add("is-visible");
-
-    if (tooltipTitleRef.current) {
-      tooltipTitleRef.current.textContent = spot.label;
-    }
-    if (tooltipDetailRef.current) {
-      tooltipDetailRef.current.textContent = describeHotspotMeta(spot, nowWall);
-    }
-  }, [compact]);
-
-  React.useEffect(() => {
-    if (showAbout) hideHoverUi();
-  }, [showAbout, hideHoverUi]);
 
   // Mount single Apple Metal WebGPU Resonator engine
   React.useEffect(() => {
@@ -296,12 +191,6 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
 
     const updateSize = (eng: ResonatorFieldEngine) => {
       const rect = stage.getBoundingClientRect();
-      rectRef.current = {
-        left: rect.left,
-        top: rect.top,
-        width: Math.max(1, rect.width),
-        height: Math.max(1, rect.height),
-      };
       eng.resize(rect.width || 960, rect.height || 600, window.devicePixelRatio || 1);
     };
 
@@ -483,16 +372,12 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
         rateUnitRef.current.textContent =
           ratePerSec > 0 ? "Nostr events/s" : "quiet";
       }
-
-      if (hoverRef.current.active) {
-        paintHoverUi();
-      }
     };
 
     flush();
     const timer = window.setInterval(flush, 125);
     return () => window.clearInterval(timer);
-  }, [paintHoverUi]);
+  }, []);
 
   // Scoped keyboard shortcuts: Esc = Close About, ? / I = Toggle About, M = Toggle Sound
   React.useEffect(() => {
@@ -523,38 +408,6 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
     return () => onControls?.(null);
   }, [onControls]);
 
-  const onPointerMove = React.useCallback(
-    (ev: React.PointerEvent<HTMLCanvasElement>) => {
-      const stage = stageRef.current;
-      if (stage) {
-        const rect = stage.getBoundingClientRect();
-        rectRef.current = {
-          left: rect.left,
-          top: rect.top,
-          width: Math.max(1, rect.width),
-          height: Math.max(1, rect.height),
-        };
-      }
-      const r = rectRef.current;
-      const px = Math.max(0, Math.min(r.width, ev.clientX - r.left));
-      const py = Math.max(0, Math.min(r.height, ev.clientY - r.top));
-      hoverRef.current = {
-        active: true,
-        px,
-        py,
-        u: px / Math.max(1, r.width),
-        v: py / Math.max(1, r.height),
-      };
-      paintHoverUi();
-    },
-    [paintHoverUi],
-  );
-
-  const onPointerLeave = React.useCallback(() => {
-    hoverRef.current.active = false;
-    hideHoverUi();
-  }, [hideHoverUi]);
-
   return (
     <div
       ref={stageRef}
@@ -562,30 +415,12 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
       tabIndex={0}
       aria-label="Resonator — living abstract field of luminous threads shaped by live Buzz activity"
     >
-      <canvas
-        ref={canvasRef}
-        className="bv-rain-canvas"
-        onPointerMove={onPointerMove}
-        onPointerLeave={onPointerLeave}
-      />
+      <canvas ref={canvasRef} className="bv-rain-canvas" />
 
       {gpuError ? (
         <div className="bv-rain-error">{gpuError}</div>
       ) : (
         <>
-          {/* Optical HUD Hover Reticle + Bare Leader Callout (matches HUD language, zero box clutter) */}
-          <div ref={reticleRef} className="bv-res-reticle" aria-hidden="true" />
-          <div ref={tooltipRef} className="bv-res-callout" role="status" aria-live="off">
-            <span className="bv-res-callout-leader" aria-hidden="true" />
-            <div className="bv-res-callout-body">
-              <div className="bv-res-callout-row">
-                <span className="bv-res-callout-pip" />
-                <span ref={tooltipTitleRef} className="bv-res-callout-title" />
-              </div>
-              <div ref={tooltipDetailRef} className="bv-res-callout-meta" />
-            </div>
-          </div>
-
           {/* Top-Left: Buzz Mark + Quiet Title + Micro Pulse Wave + Latest Redacted Spark */}
           <div className="bv-res-tl" aria-live="off">
             <BuzzLogo
@@ -754,10 +589,10 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
 
                 <div className="bv-about-notes">
                   <div className="bv-about-note">
-                    <span className="bv-about-note-label">Explore</span>
+                    <span className="bv-about-note-label">Sound</span>
                     <p>
-                      Hover any glowing ripple to reveal what sparked that region, or use the
-                      bottom-right speaker control to mute the spatial soundscape.
+                      Each pulse triggers a spatial texture in the room soundscape. Use the
+                      bottom-right speaker control (or press M) to mute or unmute.
                     </p>
                   </div>
                 </div>
