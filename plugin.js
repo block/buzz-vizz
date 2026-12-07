@@ -1350,9 +1350,18 @@ function localDayKeyFromSec(startSec) {
 	return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 var LEGACY_CACHE = "buzz-vizz:drafting-days:v5";
-var CACHE_PREFIX = "buzz-vizz:drafting-days:v6:";
-function cacheKeyForScope(scopeKey) {
-	return scopeKey ? `${CACHE_PREFIX}${scopeKey}` : null;
+var PREV_CACHE_PREFIX = "buzz-vizz:drafting-days:v6:";
+var CACHE_PREFIX = "buzz-vizz:drafting-days:v7:";
+function downsample5mTo15m(arr5m) {
+	const out = /* @__PURE__ */ new Uint16Array(96);
+	for (let i = 0; i < 96; i++) {
+		const base = i * 3;
+		out[i] = Math.min(65535, (arr5m[base] ?? 0) + (arr5m[base + 1] ?? 0) + (arr5m[base + 2] ?? 0));
+	}
+	return out;
+}
+function cacheKeyForScope(scopeKey, prefix = CACHE_PREFIX) {
+	return scopeKey ? `${prefix}${scopeKey}` : null;
 }
 /** This Mac's salt for author tags, made once. */
 function salt() {
@@ -1374,6 +1383,9 @@ function tag(pubkey, s) {
 var MAX_DAYS = 180;
 var EMPTY_STOP = 7;
 var SETTLE = 600;
+var PAGE_TIMEOUT_MS = 12e3;
+var EMIT_COALESCE_MS = 65;
+var SAVE_INTERVAL_MS = 4e3;
 var sleep = (ms, signal) => new Promise((resolve) => {
 	if (signal?.aborted) {
 		resolve();
@@ -1389,6 +1401,20 @@ var sleep = (ms, signal) => new Promise((resolve) => {
 	}, ms);
 	signal?.addEventListener("abort", onAbort, { once: true });
 });
+function snapshotDayAcc(d) {
+	const human5m = new Uint16Array(d.human5m);
+	const agent5m = new Uint16Array(d.agent5m);
+	return {
+		start: d.start,
+		human: downsample5mTo15m(human5m),
+		agent: downsample5mTo15m(agent5m),
+		human5m,
+		agent5m,
+		total: d.total,
+		humans: [...d.humans],
+		agents: [...d.agents]
+	};
+}
 var History = class {
 	days = /* @__PURE__ */ new Map();
 	cached = /* @__PURE__ */ new Map();
@@ -1399,11 +1425,15 @@ var History = class {
 	runEpoch = 0;
 	loaded = false;
 	loadedScopeKey = null;
+	emitTimer = null;
+	lastEmitMs = 0;
 	progress = {
 		phase: "idle",
 		daysDone: 0,
 		daysWanted: 0,
-		first: null
+		eventsFetched: 0,
+		first: null,
+		frontierSec: null
 	};
 	ensureCache() {
 		const scopeKey = getCurrentCommunityScopeKey();
@@ -1416,50 +1446,84 @@ var History = class {
 				phase: "idle",
 				daysDone: 0,
 				daysWanted: 0,
-				first: null
+				eventsFetched: 0,
+				first: null,
+				frontierSec: null
 			};
 		}
 		this.loaded = true;
 		this.loadedScopeKey = scopeKey;
-		const storageKey = cacheKeyForScope(scopeKey);
+		const storageKey = cacheKeyForScope(scopeKey, CACHE_PREFIX);
 		if (!storageKey) return;
+		const prevKey = cacheKeyForScope(scopeKey, PREV_CACHE_PREFIX);
+		if (prevKey) try {
+			const rawPrev = localStorage.getItem(prevKey);
+			if (rawPrev) {
+				const parsedPrev = JSON.parse(rawPrev);
+				if (typeof parsedPrev.first === "number") this.first = parsedPrev.first;
+				for (const [k, v] of Object.entries(parsedPrev.days ?? {})) {
+					const start = Number(k);
+					if (!Number.isFinite(start) || !Array.isArray(v.h) || !Array.isArray(v.a)) continue;
+					const human = new Uint16Array(v.h);
+					const agent = new Uint16Array(v.a);
+					let total = 0;
+					for (let i = 0; i < human.length; i++) total += human[i] + agent[i];
+					this.days.set(start, {
+						start,
+						human,
+						agent,
+						total,
+						humans: Array.isArray(v.hp) ? v.hp : [],
+						agents: Array.isArray(v.ap) ? v.ap : []
+					});
+				}
+			}
+		} catch {}
 		try {
 			const raw = localStorage.getItem(storageKey);
-			if (!raw) return;
-			const parsed = JSON.parse(raw);
-			if (typeof parsed.first === "number") this.first = parsed.first;
-			for (const [k, v] of Object.entries(parsed.days ?? {})) {
-				const start = Number(k);
-				if (!Number.isFinite(start) || !Array.isArray(v.h) || !Array.isArray(v.a)) continue;
-				const human = new Uint16Array(v.h);
-				const agent = new Uint16Array(v.a);
-				let total = 0;
-				for (let i = 0; i < human.length; i++) total += human[i] + agent[i];
-				const row = {
-					start,
-					human,
-					agent,
-					total,
-					humans: Array.isArray(v.hp) ? v.hp : [],
-					agents: Array.isArray(v.ap) ? v.ap : []
-				};
-				this.cached.set(start, row);
-				this.days.set(start, row);
+			if (raw) {
+				const parsed = JSON.parse(raw);
+				if (typeof parsed.first === "number") this.first = parsed.first;
+				for (const [k, v] of Object.entries(parsed.days ?? {})) {
+					const start = Number(k);
+					if (!Number.isFinite(start) || !Array.isArray(v.h5) || !Array.isArray(v.a5)) continue;
+					const human5m = new Uint16Array(v.h5);
+					const agent5m = new Uint16Array(v.a5);
+					const human = downsample5mTo15m(human5m);
+					const agent = downsample5mTo15m(agent5m);
+					let total = 0;
+					for (let i = 0; i < human5m.length; i++) total += human5m[i] + agent5m[i];
+					const row = {
+						start,
+						human,
+						agent,
+						human5m,
+						agent5m,
+						total,
+						humans: Array.isArray(v.hp) ? v.hp : [],
+						agents: Array.isArray(v.ap) ? v.ap : []
+					};
+					this.cached.set(start, row);
+					this.days.set(start, row);
+				}
 			}
 			this.progress.first = this.first;
 		} catch {}
 	}
 	save(scopeKey) {
-		const storageKey = cacheKeyForScope(scopeKey);
+		const storageKey = cacheKeyForScope(scopeKey, CACHE_PREFIX);
 		if (!storageKey) return;
 		try {
 			const days = {};
-			for (const [k, v] of this.cached) days[String(k)] = {
-				h: Array.from(v.human),
-				a: Array.from(v.agent),
-				hp: v.humans,
-				ap: v.agents
-			};
+			for (const [k, v] of this.cached) {
+				if (!v.human5m || !v.agent5m) continue;
+				days[String(k)] = {
+					h5: Array.from(v.human5m),
+					a5: Array.from(v.agent5m),
+					hp: v.humans,
+					ap: v.agents
+				};
+			}
 			localStorage.setItem(storageKey, JSON.stringify({
 				first: this.first,
 				days
@@ -1467,7 +1531,25 @@ var History = class {
 		} catch {}
 	}
 	emit() {
+		if (this.emitTimer !== null) {
+			clearTimeout(this.emitTimer);
+			this.emitTimer = null;
+		}
+		this.lastEmitMs = Date.now();
 		this.listeners.forEach((l) => l());
+	}
+	scheduleEmit() {
+		const elapsed = Date.now() - this.lastEmitMs;
+		if (elapsed >= EMIT_COALESCE_MS) {
+			this.emit();
+			return;
+		}
+		if (this.emitTimer !== null) return;
+		this.emitTimer = setTimeout(() => {
+			this.emitTimer = null;
+			this.lastEmitMs = Date.now();
+			this.listeners.forEach((l) => l());
+		}, EMIT_COALESCE_MS - elapsed);
 	}
 	onChange(cb) {
 		this.ensureCache();
@@ -1479,6 +1561,10 @@ var History = class {
 	firehoseSubBound = false;
 	abort() {
 		this.runEpoch++;
+		if (this.emitTimer !== null) {
+			clearTimeout(this.emitTimer);
+			this.emitTimer = null;
+		}
 		if (this.runController) {
 			const ctrl = this.runController;
 			this.runController = null;
@@ -1504,7 +1590,9 @@ var History = class {
 			phase: "idle",
 			daysDone: 0,
 			daysWanted: 0,
-			first: null
+			eventsFetched: 0,
+			first: null,
+			frontierSec: null
 		};
 		this.ensureCache();
 		this.emit();
@@ -1539,22 +1627,128 @@ var History = class {
 		this.ensureCache();
 		return [...this.days.values()].sort((a, b) => a.start - b.start);
 	}
+	/**
+	* Fast resilient bracket probe for the earliest day with kind 9 history (within MAX_DAYS).
+	* Uses 2–3 parallel `limit: 1` queries per round with `Promise.allSettled` so one transient
+	* timeout never aborts discovery; typically completes in 1–3 round-trips (~200–400ms).
+	*/
+	async probeEarliestDay(now, signal) {
+		const today = midnight(now);
+		const oldestIdx = 179;
+		const oldestStart = midnight(now, oldestIdx);
+		const hasEventAtOrBefore = async (untilSec) => {
+			const got = await queryEvents({
+				kinds: [9],
+				until: untilSec,
+				limit: 1
+			}, {
+				timeoutMs: 1e4,
+				signal
+			});
+			let earliest = 1e400;
+			for (const e of got) if (e.kind === 9 && e.created_at <= untilSec && e.created_at < earliest) earliest = e.created_at;
+			return Number.isFinite(earliest) ? earliest : null;
+		};
+		const runProbes = async (indices) => {
+			const settled = await Promise.allSettled(indices.map(async (idx) => {
+				const dayEnd = midnight(now, idx - 1) - 1;
+				return {
+					idx,
+					foundTs: await hasEventAtOrBefore(dayEnd)
+				};
+			}));
+			const ok = [];
+			for (const s of settled) if (s.status === "fulfilled") ok.push(s.value);
+			return ok;
+		};
+		try {
+			const r1 = await runProbes([
+				oldestIdx,
+				90,
+				30
+			].filter((idx) => idx > 0 && idx <= oldestIdx));
+			if (signal.aborted || r1.length === 0) return null;
+			const oldestHit = r1.find((r) => r.idx === oldestIdx);
+			if (oldestHit && oldestHit.foundTs !== null) return oldestStart;
+			let lo = 0;
+			let hi = oldestIdx;
+			let bestStart = null;
+			for (const r of r1) if (r.foundTs !== null) {
+				const foundStart = Math.max(oldestStart, midnight(r.foundTs));
+				bestStart = bestStart === null ? foundStart : Math.min(bestStart, foundStart);
+				const foundDaysAgo = Math.min(oldestIdx, Math.max(r.idx, Math.round((today - foundStart) / 86400)));
+				if (foundDaysAgo > lo) lo = foundDaysAgo;
+			} else if (r.idx < hi) hi = r.idx;
+			if (lo >= hi) lo = Math.max(0, hi - 1);
+			for (let round = 0; round < 5 && hi - lo > 1; round++) {
+				if (signal.aborted) return null;
+				const span = hi - lo;
+				const probes = [];
+				if (span <= 3) for (let d = lo + 1; d < hi; d++) probes.push(d);
+				else {
+					const t1 = lo + Math.floor(span / 3);
+					const t2 = lo + Math.floor(2 * span / 3);
+					if (t1 > lo && t1 < hi) probes.push(t1);
+					if (t2 > lo && t2 < hi && t2 !== t1) probes.push(t2);
+				}
+				if (probes.length === 0) break;
+				const results = await runProbes(probes);
+				if (signal.aborted || results.length === 0) break;
+				let nextLo = lo;
+				let nextHi = hi;
+				for (const r of results) if (r.foundTs !== null) {
+					const foundStart = Math.max(oldestStart, midnight(r.foundTs));
+					bestStart = bestStart === null ? foundStart : Math.min(bestStart, foundStart);
+					const foundDaysAgo = Math.min(nextHi - 1, Math.max(r.idx, Math.round((today - foundStart) / 86400)));
+					if (foundDaysAgo > nextLo) nextLo = foundDaysAgo;
+				} else if (r.idx < nextHi) nextHi = r.idx;
+				if (nextLo >= nextHi) nextLo = Math.max(0, nextHi - 1);
+				if (nextLo === lo && nextHi === hi) break;
+				lo = nextLo;
+				hi = nextHi;
+			}
+			return bestStart ?? today;
+		} catch {
+			if (signal.aborted) return null;
+			return null;
+		}
+	}
 	async run(epoch, signal, scopeKey) {
 		const isStale = () => epoch !== this.runEpoch || signal.aborted;
 		const p = this.progress;
 		const now = Math.floor(Date.now() / 1e3);
 		const today = midnight(now);
 		p.phase = "loading";
+		p.probing = false;
 		p.error = null;
 		p.daysDone = 0;
-		const want = [];
-		for (let i = 1; i < MAX_DAYS; i++) {
-			const start = midnight(now, i);
-			if (this.first != null && start < this.first) break;
-			if (!(midnight(start + 86400 + 7200) + SETTLE < now) || !this.cached.has(start)) want.push(start);
-		}
+		p.eventsFetched = 0;
+		const buildWantList = () => {
+			const list = [];
+			for (let i = 1; i < MAX_DAYS; i++) {
+				const start = midnight(now, i);
+				if (this.first != null && start < this.first) break;
+				const end = midnight(start + 86400 + 7200);
+				const settled = end + SETTLE < now;
+				if (!settled || !this.cached.has(start)) list.push({
+					start,
+					end,
+					settled
+				});
+			}
+			return list;
+		};
+		let want = buildWantList();
 		p.daysWanted = want.length;
+		p.first = this.first;
+		p.frontierSec = want.length > 0 ? want[0].end : this.first ?? today;
 		this.emit();
+		if (this.first != null && want.length === 0) {
+			p.frontierSec = this.first;
+			p.phase = "done";
+			this.emit();
+			return;
+		}
 		let probeErr = null;
 		for (let i = 0;; i++) {
 			if (isStale()) return;
@@ -1564,7 +1758,7 @@ var History = class {
 					since: today,
 					limit: 1
 				}, {
-					timeoutMs: 15e3,
+					timeoutMs: 12e3,
 					signal
 				});
 				if (isStale()) return;
@@ -1587,103 +1781,300 @@ var History = class {
 				this.emit();
 				return;
 			}
-			await sleep(1500, signal);
+			await sleep(1200, signal);
 		}
-		let empties = 0;
-		let consecutiveFailed = 0;
-		for (const start of want) {
+		if (this.first == null) {
+			p.probing = true;
+			this.emit();
+			const discovered = await this.probeEarliestDay(now, signal);
 			if (isStale()) return;
-			const end = midnight(start + 86400 + 7200);
-			let row = null;
-			let lastErr = null;
-			for (let attempt = 0; attempt < 4 && !row; attempt++) {
-				if (isStale()) return;
-				if (attempt) await sleep(2e3 * attempt, signal);
-				if (isStale()) return;
-				try {
-					row = await this.fetchDay(start, end, signal, scopeKey);
-				} catch (err) {
-					if (isStale()) return;
-					lastErr = err instanceof Error ? err.message : String(err);
-				}
+			p.probing = false;
+			if (discovered != null) {
+				this.first = discovered;
+				p.first = discovered;
+				want = buildWantList();
+				p.daysWanted = want.length;
 			}
-			if (isStale()) return;
-			if (!row) {
-				p.error = lastErr;
-				consecutiveFailed++;
-				if (consecutiveFailed >= 10) break;
-				await sleep(Math.min(15e3, 2e3 * consecutiveFailed), signal);
-				continue;
-			}
-			consecutiveFailed = 0;
-			p.error = null;
-			this.days.set(start, row);
-			if (end + SETTLE < now) this.cached.set(start, row);
-			p.daysDone++;
-			if (row.total === 0 && start < today - 86400) {
-				if (++empties >= EMPTY_STOP && this.first == null) {
-					const nonEmpty = [...this.days.values()].filter((d) => d.total > 0).map((d) => d.start);
-					this.first = nonEmpty.length ? Math.min(...nonEmpty) : today;
-					break;
-				}
-			} else empties = 0;
-			this.save(scopeKey ?? getCurrentCommunityScopeKey());
+			p.frontierSec = want.length > 0 ? want[0].end : this.first ?? today;
 			this.emit();
 		}
-		if (isStale()) return;
-		this.save(scopeKey ?? getCurrentCommunityScopeKey());
-		p.first = this.first;
-		p.phase = consecutiveFailed >= 10 ? "failed" : "done";
-		this.emit();
-	}
-	async fetchSlice(dayStart, dayEnd, sliceStart, sliceEnd, s, signal) {
-		const human = /* @__PURE__ */ new Uint16Array(96);
-		const agent = /* @__PURE__ */ new Uint16Array(96);
-		const humans = /* @__PURE__ */ new Set();
-		const agents = /* @__PURE__ */ new Set();
-		let total = 0;
-		let until = sliceEnd;
-		const seen = /* @__PURE__ */ new Set();
-		const span = (dayEnd - dayStart) / 96;
-		for (;;) {
-			if (signal.aborted) throw new Error("Aborted");
-			const pageLimit = isFirehoseLive() ? FIREHOSE_READ_LIMIT : 500;
-			const got = await queryEvents({
-				kinds: [9],
-				since: sliceStart,
-				until,
-				limit: pageLimit
-			}, {
-				timeoutMs: 3e4,
-				signal
-			});
-			let oldest = 1e400;
-			let fresh = 0;
-			const ids = /* @__PURE__ */ new Set();
-			for (const e of got) {
-				ids.add(e.id);
-				if (e.created_at < oldest) oldest = e.created_at;
-				if (seen.has(e.id)) continue;
-				fresh++;
-				const slot = Math.min(95, Math.max(0, Math.floor((e.created_at - dayStart) / span)));
-				const a = isAgentEvent(e) || !!peekProfile(e.pubkey)?.bot;
-				(a ? agent : human)[slot] = Math.min(65535, (a ? agent : human)[slot] + 1);
-				(a ? agents : humans).add(tag(e.pubkey, s));
-				total++;
-			}
-			if (got.length < pageLimit || fresh === 0 || !Number.isFinite(oldest)) break;
-			until = oldest === until ? oldest - 1 : oldest;
-			seen.clear();
-			ids.forEach((id) => seen.add(id));
-			if (until < sliceStart) break;
+		if (want.length === 0) {
+			this.save(scopeKey ?? getCurrentCommunityScopeKey());
+			p.frontierSec = this.first ?? today;
+			p.phase = "done";
+			this.emit();
+			return;
 		}
-		return {
-			human,
-			agent,
-			humans,
-			agents,
-			total
+		const chunkStates = [];
+		{
+			let i = 0;
+			while (i < want.length) {
+				const maxSize = chunkStates.length < 4 ? 1 : i < 30 ? 2 : 3;
+				const days = [want[i]];
+				i++;
+				while (days.length < maxSize && i < want.length) {
+					const prev = days[days.length - 1];
+					const next = want[i];
+					if (next.end !== prev.start) break;
+					days.push(next);
+					i++;
+				}
+				const chunkStart = days[days.length - 1].start;
+				const chunkEnd = days[0].end;
+				chunkStates.push({
+					days,
+					chunkStart,
+					chunkEnd,
+					cursorSec: chunkEnd,
+					done: false
+				});
+			}
+		}
+		const computeFrontierSec = () => {
+			let frontier = today;
+			for (const ch of chunkStates) if (ch.done) frontier = Math.min(frontier, ch.chunkStart);
+			else {
+				frontier = Math.min(frontier, ch.cursorSec);
+				break;
+			}
+			return frontier;
 		};
+		p.frontierSec = computeFrontierSec();
+		this.emit();
+		const s = salt();
+		const activeScope = scopeKey ?? getCurrentCommunityScopeKey();
+		let nextChunkIdx = 0;
+		let consecutiveFailed = 0;
+		let abortedTooManyFailures = false;
+		let dirtySinceSave = 0;
+		let lastSaveMs = Date.now();
+		let consecutiveEmpties = 0;
+		const maybeSave = (force = false) => {
+			const nowMs = Date.now();
+			if (force || dirtySinceSave >= 12 || nowMs - lastSaveMs >= SAVE_INTERVAL_MS) {
+				dirtySinceSave = 0;
+				lastSaveMs = nowMs;
+				this.save(activeScope);
+			}
+		};
+		const recordCompletedDay = (day, row, cacheable = true) => {
+			this.days.set(day.start, row);
+			if (cacheable && day.settled) this.cached.set(day.start, row);
+			p.daysDone++;
+			dirtySinceSave++;
+			if (this.first == null && row.total === 0 && day.start < today - 86400) {
+				if (++consecutiveEmpties >= EMPTY_STOP) {
+					const nonEmpty = [...this.days.values()].filter((d) => d.total > 0).map((d) => d.start);
+					this.first = nonEmpty.length ? Math.min(...nonEmpty) : today;
+					nextChunkIdx = chunkStates.length;
+				}
+			} else if (row.total > 0) consecutiveEmpties = 0;
+		};
+		const processChunk = async (chunk) => {
+			try {
+				const uncachedDays = [];
+				const traceHits = await Promise.all(chunk.days.map(async (day) => {
+					try {
+						return {
+							day,
+							cached: await readCachedDay(localDayKeyFromSec(day.start), activeScope)
+						};
+					} catch {
+						return {
+							day,
+							cached: null
+						};
+					}
+				}));
+				if (isStale()) return;
+				let hadTraceHit = false;
+				for (const { day, cached } of traceHits) if (cached && cached.events.length > 0) {
+					const human5m = /* @__PURE__ */ new Uint16Array(288);
+					const agent5m = /* @__PURE__ */ new Uint16Array(288);
+					const humans = /* @__PURE__ */ new Set();
+					const agents = /* @__PURE__ */ new Set();
+					const seen = /* @__PURE__ */ new Set();
+					const span5m = Math.max(1, (day.end - day.start) / 288);
+					let total = 0;
+					for (const e of cached.events) {
+						if (e.kind !== 9 || seen.has(e.id)) continue;
+						if (e.created_at < day.start || e.created_at >= day.end) continue;
+						seen.add(e.id);
+						const slot5m = Math.min(287, Math.max(0, Math.floor((e.created_at - day.start) / span5m)));
+						const a = isAgentEvent(e) || !!peekProfile(e.pubkey)?.bot;
+						(a ? agent5m : human5m)[slot5m] = Math.min(65535, (a ? agent5m : human5m)[slot5m] + 1);
+						(a ? agents : humans).add(tag(e.pubkey, s));
+						total++;
+					}
+					p.eventsFetched = (p.eventsFetched ?? 0) + total;
+					recordCompletedDay(day, {
+						start: day.start,
+						human: downsample5mTo15m(human5m),
+						agent: downsample5mTo15m(agent5m),
+						human5m,
+						agent5m,
+						total,
+						humans: [...humans],
+						agents: [...agents]
+					});
+					hadTraceHit = true;
+				} else uncachedDays.push(day);
+				if (uncachedDays.length === 0) return;
+				if (hadTraceHit) {
+					chunk.cursorSec = Math.min(chunk.cursorSec, uncachedDays[0].end);
+					p.frontierSec = computeFrontierSec();
+					maybeSave();
+					this.scheduleEmit();
+				}
+				const subRanges = [];
+				for (const day of uncachedDays) {
+					const lastGroup = subRanges[subRanges.length - 1];
+					if (lastGroup && day.end === lastGroup[lastGroup.length - 1].start) lastGroup.push(day);
+					else subRanges.push([day]);
+				}
+				for (const rangeDays of subRanges) {
+					if (isStale() || abortedTooManyFailures) return;
+					const subStart = rangeDays[rangeDays.length - 1].start;
+					const subEnd = rangeDays[0].end;
+					const accs = rangeDays.map((day) => ({
+						start: day.start,
+						end: day.end,
+						settled: day.settled,
+						span5m: Math.max(1, (day.end - day.start) / 288),
+						human5m: /* @__PURE__ */ new Uint16Array(288),
+						agent5m: /* @__PURE__ */ new Uint16Array(288),
+						humans: /* @__PURE__ */ new Set(),
+						agents: /* @__PURE__ */ new Set(),
+						total: 0,
+						touched: false,
+						finalized: false
+					}));
+					let until = subEnd - 1;
+					const seen = /* @__PURE__ */ new Set();
+					for (;;) {
+						if (isStale() || abortedTooManyFailures) return;
+						const requestedLimit = isFirehoseLive() ? FIREHOSE_READ_LIMIT : 500;
+						let got = null;
+						let lastErr = null;
+						for (let attempt = 0; attempt < 3 && !got; attempt++) {
+							if (isStale()) return;
+							if (attempt) await sleep(600 * attempt, signal);
+							if (isStale()) return;
+							try {
+								got = await queryEvents({
+									kinds: [9],
+									since: subStart,
+									until,
+									limit: requestedLimit
+								}, {
+									timeoutMs: PAGE_TIMEOUT_MS,
+									signal
+								});
+							} catch (err) {
+								if (isStale()) return;
+								lastErr = err instanceof Error ? err.message : String(err);
+							}
+						}
+						if (isStale()) return;
+						if (!got) {
+							p.error = lastErr;
+							consecutiveFailed++;
+							if (consecutiveFailed >= 8) abortedTooManyFailures = true;
+							for (let k = 0; k < accs.length; k++) {
+								const d = accs[k];
+								if (!d.finalized && d.touched) {
+									this.days.set(d.start, snapshotDayAcc(d));
+									d.touched = false;
+								}
+							}
+							return;
+						}
+						consecutiveFailed = 0;
+						p.error = null;
+						let oldest = 1e400;
+						let fresh = 0;
+						const pageIds = /* @__PURE__ */ new Set();
+						for (const e of got) {
+							if (e.kind !== 9) continue;
+							pageIds.add(e.id);
+							if (e.created_at < oldest) oldest = e.created_at;
+							if (seen.has(e.id)) continue;
+							fresh++;
+							if (e.created_at < subStart || e.created_at >= subEnd) continue;
+							for (let k = 0; k < accs.length; k++) {
+								const d = accs[k];
+								if (e.created_at >= d.start && e.created_at < d.end) {
+									const slot5m = Math.min(287, Math.max(0, Math.floor((e.created_at - d.start) / d.span5m)));
+									const a = isAgentEvent(e) || !!peekProfile(e.pubkey)?.bot;
+									const arr = a ? d.agent5m : d.human5m;
+									arr[slot5m] = Math.min(65535, arr[slot5m] + 1);
+									(a ? d.agents : d.humans).add(tag(e.pubkey, s));
+									d.total++;
+									d.touched = true;
+									break;
+								}
+							}
+						}
+						p.eventsFetched = (p.eventsFetched ?? 0) + fresh;
+						const isLastPage = !(got.length >= requestedLimit || requestedLimit > 500 && got.length === 500) || fresh === 0 || !Number.isFinite(oldest);
+						const nextUntil = isLastPage ? subStart - 1 : oldest === until ? oldest - 1 : oldest;
+						for (let k = 0; k < accs.length; k++) {
+							const d = accs[k];
+							const completedNow = !d.finalized && (isLastPage || nextUntil < d.start);
+							if (d.touched || completedNow) {
+								const row = snapshotDayAcc(d);
+								d.touched = false;
+								if (completedNow) {
+									d.finalized = true;
+									recordCompletedDay({
+										start: d.start,
+										end: d.end,
+										settled: d.settled
+									}, row);
+								} else this.days.set(d.start, row);
+							}
+						}
+						chunk.cursorSec = isLastPage ? subStart : Math.max(subStart, Math.min(chunk.cursorSec, nextUntil));
+						p.frontierSec = computeFrontierSec();
+						maybeSave();
+						this.scheduleEmit();
+						if (isLastPage || nextUntil < subStart) break;
+						seen.clear();
+						pageIds.forEach((id) => seen.add(id));
+						until = nextUntil;
+					}
+				}
+			} finally {
+				if (!isStale()) {
+					chunk.cursorSec = chunk.chunkStart;
+					chunk.done = true;
+					p.frontierSec = computeFrontierSec();
+					maybeSave();
+					this.scheduleEmit();
+				}
+			}
+		};
+		const maxWorkers = Math.min(3, chunkStates.length);
+		const worker = async (workerId) => {
+			while (!isStale() && !abortedTooManyFailures) {
+				if (nextChunkIdx >= chunkStates.length) break;
+				if (workerId >= 2 && !isFirehoseLive()) {
+					await sleep(250, signal);
+					continue;
+				}
+				const idx = nextChunkIdx++;
+				if (idx >= chunkStates.length) break;
+				await processChunk(chunkStates[idx]);
+			}
+		};
+		await Promise.all(Array.from({ length: maxWorkers }, (_, idx) => worker(idx)));
+		if (isStale()) return;
+		maybeSave(true);
+		p.first = this.first;
+		p.probing = false;
+		p.frontierSec = abortedTooManyFailures ? computeFrontierSec() : this.first ?? chunkStates[chunkStates.length - 1].chunkStart;
+		p.phase = abortedTooManyFailures ? "failed" : "done";
+		this.emit();
 	}
 	clearCache() {
 		this.abort();
@@ -1692,7 +2083,7 @@ var History = class {
 			const keysToRemove = [];
 			for (let i = 0; i < localStorage.length; i++) {
 				const k = localStorage.key(i);
-				if (k && k.startsWith(CACHE_PREFIX)) keysToRemove.push(k);
+				if (k && (k.startsWith(CACHE_PREFIX) || k.startsWith(PREV_CACHE_PREFIX))) keysToRemove.push(k);
 			}
 			for (const k of keysToRemove) localStorage.removeItem(k);
 		} catch {}
@@ -1705,75 +2096,12 @@ var History = class {
 			phase: "idle",
 			daysDone: 0,
 			daysWanted: 0,
-			first: null
+			eventsFetched: 0,
+			first: null,
+			frontierSec: null
 		};
 		this.emit();
-	}
-	async fetchDay(start, end, signal, scopeKey) {
-		const s = salt();
-		try {
-			const traceCached = await readCachedDay(localDayKeyFromSec(start), scopeKey);
-			if (signal.aborted) throw new Error("Aborted");
-			if (traceCached && traceCached.events.length > 0) {
-				const human = /* @__PURE__ */ new Uint16Array(96);
-				const agent = /* @__PURE__ */ new Uint16Array(96);
-				const humans = /* @__PURE__ */ new Set();
-				const agents = /* @__PURE__ */ new Set();
-				const seen = /* @__PURE__ */ new Set();
-				const span = (end - start) / 96;
-				let total = 0;
-				for (const e of traceCached.events) {
-					if (e.kind !== 9 || seen.has(e.id)) continue;
-					if (e.created_at < start || e.created_at >= end) continue;
-					seen.add(e.id);
-					const slot = Math.min(95, Math.max(0, Math.floor((e.created_at - start) / span)));
-					const a = isAgentEvent(e) || !!peekProfile(e.pubkey)?.bot;
-					(a ? agent : human)[slot] = Math.min(65535, (a ? agent : human)[slot] + 1);
-					(a ? agents : humans).add(tag(e.pubkey, s));
-					total++;
-				}
-				return {
-					start,
-					human,
-					agent,
-					total,
-					humans: [...humans],
-					agents: [...agents]
-				};
-			}
-		} catch (err) {
-			if (signal.aborted) throw err;
-		}
-		const SLICES = 4;
-		const step = Math.ceil((end - start) / SLICES);
-		const slices = await Promise.all(Array.from({ length: SLICES }, (_, i) => {
-			const s0 = start + i * step;
-			const s1 = Math.min(end - 1, start + (i + 1) * step - 1);
-			return s0 <= s1 ? this.fetchSlice(start, end, s0, s1, s, signal) : null;
-		}));
-		const human = /* @__PURE__ */ new Uint16Array(96);
-		const agent = /* @__PURE__ */ new Uint16Array(96);
-		const humans = /* @__PURE__ */ new Set();
-		const agents = /* @__PURE__ */ new Set();
-		let total = 0;
-		for (const sl of slices) {
-			if (!sl) continue;
-			total += sl.total;
-			for (let i = 0; i < 96; i++) {
-				human[i] = Math.min(65535, human[i] + sl.human[i]);
-				agent[i] = Math.min(65535, agent[i] + sl.agent[i]);
-			}
-			sl.humans.forEach((h) => humans.add(h));
-			sl.agents.forEach((a) => agents.add(a));
-		}
-		return {
-			start,
-			human,
-			agent,
-			total,
-			humans: [...humans],
-			agents: [...agents]
-		};
+		if (this.listeners.size > 0) this.ensure();
 	}
 };
 var dayHistory = new History();
@@ -5736,11 +6064,1314 @@ var GALLERY_CSS = `
   color: var(--str-muted);
 }
 `;
+var PULSAR_CSS = `
+/* Pulsar: Unknown Pleasures (CP 1919) stacked daily ridgeline visualization */
+.buzz-vizz .bv-pul-stage {
+  --pul-bg: #050506;
+  --pul-rail-bg: #08080b;
+  --pul-ink: #f2f2f5;
+  --pul-muted: rgba(182, 184, 192, 0.72);
+  --pul-border: rgba(242, 242, 245, 0.13);
+  --pul-surface: rgba(11, 11, 14, 0.92);
+  --pul-surface-2: rgba(242, 242, 245, 0.055);
+  --pul-accent: #ffd400;
+  --pul-accent-soft: rgba(255, 212, 0, 0.15);
+  --pul-accent-line: rgba(255, 212, 0, 0.42);
+  --bg: #050506;
+  --human: #f2f2f5;
+  --agent: #ffd400;
+  background: var(--pul-bg);
+  color: var(--pul-ink);
+  display: flex;
+  flex-direction: row;
+}
+.buzz-vizz[data-bv-theme="light"] .bv-pul-stage {
+  --pul-bg: #f8f7f3;
+  --pul-rail-bg: #f2f0ea;
+  --pul-ink: #141416;
+  --pul-muted: rgba(68, 70, 76, 0.78);
+  --pul-border: rgba(20, 20, 22, 0.13);
+  --pul-surface: rgba(248, 247, 243, 0.95);
+  --pul-surface-2: rgba(20, 20, 22, 0.055);
+  --pul-accent: #b57400;
+  --pul-accent-soft: rgba(181, 116, 0, 0.12);
+  --pul-accent-line: rgba(181, 116, 0, 0.4);
+  --bg: #f8f7f3;
+  --human: #141416;
+  --agent: #b57400;
+}
+.buzz-vizz .bv-pul-main {
+  position: relative;
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+  overflow: hidden;
+}
+.buzz-vizz .bv-pul-rail {
+  flex: 0 0 0px;
+  width: 0;
+  height: 100%;
+  border-left: 1px solid transparent;
+  background: var(--pul-rail-bg);
+  overflow: hidden;
+  opacity: 0;
+  pointer-events: none;
+  box-sizing: border-box;
+  z-index: 2;
+  transition:
+    flex-basis 280ms cubic-bezier(0.22, 1, 0.36, 1),
+    width 280ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 220ms ease,
+    border-color 220ms ease;
+}
+.buzz-vizz .bv-pul-rail.open {
+  flex: 0 0 var(--pul-rail-w, 336px);
+  width: var(--pul-rail-w, 336px);
+  border-left-color: var(--pul-border);
+  overflow-y: auto;
+  overflow-x: hidden;
+  opacity: 1;
+  pointer-events: auto;
+}
+.buzz-vizz .bv-pul-rail-inner {
+  width: var(--pul-rail-w, 336px);
+  padding: 14px 15px 56px;
+  box-sizing: border-box;
+  animation: bv-pul-rail-in 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.buzz-vizz .bv-pul-stage.rail-mid .bv-pul-rail-inner {
+  padding: 12px 12px 56px;
+}
+@keyframes bv-pul-rail-in {
+  from { opacity: 0; transform: translateX(18px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+@keyframes bv-pul-card-in {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.buzz-vizz .bv-pul-canvas {
+  cursor: crosshair;
+}
+
+/* Subbar controls */
+.buzz-vizz .bv-pul-ctls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.buzz-vizz .bv-pul-slider-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 5px;
+  border: 1px solid var(--border-standard, var(--border));
+  background: var(--surface-inset, var(--bg-raised));
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--muted);
+}
+.buzz-vizz .bv-pul-slider-lbl {
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  font-size: 9.5px;
+}
+.buzz-vizz .bv-pul-slider {
+  width: 68px;
+  accent-color: var(--text);
+  cursor: pointer;
+}
+.buzz-vizz .bv-pul-slider-val {
+  min-width: 28px;
+  text-align: right;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Editorial plate header */
+.buzz-vizz .bv-pul-header {
+  position: absolute;
+  left: 16px;
+  top: 12px;
+  right: 16px;
+  pointer-events: none;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.buzz-vizz .bv-pul-rail-toggle {
+  pointer-events: auto;
+  flex-shrink: 0;
+  border: 1px solid var(--pul-border);
+  background: var(--pul-surface-2);
+  color: var(--pul-muted);
+  font-family: var(--mono);
+  font-size: 10px;
+  line-height: 1;
+  padding: 5px 8px;
+  border-radius: 5px;
+  cursor: pointer;
+  transition: border-color 140ms ease, color 140ms ease, background 140ms ease;
+}
+.buzz-vizz .bv-pul-rail-toggle:hover {
+  color: var(--pul-ink);
+  border-color: var(--pul-ink);
+}
+.buzz-vizz .bv-pul-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 10px 14px;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--pul-muted);
+  font-variant-numeric: tabular-nums;
+}
+.buzz-vizz .bv-pul-kicker {
+  color: var(--pul-ink);
+  font-weight: 600;
+  letter-spacing: 0.22em;
+  font-size: 11px;
+}
+.buzz-vizz .bv-pul-meta strong {
+  color: var(--pul-ink);
+  font-weight: 600;
+}
+.buzz-vizz .bv-pul-status {
+  color: var(--pul-accent);
+  font-size: 11px;
+}
+.buzz-vizz .bv-pul-redact-badge {
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--pul-accent);
+  white-space: nowrap;
+}
+.buzz-vizz .bv-pul-status.err {
+  color: var(--bad);
+}
+.buzz-vizz .bv-pul-status.err button {
+  pointer-events: auto;
+}
+
+/* Row inspector: floating overlay on compact viewports, flat editorial panel when docked in right rail */
+.buzz-vizz .bv-pul-inspector {
+  position: absolute;
+  right: 16px;
+  top: 44px;
+  z-index: 4;
+  pointer-events: none;
+  width: min(326px, calc(100% - 32px));
+  max-height: calc(100% - 92px);
+  overflow-y: auto;
+  background: var(--pul-surface);
+  border: 1px solid var(--pul-border);
+  border-radius: 10px;
+  padding: 10px 12px;
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--pul-muted);
+  font-variant-numeric: tabular-nums;
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.buzz-vizz .bv-pul-inspector.pinned {
+  pointer-events: auto;
+  border-color: var(--pul-accent-line);
+}
+.buzz-vizz .bv-pul-inspector:not(.docked) {
+  animation: bv-pul-card-in 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.buzz-vizz .bv-pul-inspector.docked {
+  position: static;
+  width: 100%;
+  max-height: none;
+  overflow: visible;
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  padding: 0;
+  box-shadow: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  pointer-events: auto;
+  gap: 11px;
+}
+.buzz-vizz .bv-pul-insp-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+.buzz-vizz .bv-pul-insp-title-group {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+.buzz-vizz .bv-pul-insp-date {
+  color: var(--pul-ink);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.buzz-vizz .bv-pul-insp-rank {
+  font-size: 10px;
+  color: var(--pul-muted);
+}
+.buzz-vizz .bv-pul-insp-delta.up {
+  color: var(--pul-accent);
+  font-weight: 600;
+}
+.buzz-vizz .bv-pul-insp-delta.dn {
+  opacity: 0.78;
+}
+.buzz-vizz .bv-pul-insp-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.buzz-vizz .bv-pul-insp-pin {
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  color: var(--pul-accent);
+  background: var(--pul-accent-soft);
+  padding: 2px 6px;
+  border-radius: 4px;
+}
+.buzz-vizz .bv-pul-insp-public {
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  color: var(--pul-accent);
+  border: 1px solid var(--pul-accent-line);
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+.buzz-vizz .bv-pul-insp-close {
+  border: 1px solid var(--pul-border);
+  background: transparent;
+  color: var(--pul-muted);
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+}
+.buzz-vizz .bv-pul-insp-close:hover {
+  color: var(--pul-ink);
+  border-color: var(--pul-ink);
+}
+
+/* 5-minute spike hero readout */
+.buzz-vizz .bv-pul-insp-hero {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  background: var(--pul-surface-2);
+  border: 1px solid var(--pul-border);
+  border-radius: 7px;
+  padding: 7px 9px;
+}
+.buzz-vizz .bv-pul-insp-hero-left {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.buzz-vizz .bv-pul-insp-time-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.buzz-vizz .bv-pul-insp-time {
+  color: var(--pul-accent);
+  font-size: 11px;
+  font-weight: 600;
+}
+.buzz-vizz .bv-pul-insp-peak-badge {
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  color: var(--pul-bg);
+  background: var(--pul-accent);
+  padding: 1px 5px;
+  border-radius: 3px;
+}
+.buzz-vizz .bv-pul-insp-sub {
+  font-size: 10px;
+  color: var(--pul-muted);
+}
+.buzz-vizz .bv-pul-insp-big {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  line-height: 1.05;
+  flex-shrink: 0;
+}
+.buzz-vizz .bv-pul-insp-big strong {
+  color: var(--pul-ink);
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+.buzz-vizz .bv-pul-insp-big span {
+  font-size: 9.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--pul-muted);
+}
+
+/* Mini oscilloscope waveform */
+.buzz-vizz .bv-pul-insp-osc-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.buzz-vizz .bv-pul-insp-osc {
+  width: 100%;
+  height: 48px;
+  display: block;
+  border-radius: 5px;
+  background: var(--pul-surface-2);
+  border: 1px solid var(--pul-border);
+  touch-action: none;
+}
+.buzz-vizz .bv-pul-insp-osc.interactive {
+  cursor: ew-resize;
+}
+.buzz-vizz .bv-pul-osc-base {
+  stroke: var(--pul-border);
+  stroke-width: 1;
+}
+.buzz-vizz .bv-pul-osc-area {
+  fill: var(--pul-ink);
+  fill-opacity: 0.09;
+}
+.buzz-vizz .bv-pul-osc-line {
+  fill: none;
+  stroke: var(--pul-ink);
+  stroke-width: 1.15;
+  stroke-linejoin: miter;
+}
+.buzz-vizz .bv-pul-osc-human {
+  fill: none;
+  stroke: var(--pul-ink);
+  stroke-width: 1.1;
+  stroke-linejoin: miter;
+  opacity: 0.9;
+}
+.buzz-vizz .bv-pul-osc-agent {
+  fill: none;
+  stroke: var(--pul-accent);
+  stroke-width: 1.15;
+  stroke-linejoin: miter;
+  opacity: 0.92;
+}
+.buzz-vizz .bv-pul-pos-spark {
+  margin-top: -3px;
+}
+.buzz-vizz .bv-pul-pos-svg {
+  width: 100%;
+  height: 22px;
+  display: block;
+}
+.buzz-vizz .bv-pul-spark-avg {
+  stroke: var(--pul-border);
+  stroke-width: 0.9;
+  stroke-dasharray: 2 3;
+}
+.buzz-vizz .bv-pul-spark-line {
+  fill: none;
+  stroke: var(--pul-muted);
+  stroke-width: 1.1;
+  stroke-linejoin: miter;
+}
+.buzz-vizz .bv-pul-osc-peak {
+  fill: var(--pul-ink);
+  opacity: 0.72;
+}
+.buzz-vizz .bv-pul-osc-cursor {
+  stroke: var(--pul-accent);
+  stroke-width: 1;
+  stroke-dasharray: 2 2;
+  opacity: 0.8;
+}
+.buzz-vizz .bv-pul-osc-dot {
+  fill: var(--pul-accent);
+  stroke: var(--pul-bg);
+  stroke-width: 1.2;
+}
+.buzz-vizz .bv-pul-insp-osc-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 9.5px;
+  color: var(--pul-muted);
+}
+.buzz-vizz .bv-pul-insp-jump {
+  border: 1px solid var(--pul-accent-line);
+  background: var(--pul-accent-soft);
+  color: var(--pul-accent);
+  font-family: var(--mono);
+  font-size: 9.5px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.buzz-vizz .bv-pul-insp-jump:hover {
+  background: var(--pul-accent);
+  color: var(--pul-bg);
+}
+.buzz-vizz .bv-pul-insp-osc-btns {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.buzz-vizz .bv-pul-insp-step {
+  border: 1px solid var(--pul-border);
+  background: var(--pul-surface-2);
+  color: var(--pul-ink);
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1;
+  width: 19px;
+  height: 18px;
+  border-radius: 4px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.buzz-vizz .bv-pul-insp-step:hover:not(:disabled) {
+  border-color: var(--pul-accent-line);
+  background: var(--pul-accent-soft);
+  color: var(--pul-accent);
+}
+.buzz-vizz .bv-pul-insp-step:disabled {
+  opacity: 0.32;
+  cursor: default;
+}
+
+/* Weekday / period mini-bars */
+.buzz-vizz .bv-pul-insp-bars {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 4px;
+}
+.buzz-vizz .bv-pul-insp-bars.periods {
+  grid-template-columns: repeat(4, 1fr);
+}
+.buzz-vizz .bv-pul-bar-col {
+  border: 1px solid transparent;
+  background: var(--pul-surface-2);
+  border-radius: 5px;
+  padding: 4px 2px 3px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  color: var(--pul-muted);
+  font-family: var(--mono);
+  cursor: default;
+}
+.buzz-vizz .bv-pul-bar-col.clickable {
+  cursor: pointer;
+}
+.buzz-vizz .bv-pul-bar-col.clickable:hover {
+  border-color: var(--pul-border);
+  color: var(--pul-ink);
+}
+.buzz-vizz .bv-pul-bar-col.on {
+  border-color: var(--pul-accent-line);
+  background: var(--pul-accent-soft);
+  color: var(--pul-accent);
+}
+.buzz-vizz .bv-pul-bar-val {
+  font-size: 8.5px;
+  line-height: 1;
+}
+.buzz-vizz .bv-pul-bar-track {
+  width: 100%;
+  max-width: 18px;
+  height: 22px;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+.buzz-vizz .bv-pul-bar-fill {
+  width: 70%;
+  border-radius: 2px 2px 0 0;
+  background: var(--pul-ink);
+  opacity: 0.45;
+  transition: height 160ms ease;
+}
+.buzz-vizz .bv-pul-bar-col.on .bv-pul-bar-fill {
+  background: var(--pul-accent);
+  opacity: 0.95;
+}
+.buzz-vizz .bv-pul-bar-lbl {
+  font-size: 9px;
+  font-weight: 600;
+  line-height: 1;
+}
+
+/* Row stats & People/Agents hairline ratio */
+.buzz-vizz .bv-pul-insp-stats {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border-top: 1px solid var(--pul-border);
+  padding-top: 7px;
+}
+.buzz-vizz .bv-pul-stat-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+.buzz-vizz .bv-pul-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.buzz-vizz .bv-pul-stat-k {
+  font-size: 9px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--pul-muted);
+}
+.buzz-vizz .bv-pul-stat-v {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--pul-ink);
+}
+.buzz-vizz .bv-pul-stat-v small {
+  font-size: 9.5px;
+  font-weight: 400;
+  color: var(--pul-muted);
+}
+.buzz-vizz .bv-pul-ratio {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.buzz-vizz .bv-pul-ratio-bar {
+  height: 4px;
+  border-radius: 99px;
+  overflow: hidden;
+  display: flex;
+  background: var(--pul-surface-2);
+}
+.buzz-vizz .bv-pul-ratio-h {
+  background: var(--pul-ink);
+  opacity: 0.85;
+}
+.buzz-vizz .bv-pul-ratio-a {
+  background: var(--pul-accent);
+  opacity: 0.88;
+}
+.buzz-vizz .bv-pul-ratio-lbls {
+  display: flex;
+  justify-content: space-between;
+  font-size: 9.5px;
+  color: var(--pul-muted);
+}
+.buzz-vizz .bv-pul-ratio-lbls strong {
+  color: var(--pul-ink);
+  font-weight: 600;
+}
+
+/* On-demand 5-minute spike drill-down (pinned) */
+.buzz-vizz .bv-pul-insp-drill {
+  border-top: 1px solid var(--pul-border);
+  padding-top: 7px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.buzz-vizz .bv-pul-drill-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 9px;
+  letter-spacing: 0.1em;
+  font-weight: 600;
+  color: var(--pul-muted);
+}
+.buzz-vizz .bv-pul-drill-loading {
+  color: var(--pul-accent);
+  font-weight: 400;
+  letter-spacing: 0.02em;
+}
+.buzz-vizz .bv-pul-drill-empty {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 10px;
+  color: var(--pul-muted);
+}
+.buzz-vizz .bv-pul-drill-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.buzz-vizz .bv-pul-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 1px solid var(--pul-border);
+  background: var(--pul-surface-2);
+  color: var(--pul-ink);
+  border-radius: 99px;
+  padding: 2px 7px;
+  font-family: var(--mono);
+  font-size: 10px;
+  max-width: 100%;
+  cursor: default;
+}
+.buzz-vizz .bv-pul-pill.clickable {
+  cursor: pointer;
+}
+.buzz-vizz .bv-pul-pill.clickable:hover {
+  border-color: var(--pul-accent-line);
+  background: var(--pul-accent-soft);
+}
+.buzz-vizz .bv-pul-pill-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 140px;
+}
+.buzz-vizz .bv-pul-pill-n {
+  color: var(--pul-accent);
+  font-weight: 600;
+}
+.buzz-vizz .bv-pul-drill-voices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.buzz-vizz .bv-pul-voice {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 9.5px;
+  color: var(--pul-muted);
+  background: var(--pul-surface-2);
+  border-radius: 4px;
+  padding: 1px 5px;
+}
+.buzz-vizz .bv-pul-voice-name {
+  color: var(--pul-ink);
+  max-width: 92px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.buzz-vizz .bv-pul-voice-tag {
+  font-size: 8px;
+  font-weight: 600;
+  color: var(--pul-accent);
+  border: 1px solid var(--pul-accent-line);
+  border-radius: 3px;
+  padding: 0 3px;
+  line-height: 1.3;
+}
+.buzz-vizz .bv-pul-voice-n {
+  opacity: 0.78;
+}
+.buzz-vizz .bv-pul-drill-msgs {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.buzz-vizz .bv-pul-msg {
+  text-align: left;
+  border: 1px solid var(--pul-border);
+  background: var(--pul-surface-2);
+  border-radius: 6px;
+  padding: 5px 7px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-family: var(--mono);
+  color: var(--pul-muted);
+  cursor: default;
+}
+.buzz-vizz .bv-pul-msg.clickable {
+  cursor: pointer;
+}
+.buzz-vizz .bv-pul-msg.clickable:hover {
+  border-color: var(--pul-accent-line);
+  background: var(--pul-accent-soft);
+}
+.buzz-vizz .bv-pul-msg-meta {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  font-size: 9.5px;
+}
+.buzz-vizz .bv-pul-msg-meta strong {
+  color: var(--pul-ink);
+  font-weight: 600;
+  max-width: 110px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.buzz-vizz .bv-pul-msg-ch {
+  color: var(--pul-accent);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 105px;
+}
+.buzz-vizz .bv-pul-msg-t {
+  margin-left: auto;
+  font-size: 9px;
+  opacity: 0.72;
+  flex-shrink: 0;
+}
+.buzz-vizz .bv-pul-msg-body {
+  font-size: 10px;
+  color: var(--pul-ink);
+  opacity: 0.88;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.buzz-vizz .bv-pul-insp-osc-hint {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.buzz-vizz .bv-pul-insp-link {
+  border: none;
+  background: transparent;
+  padding: 0;
+  font-family: var(--mono);
+  font-size: inherit;
+  color: var(--pul-accent);
+  font-weight: 600;
+  cursor: pointer;
+}
+.buzz-vizz .bv-pul-insp-link:hover {
+  text-decoration: underline;
+}
+
+/* Overview state inside docked right rail */
+.buzz-vizz .bv-pul-ov-badge {
+  font-size: 9.5px;
+  color: var(--pul-muted);
+  background: var(--pul-surface-2);
+  border: 1px solid var(--pul-border);
+  border-radius: 4px;
+  padding: 2px 6px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.buzz-vizz .bv-pul-ov-sec {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.buzz-vizz .bv-pul-ov-top {
+  border-top: 1px solid var(--pul-border);
+  padding-top: 9px;
+}
+.buzz-vizz .bv-pul-top-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.buzz-vizz .bv-pul-top-item {
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  border: 1px solid var(--pul-border);
+  background: var(--pul-surface-2);
+  color: var(--pul-ink);
+  font-family: var(--mono);
+  font-size: 10.5px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 120ms ease;
+}
+.buzz-vizz .bv-pul-top-item:hover,
+.buzz-vizz .bv-pul-top-item:focus-visible {
+  border-color: var(--pul-accent-line);
+}
+.buzz-vizz .bv-pul-top-bar {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  background: var(--pul-accent-soft);
+  pointer-events: none;
+  z-index: 0;
+}
+.buzz-vizz .bv-pul-top-rank {
+  position: relative;
+  z-index: 1;
+  color: var(--pul-accent);
+  font-weight: 600;
+  font-size: 9.5px;
+  min-width: 18px;
+}
+.buzz-vizz .bv-pul-top-lbl {
+  position: relative;
+  z-index: 1;
+  color: var(--pul-ink);
+  font-weight: 500;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.buzz-vizz .bv-pul-top-val {
+  position: relative;
+  z-index: 1;
+  color: var(--pul-muted);
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+  min-width: 34px;
+  text-align: right;
+}
+.buzz-vizz .bv-pul-top-spark {
+  position: relative;
+  z-index: 1;
+  width: 64px;
+  height: 16px;
+  flex-shrink: 0;
+  display: block;
+}
+
+/* Zoomed ±1h local 5-minute burst micro-bars */
+.buzz-vizz .bv-pul-local-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.buzz-vizz .bv-pul-local-bars {
+  display: grid;
+  grid-template-columns: repeat(25, minmax(0, 1fr));
+  gap: 2px;
+  height: 30px;
+  align-items: end;
+  padding: 3px 4px;
+  border-radius: 5px;
+  background: var(--pul-surface-2);
+  border: 1px solid var(--pul-border);
+}
+.buzz-vizz .bv-pul-local-col {
+  border: none;
+  background: transparent;
+  padding: 0;
+  height: 100%;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  cursor: default;
+  border-radius: 2px;
+}
+.buzz-vizz .bv-pul-local-col.clickable {
+  cursor: pointer;
+}
+.buzz-vizz .bv-pul-local-col.clickable:hover {
+  background: var(--pul-accent-soft);
+}
+.buzz-vizz .bv-pul-local-col.on {
+  background: var(--pul-accent-soft);
+  box-shadow: inset 0 0 0 1px var(--pul-accent-line);
+}
+.buzz-vizz .bv-pul-local-stack {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  border-radius: 1px 1px 0 0;
+  overflow: hidden;
+}
+.buzz-vizz .bv-pul-local-h {
+  display: block;
+  width: 100%;
+  background: var(--pul-ink);
+  opacity: 0.78;
+}
+.buzz-vizz .bv-pul-local-a {
+  display: block;
+  width: 100%;
+  background: var(--pul-accent);
+  opacity: 0.92;
+}
+.buzz-vizz .bv-pul-local-zero {
+  display: block;
+  width: 100%;
+  height: 1px;
+  background: var(--pul-border);
+}
+
+/* Tufte Small Multiples: 7-day or 4×6h aligned sparklines on a shared Y-scale */
+.buzz-vizz .bv-pul-sm-sec {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.buzz-vizz .bv-pul-sm-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.buzz-vizz .bv-pul-sm-row {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr) 34px;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  border: 1px solid transparent;
+  background: var(--pul-surface-2);
+  border-radius: 5px;
+  padding: 3px 6px;
+  font-family: var(--mono);
+  color: var(--pul-muted);
+  text-align: left;
+  cursor: default;
+}
+.buzz-vizz .bv-pul-sm-row.clickable {
+  cursor: pointer;
+}
+.buzz-vizz .bv-pul-sm-row.clickable:hover {
+  border-color: var(--pul-border);
+  color: var(--pul-ink);
+}
+.buzz-vizz .bv-pul-sm-row.on {
+  border-color: var(--pul-accent-line);
+  background: var(--pul-accent-soft);
+  color: var(--pul-ink);
+}
+.buzz-vizz .bv-pul-sm-lbl {
+  font-size: 9.5px;
+  font-weight: 600;
+  color: var(--pul-muted);
+}
+.buzz-vizz .bv-pul-sm-row.on .bv-pul-sm-lbl {
+  color: var(--pul-accent);
+}
+.buzz-vizz .bv-pul-sm-svg {
+  width: 100%;
+  height: 18px;
+  display: block;
+}
+.buzz-vizz .bv-pul-sm-guide {
+  stroke: var(--pul-border);
+  stroke-width: 0.7;
+  stroke-dasharray: 1.5 2;
+  opacity: 0.55;
+}
+.buzz-vizz .bv-pul-sm-val {
+  font-size: 9.5px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  color: var(--pul-muted);
+}
+
+/* 30 × 10-second burst cadence histogram (pinned 5-minute window) */
+.buzz-vizz .bv-pul-cadence {
+  display: grid;
+  grid-template-columns: repeat(30, minmax(0, 1fr));
+  gap: 1.5px;
+  height: 28px;
+  align-items: end;
+  padding: 3px 4px;
+  border-radius: 5px;
+  background: var(--pul-surface-2);
+  border: 1px solid var(--pul-border);
+}
+.buzz-vizz .bv-pul-cad-col {
+  height: 100%;
+  display: flex;
+  align-items: flex-end;
+}
+.buzz-vizz .bv-pul-cad-stack {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  border-radius: 1px 1px 0 0;
+  overflow: hidden;
+}
+.buzz-vizz .bv-pul-cad-axis {
+  display: flex;
+  justify-content: space-between;
+  font-size: 9px;
+  color: var(--pul-muted);
+  opacity: 0.85;
+}
+
+/* Horizontal proportional share bars (Channels & Voices) */
+.buzz-vizz .bv-pul-hbar-sec {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 3px;
+}
+.buzz-vizz .bv-pul-hbars {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.buzz-vizz .bv-pul-hbar-row {
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  border: 1px solid var(--pul-border);
+  background: var(--pul-surface-2);
+  border-radius: 5px;
+  padding: 4px 7px;
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--pul-ink);
+  text-align: left;
+  cursor: default;
+}
+.buzz-vizz .bv-pul-hbar-row.clickable {
+  cursor: pointer;
+}
+.buzz-vizz .bv-pul-hbar-row.clickable:hover {
+  border-color: var(--pul-accent-line);
+}
+.buzz-vizz .bv-pul-hbar-fill {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  background: var(--pul-accent-soft);
+  pointer-events: none;
+  z-index: 0;
+}
+.buzz-vizz .bv-pul-hbar-fill.human {
+  background: rgba(242, 242, 245, 0.12);
+}
+.buzz-vizz[data-bv-theme="light"] .bv-pul-hbar-fill.human {
+  background: rgba(20, 20, 22, 0.1);
+}
+.buzz-vizz .bv-pul-hbar-fill.agent {
+  background: var(--pul-accent-soft);
+}
+.buzz-vizz .bv-pul-hbar-lbl {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.buzz-vizz .bv-pul-hbar-val {
+  position: relative;
+  z-index: 1;
+  flex-shrink: 0;
+  color: var(--pul-muted);
+  font-variant-numeric: tabular-nums;
+}
+.buzz-vizz .bv-pul-hbar-val small {
+  font-size: 9px;
+  opacity: 0.78;
+}
+
+/* 7×24 Circadian Heatmap Matrix (Overview) */
+.buzz-vizz .bv-pul-heat-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 7px 5px;
+  border-radius: 6px;
+  background: var(--pul-surface-2);
+  border: 1px solid var(--pul-border);
+}
+.buzz-vizz .bv-pul-heat-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 2.5px;
+}
+.buzz-vizz .bv-pul-heat-row {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr);
+  align-items: center;
+  gap: 5px;
+}
+.buzz-vizz .bv-pul-heat-lbl {
+  font-size: 8.5px;
+  color: var(--pul-muted);
+  text-transform: uppercase;
+}
+.buzz-vizz .bv-pul-heat-cells {
+  display: grid;
+  grid-template-columns: repeat(24, minmax(0, 1fr));
+  gap: 1.5px;
+}
+.buzz-vizz .bv-pul-heat-cell {
+  display: block;
+  height: 9px;
+  border-radius: 1.5px;
+  background: var(--pul-ink);
+}
+.buzz-vizz .bv-pul-heat-cell.hot {
+  background: var(--pul-accent);
+}
+.buzz-vizz .bv-pul-heat-axis {
+  display: flex;
+  justify-content: space-between;
+  padding-left: 23px;
+  font-size: 8.5px;
+  color: var(--pul-muted);
+  opacity: 0.78;
+}
+
+.buzz-vizz .bv-pul-insp-foot {
+  border-top: 1px solid var(--pul-border);
+  padding-top: 6px;
+  font-size: 9.5px;
+  color: var(--pul-muted);
+  opacity: 0.8;
+}
+.buzz-vizz .bv-pul-sep {
+  margin: 0 4px;
+  opacity: 0.5;
+}
+
+.buzz-vizz .bv-pul-hint {
+  position: absolute;
+  right: 16px;
+  top: 13px;
+  z-index: 2;
+  pointer-events: none;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--pul-muted);
+  opacity: 0.72;
+}
+
+/* Empty / loading centered pulse */
+.buzz-vizz .bv-pul-empty {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  pointer-events: none;
+  z-index: 2;
+}
+.buzz-vizz .bv-pul-empty-line {
+  width: 140px;
+  height: 1px;
+  background: var(--pul-ink);
+  opacity: 0.45;
+  animation: bv-pul-scan 1.8s ease-in-out infinite;
+}
+.buzz-vizz .bv-pul-empty-copy {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--pul-muted);
+}
+@keyframes bv-pul-scan {
+  0%, 100% { opacity: 0.25; transform: scaleX(0.86); }
+  50% { opacity: 0.85; transform: scaleX(1.06); }
+}
+
+/* Subtle CSS-only thumbnail motion for PulsarThumbnail */
+.buzz-vizz .bv-gal-pul-a {
+  transform-origin: 60px 70px;
+  animation: bv-gal-pul-wave 5.6s ease-in-out infinite;
+}
+.buzz-vizz .bv-gal-pul-b {
+  transform-origin: 60px 98px;
+  animation: bv-gal-pul-wave 4.2s ease-in-out infinite 0.9s;
+}
+.buzz-vizz .bv-gal-pul-beacon {
+  transform-origin: center;
+  animation: bv-gal-pul-pip 2.8s ease-in-out infinite;
+}
+@keyframes bv-gal-pul-wave {
+  0%, 100% { transform: scaleY(1); }
+  50% { transform: scaleY(1.06); }
+}
+@keyframes bv-gal-pul-pip {
+  0%, 100% { opacity: 0.95; }
+  50% { opacity: 0.35; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .buzz-vizz .bv-pul-empty-line,
+  .buzz-vizz .bv-pul-rail-inner,
+  .buzz-vizz .bv-pul-inspector:not(.docked),
+  .buzz-vizz .bv-gal-pul-a,
+  .buzz-vizz .bv-gal-pul-b,
+  .buzz-vizz .bv-gal-pul-beacon {
+    animation: none;
+  }
+  .buzz-vizz .bv-pul-rail {
+    transition: none;
+  }
+}
+
+/* Narrow / compact side-panel layout */
+@container bv-shell (max-width: 640px) {
+  .buzz-vizz .bv-pul-inspector {
+    top: auto;
+    bottom: 42px;
+    left: 12px;
+    right: 12px;
+    max-width: none;
+  }
+  .buzz-vizz .bv-pul-hint {
+    display: none;
+  }
+}
+`;
 function mountStyles() {
 	if (typeof document === "undefined") return () => {};
 	const style = document.createElement("style");
 	style.setAttribute("data-buzz-vizz", "true");
-	style.textContent = CSS + SHELL_CSS + GALLERY_CSS;
+	style.textContent = CSS + SHELL_CSS + GALLERY_CSS + PULSAR_CSS;
 	document.head.appendChild(style);
 	return () => {
 		style.remove();
@@ -6593,7 +8224,7 @@ function roundedRectPath(ctx, x, y, w, h, r) {
 	ctx.closePath();
 }
 /** Draw wide-tracked uppercase geometric typography reliably across all canvas engines. */
-function drawTrackedText(ctx, text, centerX, y, trackingPx, align = "center") {
+function drawTrackedText$1(ctx, text, centerX, y, trackingPx, align = "center") {
 	if (trackingPx <= 0 || text.length <= 1) {
 		ctx.textAlign = align;
 		ctx.fillText(text, centerX, y);
@@ -6691,7 +8322,7 @@ function drawCardBodyAndShadows(ctx, layout, pal, cardBottomY, hasLeadingEdge) {
 	ctx.stroke();
 	ctx.restore();
 }
-function appendRoundedRectSubpath(ctx, x, y, w, h, r) {
+function appendRoundedRectSubpath$1(ctx, x, y, w, h, r) {
 	const rr = Math.min(r, w * .5, h * .5);
 	ctx.moveTo(x + rr, y);
 	ctx.lineTo(x + w - rr, y);
@@ -6749,8 +8380,8 @@ function drawBuzzBeeWatermark(ctx, cx, cy, widthPx, fill) {
 	ctx.moveTo(303, 84.4);
 	ctx.arc(276, 84.4, 27, 0, Math.PI * 2);
 	ctx.closePath();
-	appendRoundedRectSubpath(ctx, 166.3, 157.2, 136.9, 38.3, 5);
-	appendRoundedRectSubpath(ctx, 166.9, 235.1, 136.2, 37.6, 5);
+	appendRoundedRectSubpath$1(ctx, 166.3, 157.2, 136.9, 38.3, 5);
+	appendRoundedRectSubpath$1(ctx, 166.9, 235.1, 136.2, 37.6, 5);
 	ctx.fill("evenodd");
 	ctx.restore();
 }
@@ -7107,7 +8738,7 @@ function drawPunchHead(ctx, layout, pal, colPulses, activeColIndex, hoveredHeade
 	ctx.textBaseline = "middle";
 	ctx.font = `500 7.5px ${GEOMETRIC_FONT}`;
 	ctx.fillStyle = pal.muted;
-	drawTrackedText(ctx, "TIME", cardX + railW + 5, 33, 1.4, "left");
+	drawTrackedText$1(ctx, "TIME", cardX + railW + 5, 33, 1.4, "left");
 	ctx.font = `600 8px ${GEOMETRIC_FONT}`;
 	for (let g = 0; g < groups.length; g++) {
 		const grp = groups[g];
@@ -7121,7 +8752,7 @@ function drawPunchHead(ctx, layout, pal, colPulses, activeColIndex, hoveredHeade
 		ctx.fillStyle = pal.ink;
 		const grpLabel = grp.w < 54 ? grp.id === "private" ? "PRIV" : grp.id === "channels" ? "CHAN" : grp.label : grp.label;
 		const tracking = grp.w > 110 ? 3.2 : grp.w > 70 ? 2 : grp.w > 48 ? 1.1 : .4;
-		drawTrackedText(ctx, grpLabel, grp.x + grp.w * .5, 11.5, tracking, "center");
+		drawTrackedText$1(ctx, grpLabel, grp.x + grp.w * .5, 11.5, tracking, "center");
 	}
 	for (let i = 0; i < columns.length; i++) {
 		const col = columns[i];
@@ -18202,6 +19833,3462 @@ function TraceVignette({ channelId, channelName, focusEventId, compact = false, 
 		onClose: clearPin
 	}));
 }
+// src/art-pulsar-model.ts
+var DAY_SLOTS = 288;
+var WEEK_SLOTS = 2016;
+var WEEKDAY_SHORT$1 = [
+	"Sun",
+	"Mon",
+	"Tue",
+	"Wed",
+	"Thu",
+	"Fri",
+	"Sat"
+];
+var WEEKDAY_CAPS = [
+	"SUN",
+	"MON",
+	"TUE",
+	"WED",
+	"THU",
+	"FRI",
+	"SAT"
+];
+var MONTH_SHORT = [
+	"Jan",
+	"Feb",
+	"Mar",
+	"Apr",
+	"May",
+	"Jun",
+	"Jul",
+	"Aug",
+	"Sep",
+	"Oct",
+	"Nov",
+	"Dec"
+];
+/** Local Sunday 00:00 midnight (seconds) for the calendar week containing `sec`. */
+function weekStartSunday(sec) {
+	const d = /* @__PURE__ */ new Date(sec * 1e3);
+	d.setHours(0, 0, 0, 0);
+	d.setDate(d.getDate() - d.getDay());
+	return Math.floor(d.getTime() / 1e3);
+}
+/** Format a local midnight timestamp as concise month/day (e.g. "Dec 4"). */
+function formatShortDate(startSec, isCurrent = false, grain = "day") {
+	if (isCurrent) return grain === "week" ? "This wk" : "Today";
+	const d = /* @__PURE__ */ new Date(startSec * 1e3);
+	return `${MONTH_SHORT[d.getMonth()]} ${d.getDate()}`;
+}
+/** Format a local midnight timestamp as full label for a week or day. */
+function formatFullRowLabel(startSec, isCurrent, grain) {
+	const d0 = /* @__PURE__ */ new Date(startSec * 1e3);
+	if (grain === "week") {
+		const d1 = new Date(d0.getFullYear(), d0.getMonth(), d0.getDate() + 6);
+		const span = `${`${MONTH_SHORT[d0.getMonth()]} ${d0.getDate()}`} – ${d1.getMonth() === d0.getMonth() ? `${d1.getDate()}` : `${MONTH_SHORT[d1.getMonth()]} ${d1.getDate()}`}`;
+		return isCurrent ? `This week · ${span}` : `Week of ${span}`;
+	}
+	const base = `${WEEKDAY_SHORT$1[d0.getDay()]} ${MONTH_SHORT[d0.getMonth()]} ${d0.getDate()}`;
+	return isCurrent ? `Today · ${base}` : base;
+}
+/** Format a 5-minute slot as "Wed 14:25" (week) or "14:25" (day) in 24h local time. */
+function formatSlotTime(slot, grain = "day") {
+	if (grain === "week") {
+		const clamped = Math.max(0, Math.min(WEEK_SLOTS - 1, Math.floor(slot)));
+		const dayIdx = Math.floor(clamped / DAY_SLOTS);
+		const totalMin = clamped % DAY_SLOTS * 5;
+		const hh = String(Math.floor(totalMin / 60)).padStart(2, "0");
+		const mm = String(totalMin % 60).padStart(2, "0");
+		return `${WEEKDAY_SHORT$1[dayIdx]} ${hh}:${mm}`;
+	}
+	const totalMin = Math.max(0, Math.min(DAY_SLOTS - 1, Math.floor(slot))) * 5;
+	return `${String(Math.floor(totalMin / 60)).padStart(2, "0")}:${String(totalMin % 60).padStart(2, "0")}`;
+}
+/** Format a 5-minute bucket range for the inspector ("Thu Dec 3 · 14:25–14:30" for week, "14:25–14:30" for day). */
+function formatSlotRange(slot, grain = "day", rowStartSec) {
+	if (grain === "week") {
+		const clamped = Math.max(0, Math.min(WEEK_SLOTS - 1, Math.floor(slot)));
+		const dayIdx = Math.floor(clamped / DAY_SLOTS);
+		const startMin = clamped % DAY_SLOTS * 5;
+		const endMin = startMin + 5;
+		const h0 = String(Math.floor(startMin / 60)).padStart(2, "0");
+		const m0 = String(startMin % 60).padStart(2, "0");
+		const h1 = String(Math.floor(endMin / 60)).padStart(2, "0");
+		const m1 = String(endMin % 60).padStart(2, "0");
+		if (typeof rowStartSec === "number") {
+			const d = /* @__PURE__ */ new Date(rowStartSec * 1e3);
+			d.setHours(0, 0, 0, 0);
+			d.setDate(d.getDate() + dayIdx);
+			return `${WEEKDAY_SHORT$1[d.getDay()]} ${MONTH_SHORT[d.getMonth()]} ${d.getDate()} · ${h0}:${m0}–${h1}:${m1}`;
+		}
+		return `${WEEKDAY_SHORT$1[dayIdx]} ${h0}:${m0}–${h1}:${m1}`;
+	}
+	const startMin = Math.max(0, Math.min(DAY_SLOTS - 1, Math.floor(slot))) * 5;
+	const endMin = startMin + 5;
+	return `${String(Math.floor(startMin / 60)).padStart(2, "0")}:${String(startMin % 60).padStart(2, "0")}–${String(Math.floor(endMin / 60)).padStart(2, "0")}:${String(endMin % 60).padStart(2, "0")}`;
+}
+/** Return the exact DST-safe Unix `[startSec, endSec)` bounds for a 5-minute slot in `row`. */
+function slotTimeRangeSec(row, slot) {
+	const clamped = Math.max(0, Math.min(row.slotCount - 1, Math.floor(slot)));
+	const dayCount = row.dayStarts.length;
+	const dayIdx = dayCount > 1 ? Math.min(dayCount - 1, Math.floor(clamped / DAY_SLOTS)) : 0;
+	const slotInDay = clamped - dayIdx * DAY_SLOTS;
+	const d0 = row.dayStarts[dayIdx];
+	const d1 = row.dayEnds[dayIdx];
+	const span5m = Math.max(60, (d1 - d0) / DAY_SLOTS);
+	const startSec = Math.floor(d0 + slotInDay * span5m);
+	return {
+		startSec,
+		endSec: Math.max(startSec + 1, Math.floor(d0 + (slotInDay + 1) * span5m))
+	};
+}
+/** Return the current local 5-minute slot index for the active grain. */
+function currentSlotForGrain(nowSec, grain) {
+	const d = /* @__PURE__ */ new Date(nowSec * 1e3);
+	const slotOfDay = Math.max(0, Math.min(DAY_SLOTS - 1, Math.floor((d.getHours() * 60 + d.getMinutes()) / 5)));
+	if (grain === "week") return Math.max(0, Math.min(WEEK_SLOTS - 1, d.getDay() * DAY_SLOTS + slotOfDay));
+	return slotOfDay;
+}
+/** Axis ticks and subtle vertical guide slots for the chosen grain (5-minute buckets). */
+function getAxisSpec(grain) {
+	if (grain === "week") return {
+		slotCount: WEEK_SLOTS,
+		ticks: WEEKDAY_CAPS.map((label, dayIdx) => ({
+			slot: dayIdx * DAY_SLOTS + DAY_SLOTS / 2,
+			label,
+			align: "center"
+		})),
+		guideSlots: [
+			DAY_SLOTS,
+			DAY_SLOTS * 2,
+			DAY_SLOTS * 3,
+			DAY_SLOTS * 4,
+			DAY_SLOTS * 5,
+			DAY_SLOTS * 6
+		]
+	};
+	return {
+		slotCount: DAY_SLOTS,
+		ticks: [
+			{
+				slot: 0,
+				label: "00:00",
+				align: "left"
+			},
+			{
+				slot: 72,
+				label: "06:00",
+				align: "center"
+			},
+			{
+				slot: 144,
+				label: "12:00",
+				align: "center"
+			},
+			{
+				slot: 216,
+				label: "18:00",
+				align: "center"
+			},
+			{
+				slot: DAY_SLOTS - 1,
+				label: "24:00",
+				align: "right"
+			}
+		],
+		guideSlots: [
+			72,
+			144,
+			216
+		]
+	};
+}
+/**
+* Optional Gaussian smoothing kernel across horizontal buckets.
+* Pass `sigma <= 0` for raw, unblurred jagged pulsar spikes.
+*/
+function sampleRidgeProfile(raw, sigma = 0) {
+	const n = raw.length;
+	const out = new Float32Array(n);
+	if (n === 0) return out;
+	if (sigma <= 0) {
+		for (let i = 0; i < n; i++) out[i] = Math.max(0, raw[i] ?? 0);
+		return out;
+	}
+	const radius = Math.max(1, Math.ceil(sigma * 2.8));
+	const weights = new Float64Array(radius * 2 + 1);
+	let wSum = 0;
+	for (let k = -radius; k <= radius; k++) {
+		const w = Math.exp(-(k * k) / (2 * sigma * sigma));
+		weights[k + radius] = w;
+		wSum += w;
+	}
+	for (let i = 0; i < n; i++) {
+		let acc = 0;
+		for (let k = -radius; k <= radius; k++) {
+			const idx = i + k;
+			if (idx >= 0 && idx < n) acc += raw[idx] * weights[k + radius];
+		}
+		out[i] = Math.max(0, acc / wSum);
+	}
+	return out;
+}
+/**
+* Normalize a non-negative ridge value against `ceiling` into `[0, 1]` using the selected curve.
+* - `linear`: honest proportional peaks with calm quiet baselines (default)
+* - `peak`: power curve (`v^1.38`) suppressing background hum so dramatic bursts tower cleanly
+* - `sqrt`: balanced lift for quiet periods
+* - `log`: high dynamic range for sparse overnight signals
+*/
+function normalizeAmplitude(value, ceiling, scale) {
+	const v = Math.max(0, value);
+	const top = Math.max(1e-6, ceiling);
+	if (v <= 0) return 0;
+	const ratio = Math.min(1, v / top);
+	if (scale === "linear") return ratio;
+	if (scale === "peak") return Math.pow(ratio, 1.38);
+	if (scale === "log") return Math.min(1, Math.log1p(v) / Math.log1p(top));
+	return Math.sqrt(ratio);
+}
+/**
+* Extract 5-minute human & agent counts (288 buckets/day) from a DayRow.
+* Uses native `human5m`/`agent5m` when available; falls back to an exact-sum split of legacy
+* 15-minute `human`/`agent` buckets while v7 history backfills.
+*/
+function getDaySplit5m(row) {
+	const human = new Uint32Array(DAY_SLOTS);
+	const agent = new Uint32Array(DAY_SLOTS);
+	if (row.human5m && row.human5m.length === DAY_SLOTS && row.agent5m && row.agent5m.length === DAY_SLOTS) {
+		for (let s = 0; s < DAY_SLOTS; s++) {
+			human[s] = row.human5m[s] ?? 0;
+			agent[s] = row.agent5m[s] ?? 0;
+		}
+		return {
+			human,
+			agent
+		};
+	}
+	const len = Math.min(96, row.human.length, row.agent.length);
+	for (let q = 0; q < len; q++) {
+		const h = row.human[q] ?? 0;
+		const a = row.agent[q] ?? 0;
+		const dst = q * 3;
+		if (h > 0) {
+			const base = Math.floor(h / 3);
+			const rem = h - base * 3;
+			human[dst] = base;
+			human[dst + 1] = base + rem;
+			human[dst + 2] = base;
+		}
+		if (a > 0) {
+			const base = Math.floor(a / 3);
+			const rem = a - base * 3;
+			agent[dst] = base;
+			agent[dst + 1] = base + rem;
+			agent[dst + 2] = base;
+		}
+	}
+	return {
+		human,
+		agent
+	};
+}
+/** Advance a local midnight Unix timestamp by `deltaDays` calendar days (DST-safe). */
+function addLocalDays(midnightSec, deltaDays) {
+	const d = /* @__PURE__ */ new Date(midnightSec * 1e3);
+	d.setHours(0, 0, 0, 0);
+	d.setDate(d.getDate() + deltaDays);
+	return Math.floor(d.getTime() / 1e3);
+}
+/**
+* Merge historical `dayHistory` rows with an optional live Today row, aggregate into either
+* Sunday-anchored calendar weeks (2,016 five-minute buckets) or individual days (288 five-minute buckets),
+* optionally scaffold flat pending baselines back to `earliestStartSec`, preserve raw jagged 5-minute peaks
+* across all messages, slice to the chosen window, and compute ceiling, ranks & summary.
+*/
+function buildPulsarSeries(params) {
+	const grain = params.grain ?? "week";
+	const nowSec = params.nowSec ?? Math.floor(Date.now() / 1e3);
+	const todayStart = midnight(nowSec);
+	const thisWeekStart = weekStartSunday(nowSec);
+	const maxRows = params.windowCount ?? params.windowDays ?? 0;
+	const byStart = /* @__PURE__ */ new Map();
+	for (const row of params.historyDays) byStart.set(row.start, row);
+	if (params.todayRow) byStart.set(params.todayRow.start, params.todayRow);
+	let sortedDays = [...byStart.values()].sort((a, b) => a.start - b.start);
+	if (params.earliestStartSec == null) {
+		let firstNonEmpty = 0;
+		while (firstNonEmpty < sortedDays.length - 1 && sortedDays[firstNonEmpty].total === 0) firstNonEmpty++;
+		if (firstNonEmpty > 0) sortedDays = sortedDays.slice(firstNonEmpty);
+	}
+	let rawRows;
+	if (grain === "week") {
+		const weeks = /* @__PURE__ */ new Map();
+		const ensureWeek = (ws) => {
+			let wk = weeks.get(ws);
+			if (!wk) {
+				const dayStarts = Array.from({ length: 7 }, (_, d) => addLocalDays(ws, d));
+				const dayEnds = Array.from({ length: 7 }, (_, d) => addLocalDays(ws, d + 1));
+				wk = {
+					start: ws,
+					counts: new Uint32Array(WEEK_SLOTS),
+					humanCounts: new Uint32Array(WEEK_SLOTS),
+					agentCounts: new Uint32Array(WEEK_SLOTS),
+					humanSet: /* @__PURE__ */ new Set(),
+					agentSet: /* @__PURE__ */ new Set(),
+					authorSet: /* @__PURE__ */ new Set(),
+					dayStarts,
+					dayEnds,
+					dayLoaded: [
+						false,
+						false,
+						false,
+						false,
+						false,
+						false,
+						false
+					]
+				};
+				weeks.set(ws, wk);
+			}
+			return wk;
+		};
+		if (typeof params.earliestStartSec === "number" && Number.isFinite(params.earliestStartSec)) {
+			const startWs = weekStartSunday(Math.min(params.earliestStartSec, todayStart));
+			for (let ws = startWs; ws <= thisWeekStart; ws = addLocalDays(ws, 7)) ensureWeek(ws);
+		}
+		for (const dRow of sortedDays) {
+			const wk = ensureWeek(weekStartSunday(dRow.start));
+			const dow = (/* @__PURE__ */ new Date(dRow.start * 1e3)).getDay();
+			wk.dayStarts[dow] = dRow.start;
+			wk.dayEnds[dow] = addLocalDays(dRow.start, 1);
+			wk.dayLoaded[dow] = true;
+			const split = getDaySplit5m(dRow);
+			const offset = dow * DAY_SLOTS;
+			for (let s = 0; s < DAY_SLOTS; s++) {
+				wk.humanCounts[offset + s] += split.human[s];
+				wk.agentCounts[offset + s] += split.agent[s];
+				wk.counts[offset + s] += split.human[s] + split.agent[s];
+			}
+			for (const h of dRow.humans) {
+				wk.humanSet.add(h);
+				wk.authorSet.add(h);
+			}
+			for (const a of dRow.agents) {
+				wk.agentSet.add(a);
+				wk.authorSet.add(a);
+			}
+		}
+		rawRows = [...weeks.values()].sort((a, b) => a.start - b.start).map((wk) => {
+			const anyLoaded = wk.dayLoaded.some(Boolean);
+			return {
+				start: wk.start,
+				slotCount: WEEK_SLOTS,
+				isCurrent: wk.start === thisWeekStart,
+				isWeekend: false,
+				isPending: !anyLoaded,
+				dayStarts: wk.dayStarts,
+				dayEnds: wk.dayEnds,
+				dayLoaded: wk.dayLoaded,
+				weekday: 0,
+				counts: wk.counts,
+				humanCounts: wk.humanCounts,
+				agentCounts: wk.agentCounts,
+				authors: wk.authorSet.size,
+				humanAuthors: wk.humanSet.size,
+				agentAuthors: wk.agentSet.size
+			};
+		});
+	} else {
+		const dayMap = /* @__PURE__ */ new Map();
+		if (typeof params.earliestStartSec === "number" && Number.isFinite(params.earliestStartSec)) {
+			const firstDay = midnight(Math.min(params.earliestStartSec, todayStart));
+			for (let d = firstDay; d <= todayStart; d = addLocalDays(d, 1)) {
+				const weekday = (/* @__PURE__ */ new Date(d * 1e3)).getDay();
+				dayMap.set(d, {
+					start: d,
+					slotCount: DAY_SLOTS,
+					isCurrent: d === todayStart,
+					isWeekend: weekday === 0 || weekday === 6,
+					isPending: true,
+					dayStarts: [d],
+					dayEnds: [addLocalDays(d, 1)],
+					dayLoaded: [false],
+					weekday,
+					counts: new Uint32Array(DAY_SLOTS),
+					humanCounts: new Uint32Array(DAY_SLOTS),
+					agentCounts: new Uint32Array(DAY_SLOTS),
+					authors: 0,
+					humanAuthors: 0,
+					agentAuthors: 0
+				});
+			}
+		}
+		for (const row of sortedDays) {
+			const weekday = (/* @__PURE__ */ new Date(row.start * 1e3)).getDay();
+			const humanSet = new Set(row.humans);
+			const agentSet = new Set(row.agents);
+			const authorSet = /* @__PURE__ */ new Set([...row.humans, ...row.agents]);
+			const split = getDaySplit5m(row);
+			const counts = new Uint32Array(DAY_SLOTS);
+			for (let s = 0; s < DAY_SLOTS; s++) counts[s] = split.human[s] + split.agent[s];
+			dayMap.set(row.start, {
+				start: row.start,
+				slotCount: DAY_SLOTS,
+				isCurrent: row.start === todayStart,
+				isWeekend: weekday === 0 || weekday === 6,
+				isPending: false,
+				dayStarts: [row.start],
+				dayEnds: [addLocalDays(row.start, 1)],
+				dayLoaded: [true],
+				weekday,
+				counts,
+				humanCounts: split.human,
+				agentCounts: split.agent,
+				authors: authorSet.size,
+				humanAuthors: humanSet.size,
+				agentAuthors: agentSet.size
+			});
+		}
+		rawRows = [...dayMap.values()].sort((a, b) => a.start - b.start);
+	}
+	if (maxRows > 0 && rawRows.length > maxRows) rawRows = rawRows.slice(rawRows.length - maxRows);
+	let ceiling = 1;
+	let totalMessages = 0;
+	let busiestRow = null;
+	let peakSlotOverall = 0;
+	let peakSlotValue = 0;
+	const built = rawRows.map((row) => {
+		const profile = sampleRidgeProfile(row.counts, 0);
+		let total = 0;
+		let humanTotal = 0;
+		let agentTotal = 0;
+		let peakSlot = 0;
+		let peakCount = 0;
+		const dayCount = row.dayStarts.length;
+		const dayTotals = new Array(dayCount).fill(0);
+		const dayPeaks = Array.from({ length: dayCount }, (_, d) => ({
+			slot: d * DAY_SLOTS,
+			count: 0
+		}));
+		for (let q = 0; q < row.slotCount; q++) {
+			const c = row.counts[q];
+			const h = row.humanCounts[q];
+			const a = row.agentCounts[q];
+			total += c;
+			humanTotal += h;
+			agentTotal += a;
+			const dIdx = dayCount > 1 ? Math.min(dayCount - 1, Math.floor(q / DAY_SLOTS)) : 0;
+			dayTotals[dIdx] += c;
+			if (c > dayPeaks[dIdx].count) {
+				dayPeaks[dIdx].count = c;
+				dayPeaks[dIdx].slot = q;
+			}
+			if (c > peakCount) {
+				peakCount = c;
+				peakSlot = q;
+			}
+			if (profile[q] > ceiling) ceiling = profile[q];
+		}
+		if (peakCount > peakSlotValue) {
+			peakSlotValue = peakCount;
+			peakSlotOverall = peakSlot;
+		}
+		totalMessages += total;
+		const item = {
+			start: row.start,
+			slotCount: row.slotCount,
+			isCurrent: row.isCurrent,
+			isWeekend: row.isWeekend,
+			isPending: row.isPending,
+			dayStarts: row.dayStarts,
+			dayEnds: row.dayEnds,
+			dayLoaded: row.dayLoaded,
+			dayTotals,
+			dayPeaks,
+			weekday: row.weekday,
+			counts: row.counts,
+			humanCounts: row.humanCounts,
+			agentCounts: row.agentCounts,
+			total,
+			humanTotal,
+			agentTotal,
+			authors: row.authors,
+			humanAuthors: row.humanAuthors,
+			agentAuthors: row.agentAuthors,
+			profile,
+			peakSlot,
+			peakCount,
+			rank: 0,
+			vsAvgPct: null,
+			labelShort: formatShortDate(row.start, row.isCurrent, grain),
+			labelFull: formatFullRowLabel(row.start, row.isCurrent, grain)
+		};
+		if (!busiestRow || item.total > busiestRow.total) busiestRow = item;
+		return item;
+	});
+	const loadedRows = built.filter((r) => !r.isPending && r.total > 0);
+	const loadedAvg = loadedRows.length > 0 ? loadedRows.reduce((acc, r) => acc + r.total, 0) / loadedRows.length : 0;
+	[...loadedRows].sort((a, b) => b.total - a.total).forEach((r, idx) => {
+		r.rank = idx + 1;
+		if (loadedAvg > 0) r.vsAvgPct = Math.round((r.total - loadedAvg) / loadedAvg * 100);
+	});
+	const ordered = params.order === "oldest-front" ? [...built].reverse() : built;
+	const firstRow = built[0];
+	const lastRow = built[built.length - 1];
+	const dateRangeLabel = firstRow && lastRow ? firstRow.start === lastRow.start ? firstRow.labelShort : `${formatShortDate(firstRow.start, false, grain)} – ${lastRow.labelShort}` : "No data yet";
+	return {
+		days: ordered,
+		rows: ordered,
+		summary: {
+			grain,
+			rowCount: built.length,
+			dayCount: built.length,
+			totalMessages,
+			avgPerRow: loadedRows.length > 0 ? Math.round(loadedAvg) : built.length > 0 ? Math.round(totalMessages / built.length) : 0,
+			busiestRow,
+			peakSlotOverall,
+			peakSlotValue,
+			ceiling,
+			dateRangeLabel
+		}
+	};
+}
+/**
+* Determine which row indices should display a quiet date label in the left margin
+* so labels stay evenly spaced and never vertically collide.
+*/
+function pickMarginLabelIndices(rows, rowStepPx, minLabelGapPx = 22) {
+	const out = /* @__PURE__ */ new Set();
+	if (rows.length === 0) return out;
+	const stride = Math.max(1, Math.ceil(minLabelGapPx / Math.max(1, rowStepPx)));
+	const currentIdx = rows.findIndex((r) => r.isCurrent);
+	const anchorIdx = currentIdx >= 0 ? currentIdx : rows.length - 1;
+	if (anchorIdx >= 0) out.add(anchorIdx);
+	let lastPicked = -1e400;
+	for (let i = 0; i < rows.length; i++) {
+		if (anchorIdx >= 0 && Math.abs(i - anchorIdx) * rowStepPx < minLabelGapPx && i !== anchorIdx) continue;
+		const isBoundary = i === 0 || i === rows.length - 1;
+		const isMonday = rows[i].weekday === 1;
+		const farEnough = (i - lastPicked) * rowStepPx >= minLabelGapPx;
+		if (i === 0) {
+			out.add(i);
+			lastPicked = i;
+		} else if (stride >= 5 && stride <= 9 && rows[i].slotCount === DAY_SLOTS) {
+			if (isMonday && farEnough) {
+				out.add(i);
+				lastPicked = i;
+			}
+		} else if (farEnough && (i % stride === 0 || isBoundary)) {
+			out.add(i);
+			lastPicked = i;
+		}
+	}
+	return out;
+}
+/** Find the nearest non-empty 5-minute bucket in direction `dir` (-1 or +1) from `fromSlot`. */
+function findAdjacentActiveSlot(counts, fromSlot, dir) {
+	for (let s = fromSlot + dir; s >= 0 && s < counts.length; s += dir) if ((counts[s] ?? 0) > 0) return s;
+	return null;
+}
+// src/art-pulsar-inspector.tsx
+var WEEKDAY_SHORT = [
+	"Sun",
+	"Mon",
+	"Tue",
+	"Wed",
+	"Thu",
+	"Fri",
+	"Sat"
+];
+var DAY_PERIODS = [
+	{
+		label: "00–06",
+		title: "Night (00:00–06:00)",
+		startSlot: 0,
+		endSlot: 72
+	},
+	{
+		label: "06–12",
+		title: "Morning (06:00–12:00)",
+		startSlot: 72,
+		endSlot: 144
+	},
+	{
+		label: "12–18",
+		title: "Afternoon (12:00–18:00)",
+		startSlot: 144,
+		endSlot: 216
+	},
+	{
+		label: "18–24",
+		title: "Evening (18:00–24:00)",
+		startSlot: 216,
+		endSlot: DAY_SLOTS
+	}
+];
+var CADENCE_BINS = 30;
+var SPIKE_CACHE_CAP = 64;
+var spikeCacheByObserver = /* @__PURE__ */ new WeakMap();
+function getSpikeCache(observer) {
+	let cache = spikeCacheByObserver.get(observer);
+	if (!cache) {
+		cache = /* @__PURE__ */ new Map();
+		spikeCacheByObserver.set(observer, cache);
+	}
+	return cache;
+}
+function formatCompactCount(n) {
+	if (n >= 1e5) return `${Math.round(n / 1e3)}k`;
+	if (n >= 1e3) return `${(n / 1e3).toFixed(1)}k`;
+	return String(n);
+}
+/** Max-pool a Uint32Array slice `[startSlot, endSlot)` into `bins` SVG polyline points. */
+function buildSparklinePath(arr, startSlot, endSlot, bins, w, h, refMax, scale, padX = 1, padTop = 2, padBottom = 2) {
+	const span = Math.max(1, endSlot - startSlot);
+	const count = Math.max(2, Math.min(bins, span));
+	const usableW = Math.max(1, w - padX * 2);
+	const baseY = h - padBottom;
+	const usableH = Math.max(1, baseY - padTop);
+	const safeMax = Math.max(1, refMax);
+	const pts = [];
+	for (let b = 0; b < count; b++) {
+		const s0 = startSlot + Math.floor(b * span / count);
+		const s1 = startSlot + Math.max(Math.floor(b * span / count) + 1, Math.floor((b + 1) * span / count));
+		let peak = 0;
+		for (let s = s0; s < s1 && s < endSlot; s++) {
+			const v = arr[s] ?? 0;
+			if (v > peak) peak = v;
+		}
+		const amp = normalizeAmplitude(peak, safeMax, scale);
+		const x = padX + (b + .5) / count * usableW;
+		const y = baseY - amp * usableH;
+		pts.push(`${x.toFixed(1)},${y.toFixed(1)}`);
+	}
+	const line = `M ${pts.join(" L ")}`;
+	return {
+		line,
+		area: `${line} L ${(w - padX).toFixed(1)},${baseY.toFixed(1)} L ${padX.toFixed(1)},${baseY.toFixed(1)} Z`
+	};
+}
+function buildSpikeAnatomy(events, startSec, endSec, observer) {
+	const seen = /* @__PURE__ */ new Set();
+	const chCounts = /* @__PURE__ */ new Map();
+	const voiceMap = /* @__PURE__ */ new Map();
+	const humanBins = new Array(CADENCE_BINS).fill(0);
+	const agentBins = new Array(CADENCE_BINS).fill(0);
+	const duration = Math.max(1, endSec - startSec);
+	let humanCount = 0;
+	let agentCount = 0;
+	for (const e of events) {
+		if (e.kind !== 9) continue;
+		if (seen.has(e.id)) continue;
+		seen.add(e.id);
+		const ch = channelOf(e);
+		if (ch) chCounts.set(ch, (chCounts.get(ch) ?? 0) + 1);
+		const prof = observer.getProfileSummary(e.pubkey);
+		const agent = isAgentEvent(e) || prof.isAgent;
+		if (agent) agentCount++;
+		else humanCount++;
+		const bin = Math.max(0, Math.min(29, Math.floor((e.created_at - startSec) / duration * CADENCE_BINS)));
+		if (agent) agentBins[bin]++;
+		else humanBins[bin]++;
+		const prev = voiceMap.get(e.pubkey);
+		if (prev) {
+			prev.count++;
+			if (agent) prev.isAgent = true;
+		} else voiceMap.set(e.pubkey, {
+			count: 1,
+			isAgent: agent
+		});
+	}
+	let maxBin = 1;
+	for (let i = 0; i < CADENCE_BINS; i++) {
+		const sum = humanBins[i] + agentBins[i];
+		if (sum > maxBin) maxBin = sum;
+	}
+	const channels = [...chCounts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5).map(([id, count]) => ({
+		id,
+		count
+	}));
+	const voices = [...voiceMap.entries()].sort((a, b) => b[1].count - a[1].count).slice(0, 5).map(([pubkey, v]) => ({
+		pubkey,
+		count: v.count,
+		isAgent: v.isAgent
+	}));
+	return {
+		total: seen.size,
+		humanCount,
+		agentCount,
+		humanBins,
+		agentBins,
+		maxBin,
+		channels,
+		voices
+	};
+}
+function PulsarInspector({ row, rowIndex, allRows, activeSlot, grain, scale, ceiling, loadedRowCount, isPinned, docked = false, redact = false, observer, onSelectSlot, onUnpin }) {
+	const svgRef = React.useRef(null);
+	const draggingRef = React.useRef(false);
+	const redactionRef = React.useRef({
+		ch: /* @__PURE__ */ new Map(),
+		human: /* @__PURE__ */ new Map(),
+		agent: /* @__PURE__ */ new Map()
+	});
+	const redactChannel = (id) => {
+		const m = redactionRef.current.ch;
+		let label = m.get(id);
+		if (!label) {
+			label = `ch-${String(m.size + 1).padStart(2, "0")}`;
+			m.set(id, label);
+		}
+		return label;
+	};
+	const redactVoice = (pubkey, isAgent) => {
+		const m = isAgent ? redactionRef.current.agent : redactionRef.current.human;
+		let label = m.get(pubkey);
+		if (!label) {
+			label = `${isAgent ? "Agent" : "Human"} ${String(m.size + 1).padStart(2, "0")}`;
+			m.set(pubkey, label);
+		}
+		return label;
+	};
+	const [spikeData, setSpikeData] = React.useState(null);
+	const [spikeLoading, setSpikeLoading] = React.useState(false);
+	const [spikeErr, setSpikeErr] = React.useState(null);
+	const [, setMetaRev] = React.useState(0);
+	React.useEffect(() => {
+		if (!isPinned) return;
+		const offProf = observer.subscribeProfiles(() => setMetaRev((n) => n + 1));
+		const offCh = observer.subscribeChannels(() => setMetaRev((n) => n + 1));
+		return () => {
+			offProf();
+			offCh();
+		};
+	}, [isPinned, observer]);
+	const clampedSlot = Math.max(0, Math.min(row.slotCount - 1, activeSlot));
+	const slotTotal = row.counts[clampedSlot] ?? 0;
+	const slotHuman = row.humanCounts[clampedSlot] ?? 0;
+	const slotAgent = row.agentCounts[clampedSlot] ?? 0;
+	const slotRatePerMin = slotTotal / 5;
+	const isAtPeak = row.peakCount > 0 && clampedSlot === row.peakSlot;
+	const peakPct = row.peakCount > 0 ? Math.min(100, Math.round(slotTotal / row.peakCount * 100)) : 0;
+	React.useEffect(() => {
+		if (!isPinned || row.isPending || slotTotal <= 0) {
+			setSpikeData(null);
+			setSpikeLoading(false);
+			setSpikeErr(null);
+			return;
+		}
+		const { startSec, endSec } = slotTimeRangeSec(row, clampedSlot);
+		const cache = getSpikeCache(observer);
+		const cacheKey = `${startSec}-${endSec}`;
+		const cached = cache.get(cacheKey);
+		if (cached) {
+			setSpikeData(cached);
+			setSpikeLoading(false);
+			setSpikeErr(null);
+			const keys = cached.voices.map((v) => v.pubkey);
+			if (keys.length) observer.ensureProfiles(keys);
+			return;
+		}
+		const controller = new AbortController();
+		let active = true;
+		setSpikeLoading(true);
+		setSpikeErr(null);
+		const timer = window.setTimeout(() => {
+			observer.queryEvents({
+				kinds: [9],
+				since: startSec,
+				until: endSec - 1,
+				limit: 250
+			}, {
+				timeoutMs: 1e4,
+				signal: controller.signal
+			}).then((events) => {
+				if (!active || controller.signal.aborted) return;
+				const snap = buildSpikeAnatomy(events, startSec, endSec, observer);
+				if (cache.size >= SPIKE_CACHE_CAP) {
+					const firstKey = cache.keys().next().value;
+					if (firstKey) cache.delete(firstKey);
+				}
+				cache.set(cacheKey, snap);
+				const keys = snap.voices.map((v) => v.pubkey);
+				if (keys.length) observer.ensureProfiles(keys);
+				setSpikeData(snap);
+			}).catch((err) => {
+				if (!active || controller.signal.aborted) return;
+				setSpikeErr(err instanceof Error ? err.message : "Could not load burst");
+			}).finally(() => {
+				if (active) setSpikeLoading(false);
+			});
+		}, 130);
+		return () => {
+			active = false;
+			window.clearTimeout(timer);
+			controller.abort();
+		};
+	}, [
+		isPinned,
+		row,
+		clampedSlot,
+		slotTotal,
+		observer
+	]);
+	const timelineSpark = React.useMemo(() => {
+		if (allRows.length < 2) return null;
+		const W = 290;
+		const H = 22;
+		const padX = 3;
+		const usableW = 284;
+		const baseY = 19;
+		const usableH = 16;
+		let maxTot = 1;
+		let sumTot = 0;
+		let nonEmpty = 0;
+		for (const r of allRows) {
+			if (!r.isPending && r.total > maxTot) maxTot = r.total;
+			if (!r.isPending && r.total > 0) {
+				sumTot += r.total;
+				nonEmpty++;
+			}
+		}
+		const avgTot = nonEmpty > 0 ? sumTot / nonEmpty : 0;
+		const pts = [];
+		let focusX = padX;
+		let focusY = baseY;
+		for (let i = 0; i < allRows.length; i++) {
+			const r = allRows[i];
+			const x = padX + (allRows.length > 1 ? i / (allRows.length - 1) : .5) * usableW;
+			const y = baseY - (r.isPending ? 0 : r.total / maxTot * usableH);
+			pts.push(`${x.toFixed(1)},${y.toFixed(1)}`);
+			if (i === rowIndex) {
+				focusX = x;
+				focusY = y;
+			}
+		}
+		return {
+			W,
+			H,
+			baseY,
+			padX,
+			avgY: baseY - avgTot / maxTot * usableH,
+			line: `M ${pts.join(" L ")}`,
+			focusX,
+			focusY
+		};
+	}, [allRows, rowIndex]);
+	const osc = React.useMemo(() => {
+		const W = 290;
+		const H = 52;
+		const padX = 2;
+		const padTop = 5;
+		const baseY = 48;
+		const usableW = 286;
+		const usableH = 43;
+		const bins = Math.min(168, row.slotCount);
+		const refCeiling = Math.max(1, row.peakCount, ceiling * .4);
+		const totalPath = buildSparklinePath(row.counts, 0, row.slotCount, bins, W, H, refCeiling, scale, padX, padTop, 4);
+		const humanPath = buildSparklinePath(row.humanCounts, 0, row.slotCount, bins, W, H, refCeiling, scale, padX, padTop, 4);
+		const agentPath = buildSparklinePath(row.agentCounts, 0, row.slotCount, bins, W, H, refCeiling, scale, padX, padTop, 4);
+		const slotX = padX + (clampedSlot + .5) / row.slotCount * usableW;
+		const slotY = baseY - normalizeAmplitude(row.counts[clampedSlot] ?? 0, refCeiling, scale) * usableH;
+		const peakX = padX + (row.peakSlot + .5) / row.slotCount * usableW;
+		const peakY = baseY - normalizeAmplitude(row.counts[row.peakSlot] ?? 0, refCeiling, scale) * usableH;
+		return {
+			W,
+			H,
+			padX,
+			baseY,
+			totalLine: totalPath.line,
+			totalArea: totalPath.area,
+			humanLine: humanPath.line,
+			agentLine: agentPath.line,
+			slotX,
+			slotY,
+			peakX,
+			peakY
+		};
+	}, [
+		row,
+		clampedSlot,
+		ceiling,
+		scale
+	]);
+	const localWindow = React.useMemo(() => {
+		const start = Math.max(0, Math.min(row.slotCount - 25, clampedSlot - 12));
+		const end = Math.min(row.slotCount, start + 25);
+		let maxVal = 1;
+		const bars = [];
+		for (let s = start; s < end; s++) {
+			const total = row.counts[s] ?? 0;
+			const human = row.humanCounts[s] ?? 0;
+			const agent = row.agentCounts[s] ?? 0;
+			if (total > maxVal) maxVal = total;
+			bars.push({
+				slot: s,
+				total,
+				human,
+				agent
+			});
+		}
+		return {
+			bars,
+			maxVal,
+			startLabel: formatSlotTime(start, grain),
+			endLabel: formatSlotTime(Math.max(start, end - 1), grain)
+		};
+	}, [
+		row,
+		clampedSlot,
+		grain
+	]);
+	const smallMultiples = React.useMemo(() => {
+		const W = 196;
+		const H = 18;
+		const sharedMax = Math.max(1, row.peakCount);
+		if (grain === "week") return WEEKDAY_SHORT.map((lbl, dIdx) => {
+			const startSlot = dIdx * DAY_SLOTS;
+			const endSlot = Math.min(row.slotCount, startSlot + DAY_SLOTS);
+			const total = row.dayTotals[dIdx] ?? 0;
+			const peak = row.dayPeaks[dIdx] ?? {
+				slot: startSlot,
+				count: 0
+			};
+			const humanPath = buildSparklinePath(row.humanCounts, startSlot, endSlot, 72, W, H, sharedMax, scale, 1, 2, 2);
+			const agentPath = buildSparklinePath(row.agentCounts, startSlot, endSlot, 72, W, H, sharedMax, scale, 1, 2, 2);
+			const totalPath = buildSparklinePath(row.counts, startSlot, endSlot, 72, W, H, sharedMax, scale, 1, 2, 2);
+			const isActive = clampedSlot >= startSlot && clampedSlot < endSlot;
+			const cursorX = isActive ? 1 + (clampedSlot - startSlot + .5) / Math.max(1, endSlot - startSlot) * 194 : null;
+			return {
+				key: `${lbl}-${dIdx}`,
+				label: lbl,
+				startSlot,
+				endSlot,
+				total,
+				peakSlot: peak.slot,
+				peakCount: peak.count,
+				isActive,
+				cursorX,
+				totalArea: totalPath.area,
+				humanLine: humanPath.line,
+				agentLine: agentPath.line,
+				W,
+				H
+			};
+		});
+		return DAY_PERIODS.map((p) => {
+			let total = 0;
+			let peakSlot = p.startSlot;
+			let peakCount = 0;
+			for (let s = p.startSlot; s < p.endSlot; s++) {
+				const c = row.counts[s] ?? 0;
+				total += c;
+				if (c > peakCount) {
+					peakCount = c;
+					peakSlot = s;
+				}
+			}
+			const humanPath = buildSparklinePath(row.humanCounts, p.startSlot, p.endSlot, 72, W, H, sharedMax, scale, 1, 2, 2);
+			const agentPath = buildSparklinePath(row.agentCounts, p.startSlot, p.endSlot, 72, W, H, sharedMax, scale, 1, 2, 2);
+			const totalPath = buildSparklinePath(row.counts, p.startSlot, p.endSlot, 72, W, H, sharedMax, scale, 1, 2, 2);
+			const isActive = clampedSlot >= p.startSlot && clampedSlot < p.endSlot;
+			const cursorX = isActive ? 1 + (clampedSlot - p.startSlot + .5) / Math.max(1, p.endSlot - p.startSlot) * 194 : null;
+			return {
+				key: p.label,
+				label: p.label,
+				startSlot: p.startSlot,
+				endSlot: p.endSlot,
+				total,
+				peakSlot,
+				peakCount,
+				isActive,
+				cursorX,
+				totalArea: totalPath.area,
+				humanLine: humanPath.line,
+				agentLine: agentPath.line,
+				W,
+				H
+			};
+		});
+	}, [
+		row,
+		grain,
+		scale,
+		clampedSlot
+	]);
+	const scrubFromClientX = (clientX) => {
+		const svg = svgRef.current;
+		if (!svg) return;
+		const rect = svg.getBoundingClientRect();
+		if (rect.width <= 0) return;
+		const frac = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+		onSelectSlot(Math.max(0, Math.min(row.slotCount - 1, Math.floor(frac * row.slotCount))));
+	};
+	const humanPct = row.total > 0 ? Math.round(row.humanTotal / row.total * 100) : 0;
+	const agentPct = row.total > 0 ? 100 - humanPct : 0;
+	const canNav = !redact && observer.canNavigate();
+	const prevActiveSlot = isPinned && !row.isPending ? findAdjacentActiveSlot(row.counts, clampedSlot, -1) : null;
+	const nextActiveSlot = isPinned && !row.isPending ? findAdjacentActiveSlot(row.counts, clampedSlot, 1) : null;
+	return /* @__PURE__ */ React.createElement("aside", {
+		className: `bv-pul-inspector${docked ? " docked" : ""}${isPinned ? " pinned" : ""}`,
+		"aria-label": grain === "week" ? "Selected week details" : "Selected day details"
+	}, /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-top" }, /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-title-group" }, /* @__PURE__ */ React.createElement("strong", { className: "bv-pul-insp-date" }, row.labelFull), !row.isPending && row.rank > 0 && loadedRowCount > 1 && /* @__PURE__ */ React.createElement("span", { className: "bv-pul-insp-rank" }, "#", row.rank, " of ", loadedRowCount, row.vsAvgPct !== null && /* @__PURE__ */ React.createElement("span", { className: `bv-pul-insp-delta${row.vsAvgPct >= 0 ? " up" : " dn"}` }, " ", row.vsAvgPct >= 0 ? `+${row.vsAvgPct}%` : `${row.vsAvgPct}%`, " avg"))), isPinned && /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-actions" }, redact && /* @__PURE__ */ React.createElement("span", { className: "bv-pul-insp-public" }, "PUBLIC"), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-insp-pin" }, "PINNED"), /* @__PURE__ */ React.createElement("button", {
+		type: "button",
+		className: "bv-pul-insp-close",
+		"aria-label": "Unpin ridge",
+		title: "Unpin (Esc or click ridge)",
+		onClick: onUnpin
+	}, "×"))), timelineSpark && /* @__PURE__ */ React.createElement("div", {
+		className: "bv-pul-pos-spark",
+		"aria-label": "Position in timeline"
+	}, /* @__PURE__ */ React.createElement("svg", {
+		viewBox: `0 0 ${timelineSpark.W} ${timelineSpark.H}`,
+		preserveAspectRatio: "none",
+		className: "bv-pul-pos-svg"
+	}, /* @__PURE__ */ React.createElement("line", {
+		x1: timelineSpark.padX,
+		y1: timelineSpark.avgY,
+		x2: timelineSpark.W - timelineSpark.padX,
+		y2: timelineSpark.avgY,
+		className: "bv-pul-spark-avg"
+	}), /* @__PURE__ */ React.createElement("path", {
+		d: timelineSpark.line,
+		className: "bv-pul-spark-line"
+	}), /* @__PURE__ */ React.createElement("line", {
+		x1: timelineSpark.focusX,
+		y1: timelineSpark.focusY,
+		x2: timelineSpark.focusX,
+		y2: timelineSpark.baseY,
+		className: "bv-pul-osc-cursor"
+	}), /* @__PURE__ */ React.createElement("circle", {
+		cx: timelineSpark.focusX,
+		cy: timelineSpark.focusY,
+		r: "2.6",
+		className: "bv-pul-osc-dot"
+	}))), /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-hero" }, /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-hero-left" }, /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-time-row" }, /* @__PURE__ */ React.createElement("span", { className: "bv-pul-insp-time" }, formatSlotRange(clampedSlot, grain, row.start)), isAtPeak && /* @__PURE__ */ React.createElement("span", { className: "bv-pul-insp-peak-badge" }, "★ PEAK")), row.isPending ? /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-sub" }, "Backfilling 5-minute buckets…") : slotTotal > 0 ? /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-sub" }, slotRatePerMin >= 1 ? `${slotRatePerMin.toFixed(1)}/min` : `${slotRatePerMin.toFixed(2)}/min`, /* @__PURE__ */ React.createElement("span", { className: "bv-pul-sep" }, "·"), peakPct, "% peak", /* @__PURE__ */ React.createElement("span", { className: "bv-pul-sep" }, "·"), slotHuman, "p / ", slotAgent, "a") : /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-sub" }, "Quiet 5-minute window")), !row.isPending && /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-big" }, /* @__PURE__ */ React.createElement("strong", null, slotTotal.toLocaleString()), /* @__PURE__ */ React.createElement("span", null, "msgs"))), !row.isPending && /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-osc-wrap" }, /* @__PURE__ */ React.createElement("svg", {
+		ref: svgRef,
+		className: `bv-pul-insp-osc${isPinned ? " interactive" : ""}`,
+		viewBox: `0 0 ${osc.W} ${osc.H}`,
+		preserveAspectRatio: "none",
+		role: isPinned ? "slider" : "img",
+		"aria-label": isPinned ? "Scrub 5-minute buckets" : "Row waveform preview",
+		"aria-valuemin": 0,
+		"aria-valuemax": row.slotCount - 1,
+		"aria-valuenow": clampedSlot,
+		onPointerDown: (e) => {
+			if (!isPinned) return;
+			draggingRef.current = true;
+			e.currentTarget.setPointerCapture?.(e.pointerId);
+			scrubFromClientX(e.clientX);
+		},
+		onPointerMove: (e) => {
+			if (!isPinned || !draggingRef.current) return;
+			scrubFromClientX(e.clientX);
+		},
+		onPointerUp: () => {
+			draggingRef.current = false;
+		},
+		onPointerCancel: () => {
+			draggingRef.current = false;
+		}
+	}, /* @__PURE__ */ React.createElement("line", {
+		x1: osc.padX,
+		y1: osc.baseY,
+		x2: osc.W - osc.padX,
+		y2: osc.baseY,
+		className: "bv-pul-osc-base"
+	}), /* @__PURE__ */ React.createElement("path", {
+		d: osc.totalArea,
+		className: "bv-pul-osc-area"
+	}), /* @__PURE__ */ React.createElement("path", {
+		d: osc.humanLine,
+		className: "bv-pul-osc-human"
+	}), /* @__PURE__ */ React.createElement("path", {
+		d: osc.agentLine,
+		className: "bv-pul-osc-agent"
+	}), row.peakCount > 0 && /* @__PURE__ */ React.createElement("circle", {
+		cx: osc.peakX,
+		cy: osc.peakY,
+		r: "2.0",
+		className: "bv-pul-osc-peak"
+	}), /* @__PURE__ */ React.createElement("line", {
+		x1: osc.slotX,
+		y1: 2,
+		x2: osc.slotX,
+		y2: osc.baseY,
+		className: "bv-pul-osc-cursor"
+	}), /* @__PURE__ */ React.createElement("circle", {
+		cx: osc.slotX,
+		cy: osc.slotY,
+		r: "2.8",
+		className: "bv-pul-osc-dot"
+	})), /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-osc-foot" }, /* @__PURE__ */ React.createElement("span", { className: "bv-pul-insp-osc-hint" }, isPinned ? "Scrub · ←/→" : grain === "week" ? "Sun → Sat · people · agents" : "00:00 → 24:00"), isPinned && /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-osc-btns" }, row.peakCount > 0 && !isAtPeak && /* @__PURE__ */ React.createElement("button", {
+		type: "button",
+		className: "bv-pul-insp-jump",
+		onClick: () => onSelectSlot(row.peakSlot)
+	}, "↗ Peak ", formatSlotTime(row.peakSlot, grain)), /* @__PURE__ */ React.createElement("button", {
+		type: "button",
+		className: "bv-pul-insp-step",
+		disabled: prevActiveSlot === null,
+		"aria-label": "Previous active 5-minute burst",
+		title: "Previous active burst (←)",
+		onClick: () => {
+			if (prevActiveSlot !== null) onSelectSlot(prevActiveSlot);
+		}
+	}, "‹"), /* @__PURE__ */ React.createElement("button", {
+		type: "button",
+		className: "bv-pul-insp-step",
+		disabled: nextActiveSlot === null,
+		"aria-label": "Next active 5-minute burst",
+		title: "Next active burst (→)",
+		onClick: () => {
+			if (nextActiveSlot !== null) onSelectSlot(nextActiveSlot);
+		}
+	}, "›")))), !row.isPending && /* @__PURE__ */ React.createElement("div", {
+		className: "bv-pul-local-wrap",
+		"aria-label": "Activity around this moment"
+	}, /* @__PURE__ */ React.createElement("div", { className: "bv-pul-drill-head" }, /* @__PURE__ */ React.createElement("span", null, "AROUND THIS MOMENT"), /* @__PURE__ */ React.createElement("span", null, localWindow.startLabel, " – ", localWindow.endLabel)), /* @__PURE__ */ React.createElement("div", { className: "bv-pul-local-bars" }, localWindow.bars.map((b) => {
+		const totalPct = b.total > 0 ? Math.max(8, Math.round(b.total / localWindow.maxVal * 100)) : 3;
+		const humanShare = b.total > 0 ? b.human / b.total * 100 : 0;
+		const agentShare = b.total > 0 ? 100 - humanShare : 0;
+		const active = b.slot === clampedSlot;
+		return /* @__PURE__ */ React.createElement("button", {
+			key: b.slot,
+			type: "button",
+			disabled: !isPinned,
+			className: `bv-pul-local-col${active ? " on" : ""}${isPinned ? " clickable" : ""}`,
+			title: `${formatSlotTime(b.slot, grain)}: ${b.total} msgs (${b.human}p / ${b.agent}a)`,
+			onClick: () => {
+				if (isPinned) onSelectSlot(b.slot);
+			}
+		}, /* @__PURE__ */ React.createElement("span", {
+			className: "bv-pul-local-stack",
+			style: { height: `${totalPct}%` }
+		}, b.total > 0 ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("span", {
+			className: "bv-pul-local-a",
+			style: { height: `${agentShare}%` }
+		}), /* @__PURE__ */ React.createElement("span", {
+			className: "bv-pul-local-h",
+			style: { height: `${humanShare}%` }
+		})) : /* @__PURE__ */ React.createElement("span", { className: "bv-pul-local-zero" })));
+	}))), !row.isPending && /* @__PURE__ */ React.createElement("div", {
+		className: "bv-pul-sm-sec",
+		"aria-label": grain === "week" ? "Activity by day" : "Activity by time of day"
+	}, /* @__PURE__ */ React.createElement("div", { className: "bv-pul-drill-head" }, /* @__PURE__ */ React.createElement("span", null, grain === "week" ? "BY DAY" : "BY TIME OF DAY"), /* @__PURE__ */ React.createElement("span", null, grain === "week" ? "00–24h" : "6h blocks")), /* @__PURE__ */ React.createElement("div", { className: "bv-pul-sm-grid" }, smallMultiples.map((m) => /* @__PURE__ */ React.createElement("button", {
+		key: m.key,
+		type: "button",
+		disabled: !isPinned || m.total <= 0,
+		className: `bv-pul-sm-row${m.isActive ? " on" : ""}${isPinned && m.total > 0 ? " clickable" : ""}`,
+		title: `${m.label}: ${m.total.toLocaleString()} msgs (peak ${m.peakCount})${isPinned && m.total > 0 ? " · click anywhere on trace to jump" : ""}`,
+		onClick: (e) => {
+			if (!isPinned || m.total <= 0) return;
+			const svg = e.currentTarget.querySelector("svg");
+			if (svg) {
+				const rect = svg.getBoundingClientRect();
+				if (rect.width > 0 && e.clientX >= rect.left && e.clientX <= rect.right) {
+					const frac = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+					const span = Math.max(1, m.endSlot - m.startSlot);
+					onSelectSlot(Math.min(m.endSlot - 1, m.startSlot + Math.floor(frac * span)));
+					return;
+				}
+			}
+			onSelectSlot(m.peakSlot);
+		}
+	}, /* @__PURE__ */ React.createElement("span", { className: "bv-pul-sm-lbl" }, m.label), /* @__PURE__ */ React.createElement("svg", {
+		className: "bv-pul-sm-svg",
+		viewBox: `0 0 ${m.W} ${m.H}`,
+		preserveAspectRatio: "none",
+		"aria-hidden": "true"
+	}, /* @__PURE__ */ React.createElement("line", {
+		x1: m.W * .25,
+		y1: 1,
+		x2: m.W * .25,
+		y2: m.H - 2,
+		className: "bv-pul-sm-guide"
+	}), /* @__PURE__ */ React.createElement("line", {
+		x1: m.W * .5,
+		y1: 1,
+		x2: m.W * .5,
+		y2: m.H - 2,
+		className: "bv-pul-sm-guide"
+	}), /* @__PURE__ */ React.createElement("line", {
+		x1: m.W * .75,
+		y1: 1,
+		x2: m.W * .75,
+		y2: m.H - 2,
+		className: "bv-pul-sm-guide"
+	}), /* @__PURE__ */ React.createElement("line", {
+		x1: 1,
+		y1: m.H - 2,
+		x2: m.W - 1,
+		y2: m.H - 2,
+		className: "bv-pul-osc-base"
+	}), m.total > 0 && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("path", {
+		d: m.totalArea,
+		className: "bv-pul-osc-area"
+	}), /* @__PURE__ */ React.createElement("path", {
+		d: m.humanLine,
+		className: "bv-pul-osc-human"
+	}), /* @__PURE__ */ React.createElement("path", {
+		d: m.agentLine,
+		className: "bv-pul-osc-agent"
+	})), m.cursorX !== null && /* @__PURE__ */ React.createElement("line", {
+		x1: m.cursorX,
+		y1: 0,
+		x2: m.cursorX,
+		y2: m.H,
+		className: "bv-pul-osc-cursor"
+	})), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-sm-val" }, m.total > 0 ? formatCompactCount(m.total) : "·"))))), !row.isPending && /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-stats" }, /* @__PURE__ */ React.createElement("div", { className: "bv-pul-stat-grid" }, /* @__PURE__ */ React.createElement("div", { className: "bv-pul-stat" }, /* @__PURE__ */ React.createElement("span", { className: "bv-pul-stat-k" }, grain === "week" ? "Week" : "Day"), /* @__PURE__ */ React.createElement("strong", { className: "bv-pul-stat-v" }, row.total.toLocaleString())), /* @__PURE__ */ React.createElement("div", { className: "bv-pul-stat" }, /* @__PURE__ */ React.createElement("span", { className: "bv-pul-stat-k" }, "Peak 5m"), /* @__PURE__ */ React.createElement("strong", { className: "bv-pul-stat-v" }, row.peakCount.toLocaleString(), /* @__PURE__ */ React.createElement("small", null, " ", formatSlotTime(row.peakSlot, grain)))), /* @__PURE__ */ React.createElement("div", { className: "bv-pul-stat" }, /* @__PURE__ */ React.createElement("span", { className: "bv-pul-stat-k" }, "Voices"), /* @__PURE__ */ React.createElement("strong", { className: "bv-pul-stat-v" }, row.authors.toLocaleString()))), row.total > 0 && /* @__PURE__ */ React.createElement("div", { className: "bv-pul-ratio" }, /* @__PURE__ */ React.createElement("div", {
+		className: "bv-pul-ratio-bar",
+		"aria-hidden": "true"
+	}, /* @__PURE__ */ React.createElement("span", {
+		className: "bv-pul-ratio-h",
+		style: { width: `${humanPct}%` }
+	}), /* @__PURE__ */ React.createElement("span", {
+		className: "bv-pul-ratio-a",
+		style: { width: `${agentPct}%` }
+	})), /* @__PURE__ */ React.createElement("div", { className: "bv-pul-ratio-lbls" }, /* @__PURE__ */ React.createElement("span", null, "People ", /* @__PURE__ */ React.createElement("strong", null, humanPct, "%"), " (", row.humanAuthors, ")"), /* @__PURE__ */ React.createElement("span", null, "Agents ", /* @__PURE__ */ React.createElement("strong", null, agentPct, "%"), " (", row.agentAuthors, ")")))), isPinned && !row.isPending && /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-drill" }, /* @__PURE__ */ React.createElement("div", { className: "bv-pul-drill-head" }, /* @__PURE__ */ React.createElement("span", null, "WITHIN THIS 5-MIN WINDOW"), spikeLoading ? /* @__PURE__ */ React.createElement("span", { className: "bv-pul-drill-loading" }, "reading…") : spikeData && /* @__PURE__ */ React.createElement("span", null, "10s intervals")), slotTotal <= 0 ? /* @__PURE__ */ React.createElement("div", { className: "bv-pul-drill-empty" }, /* @__PURE__ */ React.createElement("span", null, "Quiet 5-minute window."), row.peakCount > 0 && /* @__PURE__ */ React.createElement("button", {
+		type: "button",
+		className: "bv-pul-insp-jump",
+		onClick: () => onSelectSlot(row.peakSlot)
+	}, "Jump to peak (", row.peakCount, ")")) : spikeErr ? /* @__PURE__ */ React.createElement("div", { className: "bv-pul-drill-empty" }, spikeErr) : spikeData ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", {
+		className: "bv-pul-cadence",
+		"aria-label": "10-second arrival cadence across 5 minutes"
+	}, spikeData.humanBins.map((hCount, idx) => {
+		const aCount = spikeData.agentBins[idx] ?? 0;
+		const sum = hCount + aCount;
+		const pct = sum > 0 ? Math.max(10, Math.round(sum / spikeData.maxBin * 100)) : 4;
+		const hPct = sum > 0 ? hCount / sum * 100 : 0;
+		const aPct = sum > 0 ? 100 - hPct : 0;
+		const secLabel = `${Math.floor(idx * 10 / 60)}:${String(idx * 10 % 60).padStart(2, "0")}`;
+		return /* @__PURE__ */ React.createElement("span", {
+			key: idx,
+			className: "bv-pul-cad-col",
+			title: `+${secLabel}: ${sum} msgs (${hCount}p / ${aCount}a)`
+		}, /* @__PURE__ */ React.createElement("span", {
+			className: "bv-pul-cad-stack",
+			style: { height: `${pct}%` }
+		}, sum > 0 ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("span", {
+			className: "bv-pul-local-a",
+			style: { height: `${aPct}%` }
+		}), /* @__PURE__ */ React.createElement("span", {
+			className: "bv-pul-local-h",
+			style: { height: `${hPct}%` }
+		})) : /* @__PURE__ */ React.createElement("span", { className: "bv-pul-local-zero" })));
+	})), /* @__PURE__ */ React.createElement("div", { className: "bv-pul-cad-axis" }, /* @__PURE__ */ React.createElement("span", null, "+0:00"), /* @__PURE__ */ React.createElement("span", null, spikeData.total, " sampled · ", spikeData.humanCount, "p / ", spikeData.agentCount, "a"), /* @__PURE__ */ React.createElement("span", null, "+5:00")), spikeData.channels.length > 0 && /* @__PURE__ */ React.createElement("div", {
+		className: "bv-pul-hbar-sec",
+		"aria-label": "Channels in this 5-minute window"
+	}, /* @__PURE__ */ React.createElement("div", { className: "bv-pul-drill-head" }, /* @__PURE__ */ React.createElement("span", null, "CHANNELS"), /* @__PURE__ */ React.createElement("span", null, spikeData.channels.length, " active")), /* @__PURE__ */ React.createElement("div", { className: "bv-pul-hbars" }, spikeData.channels.map((ch) => {
+		const name = redact ? redactChannel(ch.id) : observer.getChannelName(ch.id) || ch.id.slice(0, 8);
+		const maxCh = Math.max(1, spikeData.channels[0]?.count ?? 1);
+		const wPct = Math.max(8, Math.round(ch.count / maxCh * 100));
+		const sharePct = spikeData.total > 0 ? Math.round(ch.count / spikeData.total * 100) : 0;
+		if (redact) return /* @__PURE__ */ React.createElement("div", {
+			key: ch.id,
+			className: "bv-pul-hbar-row",
+			title: `#${name}`
+		}, /* @__PURE__ */ React.createElement("span", {
+			className: "bv-pul-hbar-fill",
+			style: { width: `${wPct}%` },
+			"aria-hidden": "true"
+		}), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-hbar-lbl" }, "#", name), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-hbar-val" }, ch.count, " ", /* @__PURE__ */ React.createElement("small", null, sharePct, "%")));
+		return /* @__PURE__ */ React.createElement("button", {
+			key: ch.id,
+			type: "button",
+			disabled: !canNav,
+			className: `bv-pul-hbar-row${canNav ? " clickable" : ""}`,
+			title: canNav ? `Open #${name} in Buzz` : `#${name}`,
+			onClick: () => {
+				if (canNav) observer.navigateToConversation(ch.id);
+			}
+		}, /* @__PURE__ */ React.createElement("span", {
+			className: "bv-pul-hbar-fill",
+			style: { width: `${wPct}%` },
+			"aria-hidden": "true"
+		}), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-hbar-lbl" }, "#", name), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-hbar-val" }, ch.count, " ", /* @__PURE__ */ React.createElement("small", null, sharePct, "%")));
+	}))), spikeData.voices.length > 0 && /* @__PURE__ */ React.createElement("div", {
+		className: "bv-pul-hbar-sec",
+		"aria-label": "Voices in this 5-minute window"
+	}, /* @__PURE__ */ React.createElement("div", { className: "bv-pul-drill-head" }, /* @__PURE__ */ React.createElement("span", null, "VOICES"), /* @__PURE__ */ React.createElement("span", null, "top ", spikeData.voices.length)), /* @__PURE__ */ React.createElement("div", { className: "bv-pul-hbars" }, spikeData.voices.map((v) => {
+		const voiceName = redact ? redactVoice(v.pubkey, v.isAgent) : observer.getProfileSummary(v.pubkey).name;
+		const maxV = Math.max(1, spikeData.voices[0]?.count ?? 1);
+		const wPct = Math.max(8, Math.round(v.count / maxV * 100));
+		return /* @__PURE__ */ React.createElement("div", {
+			key: v.pubkey,
+			className: "bv-pul-hbar-row"
+		}, /* @__PURE__ */ React.createElement("span", {
+			className: `bv-pul-hbar-fill${v.isAgent ? " agent" : " human"}`,
+			style: { width: `${wPct}%` },
+			"aria-hidden": "true"
+		}), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-hbar-lbl" }, voiceName, v.isAgent && /* @__PURE__ */ React.createElement("span", { className: "bv-pul-voice-tag" }, "AI")), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-hbar-val" }, v.count));
+	})))) : null), !isPinned && !row.isPending && /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-foot" }, "Click ridge to pin & inspect"));
+}
+// src/art-pulsar-renderer.ts
+var DARK_PALETTE = {
+	bg: "#050506",
+	ink: "rgba(244, 244, 248, 0.94)",
+	inkPending: "rgba(244, 244, 248, 0.19)",
+	inkMuted: "rgba(182, 184, 192, 0.72)",
+	inkFaint: "rgba(182, 184, 192, 0.42)",
+	todayInk: "#ffffff",
+	accent: "#ffd400",
+	accentRgb: "255, 212, 0",
+	accentSoft: "rgba(255, 212, 0, 0.34)",
+	grid: "rgba(244, 244, 248, 0.075)",
+	crosshair: "rgba(255, 212, 0, 0.48)",
+	penCore: "#ffffff"
+};
+var LIGHT_PALETTE = {
+	bg: "#f8f7f3",
+	ink: "rgba(20, 20, 22, 0.92)",
+	inkPending: "rgba(20, 20, 22, 0.16)",
+	inkMuted: "rgba(68, 70, 76, 0.78)",
+	inkFaint: "rgba(68, 70, 76, 0.44)",
+	todayInk: "#09090b",
+	accent: "#b57400",
+	accentRgb: "181, 116, 0",
+	accentSoft: "rgba(181, 116, 0, 0.3)",
+	grid: "rgba(20, 20, 22, 0.085)",
+	crosshair: "rgba(181, 116, 0, 0.48)",
+	penCore: "#fff8dc"
+};
+/** Compute responsive editorial frame geometry for the stacked 2D ridgeline plot. */
+function computePulsarLayout(width, height, rowCount, relief, _compact, topContext) {
+	const safeW = Math.max(240, width);
+	const safeH = Math.max(220, height);
+	const isNarrow = safeW < 540;
+	const leftEdgeMin = isNarrow ? 10 : 20;
+	const leftGutter = isNarrow ? 50 : 66;
+	const rightPad = isNarrow ? 16 : 24;
+	const bottomPad = isNarrow ? 76 : 88;
+	const topHeaderPad = isNarrow ? 44 : 52;
+	const usableH = Math.max(120, safeH - topHeaderPad - bottomPad);
+	const count = Math.max(1, rowCount);
+	const innerW = Math.max(160, safeW - leftEdgeMin - rightPad);
+	const availPlotW = Math.max(120, innerW - leftGutter);
+	const PORTRAIT_ASPECT = .76;
+	const viewMaxW = isNarrow ? availPlotW : Math.floor(safeW * .72);
+	const framePortraitW = usableH * PORTRAIT_ASPECT;
+	const maxPrintW = isNarrow ? Math.min(availPlotW, Math.max(260, framePortraitW)) : Math.min(availPlotW, Math.max(300, Math.min(viewMaxW, framePortraitW)));
+	const maxRowStep = Math.max(7.5, Math.min(13.5, maxPrintW * .021));
+	const maxPeakCap = Math.min(168, usableH * .27);
+	let topHeadroom = Math.min(maxPeakCap * .55, 76);
+	let rowStep = maxRowStep;
+	let peakHeight = Math.min(maxPeakCap, Math.max(18, rowStep * relief));
+	const passes = topContext && topContext.days.length > 0 ? 2 : 1;
+	for (let p = 0; p < passes; p++) {
+		const rawStep = count > 1 ? (usableH - topHeadroom) / (count - 1) : maxRowStep;
+		rowStep = Math.max(3.4, Math.min(maxRowStep, rawStep));
+		peakHeight = Math.min(maxPeakCap, Math.max(18, rowStep * relief));
+		if (topContext && topContext.days.length > 0) {
+			const checkRows = Math.min(10, topContext.days.length);
+			let maxProtrusion = 0;
+			for (let i = 0; i < checkRows; i++) {
+				const r = topContext.days[i];
+				if (r.isPending || r.peakCount <= 0) continue;
+				const aboveRow0 = normalizeAmplitude(r.peakCount, topContext.ceiling, topContext.scale) * peakHeight - i * rowStep;
+				if (aboveRow0 > maxProtrusion) maxProtrusion = aboveRow0;
+			}
+			topHeadroom = Math.min(peakHeight, Math.max(24, maxProtrusion + 10));
+		} else topHeadroom = Math.min(peakHeight, Math.max(24, topHeadroom));
+	}
+	const stackH = count > 1 ? (count - 1) * rowStep : 0;
+	const visualH = stackH + topHeadroom;
+	const slack = Math.max(0, usableH - visualH);
+	const topY = topHeaderPad + topHeadroom + slack * .48;
+	const bottomY = topY + stackH;
+	const totalBlockW = maxPrintW + leftGutter;
+	const plotLeft = leftEdgeMin + Math.max(0, (innerW - totalBlockW) / 2) + leftGutter;
+	const plotRight = plotLeft + maxPrintW;
+	const shoulder = Math.max(10, Math.min(34, maxPrintW * .04));
+	return {
+		width: safeW,
+		height: safeH,
+		compact: isNarrow,
+		plotLeft,
+		plotRight,
+		dataLeft: plotLeft + shoulder,
+		dataRight: plotRight - shoulder,
+		topY,
+		bottomY,
+		rowStep,
+		peakHeight,
+		labelRightX: plotLeft - (isNarrow ? 8 : 12),
+		dayCount: count
+	};
+}
+/** 2D orthographic X coordinate for a slot index `q` in `[0, slotCount - 1]`. */
+function slotToX(q, layout, slotCount = 288) {
+	const frac = (q + .5) / Math.max(1, slotCount);
+	return layout.dataLeft + frac * (layout.dataRight - layout.dataLeft);
+}
+/** Map a 2D canvas CSS X coordinate back to the nearest bucket index `0..slotCount-1`. */
+function xToSlot(x, layout, slotCount = 288) {
+	const span = Math.max(1, layout.dataRight - layout.dataLeft);
+	const frac = (x - layout.dataLeft) / span;
+	return Math.max(0, Math.min(slotCount - 1, Math.floor(frac * slotCount)));
+}
+/** Map an exact Unix timestamp inside `row`'s time span to its continuous X coordinate in `[dataLeft, dataRight]`. */
+function timestampToRowX(row, sec, layout) {
+	const dayCount = row.dayStarts.length;
+	const rowStart = row.dayStarts[0];
+	const rowEnd = row.dayEnds[dayCount - 1];
+	if (sec <= rowStart) return layout.dataLeft;
+	if (sec >= rowEnd) return layout.dataRight;
+	for (let d = 0; d < dayCount; d++) {
+		const d0 = row.dayStarts[d];
+		const d1 = row.dayEnds[d];
+		if (sec >= d0 && sec <= d1) {
+			const dayFrac = (sec - d0) / Math.max(1, d1 - d0);
+			const frac = (d + dayFrac) / dayCount;
+			return layout.dataLeft + frac * (layout.dataRight - layout.dataLeft);
+		}
+	}
+	const fallbackFrac = (sec - rowStart) / Math.max(1, rowEnd - rowStart);
+	return layout.dataLeft + Math.max(0, Math.min(1, fallbackFrac)) * (layout.dataRight - layout.dataLeft);
+}
+/**
+* Build 2D polyline vertices for one row across `[plotLeft .. plotRight]`.
+* When `cursorSec` is active, buckets strictly older than `cursorSec` (and `< todayStartSec`)
+* remain flat on the baseline while buckets inside `[cursorSec, cursorSec + trailSpanSec]`
+* grow smoothly with a cubic ease-out behind the sweeping plotter cursor.
+*/
+function buildRidgePoints(row, rowIdx, ceiling, scale, layout, cursorSec, trailSpanSec, todayStartSec) {
+	const profile = row.profile;
+	const slotCount = profile.length;
+	const len = slotCount + 4;
+	const xs = new Float64Array(len);
+	const ys = new Float64Array(len);
+	const baseY = layout.topY + rowIdx * layout.rowStep;
+	const peakH = layout.peakHeight;
+	const shoulderW = layout.dataLeft - layout.plotLeft;
+	const dataSpan = layout.dataRight - layout.dataLeft;
+	const invSlotCount = 1 / Math.max(1, slotCount);
+	const dayCount = row.dayStarts.length;
+	xs[0] = layout.plotLeft;
+	ys[0] = baseY;
+	xs[1] = layout.plotLeft + shoulderW * .65;
+	ys[1] = baseY;
+	if (cursorSec === null) for (let q = 0; q < slotCount; q++) {
+		const x = layout.dataLeft + (q + .5) * invSlotCount * dataSpan;
+		const dIdx = dayCount > 1 ? Math.min(dayCount - 1, Math.floor(q / DAY_SLOTS)) : 0;
+		const amp = row.dayLoaded[dIdx] ? normalizeAmplitude(profile[q], ceiling, scale) : 0;
+		xs[q + 2] = x;
+		ys[q + 2] = baseY - amp * peakH;
+	}
+	else {
+		const invTrail = 1 / Math.max(1, trailSpanSec);
+		for (let d = 0; d < dayCount; d++) {
+			const dStart = row.dayStarts[d];
+			const dEnd = row.dayEnds[d];
+			const span5m = Math.max(60, (dEnd - dStart) / DAY_SLOTS);
+			const loaded = row.dayLoaded[d];
+			const qOffset = d * DAY_SLOTS;
+			const qEnd = Math.min(slotCount, qOffset + DAY_SLOTS);
+			for (let q = qOffset; q < qEnd; q++) {
+				const x = layout.dataLeft + (q + .5) * invSlotCount * dataSpan;
+				xs[q + 2] = x;
+				if (!loaded || profile[q] <= 0) {
+					ys[q + 2] = baseY;
+					continue;
+				}
+				const bucketSec = dStart + (q - qOffset + .5) * span5m;
+				let reveal;
+				if (bucketSec >= todayStartSec) reveal = 1;
+				else {
+					const behind = bucketSec - cursorSec;
+					if (behind <= 0) reveal = 0;
+					else if (behind >= trailSpanSec) reveal = 1;
+					else {
+						const inv = 1 - behind * invTrail;
+						reveal = 1 - inv * inv * inv;
+					}
+				}
+				const amp = reveal > 0 ? normalizeAmplitude(profile[q], ceiling, scale) * reveal : 0;
+				ys[q + 2] = baseY - amp * peakH;
+			}
+		}
+	}
+	xs[len - 2] = layout.plotRight - shoulderW * .65;
+	ys[len - 2] = baseY;
+	xs[len - 1] = layout.plotRight;
+	ys[len - 1] = baseY;
+	return {
+		xs,
+		ys,
+		baseY,
+		len
+	};
+}
+/** Linearly sample `geom.ys` at any continuous horizontal X coordinate. */
+function sampleGeomYAtX(geom, targetX) {
+	const { xs, ys, len } = geom;
+	if (targetX <= xs[0]) return ys[0];
+	if (targetX >= xs[len - 1]) return ys[len - 1];
+	let lo = 0;
+	let hi = len - 1;
+	while (hi - lo > 1) {
+		const mid = lo + hi >> 1;
+		if (xs[mid] <= targetX) lo = mid;
+		else hi = mid;
+	}
+	const dx = xs[hi] - xs[lo];
+	if (dx <= 1e-6) return ys[lo];
+	const t = (targetX - xs[lo]) / dx;
+	return ys[lo] + (ys[hi] - ys[lo]) * t;
+}
+/** Trace a crisp jagged polyline through `(xs, ys)` so 5-minute spikes stay needle-sharp. */
+function traceRidgePolyline(ctx, xs, ys, len) {
+	ctx.beginPath();
+	ctx.moveTo(xs[0], ys[0]);
+	for (let i = 1; i < len; i++) ctx.lineTo(xs[i], ys[i]);
+}
+/** Trace only the sub-segment of `(xs, ys)` clipped smoothly to `[xMin, xMax]`. */
+function traceRidgeSubsegment(ctx, geom, xMin, xMax) {
+	if (xMax <= xMin) return false;
+	const { xs, ys, len } = geom;
+	const yStart = sampleGeomYAtX(geom, xMin);
+	const yEnd = sampleGeomYAtX(geom, xMax);
+	ctx.beginPath();
+	ctx.moveTo(xMin, yStart);
+	for (let i = 0; i < len; i++) {
+		const x = xs[i];
+		if (x > xMin && x < xMax) ctx.lineTo(x, ys[i]);
+		else if (x >= xMax) break;
+	}
+	ctx.lineTo(xMax, yEnd);
+	return true;
+}
+/** Close a ridge polyline down to its baseline for opaque hidden-line occlusion. */
+function closeRidgeToBaseline(ctx, layout, baseY, skirtPx = 1.6) {
+	ctx.lineTo(layout.plotRight, baseY + skirtPx);
+	ctx.lineTo(layout.plotLeft, baseY + skirtPx);
+	ctx.closePath();
+}
+/** Hit-test pointer `(x, y)` against the rendered ridgelines from front to back. */
+function hitTestPulsar(x, y, rows, ceiling, scale, layout) {
+	if (rows.length === 0) return null;
+	if (x < layout.plotLeft - 56 || x > layout.plotRight + 16) return null;
+	let bestFallback = null;
+	for (let i = rows.length - 1; i >= 0; i--) {
+		const row = rows[i];
+		const slot = xToSlot(x, layout, row.slotCount);
+		const amp = normalizeAmplitude(row.profile[slot], ceiling, scale);
+		const baseY = layout.topY + i * layout.rowStep;
+		const peakY = baseY - amp * layout.peakHeight;
+		const tol = Math.min(6, Math.max(3, layout.rowStep * .45));
+		if (y >= peakY - 4 && y <= baseY + tol) return {
+			dayIndex: i,
+			slot
+		};
+		const dist = Math.abs(y - baseY);
+		if (!bestFallback || dist < bestFallback.dist) bestFallback = {
+			dayIndex: i,
+			slot,
+			dist
+		};
+	}
+	if (bestFallback && bestFallback.dist <= Math.max(36, layout.peakHeight * .7)) return {
+		dayIndex: bestFallback.dayIndex,
+		slot: bestFallback.slot
+	};
+	return null;
+}
+/** Render the pure 2D Unknown Pleasures stacked ridgeline frame. */
+function renderPulsarCanvas(params) {
+	const { ctx, width, height, dpr, days, ceiling, scale, relief, light, compact, focusIndex, focusSlot, nowSlot, livePulse } = params;
+	const grain = params.grain ?? (days[0] && days[0].slotCount > 288 ? "week" : "day");
+	const axisSpec = getAxisSpec(grain);
+	const slotCount = days[0]?.slotCount ?? axisSpec.slotCount;
+	const cursorSec = typeof params.cursorSec === "number" && Number.isFinite(params.cursorSec) ? params.cursorSec : null;
+	const trailSpanSec = params.cursorTrailSec ?? (grain === "week" ? 32400 : 2.2 * 3600);
+	const cursorAlpha = Math.max(0, Math.min(1, params.cursorAlpha ?? (cursorSec !== null ? 1 : 0)));
+	const cursorBreath = Math.max(0, Math.min(1, params.cursorBreath ?? 0));
+	const todayStartSec = params.todayStartSec ?? Number.POSITIVE_INFINITY;
+	const palette = light ? LIGHT_PALETTE : DARK_PALETTE;
+	const layout = params.layoutOverride ?? computePulsarLayout(width, height, days.length, relief, compact, {
+		days,
+		ceiling,
+		scale
+	});
+	const offsetX = params.offsetX ?? 0;
+	const offsetY = params.offsetY ?? 0;
+	ctx.save();
+	ctx.setTransform(dpr, 0, 0, dpr, offsetX * dpr, offsetY * dpr);
+	if (!params.skipBackground) {
+		ctx.fillStyle = palette.bg;
+		ctx.fillRect(0, 0, width, height);
+	}
+	if (days.length === 0) {
+		ctx.restore();
+		return layout;
+	}
+	ctx.save();
+	ctx.strokeStyle = palette.grid;
+	ctx.lineWidth = 1;
+	ctx.setLineDash([2, 4]);
+	for (const q of axisSpec.guideSlots) {
+		const gx = Math.round(slotToX(q, layout, slotCount)) + .5;
+		ctx.beginPath();
+		ctx.moveTo(gx, layout.topY - Math.min(28, layout.peakHeight * .45));
+		ctx.lineTo(gx, layout.bottomY + 12);
+		ctx.stroke();
+	}
+	ctx.restore();
+	const labelIndices = pickMarginLabelIndices(days, layout.rowStep, layout.compact ? 20 : 22);
+	let focusedRow = null;
+	let penHead = null;
+	const monoFont = "ui-monospace, \"SF Mono\", Menlo, monospace";
+	const labelFontSize = layout.compact ? 9 : 10;
+	for (let i = 0; i < days.length; i++) {
+		const day = days[i];
+		const isFocused = focusIndex === i;
+		const baseY = layout.topY + i * layout.rowStep;
+		const rowStart = day.dayStarts[0];
+		const rowEnd = day.dayEnds[day.dayEnds.length - 1];
+		const isUntouchedByCursor = cursorSec !== null && rowEnd <= cursorSec && rowEnd <= todayStartSec;
+		if (isUntouchedByCursor && !isFocused) {
+			ctx.save();
+			ctx.beginPath();
+			ctx.moveTo(layout.plotLeft, baseY);
+			ctx.lineTo(layout.plotRight, baseY);
+			ctx.strokeStyle = palette.inkPending;
+			ctx.lineWidth = .85;
+			ctx.stroke();
+			ctx.restore();
+			if (labelIndices.has(i)) {
+				ctx.save();
+				ctx.font = `400 ${labelFontSize}px ${monoFont}`;
+				ctx.textAlign = "right";
+				ctx.textBaseline = "middle";
+				ctx.fillStyle = palette.inkFaint;
+				ctx.fillText(day.labelShort, layout.labelRightX, baseY);
+				ctx.restore();
+			}
+			continue;
+		}
+		const geom = buildRidgePoints(day, i, ceiling, scale, layout, cursorSec, trailSpanSec, todayStartSec);
+		if (isFocused) focusedRow = {
+			geom,
+			rowIdx: i,
+			day
+		};
+		const cursorInsideRow = cursorSec !== null && cursorSec >= rowStart && cursorSec < rowEnd && cursorSec < todayStartSec;
+		ctx.save();
+		traceRidgePolyline(ctx, geom.xs, geom.ys, geom.len);
+		closeRidgeToBaseline(ctx, layout, geom.baseY, 1.6);
+		ctx.fillStyle = palette.bg;
+		ctx.fill();
+		ctx.restore();
+		const activeStrokeColor = isFocused ? palette.accent : day.isPending && cursorSec === null ? palette.inkPending : day.isCurrent ? palette.todayInk : palette.ink;
+		const activeStrokeWidth = isFocused ? 1.9 : day.isPending && cursorSec === null ? .85 : day.isCurrent ? 1.35 : 1.08;
+		ctx.save();
+		ctx.lineJoin = "miter";
+		ctx.miterLimit = 2.4;
+		ctx.lineCap = "butt";
+		if (cursorInsideRow && cursorSec !== null) {
+			const cx = timestampToRowX(day, cursorSec, layout);
+			penHead = {
+				x: cx,
+				y: sampleGeomYAtX(geom, cx),
+				baseY
+			};
+			ctx.beginPath();
+			ctx.moveTo(layout.plotLeft, baseY);
+			ctx.lineTo(cx, baseY);
+			ctx.strokeStyle = isFocused ? palette.accent : palette.inkPending;
+			ctx.lineWidth = isFocused ? 1.5 : .85;
+			ctx.stroke();
+			if (traceRidgeSubsegment(ctx, geom, cx, layout.plotRight)) {
+				ctx.strokeStyle = activeStrokeColor;
+				ctx.lineWidth = activeStrokeWidth;
+				ctx.stroke();
+			}
+		} else {
+			traceRidgePolyline(ctx, geom.xs, geom.ys, geom.len);
+			ctx.strokeStyle = isUntouchedByCursor && !isFocused ? palette.inkPending : activeStrokeColor;
+			ctx.lineWidth = isUntouchedByCursor && !isFocused ? .85 : activeStrokeWidth;
+			ctx.stroke();
+		}
+		ctx.restore();
+		if (!isFocused && cursorSec !== null && cursorAlpha > .01) {
+			const wakeLeftSec = Math.max(rowStart, cursorSec);
+			const wakeRightSec = Math.min(rowEnd, todayStartSec, cursorSec + trailSpanSec);
+			if (wakeRightSec > wakeLeftSec) {
+				const wx0 = timestampToRowX(day, wakeLeftSec, layout);
+				const wx1 = timestampToRowX(day, wakeRightSec, layout);
+				if (wx1 - wx0 >= 1) {
+					const leftStrength = Math.max(0, 1 - (wakeLeftSec - cursorSec) / Math.max(1, trailSpanSec));
+					const rightStrength = Math.max(0, 1 - (wakeRightSec - cursorSec) / Math.max(1, trailSpanSec));
+					const a0 = Math.min(.95, leftStrength * .92 * cursorAlpha);
+					const a1 = Math.min(.95, rightStrength * .92 * cursorAlpha);
+					ctx.save();
+					ctx.lineJoin = "miter";
+					ctx.miterLimit = 2.4;
+					ctx.lineCap = "butt";
+					if (traceRidgeSubsegment(ctx, geom, wx0, wx1)) {
+						const grad = ctx.createLinearGradient(wx0, 0, wx1, 0);
+						grad.addColorStop(0, `rgba(${palette.accentRgb}, ${a0.toFixed(3)})`);
+						grad.addColorStop(1, `rgba(${palette.accentRgb}, ${a1.toFixed(3)})`);
+						ctx.strokeStyle = grad;
+						ctx.lineWidth = 1.65;
+						ctx.stroke();
+					}
+					ctx.restore();
+				}
+			}
+		}
+		if (!(focusIndex !== null && !isFocused && Math.abs(i - focusIndex) * layout.rowStep < labelFontSize + 6) && (labelIndices.has(i) || isFocused || cursorInsideRow)) {
+			ctx.save();
+			ctx.font = `${isFocused || day.isCurrent || cursorInsideRow ? "600 " : "400 "}${labelFontSize}px ${monoFont}`;
+			ctx.textAlign = "right";
+			ctx.textBaseline = "middle";
+			ctx.fillStyle = isFocused ? palette.accent : cursorInsideRow && cursorAlpha > .1 ? `rgba(${palette.accentRgb}, ${(.88 * cursorAlpha).toFixed(3)})` : day.isPending && cursorSec === null ? palette.inkFaint : day.isCurrent ? palette.todayInk : palette.inkMuted;
+			ctx.fillText(day.labelShort, layout.labelRightX, geom.baseY);
+			ctx.restore();
+		}
+	}
+	let focusedAxisReadout = null;
+	if (focusedRow) {
+		const { geom, day } = focusedRow;
+		ctx.save();
+		traceRidgePolyline(ctx, geom.xs, geom.ys, geom.len);
+		ctx.strokeStyle = palette.accent;
+		ctx.globalAlpha = .62;
+		ctx.lineWidth = 1.25;
+		ctx.setLineDash([2, 3]);
+		ctx.stroke();
+		ctx.restore();
+		const slot = focusSlot !== null ? Math.max(0, Math.min(day.slotCount - 1, focusSlot)) : day.peakSlot;
+		const x = slotToX(slot, layout, day.slotCount);
+		const amp = normalizeAmplitude(day.profile[slot], ceiling, scale);
+		const y = geom.baseY - amp * layout.peakHeight;
+		focusedAxisReadout = {
+			x,
+			label: grain === "week" ? formatSlotTime(slot, "week").toUpperCase() : formatSlotTime(slot, "day")
+		};
+		ctx.save();
+		ctx.strokeStyle = palette.crosshair;
+		ctx.lineWidth = 1;
+		ctx.setLineDash([2, 3]);
+		ctx.beginPath();
+		ctx.moveTo(x, layout.topY - Math.min(22, layout.peakHeight * .35));
+		ctx.lineTo(x, layout.bottomY + 10);
+		ctx.stroke();
+		ctx.setLineDash([]);
+		ctx.fillStyle = palette.accent;
+		ctx.beginPath();
+		ctx.arc(x, y, 3.2, 0, Math.PI * 2);
+		ctx.fill();
+		ctx.strokeStyle = palette.bg;
+		ctx.lineWidth = 1.4;
+		ctx.stroke();
+		ctx.restore();
+	}
+	if (penHead && cursorAlpha > .01) {
+		const { x: px, y: py, baseY } = penHead;
+		const topHair = Math.max(layout.topY - 24, baseY - Math.min(layout.peakHeight * .78, 68));
+		const botHair = Math.min(layout.bottomY + 12, baseY + 14);
+		ctx.save();
+		const hairGrad = ctx.createLinearGradient(0, topHair, 0, botHair);
+		hairGrad.addColorStop(0, `rgba(${palette.accentRgb}, 0)`);
+		hairGrad.addColorStop(.55, `rgba(${palette.accentRgb}, ${(.42 * cursorAlpha).toFixed(3)})`);
+		hairGrad.addColorStop(1, `rgba(${palette.accentRgb}, 0)`);
+		ctx.strokeStyle = hairGrad;
+		ctx.lineWidth = 1;
+		ctx.beginPath();
+		ctx.moveTo(px, topHair);
+		ctx.lineTo(px, botHair);
+		ctx.stroke();
+		const haloR = 10 + cursorBreath * 4;
+		const haloGrad = ctx.createRadialGradient(px, py, .5, px, py, haloR);
+		haloGrad.addColorStop(0, `rgba(${palette.accentRgb}, ${(.52 * cursorAlpha).toFixed(3)})`);
+		haloGrad.addColorStop(.5, `rgba(${palette.accentRgb}, ${(.18 * cursorAlpha).toFixed(3)})`);
+		haloGrad.addColorStop(1, `rgba(${palette.accentRgb}, 0)`);
+		ctx.fillStyle = haloGrad;
+		ctx.beginPath();
+		ctx.arc(px, py, haloR, 0, Math.PI * 2);
+		ctx.fill();
+		ctx.globalAlpha = cursorAlpha;
+		ctx.fillStyle = palette.accent;
+		ctx.beginPath();
+		ctx.arc(px, py, 2.7, 0, Math.PI * 2);
+		ctx.fill();
+		ctx.strokeStyle = palette.bg;
+		ctx.lineWidth = 1;
+		ctx.stroke();
+		ctx.fillStyle = palette.penCore;
+		ctx.beginPath();
+		ctx.arc(px, py, 1.15, 0, Math.PI * 2);
+		ctx.fill();
+		ctx.restore();
+	}
+	const currentIdx = params.showLiveBeacon === false ? -1 : days.findIndex((d) => d.isCurrent);
+	if (currentIdx >= 0) {
+		const currentRow = days[currentIdx];
+		const clampedSlot = Math.max(0, Math.min(currentRow.slotCount - 1, nowSlot));
+		const bx = slotToX(clampedSlot, layout, currentRow.slotCount);
+		const bAmp = normalizeAmplitude(currentRow.profile[clampedSlot], ceiling, scale);
+		const by = layout.topY + currentIdx * layout.rowStep - bAmp * layout.peakHeight;
+		if (livePulse > .01) {
+			ctx.save();
+			const ringR = 3.5 + (1 - livePulse) * 18;
+			ctx.strokeStyle = palette.accent;
+			ctx.globalAlpha = Math.max(0, livePulse * .85);
+			ctx.lineWidth = 1.4;
+			ctx.beginPath();
+			ctx.arc(bx, by, ringR, 0, Math.PI * 2);
+			ctx.stroke();
+			ctx.restore();
+		}
+		ctx.save();
+		ctx.fillStyle = palette.accent;
+		ctx.beginPath();
+		ctx.arc(bx, by, 2.4, 0, Math.PI * 2);
+		ctx.fill();
+		ctx.restore();
+	}
+	ctx.save();
+	ctx.textBaseline = "top";
+	const axisY = layout.bottomY + 14;
+	const measureLabelW = (text) => {
+		const measured = typeof ctx.measureText === "function" ? ctx.measureText(text)?.width : 0;
+		return measured && Number.isFinite(measured) && measured > 0 ? measured : text.length * labelFontSize * .62;
+	};
+	let focusSpan = null;
+	if (focusedAxisReadout) {
+		ctx.font = `600 ${labelFontSize}px ${monoFont}`;
+		const halfW = measureLabelW(focusedAxisReadout.label) / 2;
+		const minX = layout.dataLeft + halfW;
+		const maxX = Math.max(minX, layout.dataRight - halfW);
+		const labelX = Math.max(minX, Math.min(maxX, focusedAxisReadout.x));
+		focusSpan = {
+			left: labelX - halfW - 8,
+			right: labelX + halfW + 8,
+			labelX
+		};
+	}
+	ctx.font = `400 ${labelFontSize}px ${monoFont}`;
+	ctx.fillStyle = palette.inkMuted;
+	for (const tick of axisSpec.ticks) {
+		const tx = slotToX(tick.slot, layout, slotCount);
+		if (focusSpan) {
+			const tw = measureLabelW(tick.label);
+			const tLeft = tick.align === "left" ? tx : tick.align === "right" ? tx - tw : tx - tw / 2;
+			if (tLeft + tw >= focusSpan.left && tLeft <= focusSpan.right) continue;
+		}
+		ctx.textAlign = tick.align;
+		ctx.fillText(tick.label, tx, axisY);
+	}
+	if (focusedAxisReadout && focusSpan) {
+		ctx.strokeStyle = palette.accent;
+		ctx.lineWidth = 1.1;
+		ctx.beginPath();
+		ctx.moveTo(focusedAxisReadout.x, layout.bottomY + 9);
+		ctx.lineTo(focusedAxisReadout.x, layout.bottomY + 12.5);
+		ctx.stroke();
+		ctx.font = `600 ${labelFontSize}px ${monoFont}`;
+		ctx.fillStyle = palette.accent;
+		ctx.textAlign = "center";
+		ctx.fillText(focusedAxisReadout.label, focusSpan.labelX, axisY);
+	}
+	ctx.restore();
+	ctx.restore();
+	return layout;
+}
+var POSTER_LOGICAL_HEIGHT = 1200;
+var POSTER_PIXEL_WIDTH = 1800;
+var POSTER_FIELD_TOP = 186;
+var POSTER_BOTTOM_TO_RULE = 104.5;
+var POSTER_FOOTER_BAND_H = 105.5;
+/** 300 DPI expressed in pixels per meter for the PNG `pHYs` chunk. */
+var PNG_PPM_300_DPI = 11811;
+/** Compute flush Swiss-grid plot geometry and adaptive poster height (540..1200 logical px). */
+function computePosterPlotLayout(days, ceiling, scale, relief) {
+	const frameRight = 828;
+	const plotLeft = 136;
+	const plotRight = frameRight;
+	const plotW = 692;
+	const dataLeft = 162;
+	const dataRight = 802;
+	const maxUsableH = 804;
+	const count = Math.max(1, days.length);
+	const maxRowStep = Math.max(10, Math.min(14, plotW * .0205));
+	const maxPeakCap = Math.min(182, maxUsableH * .25);
+	let topHeadroom = Math.min(maxPeakCap * .55, 76);
+	let rowStep = maxRowStep;
+	let peakHeight = Math.min(maxPeakCap, Math.max(20, rowStep * relief));
+	const passes = days.length > 0 ? 2 : 1;
+	for (let p = 0; p < passes; p++) {
+		const rawStep = count > 1 ? (maxUsableH - topHeadroom) / (count - 1) : maxRowStep;
+		rowStep = Math.max(3.6, Math.min(maxRowStep, rawStep));
+		peakHeight = Math.min(maxPeakCap, Math.max(20, rowStep * relief));
+		if (days.length > 0) {
+			const checkRows = Math.min(10, days.length);
+			let maxProtrusion = 0;
+			for (let i = 0; i < checkRows; i++) {
+				const r = days[i];
+				if (r.isPending || r.peakCount <= 0) continue;
+				const aboveRow0 = normalizeAmplitude(r.peakCount, ceiling, scale) * peakHeight - i * rowStep;
+				if (aboveRow0 > maxProtrusion) maxProtrusion = aboveRow0;
+			}
+			topHeadroom = Math.min(peakHeight, Math.max(8, maxProtrusion + 10));
+		} else topHeadroom = Math.min(peakHeight, Math.max(8, topHeadroom));
+	}
+	const stackH = count > 1 ? (count - 1) * rowStep : 0;
+	const visualH = stackH + topHeadroom;
+	const rawPosterH = count > 1 && (maxUsableH - topHeadroom) / (count - 1) <= maxRowStep ? POSTER_LOGICAL_HEIGHT : POSTER_FIELD_TOP + visualH + POSTER_BOTTOM_TO_RULE + POSTER_FOOTER_BAND_H;
+	const posterHeight = Math.round(Math.max(590, Math.min(POSTER_LOGICAL_HEIGHT, rawPosterH)) / 2) * 2;
+	const actualUsableH = Math.max(60, posterHeight - POSTER_FOOTER_BAND_H - POSTER_BOTTOM_TO_RULE - POSTER_FIELD_TOP);
+	const slack = Math.max(0, actualUsableH - visualH);
+	const topY = POSTER_FIELD_TOP + topHeadroom + slack * .48;
+	return {
+		width: 900,
+		height: posterHeight,
+		compact: false,
+		plotLeft,
+		plotRight,
+		dataLeft,
+		dataRight,
+		topY,
+		bottomY: topY + stackH,
+		rowStep,
+		peakHeight,
+		labelRightX: 124,
+		dayCount: count
+	};
+}
+function appendRoundedRectSubpath(ctx, x, y, w, h, r) {
+	const rr = Math.min(r, w * .5, h * .5);
+	ctx.moveTo(x + rr, y);
+	ctx.lineTo(x + w - rr, y);
+	ctx.quadraticCurveTo(x + w, y, x + w, y + rr);
+	ctx.lineTo(x + w, y + h - rr);
+	ctx.quadraticCurveTo(x + w, y + h, x + w - rr, y + h);
+	ctx.lineTo(x + rr, y + h);
+	ctx.quadraticCurveTo(x, y + h, x, y + h - rr);
+	ctx.lineTo(x, y + rr);
+	ctx.quadraticCurveTo(x, y, x + rr, y);
+	ctx.closePath();
+}
+/** Single-pass evenodd silhouette of the Buzz bee (466×309 viewBox) for the poster colophon. */
+function drawPosterBuzzBee(ctx, x, centerY, widthPx, fill) {
+	const scale = widthPx / 466;
+	const wingJoinA = Math.acos(36.3 / 91.7);
+	ctx.save();
+	ctx.translate(x + widthPx / 2, centerY);
+	ctx.scale(scale, scale);
+	ctx.translate(-233, -154.5);
+	ctx.fillStyle = fill;
+	ctx.beginPath();
+	ctx.moveTo(162, 0);
+	ctx.lineTo(304, 0);
+	ctx.quadraticCurveTo(338, 0, 338, 34);
+	ctx.arc(374.3, 154.5, 91.7, Math.PI + wingJoinA, Math.PI - wingJoinA, false);
+	ctx.lineTo(338, 275);
+	ctx.quadraticCurveTo(338, 309, 304, 309);
+	ctx.lineTo(162, 309);
+	ctx.quadraticCurveTo(128, 309, 128, 275);
+	ctx.arc(91.7, 154.5, 91.7, wingJoinA, Math.PI * 2 - wingJoinA, false);
+	ctx.lineTo(128, 34);
+	ctx.quadraticCurveTo(128, 0, 162, 0);
+	ctx.closePath();
+	ctx.moveTo(220.3, 84.4);
+	ctx.arc(193.3, 84.4, 27, 0, Math.PI * 2);
+	ctx.closePath();
+	ctx.moveTo(303, 84.4);
+	ctx.arc(276, 84.4, 27, 0, Math.PI * 2);
+	ctx.closePath();
+	appendRoundedRectSubpath(ctx, 166.3, 157.2, 136.9, 38.3, 5);
+	appendRoundedRectSubpath(ctx, 166.9, 235.1, 136.2, 37.6, 5);
+	ctx.fill("evenodd");
+	ctx.restore();
+}
+/** Draw tracked uppercase text cleanly across all Canvas 2D runtimes (no letterSpacing dependency). */
+function drawTrackedText(ctx, text, x, y, trackingPx) {
+	let cursor = x;
+	for (let i = 0; i < text.length; i++) {
+		const ch = text[i];
+		ctx.fillText(ch, cursor, y);
+		const m = typeof ctx.measureText === "function" ? ctx.measureText(ch)?.width : 0;
+		cursor += (m && Number.isFinite(m) && m > 0 ? m : 12) + trackingPx;
+	}
+}
+function formatRelayHost$1(relayUrl) {
+	if (!relayUrl) return null;
+	try {
+		return new URL(relayUrl).host;
+	} catch {
+		return relayUrl.replace(/^wss?:\/\//i, "").split("/")[0]?.trim() || null;
+	}
+}
+function formatCalendarShortDate(sec) {
+	return (/* @__PURE__ */ new Date(sec * 1e3)).toLocaleDateString(void 0, {
+		month: "short",
+		day: "numeric"
+	});
+}
+function formatPosterDateRange(days, fallback, nowSec) {
+	if (days.length === 0) return fallback.toUpperCase();
+	const minStart = days.reduce((m, d) => Math.min(m, d.start), days[0].start);
+	const rawMaxEnd = days.reduce((m, d) => {
+		const lastDayStart = d.dayStarts[d.dayStarts.length - 1] ?? d.start;
+		return Math.max(m, lastDayStart);
+	}, days[0].start);
+	const maxEnd = Math.max(minStart, Math.min(rawMaxEnd, nowSec));
+	const d0 = /* @__PURE__ */ new Date(minStart * 1e3);
+	const d1 = /* @__PURE__ */ new Date(maxEnd * 1e3);
+	const fmt = (d, withYear) => d.toLocaleDateString(void 0, {
+		month: "short",
+		day: "numeric",
+		...withYear ? { year: "numeric" } : {}
+	}).toUpperCase();
+	if (d0.getFullYear() === d1.getFullYear() && d0.getMonth() === d1.getMonth() && d0.getDate() === d1.getDate()) return fmt(d1, true);
+	return `${fmt(d0, d0.getFullYear() !== d1.getFullYear())} – ${fmt(d1, true)}`;
+}
+var SCALE_LABELS = {
+	linear: "LINEAR SCALE",
+	peak: "PEAK SCALE",
+	log: "LOG SCALE",
+	sqrt: "SQRT SCALE"
+};
+/** Build a clean, descriptive download filename for the exported poster PNG. */
+function buildPosterFilename(params) {
+	const d = /* @__PURE__ */ new Date((params.nowSec ?? Math.floor(Date.now() / 1e3)) * 1e3);
+	const yyyy = d.getFullYear();
+	const mm = String(d.getMonth() + 1).padStart(2, "0");
+	const dd = String(d.getDate()).padStart(2, "0");
+	const win = params.windowLabel.toLowerCase().replace(/[^a-z0-9]+/g, "");
+	const reliefTag = `${Number(params.relief).toFixed(1)}x`;
+	const sortTag = params.order === "oldest-front" ? "oldest" : "newest";
+	const parts = [
+		"buzz-pulse",
+		params.grain,
+		win || "all"
+	];
+	if (params.redact) parts.push("public");
+	if (params.light) parts.push("light");
+	parts.push(`${yyyy}-${mm}-${dd}`, params.scale, reliefTag, sortTag);
+	return `${parts.join("-")}.png`;
+}
+/** Render the archival Pulse poster onto `ctx` (adaptive height at 900 logical width, dpr=2). */
+function renderPulsePosterCanvas(ctx, params) {
+	const { days, summary, grain, scale, relief, light, redact, nowSlot, relayUrl } = params;
+	const nowSec = params.nowSec ?? Math.floor(Date.now() / 1e3);
+	const palette = light ? LIGHT_PALETTE : DARK_PALETTE;
+	const ruleInk = light ? "rgba(20, 20, 22, 0.16)" : "rgba(244, 244, 248, 0.16)";
+	const sansFont = "-apple-system, BlinkMacSystemFont, \"Inter\", \"Helvetica Neue\", Arial, sans-serif";
+	const monoFont = "ui-monospace, \"SF Mono\", Menlo, monospace";
+	const frameLeft = 72;
+	const frameRight = 828;
+	const posterDays = days.map((row) => row.isCurrent ? {
+		...row,
+		isCurrent: false,
+		labelShort: formatCalendarShortDate(row.start)
+	} : row);
+	const posterLayout = computePosterPlotLayout(posterDays, summary.ceiling, scale, relief);
+	const posterHeight = posterLayout.height;
+	ctx.save();
+	ctx.setTransform(2, 0, 0, 2, 0, 0);
+	ctx.fillStyle = palette.bg;
+	ctx.fillRect(0, 0, 900, posterHeight);
+	ctx.textBaseline = "alphabetic";
+	ctx.textAlign = "left";
+	ctx.font = `700 22px ${sansFont}`;
+	ctx.fillStyle = palette.todayInk;
+	drawTrackedText(ctx, "PULSE", frameLeft, 76, 6);
+	const dateRange = formatPosterDateRange(days, summary.dateRangeLabel, nowSec);
+	ctx.textAlign = "right";
+	ctx.font = `500 11px ${monoFont}`;
+	ctx.fillStyle = palette.inkMuted;
+	ctx.fillText(dateRange, frameRight, 75);
+	const unitWord = grain === "week" ? days.length === 1 ? "WEEK" : "WEEKS" : days.length === 1 ? "DAY" : "DAYS";
+	const grainLine = `BUZZ COMMUNITY RELAY MESSAGES · ${days.length} ${unitWord} · 5-MIN INTERVALS`;
+	const specLine = SCALE_LABELS[scale];
+	ctx.font = `400 10px ${monoFont}`;
+	ctx.fillStyle = palette.inkFaint;
+	ctx.textAlign = "left";
+	ctx.fillText(grainLine, frameLeft, 98);
+	ctx.textAlign = "right";
+	ctx.fillText(specLine, frameRight, 98);
+	ctx.strokeStyle = ruleInk;
+	ctx.lineWidth = .75;
+	ctx.beginPath();
+	ctx.moveTo(frameLeft, 112.5);
+	ctx.lineTo(frameRight, 112.5);
+	ctx.stroke();
+	ctx.restore();
+	renderPulsarCanvas({
+		ctx,
+		width: 900,
+		height: posterHeight,
+		dpr: 2,
+		days: posterDays,
+		ceiling: summary.ceiling,
+		grain,
+		scale,
+		relief,
+		light,
+		compact: false,
+		focusIndex: null,
+		focusSlot: null,
+		nowSlot,
+		livePulse: 0,
+		skipBackground: true,
+		showLiveBeacon: false,
+		layoutOverride: posterLayout
+	});
+	ctx.save();
+	ctx.setTransform(2, 0, 0, 2, 0, 0);
+	const footerRuleY = posterHeight - POSTER_FOOTER_BAND_H;
+	ctx.strokeStyle = ruleInk;
+	ctx.lineWidth = .75;
+	ctx.beginPath();
+	ctx.moveTo(frameLeft, footerRuleY);
+	ctx.lineTo(frameRight, footerRuleY);
+	ctx.stroke();
+	const footerCenterY = footerRuleY + 29.5;
+	drawPosterBuzzBee(ctx, frameLeft, footerCenterY, 18, palette.inkMuted);
+	const relayHost = redact ? null : formatRelayHost$1(relayUrl);
+	if (!redact && relayHost) {
+		ctx.textBaseline = "middle";
+		ctx.textAlign = "left";
+		ctx.font = `500 10px ${monoFont}`;
+		ctx.fillStyle = palette.inkMuted;
+		ctx.fillText(relayHost.toUpperCase(), 98, footerCenterY + .5);
+	}
+	const metricsParts = [];
+	if (summary.totalMessages > 0) metricsParts.push(`${summary.totalMessages.toLocaleString()} MESSAGES`);
+	if (summary.peakSlotValue > 0) metricsParts.push(`PEAK ${Math.round(summary.peakSlotValue).toLocaleString()} PER 5 MIN`);
+	if (metricsParts.length > 0) {
+		ctx.textBaseline = "middle";
+		ctx.textAlign = "right";
+		ctx.font = `400 10px ${monoFont}`;
+		ctx.fillStyle = palette.inkFaint;
+		ctx.fillText(metricsParts.join(" · "), frameRight, footerCenterY + .5);
+	}
+	ctx.restore();
+	return posterLayout;
+}
+var CRC32_TABLE = (() => {
+	const table = /* @__PURE__ */ new Uint32Array(256);
+	for (let n = 0; n < 256; n++) {
+		let c = n;
+		for (let k = 0; k < 8; k++) c = (c & 1) !== 0 ? 0xedb88320 ^ c >>> 1 : c >>> 1;
+		table[n] = c >>> 0;
+	}
+	return table;
+})();
+function crc32(bytes) {
+	let c = 0xffffffff;
+	for (let i = 0; i < bytes.length; i++) c = CRC32_TABLE[(c ^ bytes[i]) & 255] ^ c >>> 8;
+	return (c ^ 0xffffffff) >>> 0;
+}
+function makePngChunk(type, data) {
+	const out = new Uint8Array(12 + data.length);
+	const view = new DataView(out.buffer);
+	view.setUint32(0, data.length, false);
+	out[4] = type.charCodeAt(0);
+	out[5] = type.charCodeAt(1);
+	out[6] = type.charCodeAt(2);
+	out[7] = type.charCodeAt(3);
+	out.set(data, 8);
+	const crc = crc32(out.subarray(4, 8 + data.length));
+	view.setUint32(8 + data.length, crc, false);
+	return out;
+}
+async function zlibDeflate(input) {
+	if (typeof CompressionStream !== "function") return null;
+	try {
+		const cs = new CompressionStream("deflate");
+		let out;
+		if (typeof Response === "function" && typeof Blob === "function") {
+			const copy = new Uint8Array(input.byteLength);
+			copy.set(input);
+			const blob = new Blob([copy]);
+			if (typeof blob.stream === "function") {
+				const ab = await new Response(blob.stream().pipeThrough(cs)).arrayBuffer();
+				out = new Uint8Array(ab);
+				return out.length >= 6 && (out[0] & 15) === 8 ? out : null;
+			}
+		}
+		const writer = cs.writable.getWriter();
+		const reader = cs.readable.getReader();
+		const CHUNK = 65536;
+		const writePromise = (async () => {
+			for (let off = 0; off < input.byteLength; off += CHUNK) {
+				const end = Math.min(input.byteLength, off + CHUNK);
+				const slice = new Uint8Array(end - off);
+				slice.set(input.subarray(off, end));
+				await writer.write(slice);
+			}
+			await writer.close();
+		})();
+		const chunks = [];
+		let total = 0;
+		while (true) {
+			const { value, done } = await reader.read();
+			if (done) break;
+			if (value) {
+				chunks.push(value);
+				total += value.byteLength;
+			}
+		}
+		await writePromise;
+		out = new Uint8Array(total);
+		let offset = 0;
+		for (const chunk of chunks) {
+			out.set(chunk, offset);
+			offset += chunk.byteLength;
+		}
+		if (out.length < 6 || (out[0] & 15) !== 8) return null;
+		return out;
+	} catch {
+		return null;
+	}
+}
+/**
+* Encode an opaque RGBA pixel buffer into an optimized 8-bit indexed PNG (color type 3)
+* with 300 DPI `pHYs` metadata and adaptive per-scanline filtering (None / Sub / Up).
+* Monochrome anti-aliased posters typically have <= 256 distinct colors, yielding a
+* 100% lossless file at ~20–35% the size of a standard 32-bit RGBA canvas PNG.
+*/
+async function encodeOptimizedIndexedPng(rgba, width, height) {
+	const pixelCount = width * height;
+	if (pixelCount <= 0 || rgba.length < pixelCount * 4) return null;
+	const freq = /* @__PURE__ */ new Map();
+	for (let i = 0; i < pixelCount; i++) {
+		const off = i * 4;
+		const key = rgba[off] << 16 | rgba[off + 1] << 8 | rgba[off + 2];
+		freq.set(key, (freq.get(key) ?? 0) + 1);
+	}
+	const sorted = Array.from(freq.entries()).sort((a, b) => b[1] - a[1]);
+	const palette = [];
+	const colorToIndex = /* @__PURE__ */ new Map();
+	if (sorted.length <= 256) for (let i = 0; i < sorted.length; i++) {
+		palette.push(sorted[i][0]);
+		colorToIndex.set(sorted[i][0], i);
+	}
+	else {
+		const exactLimit = 192;
+		for (let i = 0; i < exactLimit; i++) {
+			palette.push(sorted[i][0]);
+			colorToIndex.set(sorted[i][0], i);
+		}
+		const buckets = /* @__PURE__ */ new Map();
+		for (let i = exactLimit; i < sorted.length; i++) {
+			const [rgb, weight] = sorted[i];
+			const r = rgb >>> 16 & 255;
+			const g = rgb >>> 8 & 255;
+			const b = rgb & 255;
+			const bKey = r >>> 3 << 10 | g >>> 3 << 5 | b >>> 3;
+			const acc = buckets.get(bKey);
+			if (acc) {
+				acc.rSum += r * weight;
+				acc.gSum += g * weight;
+				acc.bSum += b * weight;
+				acc.weight += weight;
+			} else buckets.set(bKey, {
+				rSum: r * weight,
+				gSum: g * weight,
+				bSum: b * weight,
+				weight
+			});
+		}
+		const bucketCentroids = Array.from(buckets.values()).sort((a, b) => b.weight - a.weight).slice(0, 256 - palette.length);
+		for (const c of bucketCentroids) {
+			const rgb = Math.round(c.rSum / c.weight) << 16 | Math.round(c.gSum / c.weight) << 8 | Math.round(c.bSum / c.weight);
+			if (!colorToIndex.has(rgb)) {
+				colorToIndex.set(rgb, palette.length);
+				palette.push(rgb);
+			}
+		}
+		const palR = new Int32Array(palette.length);
+		const palG = new Int32Array(palette.length);
+		const palB = new Int32Array(palette.length);
+		for (let i = 0; i < palette.length; i++) {
+			palR[i] = palette[i] >>> 16 & 255;
+			palG[i] = palette[i] >>> 8 & 255;
+			palB[i] = palette[i] & 255;
+		}
+		for (let i = exactLimit; i < sorted.length; i++) {
+			const rgb = sorted[i][0];
+			if (colorToIndex.has(rgb)) continue;
+			const r = rgb >>> 16 & 255;
+			const g = rgb >>> 8 & 255;
+			const b = rgb & 255;
+			let bestIdx = 0;
+			let bestDist = Number.MAX_SAFE_INTEGER;
+			for (let p = 0; p < palette.length; p++) {
+				const dr = r - palR[p];
+				const dg = g - palG[p];
+				const db = b - palB[p];
+				const d = dr * dr + dg * dg + db * db;
+				if (d < bestDist) {
+					bestDist = d;
+					bestIdx = p;
+				}
+			}
+			colorToIndex.set(rgb, bestIdx);
+		}
+	}
+	const stride = width + 1;
+	const filtered = new Uint8Array(height * stride);
+	const prevRow = new Uint8Array(width);
+	const currRow = new Uint8Array(width);
+	const subBuf = new Uint8Array(width);
+	const upBuf = new Uint8Array(width);
+	for (let y = 0; y < height; y++) {
+		const rowBase = y * width;
+		let costNone = 0;
+		let costSub = 0;
+		let costUp = 0;
+		for (let x = 0; x < width; x++) {
+			const off = (rowBase + x) * 4;
+			const key = rgba[off] << 16 | rgba[off + 1] << 8 | rgba[off + 2];
+			const v = colorToIndex.get(key) ?? 0;
+			currRow[x] = v;
+			const s = v - (x > 0 ? currRow[x - 1] : 0) & 255;
+			const u = v - prevRow[x] & 255;
+			subBuf[x] = s;
+			upBuf[x] = u;
+			costNone += v < 128 ? v : 256 - v;
+			costSub += s < 128 ? s : 256 - s;
+			costUp += u < 128 ? u : 256 - u;
+		}
+		const outOff = y * stride;
+		if (costUp <= costSub && costUp <= costNone) {
+			filtered[outOff] = 2;
+			filtered.set(upBuf, outOff + 1);
+		} else if (costSub <= costNone) {
+			filtered[outOff] = 1;
+			filtered.set(subBuf, outOff + 1);
+		} else {
+			filtered[outOff] = 0;
+			filtered.set(currRow, outOff + 1);
+		}
+		prevRow.set(currRow);
+	}
+	const idatPayload = await zlibDeflate(filtered);
+	if (!idatPayload) return null;
+	const sig = new Uint8Array([
+		137,
+		80,
+		78,
+		71,
+		13,
+		10,
+		26,
+		10
+	]);
+	const ihdr = /* @__PURE__ */ new Uint8Array(13);
+	const ihdrView = new DataView(ihdr.buffer);
+	ihdrView.setUint32(0, width, false);
+	ihdrView.setUint32(4, height, false);
+	ihdr[8] = 8;
+	ihdr[9] = 3;
+	ihdr[10] = 0;
+	ihdr[11] = 0;
+	ihdr[12] = 0;
+	const phys = /* @__PURE__ */ new Uint8Array(9);
+	const physView = new DataView(phys.buffer);
+	physView.setUint32(0, PNG_PPM_300_DPI, false);
+	physView.setUint32(4, PNG_PPM_300_DPI, false);
+	phys[8] = 1;
+	const plte = new Uint8Array(palette.length * 3);
+	for (let i = 0; i < palette.length; i++) {
+		const rgb = palette[i];
+		plte[i * 3] = rgb >>> 16 & 255;
+		plte[i * 3 + 1] = rgb >>> 8 & 255;
+		plte[i * 3 + 2] = rgb & 255;
+	}
+	const chunks = [
+		sig,
+		makePngChunk("IHDR", ihdr),
+		makePngChunk("pHYs", phys),
+		makePngChunk("PLTE", plte),
+		makePngChunk("IDAT", idatPayload),
+		makePngChunk("IEND", /* @__PURE__ */ new Uint8Array(0))
+	];
+	let totalLen = 0;
+	for (const c of chunks) totalLen += c.length;
+	const png = new Uint8Array(totalLen);
+	let pos = 0;
+	for (const c of chunks) {
+		png.set(c, pos);
+		pos += c.length;
+	}
+	return png;
+}
+function canvasToNativePngBlob(canvas) {
+	return new Promise((resolve) => {
+		if (typeof canvas.toBlob === "function") try {
+			canvas.toBlob((blob) => resolve(blob), "image/png");
+			return;
+		} catch {}
+		if (typeof canvas.toDataURL === "function") try {
+			const dataUrl = canvas.toDataURL("image/png");
+			const comma = dataUrl.indexOf(",");
+			if (comma > 0) {
+				const bin = atob(dataUrl.slice(comma + 1));
+				const bytes = new Uint8Array(bin.length);
+				for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+				resolve(new Blob([bytes], { type: "image/png" }));
+				return;
+			}
+		} catch {}
+		resolve(null);
+	});
+}
+/**
+* Render the current Pulse view into an offscreen 1800px-wide adaptive-height poster canvas and return
+* the smallest valid PNG blob (preferring our indexed 300-DPI PNG-8 encoder over 32-bit RGBA).
+*/
+async function exportPulsePoster(params) {
+	const preLayout = computePosterPlotLayout(params.days, params.summary.ceiling, params.scale, params.relief);
+	const pixelWidth = POSTER_PIXEL_WIDTH;
+	const pixelHeight = Math.round(preLayout.height * 2);
+	const canvas = document.createElement("canvas");
+	canvas.width = pixelWidth;
+	canvas.height = pixelHeight;
+	const ctx = canvas.getContext("2d");
+	if (!ctx) throw new Error("Could not initialize 2D canvas for poster export.");
+	renderPulsePosterCanvas(ctx, params);
+	let indexedBlob = null;
+	if (typeof ctx.getImageData === "function") try {
+		const indexedBytes = await encodeOptimizedIndexedPng(ctx.getImageData(0, 0, pixelWidth, pixelHeight).data, pixelWidth, pixelHeight);
+		if (indexedBytes && indexedBytes.byteLength > 0) {
+			const exactBuf = indexedBytes.buffer.slice(indexedBytes.byteOffset, indexedBytes.byteOffset + indexedBytes.byteLength);
+			indexedBlob = new Blob([exactBuf], { type: "image/png" });
+		}
+	} catch {
+		indexedBlob = null;
+	}
+	const nativeBlob = await canvasToNativePngBlob(canvas);
+	let blob = null;
+	let optimized = false;
+	if (indexedBlob && nativeBlob) {
+		if (indexedBlob.size <= nativeBlob.size) {
+			blob = indexedBlob;
+			optimized = true;
+		} else {
+			blob = nativeBlob;
+			optimized = false;
+		}
+	} else if (indexedBlob) {
+		blob = indexedBlob;
+		optimized = true;
+	} else if (nativeBlob) {
+		blob = nativeBlob;
+		optimized = false;
+	}
+	if (!blob) throw new Error("Could not encode PNG poster.");
+	const filename = buildPosterFilename({
+		grain: params.grain,
+		windowLabel: params.windowLabel,
+		scale: params.scale,
+		relief: params.relief,
+		order: params.order,
+		redact: params.redact,
+		light: params.light,
+		nowSec: params.nowSec
+	});
+	return {
+		blob,
+		filename,
+		width: pixelWidth,
+		height: pixelHeight,
+		bytes: blob.size,
+		optimized
+	};
+}
+/** Trigger a local file download for a generated raster poster blob. */
+function triggerBlobDownload(blob, filename) {
+	const url = URL.createObjectURL(blob);
+	const a = document.createElement("a");
+	a.href = url;
+	a.download = filename;
+	a.rel = "noopener";
+	a.style.display = "none";
+	document.body.appendChild(a);
+	a.click();
+	a.remove();
+	window.setTimeout(() => {
+		try {
+			URL.revokeObjectURL(url);
+		} catch {}
+	}, 15e3);
+}
+/** Format byte size compactly for button confirmation feedback (e.g. "96 KB"). */
+function formatExportBytes(bytes) {
+	if (bytes < 1024) return `${bytes} B`;
+	if (bytes < 1048576) return `${Math.round(bytes / 1024)} KB`;
+	return `${(bytes / 1048576).toFixed(1)} MB`;
+}
+// src/art-pulsar.tsx
+var GRAIN_OPTIONS = [{
+	id: "week",
+	label: "Week",
+	title: "One line per calendar week (Sun → Sat, 5m buckets) (w)"
+}, {
+	id: "day",
+	label: "Day",
+	title: "One line per day (00:00 → 24:00, 5m buckets) (w)"
+}];
+var WEEK_WINDOW_OPTIONS = [
+	{
+		id: 8,
+		label: "8w",
+		title: "Last 8 weeks"
+	},
+	{
+		id: 16,
+		label: "16w",
+		title: "Last 16 weeks"
+	},
+	{
+		id: 0,
+		label: "All",
+		title: "All observed relay weeks"
+	}
+];
+var DAY_WINDOW_OPTIONS = [
+	{
+		id: 30,
+		label: "30d",
+		title: "Last 30 days"
+	},
+	{
+		id: 60,
+		label: "60d",
+		title: "Last 60 days"
+	},
+	{
+		id: 80,
+		label: "80d",
+		title: "Last 80 days (classic CP 1919 count)"
+	},
+	{
+		id: 0,
+		label: "All",
+		title: "All observed relay days"
+	}
+];
+var SCALE_OPTIONS = [
+	{
+		id: "linear",
+		label: "Linear",
+		title: "Linear amplitude (sharp natural peaks)"
+	},
+	{
+		id: "peak",
+		label: "Peak",
+		title: "Exaggerated peaks (suppresses low background noise)"
+	},
+	{
+		id: "sqrt",
+		label: "Sqrt",
+		title: "Square-root amplitude (balanced lift)"
+	},
+	{
+		id: "log",
+		label: "Log",
+		title: "Logarithmic amplitude (reveals quiet periods)"
+	}
+];
+function createEmptyTodayRow(dayStart) {
+	return {
+		start: dayStart,
+		human: /* @__PURE__ */ new Uint16Array(96),
+		agent: /* @__PURE__ */ new Uint16Array(96),
+		human5m: /* @__PURE__ */ new Uint16Array(288),
+		agent5m: /* @__PURE__ */ new Uint16Array(288),
+		total: 0,
+		humans: [],
+		agents: []
+	};
+}
+function hashAuthor(pubkey) {
+	let h = 0x811c9dc5;
+	for (let i = 0; i < pubkey.length; i++) h = Math.imul(h ^ pubkey.charCodeAt(i), 16777619);
+	return h >>> 0;
+}
+function PulsarVignette({ observer, compact = false, onControls }) {
+	const wrapRef = React.useRef(null);
+	const mainRef = React.useRef(null);
+	const canvasRef = React.useRef(null);
+	const layoutRef = React.useRef(null);
+	const [historyDays, setHistoryDays] = React.useState(() => dayHistory.list());
+	const [progress, setProgress] = React.useState(() => ({ ...dayHistory.progress }));
+	const [todayRow, setTodayRow] = React.useState(null);
+	const [todayLoading, setTodayLoading] = React.useState(false);
+	const [grain, setGrain] = React.useState("week");
+	const [windowCount, setWindowCount] = React.useState(0);
+	const [scale, setScale] = React.useState("linear");
+	const [relief, setRelief] = React.useState(7);
+	const [order, setOrder] = React.useState("newest-front");
+	const [redact, setRedact] = React.useState(() => artPref.get("pulse-redact", "0") === "1");
+	const toggleRedact = React.useCallback(() => {
+		setRedact((cur) => {
+			const next = !cur;
+			artPref.set("pulse-redact", next ? "1" : "0");
+			return next;
+		});
+	}, []);
+	const [hoverIdx, setHoverIdx] = React.useState(null);
+	const [hoverSlot, setHoverSlot] = React.useState(null);
+	const [pinnedIdx, setPinnedIdx] = React.useState(null);
+	const [pinnedSlot, setPinnedSlot] = React.useState(null);
+	const [stageWidth, setStageWidth] = React.useState(() => compact ? 420 : 1120);
+	const [size, setSize] = React.useState({
+		w: 800,
+		h: 600
+	});
+	const [isLight, setIsLight] = React.useState(() => isHostLightTheme());
+	const [nowSlot, setNowSlot] = React.useState(() => {
+		return currentSlotForGrain(Math.floor(Date.now() / 1e3), "week");
+	});
+	const unclickSuppressIdxRef = React.useRef(null);
+	const prefersReduced = typeof window !== "undefined" && Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches);
+	const pulseRef = React.useRef(0);
+	const animRafRef = React.useRef(0);
+	const reducedMotionRef = React.useRef(prefersReduced);
+	const todayStartSecRef = React.useRef(midnight(Math.floor(Date.now() / 1e3)));
+	const grainRef = React.useRef(grain);
+	grainRef.current = grain;
+	const cursorSecRef = React.useRef(null);
+	const cursorVelRef = React.useRef(0);
+	const cursorAlphaRef = React.useRef(0);
+	const cursorBreathRef = React.useRef(0);
+	const frontierSecRef = React.useRef(progress.frontierSec ?? null);
+	const progressPhaseRef = React.useRef(progress.phase);
+	const earliestStartRef = React.useRef(progress.first);
+	const displayCeilingRef = React.useRef(0);
+	const targetCeilingRef = React.useRef(1);
+	const todayAccRef = React.useRef(null);
+	const selectGrain = React.useCallback((next) => {
+		setGrain((cur) => {
+			if (cur === next) return cur;
+			setWindowCount(next === "week" ? 0 : 80);
+			setPinnedIdx(null);
+			setPinnedSlot(null);
+			setHoverIdx(null);
+			setHoverSlot(null);
+			unclickSuppressIdxRef.current = null;
+			setNowSlot(currentSlotForGrain(Math.floor(Date.now() / 1e3), next));
+			return next;
+		});
+	}, []);
+	const snapshotToday = React.useCallback(() => {
+		const acc = todayAccRef.current;
+		if (!acc) return;
+		setTodayRow({
+			start: acc.start,
+			human: new Uint16Array(acc.human),
+			agent: new Uint16Array(acc.agent),
+			human5m: new Uint16Array(acc.human5m),
+			agent5m: new Uint16Array(acc.agent5m),
+			total: acc.total,
+			humans: [...acc.humanSet],
+			agents: [...acc.agentSet]
+		});
+	}, []);
+	const ensureTodayBucket = React.useCallback((nowSec) => {
+		const start = midnight(nowSec);
+		todayStartSecRef.current = start;
+		const end = midnight(start + 86400 + 7200);
+		if (!todayAccRef.current || todayAccRef.current.start !== start) todayAccRef.current = {
+			start,
+			end,
+			human: /* @__PURE__ */ new Uint16Array(96),
+			agent: /* @__PURE__ */ new Uint16Array(96),
+			human5m: /* @__PURE__ */ new Uint16Array(288),
+			agent5m: /* @__PURE__ */ new Uint16Array(288),
+			humanSet: /* @__PURE__ */ new Set(),
+			agentSet: /* @__PURE__ */ new Set(),
+			seenIds: /* @__PURE__ */ new Set(),
+			total: 0
+		};
+		return todayAccRef.current;
+	}, []);
+	const foldEventsIntoToday = React.useCallback((events) => {
+		const nowSec = Math.floor(Date.now() / 1e3);
+		const acc = ensureTodayBucket(nowSec);
+		const span = Math.max(1, (acc.end - acc.start) / 96);
+		const span5m = Math.max(1, (acc.end - acc.start) / 288);
+		let added = 0;
+		for (const e of events) {
+			if (e.kind !== 9) continue;
+			if (e.created_at < acc.start || e.created_at >= acc.end) continue;
+			if (acc.seenIds.has(e.id)) continue;
+			acc.seenIds.add(e.id);
+			const slot = Math.min(95, Math.max(0, Math.floor((e.created_at - acc.start) / span)));
+			const slot5m = Math.min(287, Math.max(0, Math.floor((e.created_at - acc.start) / span5m)));
+			const isAgent = isAgentEvent(e) || !!peekProfile(e.pubkey)?.bot;
+			const arr = isAgent ? acc.agent : acc.human;
+			const arr5m = isAgent ? acc.agent5m : acc.human5m;
+			arr[slot] = Math.min(65535, arr[slot] + 1);
+			arr5m[slot5m] = Math.min(65535, arr5m[slot5m] + 1);
+			(isAgent ? acc.agentSet : acc.humanSet).add(hashAuthor(e.pubkey));
+			acc.total++;
+			added++;
+		}
+		if (added > 0) {
+			snapshotToday();
+			return true;
+		}
+		return false;
+	}, [ensureTodayBucket, snapshotToday]);
+	React.useEffect(() => {
+		const mq = window.matchMedia?.("(prefers-reduced-motion: reduce)");
+		reducedMotionRef.current = !!mq?.matches;
+		const onChange = () => {
+			reducedMotionRef.current = !!mq?.matches;
+			if (reducedMotionRef.current) {
+				cursorSecRef.current = null;
+				cursorAlphaRef.current = 0;
+			}
+		};
+		mq?.addEventListener?.("change", onChange);
+		return () => mq?.removeEventListener?.("change", onChange);
+	}, []);
+	React.useEffect(() => {
+		const el = wrapRef.current;
+		setIsLight(isHostLightTheme(el));
+		return subscribeHostTheme((nextLight) => setIsLight(nextLight), el);
+	}, []);
+	React.useEffect(() => {
+		const sync = () => {
+			setHistoryDays(dayHistory.list());
+			setProgress({ ...dayHistory.progress });
+		};
+		sync();
+		return dayHistory.subscribe(sync);
+	}, []);
+	React.useEffect(() => {
+		const controller = new AbortController();
+		const nowSec = Math.floor(Date.now() / 1e3);
+		const todayStart = midnight(nowSec);
+		ensureTodayBucket(nowSec);
+		setTodayRow((prev) => prev ?? createEmptyTodayRow(todayStart));
+		setTodayLoading(true);
+		let active = true;
+		const WINDOW_SEC = 7200;
+		const WINDOW_MAX_EVENTS = 25e3;
+		const windows = [];
+		for (let end = Math.max(nowSec, todayStart + 60); end > todayStart; end -= WINDOW_SEC) windows.push({
+			since: Math.max(todayStart, end - WINDOW_SEC),
+			until: end
+		});
+		const waitUntilReady = async () => {
+			const isReady = () => {
+				const st = observer.getState();
+				return st.firehose.status === "live" || st.relay.status === "live";
+			};
+			if (isReady()) return;
+			await new Promise((resolve) => {
+				let done = false;
+				const finish = () => {
+					if (done) return;
+					done = true;
+					clearTimeout(timer);
+					off();
+					controller.signal.removeEventListener("abort", finish);
+					resolve();
+				};
+				const off = observer.subscribeState(() => {
+					if (isReady()) finish();
+				});
+				const timer = window.setTimeout(finish, 12e3);
+				controller.signal.addEventListener("abort", finish, { once: true });
+			});
+		};
+		const fetchWindow = async (w) => {
+			let subUntil = w.until;
+			for (let subPage = 0; subPage < 4; subPage++) {
+				if (!active || controller.signal.aborted) return;
+				let events = null;
+				for (let attempt = 0; attempt < 3 && !events; attempt++) {
+					if (!active || controller.signal.aborted) return;
+					if (attempt > 0) {
+						await new Promise((resolve) => {
+							const t = window.setTimeout(resolve, 700 * attempt);
+							controller.signal.addEventListener("abort", () => {
+								clearTimeout(t);
+								resolve();
+							}, { once: true });
+						});
+						if (!active || controller.signal.aborted) return;
+					}
+					try {
+						events = await observer.queryEventsPaged({
+							kinds: [9],
+							since: w.since,
+							until: subUntil
+						}, {
+							maxEvents: WINDOW_MAX_EVENTS,
+							timeoutMs: 3e4,
+							signal: controller.signal
+						});
+					} catch {}
+				}
+				if (!active || controller.signal.aborted || !events || events.length === 0) return;
+				foldEventsIntoToday(events);
+				if (events.length < WINDOW_MAX_EVENTS) return;
+				let oldest = 1e400;
+				for (const e of events) if (e.created_at < oldest) oldest = e.created_at;
+				if (!Number.isFinite(oldest) || oldest <= w.since) return;
+				subUntil = oldest === subUntil ? oldest - 1 : oldest;
+			}
+		};
+		(async () => {
+			try {
+				await waitUntilReady();
+				if (!active || controller.signal.aborted) return;
+				let cursor = 0;
+				const workerCount = Math.min(2, windows.length);
+				await Promise.all(Array.from({ length: workerCount }, async () => {
+					while (active && !controller.signal.aborted) {
+						const idx = cursor++;
+						if (idx >= windows.length) break;
+						await fetchWindow(windows[idx]);
+					}
+				}));
+			} finally {
+				if (active) setTodayLoading(false);
+			}
+		})();
+		return () => {
+			active = false;
+			controller.abort();
+		};
+	}, [
+		observer,
+		ensureTodayBucket,
+		foldEventsIntoToday
+	]);
+	React.useEffect(() => {
+		const updateNow = () => {
+			const nowSec = Math.floor(Date.now() / 1e3);
+			todayStartSecRef.current = midnight(nowSec);
+			setNowSlot(currentSlotForGrain(nowSec, grain));
+		};
+		updateNow();
+		const id = window.setInterval(updateNow, 3e4);
+		return () => window.clearInterval(id);
+	}, [grain]);
+	React.useEffect(() => {
+		const outer = wrapRef.current;
+		const main = mainRef.current;
+		if (!outer && !main) return;
+		const update = () => {
+			if (outer) {
+				const oRect = outer.getBoundingClientRect();
+				if (oRect.width > 0) setStageWidth((prev) => Math.abs(prev - oRect.width) > .5 ? oRect.width : prev);
+			}
+			if (main) {
+				const mRect = main.getBoundingClientRect();
+				if (mRect.width > 0 && mRect.height > 0) setSize((prev) => Math.abs(prev.w - mRect.width) > .5 || Math.abs(prev.h - mRect.height) > .5 ? {
+					w: mRect.width,
+					h: mRect.height
+				} : prev);
+			}
+		};
+		update();
+		if (typeof ResizeObserver === "undefined") return;
+		const ro = new ResizeObserver(update);
+		if (outer) ro.observe(outer);
+		if (main) ro.observe(main);
+		return () => ro.disconnect();
+	}, []);
+	const series = React.useMemo(() => buildPulsarSeries({
+		historyDays,
+		todayRow,
+		earliestStartSec: progress.first,
+		grain,
+		windowCount,
+		order
+	}), [
+		historyDays,
+		todayRow,
+		progress.first,
+		grain,
+		windowCount,
+		order
+	]);
+	targetCeilingRef.current = series.summary.ceiling;
+	if (displayCeilingRef.current <= 0 || reducedMotionRef.current) displayCeilingRef.current = series.summary.ceiling;
+	frontierSecRef.current = progress.frontierSec ?? null;
+	progressPhaseRef.current = progress.phase;
+	earliestStartRef.current = progress.first;
+	React.useEffect(() => {
+		setPinnedIdx((cur) => cur !== null && cur >= series.days.length ? null : cur);
+		setHoverIdx((cur) => cur !== null && cur >= series.days.length ? null : cur);
+	}, [series.days.length]);
+	const isPinned = pinnedIdx !== null && series.days[pinnedIdx] !== void 0;
+	const pinnedRow = isPinned ? series.days[pinnedIdx] : null;
+	const pinnedActiveSlot = pinnedRow ? pinnedSlot !== null ? pinnedSlot : pinnedRow.peakSlot : null;
+	const canvasFocusIndex = isPinned ? pinnedIdx : hoverIdx;
+	const canvasFocusSlot = isPinned ? pinnedActiveSlot : hoverIdx !== null && series.days[hoverIdx] ? hoverSlot !== null ? hoverSlot : series.days[hoverIdx].peakSlot : null;
+	const canDockRail = stageWidth >= 640;
+	const railWidth = stageWidth >= 900 ? 336 : 304;
+	const loadedRowCount = React.useMemo(() => series.days.filter((d) => !d.isPending && d.total > 0).length, [series.days]);
+	const drawFrame = React.useCallback(() => {
+		const cv = canvasRef.current;
+		if (!cv) return;
+		const ctx = cv.getContext("2d");
+		if (!ctx) return;
+		const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+		const pw = Math.max(1, Math.round(size.w * dpr));
+		const ph = Math.max(1, Math.round(size.h * dpr));
+		if (cv.width !== pw || cv.height !== ph) {
+			cv.width = pw;
+			cv.height = ph;
+		}
+		const effectiveCeiling = displayCeilingRef.current > 0 ? displayCeilingRef.current : series.summary.ceiling;
+		const trailSpanSec = grain === "week" ? 32400 : 2.2 * 3600;
+		layoutRef.current = renderPulsarCanvas({
+			ctx,
+			width: size.w,
+			height: size.h,
+			dpr,
+			days: series.days,
+			ceiling: effectiveCeiling,
+			grain,
+			scale,
+			relief,
+			light: isLight,
+			compact,
+			focusIndex: canvasFocusIndex,
+			focusSlot: canvasFocusSlot,
+			nowSlot,
+			livePulse: pulseRef.current,
+			cursorSec: cursorSecRef.current,
+			cursorTrailSec: trailSpanSec,
+			cursorAlpha: cursorAlphaRef.current,
+			cursorBreath: cursorBreathRef.current,
+			todayStartSec: todayStartSecRef.current
+		});
+	}, [
+		size.w,
+		size.h,
+		series.days,
+		series.summary.ceiling,
+		grain,
+		scale,
+		relief,
+		isLight,
+		compact,
+		canvasFocusIndex,
+		canvasFocusSlot,
+		nowSlot
+	]);
+	React.useEffect(() => {
+		drawFrame();
+	}, [drawFrame]);
+	const drawFrameRef = React.useRef(drawFrame);
+	drawFrameRef.current = drawFrame;
+	const ensureAnimLoop = React.useCallback(() => {
+		if (reducedMotionRef.current || animRafRef.current) return;
+		let last = performance.now();
+		const step = (ts) => {
+			const dt = Math.min(.05, Math.max(.004, (ts - last) / 1e3));
+			last = ts;
+			let keepGoing = false;
+			if (pulseRef.current > .01) {
+				pulseRef.current = Math.max(0, pulseRef.current - dt * 1.65);
+				if (pulseRef.current > .01) keepGoing = true;
+				else pulseRef.current = 0;
+			}
+			const targetC = targetCeilingRef.current;
+			if (displayCeilingRef.current <= 0) displayCeilingRef.current = targetC;
+			else {
+				const diff = targetC - displayCeilingRef.current;
+				if (Math.abs(diff) > Math.max(.15, targetC * .003)) {
+					displayCeilingRef.current += diff * Math.min(1, dt * 7.5);
+					keepGoing = true;
+				} else displayCeilingRef.current = targetC;
+			}
+			if (cursorSecRef.current !== null) {
+				const trailSpanSec = grainRef.current === "week" ? 32400 : 2.2 * 3600;
+				const phase = progressPhaseRef.current;
+				const todayStart = todayStartSecRef.current;
+				const earliest = earliestStartRef.current ?? todayStart - 86400;
+				const frontier = frontierSecRef.current ?? todayStart;
+				const targetSec = phase !== "loading" ? Math.min(frontier, earliest) - trailSpanSec : frontier;
+				const gap = cursorSecRef.current - targetSec;
+				const totalSpan = Math.max(86400, todayStart - earliest);
+				let desiredVel = 0;
+				if (gap > 1) {
+					const minSpeed = grainRef.current === "week" ? 362880 : 129600;
+					const maxSpeed = grainRef.current === "week" ? Math.max(2419200, totalSpan / 2) : Math.max(1728e3, totalSpan / 2.3);
+					desiredVel = Math.min(maxSpeed, Math.max(minSpeed, gap * 2.6));
+				}
+				cursorVelRef.current += (desiredVel - cursorVelRef.current) * Math.min(1, dt * 11);
+				if (gap > 0) {
+					const stepSec = Math.max(0, cursorVelRef.current * dt);
+					cursorSecRef.current = Math.max(targetSec, cursorSecRef.current - stepSec);
+				}
+				cursorBreathRef.current = .5 + .5 * Math.sin(ts * .0075);
+				if (phase !== "loading" && cursorSecRef.current <= targetSec + 60) {
+					cursorAlphaRef.current = Math.max(0, cursorAlphaRef.current - dt * 2.4);
+					if (cursorAlphaRef.current <= .01) {
+						cursorSecRef.current = null;
+						cursorVelRef.current = 0;
+						cursorAlphaRef.current = 0;
+					} else keepGoing = true;
+				} else {
+					cursorAlphaRef.current = Math.min(1, cursorAlphaRef.current + dt * 5);
+					keepGoing = true;
+				}
+			}
+			drawFrameRef.current();
+			if (keepGoing) animRafRef.current = requestAnimationFrame(step);
+			else animRafRef.current = 0;
+		};
+		animRafRef.current = requestAnimationFrame(step);
+	}, []);
+	React.useEffect(() => {
+		if (progress.phase === "idle" && historyDays.length === 0 || progress.probing) {
+			cursorSecRef.current = null;
+			cursorVelRef.current = 0;
+			cursorAlphaRef.current = 0;
+			if (historyDays.length === 0) displayCeilingRef.current = 0;
+			return;
+		}
+		if (reducedMotionRef.current) {
+			cursorSecRef.current = null;
+			cursorAlphaRef.current = 0;
+			return;
+		}
+		if (progress.phase === "loading" && !progress.probing && progress.daysWanted > 0) {
+			if (cursorSecRef.current === null) {
+				const yesterdayEdge = todayStartSecRef.current - 1;
+				const startAnchor = progress.daysDone >= 2 && progress.frontierSec != null ? Math.min(yesterdayEdge, progress.frontierSec) : yesterdayEdge;
+				cursorSecRef.current = startAnchor;
+				cursorVelRef.current = 0;
+				cursorAlphaRef.current = 1;
+			}
+			ensureAnimLoop();
+		} else if (cursorSecRef.current !== null) ensureAnimLoop();
+		else if (Math.abs(targetCeilingRef.current - displayCeilingRef.current) > .5) ensureAnimLoop();
+	}, [
+		progress.phase,
+		progress.probing,
+		progress.daysWanted,
+		progress.daysDone,
+		progress.frontierSec,
+		historyDays.length,
+		ensureAnimLoop
+	]);
+	const triggerLivePulse = React.useCallback(() => {
+		if (reducedMotionRef.current) return;
+		pulseRef.current = 1;
+		ensureAnimLoop();
+	}, [ensureAnimLoop]);
+	React.useEffect(() => {
+		return () => {
+			if (animRafRef.current) {
+				cancelAnimationFrame(animRafRef.current);
+				animRafRef.current = 0;
+			}
+		};
+	}, []);
+	React.useEffect(() => {
+		return observer.subscribeLive((events) => {
+			if (foldEventsIntoToday(events)) {
+				const nowSec = Math.floor(Date.now() / 1e3);
+				setNowSlot(currentSlotForGrain(nowSec, grain));
+				triggerLivePulse();
+			}
+		});
+	}, [
+		observer,
+		grain,
+		foldEventsIntoToday,
+		triggerLivePulse
+	]);
+	React.useEffect(() => {
+		const onKeyDown = (e) => {
+			if (e.metaKey || e.ctrlKey || e.altKey) return;
+			if (isEditableTarget(e.target)) return;
+			if (!isEventInPluginScope(e, wrapRef.current)) return;
+			if (e.key === "Escape") {
+				setPinnedIdx(null);
+				setPinnedSlot(null);
+				setHoverIdx(null);
+				setHoverSlot(null);
+				unclickSuppressIdxRef.current = null;
+				return;
+			}
+			if (e.key === "w") {
+				selectGrain(grain === "week" ? "day" : "week");
+				return;
+			}
+			if (e.key === "ArrowDown" || e.key === "j") {
+				if (series.days.length === 0) return;
+				e.preventDefault();
+				setHoverIdx(null);
+				setPinnedSlot(null);
+				unclickSuppressIdxRef.current = null;
+				setPinnedIdx((cur) => {
+					if (cur === null) return 0;
+					return Math.min(series.days.length - 1, cur + 1);
+				});
+				return;
+			}
+			if (e.key === "ArrowUp" || e.key === "k") {
+				if (series.days.length === 0) return;
+				e.preventDefault();
+				setHoverIdx(null);
+				setPinnedSlot(null);
+				unclickSuppressIdxRef.current = null;
+				setPinnedIdx((cur) => {
+					if (cur === null) return series.days.length - 1;
+					return Math.max(0, cur - 1);
+				});
+				return;
+			}
+			if ((e.key === "ArrowLeft" || e.key === "ArrowRight") && pinnedIdx !== null) {
+				const row = series.days[pinnedIdx];
+				if (!row || row.isPending) return;
+				const dir = e.key === "ArrowLeft" ? -1 : 1;
+				const curSlot = pinnedSlot !== null ? pinnedSlot : row.peakSlot;
+				const nextSlot = findAdjacentActiveSlot(row.counts, curSlot, dir);
+				if (nextSlot !== null) {
+					e.preventDefault();
+					setPinnedSlot(nextSlot);
+					setHoverSlot(nextSlot);
+				}
+			}
+		};
+		window.addEventListener("keydown", onKeyDown);
+		return () => window.removeEventListener("keydown", onKeyDown);
+	}, [
+		series.days,
+		pinnedIdx,
+		pinnedSlot,
+		grain,
+		selectGrain
+	]);
+	const [exportState, setExportState] = React.useState({ status: "idle" });
+	const exportResetTimerRef = React.useRef(null);
+	const mountedRef = React.useRef(true);
+	React.useEffect(() => {
+		mountedRef.current = true;
+		return () => {
+			mountedRef.current = false;
+			if (exportResetTimerRef.current !== null) {
+				window.clearTimeout(exportResetTimerRef.current);
+				exportResetTimerRef.current = null;
+			}
+		};
+	}, []);
+	const handleExportPoster = React.useCallback(async () => {
+		if (exportState.status === "busy" || series.days.length === 0) return;
+		if (exportResetTimerRef.current !== null) {
+			window.clearTimeout(exportResetTimerRef.current);
+			exportResetTimerRef.current = null;
+		}
+		setExportState({ status: "busy" });
+		await new Promise((resolve) => {
+			if (typeof requestAnimationFrame === "function") requestAnimationFrame(() => resolve());
+			else setTimeout(resolve, 0);
+		});
+		try {
+			const windowLabel = (grain === "week" ? WEEK_WINDOW_OPTIONS : DAY_WINDOW_OPTIONS).find((o) => o.id === windowCount)?.label ?? "all";
+			const result = await exportPulsePoster({
+				days: series.days,
+				summary: series.summary,
+				grain,
+				windowLabel,
+				scale,
+				relief,
+				order,
+				light: isLight,
+				redact,
+				nowSlot,
+				relayUrl: observer.getState().relayUrl
+			});
+			triggerBlobDownload(result.blob, result.filename);
+			if (!mountedRef.current) return;
+			setExportState({
+				status: "saved",
+				detail: formatExportBytes(result.bytes)
+			});
+		} catch {
+			if (!mountedRef.current) return;
+			setExportState({ status: "error" });
+		}
+		exportResetTimerRef.current = window.setTimeout(() => {
+			exportResetTimerRef.current = null;
+			if (mountedRef.current) setExportState({ status: "idle" });
+		}, 2600);
+	}, [
+		exportState.status,
+		series.days,
+		series.summary,
+		grain,
+		windowCount,
+		scale,
+		relief,
+		order,
+		isLight,
+		redact,
+		nowSlot,
+		observer
+	]);
+	React.useEffect(() => {
+		const windowOptions = grain === "week" ? WEEK_WINDOW_OPTIONS : DAY_WINDOW_OPTIONS;
+		onControls(/* @__PURE__ */ React.createElement("div", { className: "bv-pul-ctls" }, /* @__PURE__ */ React.createElement("div", {
+			className: "bv-str-seg",
+			role: "group",
+			"aria-label": "Line granularity"
+		}, GRAIN_OPTIONS.map((opt) => /* @__PURE__ */ React.createElement("button", {
+			key: opt.id,
+			type: "button",
+			className: `bv-btn${grain === opt.id ? " on" : ""}`,
+			"aria-pressed": grain === opt.id,
+			title: opt.title,
+			onClick: () => selectGrain(opt.id)
+		}, opt.label))), /* @__PURE__ */ React.createElement("span", {
+			className: "bv-sub-sep",
+			"aria-hidden": true
+		}), /* @__PURE__ */ React.createElement("div", {
+			className: "bv-str-seg",
+			role: "group",
+			"aria-label": grain === "week" ? "Week window" : "Day window"
+		}, windowOptions.map((opt) => /* @__PURE__ */ React.createElement("button", {
+			key: opt.id,
+			type: "button",
+			className: `bv-btn${windowCount === opt.id ? " on" : ""}`,
+			"aria-pressed": windowCount === opt.id,
+			title: opt.title,
+			onClick: () => setWindowCount(opt.id)
+		}, opt.label))), /* @__PURE__ */ React.createElement("span", {
+			className: "bv-sub-sep",
+			"aria-hidden": true
+		}), /* @__PURE__ */ React.createElement("div", {
+			className: "bv-str-seg",
+			role: "group",
+			"aria-label": "Amplitude scale"
+		}, SCALE_OPTIONS.map((opt) => /* @__PURE__ */ React.createElement("button", {
+			key: opt.id,
+			type: "button",
+			className: `bv-btn${scale === opt.id ? " on" : ""}`,
+			"aria-pressed": scale === opt.id,
+			title: opt.title,
+			onClick: () => setScale(opt.id)
+		}, opt.label))), /* @__PURE__ */ React.createElement("label", {
+			className: "bv-pul-slider-wrap",
+			title: "Adjust mountain peak relief / overlap"
+		}, /* @__PURE__ */ React.createElement("span", { className: "bv-pul-slider-lbl" }, "Relief"), /* @__PURE__ */ React.createElement("input", {
+			type: "range",
+			className: "bv-pul-slider",
+			min: 2,
+			max: 12,
+			step: .2,
+			value: relief,
+			"aria-label": "Peak relief",
+			onChange: (e) => setRelief(Number(e.target.value))
+		}), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-slider-val" }, relief.toFixed(1), "×")), /* @__PURE__ */ React.createElement("button", {
+			type: "button",
+			className: "bv-btn",
+			title: "Flip chronological stack order",
+			onClick: () => setOrder((cur) => cur === "newest-front" ? "oldest-front" : "newest-front")
+		}, order === "newest-front" ? "Newest ↓" : "Oldest ↓"), /* @__PURE__ */ React.createElement("span", {
+			className: "bv-sub-sep",
+			"aria-hidden": true
+		}), /* @__PURE__ */ React.createElement("button", {
+			type: "button",
+			className: `bv-btn${redact ? " on" : ""}`,
+			"aria-pressed": redact,
+			onClick: toggleRedact,
+			title: "Public mode: pseudonymize channel names and voices for safe sharing and screenshots"
+		}, "Public"), /* @__PURE__ */ React.createElement("button", {
+			type: "button",
+			className: `bv-btn${exportState.status === "saved" ? " on" : ""}`,
+			disabled: exportState.status === "busy" || series.days.length === 0,
+			onClick: handleExportPoster,
+			title: "Export current view as an optimized 3:4 poster PNG (1800×2400, 300 DPI)"
+		}, exportState.status === "busy" ? "Exporting…" : exportState.status === "saved" ? `Saved · ${exportState.detail}` : exportState.status === "error" ? "Export failed" : "Export")));
+		return () => onControls(null);
+	}, [
+		onControls,
+		grain,
+		selectGrain,
+		windowCount,
+		scale,
+		relief,
+		order,
+		redact,
+		toggleRedact,
+		exportState,
+		series.days.length,
+		handleExportPoster
+	]);
+	const handlePointerMove = (e) => {
+		const cv = canvasRef.current;
+		if (!cv || series.days.length === 0) return;
+		const rect = cv.getBoundingClientRect();
+		const x = e.clientX - rect.left;
+		const y = e.clientY - rect.top;
+		const layout = layoutRef.current ?? computePulsarLayout(size.w, size.h, series.days.length, relief, compact);
+		const hit = hitTestPulsar(x, y, series.days, series.summary.ceiling, scale, layout);
+		if (!hit) {
+			unclickSuppressIdxRef.current = null;
+			setHoverIdx(null);
+			setHoverSlot(null);
+			return;
+		}
+		if (unclickSuppressIdxRef.current !== null) {
+			if (hit.dayIndex === unclickSuppressIdxRef.current) return;
+			unclickSuppressIdxRef.current = null;
+		}
+		setHoverIdx(hit.dayIndex);
+		setHoverSlot(hit.slot);
+	};
+	const handlePointerClick = (e) => {
+		const cv = canvasRef.current;
+		if (!cv || series.days.length === 0) return;
+		const rect = cv.getBoundingClientRect();
+		const x = e.clientX - rect.left;
+		const y = e.clientY - rect.top;
+		const layout = layoutRef.current ?? computePulsarLayout(size.w, size.h, series.days.length, relief, compact);
+		const hit = hitTestPulsar(x, y, series.days, series.summary.ceiling, scale, layout);
+		if (!hit) {
+			unclickSuppressIdxRef.current = null;
+			setPinnedIdx(null);
+			setPinnedSlot(null);
+			setHoverIdx(null);
+			setHoverSlot(null);
+			return;
+		}
+		if (pinnedIdx === hit.dayIndex) {
+			unclickSuppressIdxRef.current = hit.dayIndex;
+			setPinnedIdx(null);
+			setPinnedSlot(null);
+			setHoverIdx(null);
+			setHoverSlot(null);
+			return;
+		}
+		unclickSuppressIdxRef.current = null;
+		setPinnedIdx(hit.dayIndex);
+		setPinnedSlot(hit.slot);
+		setHoverIdx(hit.dayIndex);
+		setHoverSlot(hit.slot);
+	};
+	const handlePointerLeave = () => {
+		unclickSuppressIdxRef.current = null;
+		setHoverIdx(null);
+		setHoverSlot(null);
+	};
+	const isLoadingHistory = progress.phase === "loading";
+	const isEmpty = series.days.length === 0 || series.days.length === 1 && series.summary.totalMessages === 0 && (isLoadingHistory || todayLoading);
+	const unitLabel = grain === "week" ? series.summary.rowCount === 1 ? "week" : "weeks" : series.summary.rowCount === 1 ? "day" : "days";
+	return /* @__PURE__ */ React.createElement("div", {
+		className: `art-stage bv-pul-stage${canDockRail && isPinned ? " has-rail" : ""}${stageWidth < 900 ? " rail-mid" : ""}`,
+		style: { ["--pul-rail-w"]: `${railWidth}px` },
+		ref: wrapRef
+	}, /* @__PURE__ */ React.createElement("div", {
+		className: "bv-pul-main",
+		ref: mainRef
+	}, /* @__PURE__ */ React.createElement("canvas", {
+		ref: canvasRef,
+		className: "art-canvas bv-pul-canvas",
+		role: "img",
+		"aria-label": `Pulse ${grain === "week" ? "weekly" : "daily"} ridgeline across ${series.summary.rowCount} ${unitLabel}`,
+		onPointerMove: handlePointerMove,
+		onClick: handlePointerClick,
+		onPointerLeave: handlePointerLeave
+	}), /* @__PURE__ */ React.createElement("div", {
+		className: "bv-pul-header",
+		"aria-live": "off"
+	}, /* @__PURE__ */ React.createElement("div", { className: "bv-pul-title-row" }, /* @__PURE__ */ React.createElement("span", { className: "bv-pul-kicker" }, "PULSE"), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-meta" }, series.summary.dateRangeLabel), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-meta" }, /* @__PURE__ */ React.createElement("strong", null, series.summary.rowCount), " ", unitLabel), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-meta" }, /* @__PURE__ */ React.createElement("strong", null, series.summary.totalMessages.toLocaleString()), " msgs"), redact && /* @__PURE__ */ React.createElement("span", { className: "bv-pul-redact-badge" }, "Public mode · redacted"), isLoadingHistory && /* @__PURE__ */ React.createElement("span", { className: "bv-pul-status" }, progress.probing ? "probing history…" : (() => {
+		const frontierLabel = progress.frontierSec != null ? (/* @__PURE__ */ new Date(progress.frontierSec * 1e3)).toLocaleDateString("en-US", {
+			month: "short",
+			day: "numeric"
+		}) : "";
+		const evCount = progress.eventsFetched ?? 0;
+		const evSuffix = evCount > 0 ? ` · ${evCount.toLocaleString()} read` : "";
+		return `scanning ${frontierLabel ? `${frontierLabel} · ` : ""}${progress.daysDone}/${Math.max(progress.daysDone, progress.daysWanted)}d${evSuffix}`;
+	})()), progress.phase === "failed" && /* @__PURE__ */ React.createElement("span", { className: "bv-pul-status err" }, progress.error ?? "Backfill interrupted", " ", /* @__PURE__ */ React.createElement("button", {
+		type: "button",
+		className: "bv-btn",
+		style: {
+			marginLeft: 6,
+			padding: "1px 6px",
+			fontSize: 10
+		},
+		onClick: () => void dayHistory.ensure()
+	}, "Retry")))), !canDockRail && isPinned && pinnedRow && pinnedIdx !== null && pinnedActiveSlot !== null && /* @__PURE__ */ React.createElement(PulsarInspector, {
+		row: pinnedRow,
+		rowIndex: pinnedIdx,
+		allRows: series.days,
+		activeSlot: pinnedActiveSlot,
+		grain,
+		scale,
+		ceiling: series.summary.ceiling,
+		loadedRowCount,
+		isPinned: true,
+		redact,
+		observer,
+		onSelectSlot: (slot) => {
+			setPinnedSlot(slot);
+			setHoverSlot(slot);
+		},
+		onUnpin: () => {
+			unclickSuppressIdxRef.current = pinnedIdx;
+			setPinnedIdx(null);
+			setPinnedSlot(null);
+			setHoverIdx(null);
+			setHoverSlot(null);
+		}
+	}), isEmpty && /* @__PURE__ */ React.createElement("div", {
+		className: "bv-pul-empty",
+		role: "status"
+	}, /* @__PURE__ */ React.createElement("div", { className: "bv-pul-empty-line" }), /* @__PURE__ */ React.createElement("div", { className: "bv-pul-empty-copy" }, isLoadingHistory || todayLoading ? grain === "week" ? "Reading weekly relay pulses…" : "Reading daily relay pulses…" : "Waiting for kind 9 messages on the relay…")), /* @__PURE__ */ React.createElement(NostrCard, {
+		title: grain === "week" ? "kind 9 · weekly 5m pulse" : "kind 9 · daily 5m pulse",
+		tag: grain === "week" ? "kind 9 · 1 week / line (5m buckets, Sun–Sat)" : "kind 9 · 1 day / line (5m buckets)",
+		kinds: [{
+			kind: 9,
+			name: "Chat messages",
+			note: grain === "week" ? "2,016 five-minute buckets per calendar week (Sun → Sat)" : "288 five-minute buckets per day"
+		}]
+	})), canDockRail && /* @__PURE__ */ React.createElement("div", {
+		className: `bv-pul-rail${isPinned ? " open" : ""}`,
+		"aria-hidden": !isPinned
+	}, isPinned && pinnedRow && pinnedIdx !== null && pinnedActiveSlot !== null && /* @__PURE__ */ React.createElement("div", {
+		className: "bv-pul-rail-inner",
+		key: pinnedRow.start
+	}, /* @__PURE__ */ React.createElement(PulsarInspector, {
+		docked: true,
+		row: pinnedRow,
+		rowIndex: pinnedIdx,
+		allRows: series.days,
+		activeSlot: pinnedActiveSlot,
+		grain,
+		scale,
+		ceiling: series.summary.ceiling,
+		loadedRowCount,
+		isPinned: true,
+		redact,
+		observer,
+		onSelectSlot: (slot) => {
+			setPinnedSlot(slot);
+			setHoverSlot(slot);
+		},
+		onUnpin: () => {
+			unclickSuppressIdxRef.current = pinnedIdx;
+			setPinnedIdx(null);
+			setPinnedSlot(null);
+			setHoverIdx(null);
+			setHoverSlot(null);
+		}
+	}))));
+}
 // src/gallery/thumbnails.tsx
 function animClass(motion, cls) {
 	return motion === "subtle" ? cls : "";
@@ -19248,6 +24335,281 @@ function StreamThumbnail({ active, motion }) {
 		fillOpacity: "0.86"
 	}))));
 }
+/**
+* 06 · Pulsar — Watch-sized gesture
+* Stacked Unknown Pleasures (CP 1919) daily ridgelines with painter's-order opaque
+* occlusion fills and crisp horizontal baseline shoulders.
+*/
+function PulsarThumbnail({ active, motion }) {
+	const breatheA = animClass(motion, "bv-gal-pul-a");
+	const breatheB = animClass(motion, "bv-gal-pul-b");
+	const beaconCls = animClass(motion, "bv-gal-pul-beacon");
+	const ridges = [
+		{
+			y: 28,
+			h: [
+				0,
+				0,
+				1,
+				4,
+				8,
+				12,
+				7,
+				10,
+				5,
+				2,
+				1,
+				0,
+				0
+			]
+		},
+		{
+			y: 35,
+			h: [
+				0,
+				0,
+				2,
+				5,
+				11,
+				15,
+				9,
+				6,
+				8,
+				3,
+				1,
+				0,
+				0
+			]
+		},
+		{
+			y: 42,
+			h: [
+				0,
+				0,
+				1,
+				2,
+				4,
+				3,
+				5,
+				2,
+				1,
+				1,
+				0,
+				0,
+				0
+			],
+			weekend: true
+		},
+		{
+			y: 49,
+			h: [
+				0,
+				0,
+				0,
+				1,
+				3,
+				4,
+				2,
+				3,
+				1,
+				0,
+				0,
+				0,
+				0
+			],
+			weekend: true
+		},
+		{
+			y: 56,
+			h: [
+				0,
+				0,
+				1,
+				6,
+				13,
+				10,
+				16,
+				11,
+				7,
+				3,
+				1,
+				0,
+				0
+			]
+		},
+		{
+			y: 63,
+			h: [
+				0,
+				0,
+				2,
+				8,
+				15,
+				19,
+				12,
+				14,
+				6,
+				3,
+				1,
+				0,
+				0
+			]
+		},
+		{
+			y: 70,
+			h: [
+				0,
+				0,
+				1,
+				5,
+				12,
+				16,
+				20,
+				9,
+				11,
+				4,
+				1,
+				0,
+				0
+			]
+		},
+		{
+			y: 77,
+			h: [
+				0,
+				0,
+				1,
+				7,
+				14,
+				11,
+				15,
+				13,
+				8,
+				3,
+				1,
+				0,
+				0
+			]
+		},
+		{
+			y: 84,
+			h: [
+				0,
+				0,
+				1,
+				2,
+				4,
+				5,
+				3,
+				4,
+				2,
+				1,
+				0,
+				0,
+				0
+			],
+			weekend: true
+		},
+		{
+			y: 91,
+			h: [
+				0,
+				0,
+				1,
+				6,
+				11,
+				14,
+				10,
+				12,
+				7,
+				2,
+				1,
+				0,
+				0
+			]
+		},
+		{
+			y: 98,
+			h: [
+				0,
+				0,
+				2,
+				7,
+				12,
+				16,
+				11,
+				8,
+				4,
+				1,
+				0,
+				0,
+				0
+			]
+		}
+	];
+	const x0 = 16;
+	const x1 = 104;
+	const stepX = 88 / 12;
+	const buildPaths = (yBase, heights) => {
+		const pts = heights.map((h, i) => [x0 + i * stepX, yBase - h]);
+		let d = `M${pts[0][0].toFixed(1)},${pts[0][1].toFixed(1)}`;
+		for (let i = 1; i < pts.length - 1; i++) {
+			const mx = ((pts[i][0] + pts[i + 1][0]) * .5).toFixed(1);
+			const my = ((pts[i][1] + pts[i + 1][1]) * .5).toFixed(1);
+			d += ` Q${pts[i][0].toFixed(1)},${pts[i][1].toFixed(1)} ${mx},${my}`;
+		}
+		const last = pts[pts.length - 1];
+		d += ` L${last[0].toFixed(1)},${last[1].toFixed(1)}`;
+		const fill = `${d} L${x1.toFixed(1)},${(yBase + 2).toFixed(1)} L${x0.toFixed(1)},${(yBase + 2).toFixed(1)} Z`;
+		return {
+			stroke: d,
+			fill
+		};
+	};
+	return /* @__PURE__ */ React.createElement("svg", {
+		className: "bv-gal-svg",
+		viewBox: "0 0 120 120",
+		"data-active": active ? "true" : "false",
+		role: "img",
+		"aria-label": "Pulse miniature: stacked weekly ridgelines with hidden-line occlusion"
+	}, /* @__PURE__ */ React.createElement("line", {
+		x1: "60",
+		y1: "16",
+		x2: "60",
+		y2: "104",
+		stroke: "var(--gal-ink)",
+		strokeOpacity: "0.1",
+		strokeWidth: "0.6",
+		strokeDasharray: "1.5 2.5"
+	}), ridges.map((r, idx) => {
+		const { stroke, fill } = buildPaths(r.y, r.h);
+		const isFront = idx === ridges.length - 1;
+		const motionCls = idx === 6 ? breatheA : isFront ? breatheB : "";
+		return /* @__PURE__ */ React.createElement("g", {
+			key: r.y,
+			className: motionCls
+		}, /* @__PURE__ */ React.createElement("path", {
+			d: fill,
+			fill: "var(--gal-face)",
+			stroke: "none"
+		}), /* @__PURE__ */ React.createElement("path", {
+			d: stroke,
+			fill: "none",
+			stroke: "var(--gal-ink)",
+			strokeOpacity: isFront ? .96 : r.weekend ? .52 : .84,
+			strokeWidth: isFront ? 1.2 : r.weekend ? .85 : 1,
+			strokeLinejoin: "round",
+			strokeLinecap: "round"
+		}));
+	}), /* @__PURE__ */ React.createElement("circle", {
+		cx: 67.33333333333333.toFixed(1),
+		cy: 90 .toFixed(1),
+		r: "2.1",
+		fill: "var(--gal-agent)",
+		fillOpacity: active ? .95 : .45,
+		className: beaconCls
+	}));
+}
 // src/gallery/types.ts
 /** Identity helper that preserves literal types while enforcing VizDefinition. */
 function defineViz(viz) {
@@ -19365,6 +24727,21 @@ var VIZ_REGISTRY = [
 			onControls
 		}),
 		showLogo: false
+	}),
+	defineViz({
+		id: "pulse",
+		title: "Pulse",
+		subtitle: "Buzz community relay messages stacked by week or day",
+		cadence: "Live + 24h",
+		requires: ["live", "dayHistory"],
+		thumbnailSpec: {
+			motion: "subtle",
+			aspectRatio: "1/1",
+			caption: "Stacked Unknown Pleasures ridgelines where each row is a week (Sun–Sat) of 5-minute relay activity"
+		},
+		Thumbnail: PulsarThumbnail,
+		Component: (props) => /* @__PURE__ */ React.createElement(PulsarVignette, props),
+		showLogo: true
 	})
 ];
 function getVizById(id) {

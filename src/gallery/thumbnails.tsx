@@ -646,3 +646,99 @@ export function StreamThumbnail({ active, motion }: VizThumbnailProps) {
     </svg>
   );
 }
+
+/**
+ * 06 · Pulsar — Watch-sized gesture
+ * Stacked Unknown Pleasures (CP 1919) daily ridgelines with painter's-order opaque
+ * occlusion fills and crisp horizontal baseline shoulders.
+ */
+export function PulsarThumbnail({ active, motion }: VizThumbnailProps) {
+  const breatheA = animClass(motion, "bv-gal-pul-a");
+  const breatheB = animClass(motion, "bv-gal-pul-b");
+  const beaconCls = animClass(motion, "bv-gal-pul-beacon");
+
+  // 11 daily profiles across 13 sampled x-stations (x: 16..104); heights in SVG units.
+  const ridges: readonly { y: number; h: readonly number[]; weekend?: boolean }[] = [
+    { y: 28, h: [0, 0, 1, 4, 8, 12, 7, 10, 5, 2, 1, 0, 0] },
+    { y: 35, h: [0, 0, 2, 5, 11, 15, 9, 6, 8, 3, 1, 0, 0] },
+    { y: 42, h: [0, 0, 1, 2, 4, 3, 5, 2, 1, 1, 0, 0, 0], weekend: true },
+    { y: 49, h: [0, 0, 0, 1, 3, 4, 2, 3, 1, 0, 0, 0, 0], weekend: true },
+    { y: 56, h: [0, 0, 1, 6, 13, 10, 16, 11, 7, 3, 1, 0, 0] },
+    { y: 63, h: [0, 0, 2, 8, 15, 19, 12, 14, 6, 3, 1, 0, 0] },
+    { y: 70, h: [0, 0, 1, 5, 12, 16, 20, 9, 11, 4, 1, 0, 0] },
+    { y: 77, h: [0, 0, 1, 7, 14, 11, 15, 13, 8, 3, 1, 0, 0] },
+    { y: 84, h: [0, 0, 1, 2, 4, 5, 3, 4, 2, 1, 0, 0, 0], weekend: true },
+    { y: 91, h: [0, 0, 1, 6, 11, 14, 10, 12, 7, 2, 1, 0, 0] },
+    { y: 98, h: [0, 0, 2, 7, 12, 16, 11, 8, 4, 1, 0, 0, 0] },
+  ];
+
+  const x0 = 16;
+  const x1 = 104;
+  const stepX = (x1 - x0) / 12;
+
+  const buildPaths = (yBase: number, heights: readonly number[]) => {
+    const pts = heights.map((h, i) => [x0 + i * stepX, yBase - h] as const);
+    let d = `M${pts[0][0].toFixed(1)},${pts[0][1].toFixed(1)}`;
+    for (let i = 1; i < pts.length - 1; i++) {
+      const mx = ((pts[i][0] + pts[i + 1][0]) * 0.5).toFixed(1);
+      const my = ((pts[i][1] + pts[i + 1][1]) * 0.5).toFixed(1);
+      d += ` Q${pts[i][0].toFixed(1)},${pts[i][1].toFixed(1)} ${mx},${my}`;
+    }
+    const last = pts[pts.length - 1];
+    d += ` L${last[0].toFixed(1)},${last[1].toFixed(1)}`;
+    const fill = `${d} L${x1.toFixed(1)},${(yBase + 2).toFixed(1)} L${x0.toFixed(1)},${(yBase + 2).toFixed(1)} Z`;
+    return { stroke: d, fill };
+  };
+
+  return (
+    <svg
+      className="bv-gal-svg"
+      viewBox="0 0 120 120"
+      data-active={active ? "true" : "false"}
+      role="img"
+      aria-label="Pulse miniature: stacked weekly ridgelines with hidden-line occlusion"
+    >
+      {/* Subtle noon centerline */}
+      <line
+        x1="60"
+        y1="16"
+        x2="60"
+        y2="104"
+        stroke="var(--gal-ink)"
+        strokeOpacity="0.1"
+        strokeWidth="0.6"
+        strokeDasharray="1.5 2.5"
+      />
+
+      {ridges.map((r, idx) => {
+        const { stroke, fill } = buildPaths(r.y, r.h);
+        const isFront = idx === ridges.length - 1;
+        const motionCls = idx === 6 ? breatheA : isFront ? breatheB : "";
+        return (
+          <g key={r.y} className={motionCls}>
+            <path d={fill} fill="var(--gal-face)" stroke="none" />
+            <path
+              d={stroke}
+              fill="none"
+              stroke="var(--gal-ink)"
+              strokeOpacity={isFront ? 0.96 : r.weekend ? 0.52 : 0.84}
+              strokeWidth={isFront ? 1.2 : r.weekend ? 0.85 : 1.0}
+              strokeLinejoin="round"
+              strokeLinecap="round"
+            />
+          </g>
+        );
+      })}
+
+      {/* Live pulse pip on Today's frontmost ridge */}
+      <circle
+        cx={(x0 + 7 * stepX).toFixed(1)}
+        cy={(98 - 8).toFixed(1)}
+        r="2.1"
+        fill="var(--gal-agent)"
+        fillOpacity={active ? 0.95 : 0.45}
+        className={beaconCls}
+      />
+    </svg>
+  );
+}

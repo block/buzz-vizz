@@ -1,5 +1,5 @@
 import * as React from "react";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { apply, inject } from "./index";
 import workerSource from "./firehose-worker.cjs?raw";
@@ -1212,6 +1212,7 @@ describe("xyz.block.buzz-vizz", () => {
       "coronagraph",
       "presence",
       "trace",
+      "pulse",
     ]);
     expect(() => validateVizRegistry(VIZ_REGISTRY)).not.toThrow();
 
@@ -2716,6 +2717,1085 @@ describe("xyz.block.buzz-vizz", () => {
       expect(emitted.some((m) => m.type === "status" && m.status === "offline")).toBe(true);
     } finally {
       if (cmdHandler) await Promise.resolve(cmdHandler({ cmd: "unpair" }));
+    }
+  });
+
+  it("22. Pulsar model & renderer compute Unknown Pleasures weekly/daily 5m ridgelines, scaling, and 2D occlusion hit-testing", async () => {
+    setupDomMocks();
+    const {
+      buildPulsarSeries,
+      DAY_SLOTS,
+      formatSlotRange,
+      normalizeAmplitude,
+      pickMarginLabelIndices,
+      sampleRidgeProfile,
+      WEEK_SLOTS,
+    } = await import("./art-pulsar-model");
+    const {
+      computePulsarLayout,
+      hitTestPulsar,
+      renderPulsarCanvas,
+      slotToX,
+    } = await import("./art-pulsar-renderer");
+    const { midnight } = await import("./art-drafting-lib");
+    const { FINE_SLOTS, SLOTS } = await import("./art-drafting-history");
+
+    // 1. Raw jagged profile (sigma=0) & optional Gaussian smoothing + normalization invariants
+    const spike = new Uint16Array(FINE_SLOTS);
+    spike[144] = 100;
+    const rawProfile = sampleRidgeProfile(spike, 0);
+    expect(rawProfile[144]).toBe(100);
+    expect(rawProfile[143]).toBe(0);
+    expect(rawProfile[145]).toBe(0);
+
+    const smoothed = sampleRidgeProfile(spike, 1.5);
+    expect(smoothed[144]).toBeGreaterThan(smoothed[143]);
+    expect(smoothed[143]).toBeCloseTo(smoothed[145], 4);
+    expect(smoothed[143]).toBeGreaterThan(smoothed[142]);
+    expect(smoothed[0]).toBe(0);
+    const totalMass = Array.from(smoothed).reduce((acc, v) => acc + v, 0);
+    expect(totalMass).toBeCloseTo(100, 1);
+
+    expect(normalizeAmplitude(0, 100, "sqrt")).toBe(0);
+    expect(normalizeAmplitude(25, 100, "sqrt")).toBeCloseTo(0.5, 4);
+    expect(normalizeAmplitude(25, 100, "linear")).toBeCloseTo(0.25, 4);
+    expect(normalizeAmplitude(25, 100, "peak")).toBeLessThan(0.25);
+    expect(normalizeAmplitude(100, 100, "peak")).toBeCloseTo(1, 4);
+    expect(normalizeAmplitude(25, 100, "log")).toBeGreaterThan(0.25);
+    expect(formatSlotRange(144, "day")).toBe("12:00–12:05");
+    expect(formatSlotRange(3 * DAY_SLOTS + 144, "week")).toBe("Wed 12:00–12:05");
+
+    // 2. Build series with 40 historical days + Today across both Week (default, 2016 5m buckets) and Day (288 5m buckets)
+    const nowSec = Math.floor(new Date(2026, 11, 4, 14, 20, 0).getTime() / 1000);
+    const todayStart = midnight(nowSec);
+    const historyDays = Array.from({ length: 40 }, (_, i) => {
+      const start = midnight(nowSec, 40 - i);
+      const human = new Uint16Array(SLOTS);
+      const agent = new Uint16Array(SLOTS);
+      const human5m = new Uint16Array(FINE_SLOTS);
+      const agent5m = new Uint16Array(FINE_SLOTS);
+      human[40 + (i % 12)] = 10 + i;
+      agent[52] = 20 + i * 2;
+      human5m[(40 + (i % 12)) * 3 + 1] = 10 + i;
+      agent5m[52 * 3 + 2] = 20 + i * 2;
+      return {
+        start,
+        human,
+        agent,
+        human5m,
+        agent5m,
+        total: 30 + i * 3,
+        humans: [1, 2],
+        agents: [3],
+      };
+    });
+    const todayHuman = new Uint16Array(SLOTS);
+    const todayAgent = new Uint16Array(SLOTS);
+    const todayHuman5m = new Uint16Array(FINE_SLOTS);
+    const todayAgent5m = new Uint16Array(FINE_SLOTS);
+    todayHuman[56] = 15;
+    todayAgent[56] = 45;
+    todayHuman5m[169] = 15;
+    todayAgent5m[169] = 45;
+    const todayRow = {
+      start: todayStart,
+      human: todayHuman,
+      agent: todayAgent,
+      human5m: todayHuman5m,
+      agent5m: todayAgent5m,
+      total: 60,
+      humans: [1],
+      agents: [2, 3],
+    };
+
+    // Default week grain: Sun -> Sat, 2,016 five-minute buckets, This Week at front
+    const sWeek = buildPulsarSeries({
+      historyDays,
+      todayRow,
+      nowSec,
+      grain: "week",
+      windowCount: 0,
+      order: "newest-front",
+    });
+    expect(sWeek.days.length).toBeGreaterThanOrEqual(6);
+    expect(sWeek.days[0].slotCount).toBe(WEEK_SLOTS);
+    expect(WEEK_SLOTS).toBe(2016);
+    expect(sWeek.days[sWeek.days.length - 1].isCurrent).toBe(true);
+    expect(sWeek.days[0].start).toBeLessThan(sWeek.days[sWeek.days.length - 1].start);
+    expect(sWeek.summary.grain).toBe("week");
+    expect(sWeek.summary.rowCount).toBe(sWeek.days.length);
+
+    // Scaffolding with earliestStartSec creates flat pending baseline rows back to the earliest probed date
+    const earliestProbed = midnight(nowSec, 90);
+    const sScaffold = buildPulsarSeries({
+      historyDays: [],
+      todayRow,
+      earliestStartSec: earliestProbed,
+      nowSec,
+      grain: "week",
+      windowCount: 0,
+      order: "newest-front",
+    });
+    expect(sScaffold.days.length).toBeGreaterThanOrEqual(13);
+    expect(sScaffold.days[0].isPending).toBe(true);
+    expect(sScaffold.days[sScaffold.days.length - 1].isCurrent).toBe(true);
+    expect(sScaffold.days[sScaffold.days.length - 1].isPending).toBe(false);
+
+    // Day grain: 288 five-minute buckets, slice to 30d window and flip order
+    const s30 = buildPulsarSeries({
+      historyDays,
+      todayRow,
+      nowSec,
+      grain: "day",
+      windowDays: 30,
+      order: "newest-front",
+    });
+    expect(s30.days).toHaveLength(30);
+    expect(s30.days[0].slotCount).toBe(DAY_SLOTS);
+    expect(s30.days[s30.days.length - 1].isCurrent).toBe(true);
+    expect(s30.days[s30.days.length - 1].profile[169]).toBe(60);
+    expect(s30.days[0].start).toBeLessThan(s30.days[s30.days.length - 1].start);
+    expect(s30.summary.dayCount).toBe(30);
+    expect(s30.summary.ceiling).toBeGreaterThan(0);
+
+    const sOldest = buildPulsarSeries({
+      historyDays,
+      todayRow,
+      nowSec,
+      grain: "day",
+      windowDays: 30,
+      order: "oldest-front",
+    });
+    expect(sOldest.days[0].isCurrent).toBe(true);
+
+    // 3. Margin labels never crowd and always preserve current row
+    const labels = pickMarginLabelIndices(s30.days, 12, 22);
+    expect(labels.has(s30.days.length - 1)).toBe(true);
+    expect(labels.size).toBeGreaterThan(2);
+
+    // 4. Pure 2D canvas rendering across dark & light themes, weekly & daily grains
+    const ctx = makeCanvasCtxMock() as unknown as CanvasRenderingContext2D;
+    const weekLayout = renderPulsarCanvas({
+      ctx,
+      width: 900,
+      height: 680,
+      dpr: 2,
+      days: sScaffold.days,
+      ceiling: sScaffold.summary.ceiling,
+      grain: "week",
+      scale: "linear",
+      relief: 4.6,
+      light: false,
+      compact: false,
+      focusIndex: sScaffold.days.length - 1,
+      focusSlot: 5 * DAY_SLOTS + 169,
+      nowSlot: 5 * DAY_SLOTS + 169,
+      livePulse: 0.6,
+      cursorSec: todayStart - 3 * 86400,
+      cursorTrailSec: 9 * 3600,
+      cursorAlpha: 0.95,
+      cursorBreath: 0.5,
+      todayStartSec: todayStart,
+    });
+    expect(weekLayout.plotRight).toBeGreaterThan(weekLayout.plotLeft);
+    expect(sScaffold.days[0].dayEnds).toHaveLength(7);
+    expect(sScaffold.days[0].dayEnds[0]).toBeGreaterThan(sScaffold.days[0].dayStarts[0]);
+    const weekTexts = (ctx.fillText as ReturnType<typeof vi.fn>).mock.calls.map((c: unknown[]) => String(c[0]));
+    expect(weekTexts).toContain("FRI 14:05");
+    expect(weekTexts).not.toContain("FRI");
+    (ctx.fillText as ReturnType<typeof vi.fn>).mockClear();
+    (ctx.arc as ReturnType<typeof vi.fn>).mockClear();
+
+    const layout = renderPulsarCanvas({
+      ctx,
+      width: 900,
+      height: 680,
+      dpr: 2,
+      days: s30.days,
+      ceiling: s30.summary.ceiling,
+      grain: "day",
+      scale: "peak",
+      relief: 4.6,
+      light: false,
+      compact: false,
+      focusIndex: 29,
+      focusSlot: 169,
+      nowSlot: 169,
+      livePulse: 0.6,
+    });
+    expect(layout.plotRight).toBeGreaterThan(layout.plotLeft);
+    const dayTexts = (ctx.fillText as ReturnType<typeof vi.fn>).mock.calls.map((c: unknown[]) => String(c[0]));
+    expect(dayTexts).toContain("14:05");
+    // No weekend micro-dots next to date labels; all non-current ridges share the same stroke style
+    const marginDotArcs = (ctx.arc as ReturnType<typeof vi.fn>).mock.calls.filter(
+      (c: unknown[]) => Number(c[0]) < layout.plotLeft,
+    );
+    expect(marginDotArcs).toHaveLength(0);
+
+    renderPulsarCanvas({
+      ctx,
+      width: 380,
+      height: 520,
+      dpr: 1,
+      days: sOldest.days,
+      ceiling: sOldest.summary.ceiling,
+      grain: "day",
+      scale: "log",
+      relief: 5.0,
+      light: true,
+      compact: true,
+      focusIndex: 0,
+      focusSlot: 144,
+      nowSlot: 169,
+      livePulse: 0,
+    });
+
+    const todayIdx = s30.days.length - 1;
+    const todayBaseY = layout.topY + todayIdx * layout.rowStep;
+    const hitToday = hitTestPulsar(
+      slotToX(169, layout, DAY_SLOTS),
+      todayBaseY - 4,
+      s30.days,
+      s30.summary.ceiling,
+      "linear",
+      layout,
+    );
+    expect(hitToday).not.toBeNull();
+    expect(hitToday!.dayIndex).toBe(todayIdx);
+    expect(hitToday!.slot).toBe(169);
+    expect(computePulsarLayout(380, 500, 80, 4.6, true).compact).toBe(true);
+
+    // Tight CP 1919 baseline pitch & generous bottom footer clearance on wide desktop and side-panel viewports
+    const desktopLayout = computePulsarLayout(1440, 820, 24, 7.0, false);
+    const desktopPlotW = desktopLayout.plotRight - desktopLayout.plotLeft;
+    expect(desktopPlotW).toBeLessThanOrEqual(1440 * 0.72);
+    expect(desktopLayout.rowStep).toBeLessThanOrEqual(14);
+    expect(desktopLayout.rowStep / desktopPlotW).toBeLessThanOrEqual(0.025);
+    expect(820 - desktopLayout.bottomY).toBeGreaterThanOrEqual(80);
+
+    // Full multi-month stack fills the 3:4 portrait aspect ratio cleanly
+    const fullPortraitLayout = computePulsarLayout(1440, 820, 60, 7.0, false);
+    const fullPlotW = fullPortraitLayout.plotRight - fullPortraitLayout.plotLeft;
+    const fullStackH = fullPortraitLayout.bottomY - fullPortraitLayout.topY;
+    expect(fullPlotW / Math.max(1, fullStackH)).toBeLessThan(0.95);
+
+    // Tall narrow viewport still caps plot width as a percentage of view width
+    const tallLayout = computePulsarLayout(720, 1200, 24, 7.0, true);
+    expect(tallLayout.plotRight - tallLayout.plotLeft).toBeLessThanOrEqual(720 * 0.72);
+    expect(tallLayout.rowStep).toBeLessThanOrEqual(14);
+
+    // Edge case: very few rows still maintains a readable plot width without stretching across the screen
+    const fewRowsLayout = computePulsarLayout(1200, 700, 3, 7.0, false);
+    const fewW = fewRowsLayout.plotRight - fewRowsLayout.plotLeft;
+    expect(fewW).toBeGreaterThanOrEqual(280);
+    expect(fewW).toBeLessThanOrEqual(1200 * 0.72);
+    expect(fewRowsLayout.rowStep).toBeLessThanOrEqual(14);
+  });
+
+  it("23. PulsarVignette renders pure-2D subbar controls, supports click/unclick pinning, folds live kind 9 events, and scopes keyboard shortcuts", async () => {
+    setupDomMocks();
+    const { PulsarVignette } = await import("./art-pulsar");
+    const { midnight } = await import("./art-drafting-lib");
+    const nowSec = Math.floor(Date.now() / 1000);
+    const todayStart = midnight(nowSec);
+
+    let liveCb: ((events: readonly import("./relay-bridge").NostrEvent[]) => void) | null = null;
+    const mockObserver = {
+      getState: () => ({
+        active: true,
+        relay: { status: "live" as const, channels: 3, events: 2 },
+        firehose: { status: "live" as const, channels: 3, error: null },
+        relayUrl: "wss://relay.example.org",
+      }),
+      subscribeState: () => () => {},
+      start: vi.fn(),
+      pause: vi.fn(),
+      pairDirectStream: vi.fn().mockResolvedValue(undefined),
+      unpairDirectStream: vi.fn().mockResolvedValue(undefined),
+      clearAllCaches: vi.fn().mockResolvedValue(undefined),
+      subscribeLive: (cb: (events: readonly import("./relay-bridge").NostrEvent[]) => void) => {
+        liveCb = cb;
+        return () => {
+          liveCb = null;
+        };
+      },
+      queryEvents: vi.fn().mockResolvedValue([]),
+      queryEventsPaged: vi.fn().mockResolvedValue([
+        {
+          id: "ev-today-1",
+          kind: 9,
+          pubkey: "1".repeat(64),
+          created_at: todayStart + 3600,
+          content: "hello",
+          tags: [["h", "ch-1"]],
+        },
+      ]),
+      pollPresenceForAuthors: vi.fn().mockResolvedValue(0),
+      getProfileSummary: vi.fn().mockReturnValue({ pubkey: "", name: "", bot: false }),
+      ensureProfiles: vi.fn(),
+      subscribeProfiles: () => () => {},
+      listChannels: () => [],
+      getChannelName: () => undefined,
+      getChannelMeta: () => undefined,
+      subscribeChannels: () => () => {},
+      getTypingSnapshot: () => [],
+      subscribeTyping: () => () => {},
+      canNavigate: () => false,
+      navigateToConversation: vi.fn().mockResolvedValue(false),
+    };
+
+    function Harness() {
+      const [controls, setControls] = React.useState<React.ReactNode>(null);
+      return React.createElement(
+        "div",
+        { className: "buzz-vizz", tabIndex: -1 },
+        React.createElement("div", { className: "bv-subbar" }, controls),
+        React.createElement(PulsarVignette, {
+          observer: mockObserver as unknown as import("./observer").RelayObserver,
+          onControls: setControls,
+        }),
+      );
+    }
+
+    const view = render(React.createElement(Harness));
+    await waitFor(() => expect(view.container.textContent).toContain("PULSE"));
+    expect(view.container.textContent).toContain("Public");
+    expect(view.container.textContent).toContain("Week");
+    expect(view.container.textContent).toContain("Day");
+    expect(view.container.textContent).toContain("Linear");
+    expect(view.container.textContent).toContain("Peak");
+    expect(view.container.textContent).toContain("16w");
+    // 3D and Split controls are removed
+    expect(view.container.textContent).not.toContain("3D Stack");
+    expect(view.container.textContent).not.toContain("Split");
+
+    // Emit a live message and confirm message count updates immediately
+    await act(async () => {
+      liveCb?.([
+        {
+          id: "ev-today-live-2",
+          kind: 9,
+          pubkey: "2".repeat(64),
+          created_at: todayStart + 7200,
+          content: "reply",
+          tags: [["h", "ch-1"]],
+        },
+      ]);
+    });
+    await waitFor(() => expect(view.container.textContent).toMatch(/[2-9]\s*msgs/));
+
+    // Click pins the active ridge; clicking the same ridge again unclicks/unpins it
+    const canvas = view.container.querySelector("canvas.bv-pul-canvas") as HTMLCanvasElement;
+    vi.spyOn(canvas, "getBoundingClientRect").mockReturnValue({
+      left: 0,
+      top: 0,
+      right: 800,
+      bottom: 600,
+      width: 800,
+      height: 600,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+    fireEvent.click(canvas, { clientX: 400, clientY: 300 });
+    await waitFor(() => expect(view.container.textContent).toContain("PINNED"));
+    fireEvent.click(canvas, { clientX: 400, clientY: 300 });
+    await waitFor(() => expect(view.container.textContent).not.toContain("PINNED"));
+
+    // Keyboard outside .buzz-vizz must be ignored; inside .buzz-vizz ("w") switches to Day grain
+    const externalInput = document.createElement("input");
+    document.body.appendChild(externalInput);
+    try {
+      externalInput.focus();
+      fireEvent.keyDown(externalInput, { key: "w" });
+      const dayBtn = Array.from(view.container.querySelectorAll("button")).find(
+        (b) => b.textContent === "Day",
+      )!;
+      expect(dayBtn.getAttribute("aria-pressed")).toBe("false");
+
+      const shell = view.container.querySelector(".buzz-vizz") as HTMLElement;
+      shell.focus();
+      fireEvent.keyDown(shell, { key: "w" });
+      await waitFor(() => expect(dayBtn.getAttribute("aria-pressed")).toBe("true"));
+      expect(view.container.textContent).toContain("80d");
+    } finally {
+      externalInput.remove();
+      view.unmount();
+    }
+  });
+
+  it("24. PulsarInspector shows oscilloscope, weekday bars, People/Agents ratio, burst stepping, and pinned 5m spike drill-down with Buzz navigation", async () => {
+    setupDomMocks();
+    const { PulsarVignette } = await import("./art-pulsar");
+    const { findAdjacentActiveSlot, slotTimeRangeSec, buildPulsarSeries } = await import("./art-pulsar-model");
+    const { midnight } = await import("./art-drafting-lib");
+    const { FINE_SLOTS, SLOTS } = await import("./art-drafting-history");
+
+    const nowSec = Math.floor(Date.now() / 1000);
+    const todayStart = midnight(nowSec);
+    const burstOneSec = todayStart + 3600 + 60; // 01:01 (5m slot 12)
+    const burstTwoSec = todayStart + 7200 + 120; // 02:02 (5m slot 24)
+
+    // Verify helper math: slotTimeRangeSec & findAdjacentActiveSlot
+    const sampleDay = {
+      start: todayStart,
+      human: new Uint16Array(SLOTS),
+      agent: new Uint16Array(SLOTS),
+      human5m: new Uint16Array(FINE_SLOTS),
+      agent5m: new Uint16Array(FINE_SLOTS),
+      total: 3,
+      humans: [1],
+      agents: [2],
+    };
+    sampleDay.human5m[12] = 2;
+    sampleDay.agent5m[24] = 1;
+    const daySeries = buildPulsarSeries({
+      historyDays: [],
+      todayRow: sampleDay,
+      grain: "day",
+      windowCount: 1,
+      order: "newest-front",
+    });
+    expect(findAdjacentActiveSlot(daySeries.days[0].counts, 12, 1)).toBe(24);
+    expect(findAdjacentActiveSlot(daySeries.days[0].counts, 24, -1)).toBe(12);
+    const win12 = slotTimeRangeSec(daySeries.days[0], 12);
+    expect(win12.endSec - win12.startSec).toBe(300);
+
+    const humanPk = "a".repeat(64);
+    const agentPk = "b".repeat(64);
+    const navigateSpy = vi.fn().mockResolvedValue(true);
+    const queryEventsSpy = vi.fn().mockResolvedValue([
+      {
+        id: "ev-burst-1",
+        kind: 9,
+        pubkey: humanPk,
+        created_at: burstOneSec,
+        content: "Ship the new Pulsar inspector!",
+        tags: [["h", "ch-design"]],
+      },
+      {
+        id: "ev-burst-2",
+        kind: 9,
+        pubkey: agentPk,
+        created_at: burstOneSec + 20,
+        content: "Tests are green and deployed.",
+        tags: [["h", "ch-design"], ["bot", "true"]],
+      },
+    ]);
+
+    const mockObserver = {
+      getState: () => ({
+        active: true,
+        relay: { status: "live" as const, channels: 2, events: 3 },
+        firehose: { status: "live" as const, channels: 2, error: null },
+        relayUrl: "wss://relay.example.org",
+      }),
+      subscribeState: () => () => {},
+      start: vi.fn(),
+      pause: vi.fn(),
+      pairDirectStream: vi.fn().mockResolvedValue(undefined),
+      unpairDirectStream: vi.fn().mockResolvedValue(undefined),
+      clearAllCaches: vi.fn().mockResolvedValue(undefined),
+      subscribeLive: () => () => {},
+      queryEvents: queryEventsSpy,
+      queryEventsPaged: vi.fn().mockResolvedValue([
+        {
+          id: "ev-burst-1",
+          kind: 9,
+          pubkey: humanPk,
+          created_at: burstOneSec,
+          content: "Ship the new Pulsar inspector!",
+          tags: [["h", "ch-design"]],
+        },
+        {
+          id: "ev-burst-2",
+          kind: 9,
+          pubkey: agentPk,
+          created_at: burstOneSec + 20,
+          content: "Tests are green and deployed.",
+          tags: [["h", "ch-design"], ["bot", "true"]],
+        },
+        {
+          id: "ev-burst-3",
+          kind: 9,
+          pubkey: humanPk,
+          created_at: burstTwoSec,
+          content: "Second smaller spike later.",
+          tags: [["h", "ch-design"]],
+        },
+      ]),
+      pollPresenceForAuthors: vi.fn().mockResolvedValue(0),
+      getProfileSummary: (pk: string) =>
+        pk === agentPk
+          ? { pubkey: pk, name: "Gemini n4h", isAgent: true }
+          : { pubkey: pk, name: "Alex", isAgent: false },
+      ensureProfiles: vi.fn(),
+      subscribeProfiles: () => () => {},
+      listChannels: () => [],
+      getChannelName: (id: string) => (id === "ch-design" ? "design-lab" : undefined),
+      getChannelMeta: () => undefined,
+      subscribeChannels: () => () => {},
+      getTypingSnapshot: () => [],
+      subscribeTyping: () => () => {},
+      canNavigate: () => true,
+      navigateToConversation: navigateSpy,
+    };
+
+    function Harness() {
+      const [controls, setControls] = React.useState<React.ReactNode>(null);
+      return React.createElement(
+        "div",
+        { className: "buzz-vizz", tabIndex: -1 },
+        React.createElement("div", { className: "bv-subbar" }, controls),
+        React.createElement(PulsarVignette, {
+          observer: mockObserver as unknown as import("./observer").RelayObserver,
+          onControls: setControls,
+        }),
+      );
+    }
+
+    const view = render(React.createElement(Harness));
+    try {
+      await waitFor(() => expect(view.container.textContent).toContain("3 msgs"));
+
+      // On load: right rail is hidden (not open), no collapse button, and no inspector mounted
+      const rail = view.container.querySelector(".bv-pul-rail") as HTMLElement;
+      expect(rail).not.toBeNull();
+      expect(rail.classList.contains("open")).toBe(false);
+      expect(view.container.querySelector(".bv-pul-rail-toggle")).toBeNull();
+      expect(view.container.querySelector(".bv-pul-inspector")).toBeNull();
+
+      // Hovering a ridge highlights only the line on canvas — detail panel MUST stay closed until click
+      const canvas = view.container.querySelector("canvas.bv-pul-canvas") as HTMLCanvasElement;
+      vi.spyOn(canvas, "getBoundingClientRect").mockReturnValue({
+        left: 0,
+        top: 0,
+        right: 800,
+        bottom: 600,
+        width: 800,
+        height: 600,
+        x: 0,
+        y: 0,
+        toJSON: () => ({}),
+      });
+      fireEvent.pointerMove(canvas, { clientX: 400, clientY: 300 });
+      expect(rail.classList.contains("open")).toBe(false);
+      expect(view.container.querySelector(".bv-pul-inspector")).toBeNull();
+
+      // Pinning the week ridge via keyboard ArrowDown (pins row 0 at its peak 5m slot) animates rail open
+      const shell = view.container.querySelector(".buzz-vizz") as HTMLElement;
+      shell.focus();
+      fireEvent.keyDown(shell, { key: "ArrowDown" });
+
+      await waitFor(() => expect(rail.classList.contains("open")).toBe(true));
+      expect(view.container.textContent).toContain("PINNED");
+      expect(view.container.querySelector("svg.bv-pul-insp-osc")).not.toBeNull();
+      expect(view.container.querySelector('[aria-label="Activity around this moment"]')).not.toBeNull();
+      expect(view.container.querySelectorAll(".bv-pul-local-col").length).toBe(25);
+      expect(view.container.querySelector('[aria-label="Activity by day"]')).not.toBeNull();
+      expect(view.container.querySelectorAll(".bv-pul-sm-row").length).toBe(7);
+      expect(view.container.textContent).toContain("AROUND THIS MOMENT");
+      expect(view.container.textContent).toContain("BY DAY");
+      expect(view.container.textContent).toContain("★ PEAK");
+      expect(view.container.textContent).toContain("People");
+      expect(view.container.textContent).toContain("Agents");
+      expect(view.container.textContent).toContain("WITHIN THIS 5-MIN WINDOW");
+      expect(view.container.textContent?.toLowerCase()).not.toContain("sparkline");
+      expect(view.container.textContent?.toLowerCase()).not.toContain("small multiple");
+
+      // Wait for debounced on-demand 5-minute window breakdown (10s intervals, channels & voices — NO raw message prose)
+      await waitFor(() => expect(view.container.textContent).toContain("#design-lab"));
+      expect(queryEventsSpy).toHaveBeenCalledTimes(1);
+      expect(view.container.querySelectorAll(".bv-pul-cad-col").length).toBe(30);
+      expect(view.container.textContent).toContain("CHANNELS");
+      expect(view.container.textContent).toContain("VOICES");
+      expect(view.container.textContent).toContain("Gemini n4h");
+      expect(view.container.textContent).toContain("AI");
+      expect(view.container.textContent).not.toContain("Ship the new Pulsar inspector!");
+
+      // Clicking a channel share bar opens that channel in Buzz
+      const chBar = view.container.querySelector("button.bv-pul-hbar-row") as HTMLButtonElement;
+      fireEvent.click(chBar);
+      expect(navigateSpy).toHaveBeenCalledWith("ch-design");
+
+      // Public mode pseudonymizes channels and voices, stamps PUBLIC, and disables Buzz navigation
+      const publicBtn = Array.from(view.container.querySelectorAll("button")).find(
+        (b) => b.textContent?.trim() === "Public",
+      ) as HTMLButtonElement;
+      expect(publicBtn).toBeTruthy();
+      expect(publicBtn.getAttribute("aria-pressed")).toBe("false");
+      fireEvent.click(publicBtn);
+      await waitFor(() => expect(publicBtn.getAttribute("aria-pressed")).toBe("true"));
+      expect(view.container.textContent).toContain("Public mode · redacted");
+      expect(view.container.textContent).toContain("PUBLIC");
+      expect(view.container.textContent).toContain("#ch-01");
+      expect(view.container.textContent).toContain("Agent 01");
+      expect(view.container.textContent).toContain("Human 01");
+      expect(view.container.textContent).not.toContain("#design-lab");
+      expect(view.container.textContent).not.toContain("Gemini n4h");
+      expect(view.container.textContent).not.toContain("Alex");
+      expect(view.container.querySelector("button.bv-pul-hbar-row")).toBeNull();
+
+      // Turning Public mode back off restores real names and clickable navigation
+      fireEvent.click(publicBtn);
+      await waitFor(() => expect(publicBtn.getAttribute("aria-pressed")).toBe("false"));
+      expect(view.container.textContent).toContain("#design-lab");
+      expect(view.container.textContent).toContain("Gemini n4h");
+      expect(view.container.querySelector("button.bv-pul-hbar-row")).not.toBeNull();
+
+      // Stepping to the next active burst updates the readout from peak (2 msgs) to burstTwo (1 msg)
+      const nextBtn = view.container.querySelector(
+        'button[aria-label="Next active 5-minute burst"]',
+      ) as HTMLButtonElement;
+      expect(nextBtn.disabled).toBe(false);
+      fireEvent.click(nextBtn);
+      await waitFor(() => expect(view.container.textContent).not.toContain("★ PEAK"));
+
+      // Clicking × closes and hides the right rail cleanly
+      const closeBtn = view.container.querySelector('button[aria-label="Unpin ridge"]') as HTMLButtonElement;
+      fireEvent.click(closeBtn);
+      await waitFor(() => expect(rail.classList.contains("open")).toBe(false));
+      expect(view.container.querySelector(".bv-pul-inspector")).toBeNull();
+    } finally {
+      view.unmount();
+    }
+  });
+
+  it("docks Pulsar detail panel as a right-hand column in wide side panels (compact=true, stageWidth >= 640)", async () => {
+    const { PulsarVignette } = await import("./art-pulsar");
+    const nowSec = Math.floor(Date.now() / 1000);
+    const todayStart = (() => {
+      const d = new Date(nowSec * 1000);
+      d.setHours(0, 0, 0, 0);
+      return Math.floor(d.getTime() / 1000);
+    })();
+    const mockEvents = [
+      {
+        id: "m1",
+        kind: 9,
+        pubkey: "human-1",
+        created_at: todayStart + 10 * 3600,
+        content: "hi",
+        tags: [["h", "ch-1"]],
+      },
+    ];
+    const mockObserver = {
+      getState: () => ({
+        active: true,
+        relay: { status: "live" as const, channels: 1, events: 1 },
+        firehose: { status: "live" as const, channels: 1, error: null },
+        relayUrl: "wss://relay.example.org",
+      }),
+      subscribeState: () => () => {},
+      start: vi.fn(),
+      pause: vi.fn(),
+      pairDirectStream: vi.fn().mockResolvedValue(undefined),
+      unpairDirectStream: vi.fn().mockResolvedValue(undefined),
+      clearAllCaches: vi.fn().mockResolvedValue(undefined),
+      subscribeLive: () => () => {},
+      queryEvents: vi.fn().mockResolvedValue(mockEvents),
+      queryEventsPaged: vi.fn().mockResolvedValue(mockEvents),
+      pollPresenceForAuthors: vi.fn().mockResolvedValue(0),
+      getProfileSummary: (pk: string) => ({ pubkey: pk, name: "Alice", isAgent: false }),
+      ensureProfiles: vi.fn(),
+      subscribeProfiles: () => () => {},
+      listChannels: () => [],
+      getChannelName: () => "general",
+      getChannelMeta: () => undefined,
+      subscribeChannels: () => () => {},
+      getTypingSnapshot: () => [],
+      subscribeTyping: () => () => {},
+      canNavigate: () => true,
+      navigateToConversation: vi.fn(),
+    };
+
+    const rectSpy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      if (this.classList?.contains("bv-pul-stage")) {
+        return {
+          left: 0,
+          top: 0,
+          right: 720,
+          bottom: 700,
+          width: 720,
+          height: 700,
+          x: 0,
+          y: 0,
+          toJSON: () => ({}),
+        };
+      }
+      return {
+        left: 0,
+        top: 0,
+        right: 416,
+        bottom: 700,
+        width: 416,
+        height: 700,
+        x: 0,
+        y: 0,
+        toJSON: () => ({}),
+      };
+    });
+
+    const view = render(
+      React.createElement(
+        "div",
+        { className: "buzz-vizz bv-compact", tabIndex: -1 },
+        React.createElement(PulsarVignette, {
+          observer: mockObserver as unknown as import("./observer").RelayObserver,
+          compact: true,
+          onControls: () => {},
+        }),
+      ),
+    );
+
+    try {
+      await waitFor(() => expect(view.container.textContent).toContain("1 msgs"));
+      const stage = view.container.querySelector(".bv-pul-stage") as HTMLElement;
+      expect(stage.style.getPropertyValue("--pul-rail-w")).toBe("304px");
+      expect(stage.classList.contains("rail-mid")).toBe(true);
+
+      const rail = view.container.querySelector(".bv-pul-rail") as HTMLElement;
+      expect(rail).not.toBeNull();
+      expect(rail.classList.contains("open")).toBe(false);
+
+      const shell = view.container.firstElementChild as HTMLElement;
+      shell.focus();
+      fireEvent.keyDown(window, { key: "ArrowDown" });
+
+      await waitFor(() => expect(rail.classList.contains("open")).toBe(true));
+      const dockedInspector = rail.querySelector(".bv-pul-inspector.docked");
+      expect(dockedInspector).not.toBeNull();
+    } finally {
+      rectSpy.mockRestore();
+      view.unmount();
+    }
+  });
+
+  it("fetches Today in 2-hour windows back to local midnight so early-morning activity is never truncated", async () => {
+    const { PulsarVignette } = await import("./art-pulsar");
+    const nowSec = Math.floor(Date.now() / 1000);
+    const todayStart = (() => {
+      const d = new Date(nowSec * 1000);
+      d.setHours(0, 0, 0, 0);
+      return Math.floor(d.getTime() / 1000);
+    })();
+    const earlyMorningSec = todayStart + 90 * 60; // 01:30 local
+    const recentSec = Math.max(todayStart + 120, nowSec - 60);
+    const seenRanges: Array<{ since?: number; until?: number; maxEvents?: number }> = [];
+    const allEvents = [
+      {
+        id: "ev-early-morning",
+        kind: 9,
+        pubkey: "human-early",
+        created_at: earlyMorningSec,
+        content: "early morning",
+        tags: [["h", "ch-1"]],
+      },
+      {
+        id: "ev-recent",
+        kind: 9,
+        pubkey: "human-recent",
+        created_at: recentSec,
+        content: "recent",
+        tags: [["h", "ch-1"]],
+      },
+    ];
+    const queryEventsPaged = vi.fn(
+      async (filter: { since?: number; until?: number }, opts?: { maxEvents?: number }) => {
+        seenRanges.push({ since: filter.since, until: filter.until, maxEvents: opts?.maxEvents });
+        return allEvents.filter(
+          (e) =>
+            (filter.since === undefined || e.created_at >= filter.since) &&
+            (filter.until === undefined || e.created_at <= filter.until),
+        );
+      },
+    );
+    const mockObserver = {
+      getState: () => ({
+        active: true,
+        relay: { status: "live" as const, channels: 1, events: 2 },
+        firehose: { status: "live" as const, channels: 1, error: null },
+        relayUrl: "wss://relay.example.org",
+      }),
+      subscribeState: () => () => {},
+      start: vi.fn(),
+      pause: vi.fn(),
+      pairDirectStream: vi.fn().mockResolvedValue(undefined),
+      unpairDirectStream: vi.fn().mockResolvedValue(undefined),
+      clearAllCaches: vi.fn().mockResolvedValue(undefined),
+      subscribeLive: () => () => {},
+      queryEvents: vi.fn().mockResolvedValue([]),
+      queryEventsPaged,
+      pollPresenceForAuthors: vi.fn().mockResolvedValue(0),
+      getProfileSummary: (pk: string) => ({ pubkey: pk, name: pk, isAgent: false }),
+      ensureProfiles: vi.fn(),
+      subscribeProfiles: () => () => {},
+      listChannels: () => [],
+      getChannelName: () => "general",
+      getChannelMeta: () => undefined,
+      subscribeChannels: () => () => {},
+      getTypingSnapshot: () => [],
+      subscribeTyping: () => () => {},
+      canNavigate: () => true,
+      navigateToConversation: vi.fn(),
+    };
+
+    const view = render(
+      React.createElement(
+        "div",
+        { className: "buzz-vizz", tabIndex: -1 },
+        React.createElement(PulsarVignette, {
+          observer: mockObserver as unknown as import("./observer").RelayObserver,
+          onControls: () => {},
+        }),
+      ),
+    );
+
+    try {
+      const expectedMsgs = earlyMorningSec <= nowSec ? "2 msgs" : "1 msgs";
+      await waitFor(() => expect(view.container.textContent).toContain(expectedMsgs));
+      expect(seenRanges.some((r) => r.since === todayStart)).toBe(true);
+      expect(seenRanges.every((r) => (r.maxEvents ?? 0) >= 25_000)).toBe(true);
+      expect(seenRanges.every((r) => r.since !== undefined && r.until !== undefined && r.until - r.since <= 2 * 3600)).toBe(
+        true,
+      );
+    } finally {
+      view.unmount();
+    }
+  });
+
+  it("renders a 3:4 archival Pulse poster, encodes a valid 300-DPI indexed PNG-8, and downloads it from the Export button", async () => {
+    const {
+      POSTER_PIXEL_WIDTH,
+      POSTER_PIXEL_HEIGHT,
+      buildPosterFilename,
+      computePosterPlotLayout,
+      encodeOptimizedIndexedPng,
+      renderPulsePosterCanvas,
+    } = await import("./art-pulsar-poster");
+    const { buildPulsarSeries } = await import("./art-pulsar-model");
+    const { PulsarVignette } = await import("./art-pulsar");
+    const { midnight } = await import("./art-drafting-lib");
+
+    const nowSec = Math.floor(Date.now() / 1000);
+    const todayStart = midnight(nowSec);
+    const todayRow = {
+      start: todayStart,
+      total: 42,
+      humans: [1, 2],
+      agents: [3, 4],
+      human: new Uint16Array(96),
+      agent: new Uint16Array(96),
+      human5m: new Uint16Array(288),
+      agent5m: new Uint16Array(288),
+    };
+    todayRow.human5m[120] = 28;
+    todayRow.agent5m[121] = 14;
+    const series = buildPulsarSeries({
+      historyDays: [],
+      todayRow,
+      nowSec,
+      grain: "week",
+      windowDays: 16 * 7,
+      order: "newest-front",
+    });
+
+    // 1. Poster layout aligns flush with the Swiss frame [72, 828], keeps tight CP 1919 spacing,
+    //    and crops poster height cleanly to the stack (instead of leaving huge vertical void)
+    const posterLayout = computePosterPlotLayout(series.days, series.summary.ceiling, "linear", 7.0);
+    expect(posterLayout.plotRight).toBe(828);
+    expect(posterLayout.plotLeft).toBe(136);
+    expect(posterLayout.rowStep).toBeLessThanOrEqual(14.5);
+    expect(posterLayout.height).toBeGreaterThanOrEqual(540);
+    expect(posterLayout.height).toBeLessThan(1200);
+    expect(posterLayout.bottomY).toBeLessThanOrEqual(posterLayout.height - 170);
+
+    // Dense 60+ row stack expands smoothly to the full 3:4 portrait ceiling (900×1200)
+    const denseRows = Array.from({ length: 65 }, (_, i) => ({
+      ...series.days[0],
+      start: series.days[0].start + i * 86400,
+    }));
+    const densePosterLayout = computePosterPlotLayout(denseRows, series.summary.ceiling, "linear", 7.0);
+    expect(densePosterLayout.height).toBe(1200);
+
+    const ctx = makeCanvasCtxMock() as unknown as CanvasRenderingContext2D;
+    renderPulsePosterCanvas(ctx, {
+      days: series.days,
+      summary: series.summary,
+      grain: "week",
+      windowLabel: "16w",
+      scale: "linear",
+      relief: 4.6,
+      order: "newest-front",
+      light: false,
+      redact: true,
+      nowSlot: 120,
+      relayUrl: "wss://secret-relay.example.org",
+      nowSec,
+    });
+    const texts = (ctx.fillText as ReturnType<typeof vi.fn>).mock.calls.map((c: unknown[]) => String(c[0]));
+    expect(texts.join("")).toContain("PULSE");
+    expect(texts.some((t) => t.includes("BUZZ COMMUNITY RELAY MESSAGES") && t.includes("5-MIN INTERVALS"))).toBe(true);
+    expect(texts.some((t) => t === "LINEAR SCALE")).toBe(true);
+    expect(texts.some((t) => t.includes("PUBLIC"))).toBe(false);
+    expect(texts.some((t) => t.includes("SECRET-RELAY"))).toBe(false);
+    expect(texts.some((t) => t.includes("RELIEF"))).toBe(false);
+    expect(texts.some((t) => t.includes("This wk") || t.includes("Today"))).toBe(false);
+    expect(texts.some((t) => t.includes("42 MESSAGES") && t.includes("PER 5 MIN"))).toBe(true);
+
+    // 2. Optimized PNG-8 encoder produces a valid 300-DPI indexed PNG (both <=256 exact & >256 quantized)
+    const w = 64;
+    const h = 48;
+    const monoRgba = new Uint8ClampedArray(w * h * 4);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const off = (y * w + x) * 4;
+        const isLine = y === 24 || x === 32;
+        monoRgba[off] = isLine ? 244 : 5;
+        monoRgba[off + 1] = isLine ? 244 : 5;
+        monoRgba[off + 2] = isLine ? 248 : 6;
+        monoRgba[off + 3] = 255;
+      }
+    }
+    const pngBytes = await encodeOptimizedIndexedPng(monoRgba, w, h);
+    expect(pngBytes).not.toBeNull();
+    // Verify PNG signature, IHDR (color type 3 = indexed), pHYs (11811 ppm = 300 DPI), PLTE, IDAT, IEND
+    expect(Array.from(pngBytes!.subarray(0, 8))).toEqual([137, 80, 78, 71, 13, 10, 26, 10]);
+    const dv = new DataView(pngBytes!.buffer, pngBytes!.byteOffset, pngBytes!.byteLength);
+    expect(dv.getUint32(16, false)).toBe(w);
+    expect(dv.getUint32(20, false)).toBe(h);
+    expect(pngBytes![24]).toBe(8); // bit depth
+    expect(pngBytes![25]).toBe(3); // indexed color (PLTE)
+    expect(pngBytes!.byteLength).toBeLessThan(w * h); // compressed smaller than 1 byte/px
+
+    // Also exercise the >256 unique color quantization path
+    const manyRgba = new Uint8ClampedArray(32 * 16 * 4);
+    for (let i = 0; i < 32 * 16; i++) {
+      manyRgba[i * 4] = i % 256;
+      manyRgba[i * 4 + 1] = Math.floor(i / 2) % 256;
+      manyRgba[i * 4 + 2] = (i * 3) % 256;
+      manyRgba[i * 4 + 3] = 255;
+    }
+    const quantPng = await encodeOptimizedIndexedPng(manyRgba, 32, 16);
+    expect(quantPng).not.toBeNull();
+    expect(quantPng![25]).toBe(3);
+
+    // 3. Filename helper reflects current view settings (scale, relief, and sort order after date)
+    expect(
+      buildPosterFilename({
+        grain: "day",
+        windowLabel: "60d",
+        scale: "sqrt",
+        relief: 5.2,
+        order: "oldest-front",
+        redact: true,
+        light: false,
+        nowSec: Math.floor(new Date(2026, 11, 7, 12, 0, 0).getTime() / 1000),
+      }),
+    ).toBe("buzz-pulse-day-60d-public-2026-12-07-sqrt-5.2x-oldest.png");
+
+    // 4. Clicking Export in PulsarVignette encodes & triggers a local PNG download
+    const origGetContext = HTMLCanvasElement.prototype.getContext;
+    const origToBlob = HTMLCanvasElement.prototype.toBlob;
+    const origCreateObjectURL = URL.createObjectURL;
+    const origRevokeObjectURL = URL.revokeObjectURL;
+
+    let downloadedName = "";
+    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
+      this: HTMLAnchorElement,
+    ) {
+      downloadedName = this.download;
+    });
+    const fakeBlob = new Blob([new Uint8Array(pngBytes!)], { type: "image/png" });
+    URL.createObjectURL = vi.fn(() => "blob:pulse-poster-test");
+    URL.revokeObjectURL = vi.fn();
+    HTMLCanvasElement.prototype.toBlob = vi.fn(function (cb: BlobCallback) {
+      cb(fakeBlob);
+    });
+    const getCtxSpy = vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(function (
+      this: HTMLCanvasElement,
+    ) {
+      const mockCtx = makeCanvasCtxMock() as unknown as CanvasRenderingContext2D;
+      if (this.width === POSTER_PIXEL_WIDTH && this.height >= 1080 && this.height <= POSTER_PIXEL_HEIGHT) {
+        (mockCtx as unknown as { getImageData?: () => ImageData }).getImageData = undefined;
+      }
+      return mockCtx;
+    });
+
+    const mockObserver = {
+      getState: () => ({
+        active: true,
+        relay: { status: "live" as const, channels: 1, events: 1 },
+        firehose: { status: "live" as const, channels: 1, error: null },
+        relayUrl: "wss://relay.example.org",
+      }),
+      subscribeState: () => () => {},
+      start: vi.fn(),
+      pause: vi.fn(),
+      pairDirectStream: vi.fn().mockResolvedValue(undefined),
+      unpairDirectStream: vi.fn().mockResolvedValue(undefined),
+      clearAllCaches: vi.fn().mockResolvedValue(undefined),
+      subscribeLive: () => () => {},
+      queryEvents: vi.fn().mockResolvedValue([]),
+      queryEventsPaged: vi.fn().mockResolvedValue([
+        {
+          id: "ev-export-1",
+          kind: 9,
+          pubkey: "a".repeat(64),
+          created_at: todayStart + 3600,
+          content: "poster test",
+          tags: [["h", "ch-1"]],
+        },
+      ]),
+      pollPresenceForAuthors: vi.fn().mockResolvedValue(0),
+      getProfileSummary: (pk: string) => ({ pubkey: pk, name: pk, isAgent: false }),
+      ensureProfiles: vi.fn(),
+      subscribeProfiles: () => () => {},
+      listChannels: () => [],
+      getChannelName: () => "general",
+      getChannelMeta: () => undefined,
+      subscribeChannels: () => () => {},
+      getTypingSnapshot: () => [],
+      subscribeTyping: () => () => {},
+      canNavigate: () => true,
+      navigateToConversation: vi.fn(),
+    };
+
+    function ExportHarness() {
+      const [controls, setControls] = React.useState<React.ReactNode>(null);
+      return React.createElement(
+        "div",
+        { className: "buzz-vizz", tabIndex: -1 },
+        React.createElement("div", { className: "bv-subbar" }, controls),
+        React.createElement(PulsarVignette, {
+          observer: mockObserver as unknown as import("./observer").RelayObserver,
+          onControls: setControls,
+        }),
+      );
+    }
+
+    const view = render(React.createElement(ExportHarness));
+    try {
+      await waitFor(() => expect(view.container.textContent).toContain("Export"));
+      const exportBtn = Array.from(view.container.querySelectorAll("button")).find(
+        (b) => b.textContent?.trim() === "Export",
+      );
+      expect(exportBtn).toBeTruthy();
+      fireEvent.click(exportBtn!);
+      await waitFor(() => expect(exportBtn!.textContent).toContain("Saved ·"));
+      expect(downloadedName).toMatch(
+        /^buzz-pulse-week-(?:all|16w)-\d{4}-\d{2}-\d{2}-linear-7\.0x-newest\.png$/,
+      );
+    } finally {
+      view.unmount();
+      clickSpy.mockRestore();
+      getCtxSpy.mockRestore();
+      HTMLCanvasElement.prototype.getContext = origGetContext;
+      HTMLCanvasElement.prototype.toBlob = origToBlob;
+      URL.createObjectURL = origCreateObjectURL;
+      URL.revokeObjectURL = origRevokeObjectURL;
     }
   });
 });

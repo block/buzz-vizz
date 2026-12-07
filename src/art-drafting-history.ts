@@ -1,5 +1,6 @@
-// The relay's whole chat history (kind 9), reduced to per-day, per-quarter-hour counts of people
-// and agents, for Coronagraph. Finished days are cached locally as counts only (never ids or text).
+// The relay's whole chat history (kind 9), reduced to per-day 5-minute & quarter-hour counts of
+// people and agents, for Coronagraph and Pulsar. Finished days are cached locally as counts only
+// (never ids or text).
 import {
   FIREHOSE_READ_LIMIT,
   getCurrentCommunityScopeKey,
@@ -22,16 +23,52 @@ function localDayKeyFromSec(startSec: number): string {
   return `${y}-${m}-${day}`;
 }
 
-export const SLOTS = 96; // quarter hours
+export const SLOTS = 96; // quarter hours (15m)
+export const FINE_SLOTS = 288; // 5-minute buckets (288/day)
 /** `humans` and `agents` are the day's distinct authors, as anonymous tags (see `tag`). */
-export type DayRow = { start: number; human: Uint16Array; agent: Uint16Array; total: number; humans: number[]; agents: number[] };
-export type HistoryProgress = { phase: "idle" | "loading" | "done" | "failed"; daysDone: number; daysWanted: number; first: number | null; error?: string | null };
+export type DayRow = {
+  start: number;
+  human: Uint16Array;
+  agent: Uint16Array;
+  /** Optional 5-minute resolution counts (288 buckets/day) for high-fidelity visualizations like Pulsar. */
+  human5m?: Uint16Array;
+  agent5m?: Uint16Array;
+  total: number;
+  humans: number[];
+  agents: number[];
+};
+export type HistoryProgress = {
+  phase: "idle" | "loading" | "done" | "failed";
+  probing?: boolean;
+  daysDone: number;
+  daysWanted: number;
+  /** Running count of kind 9 messages folded during the current backfill pass. */
+  eventsFetched?: number;
+  first: number | null;
+  /**
+   * Contiguous reverse-chronological backfill frontier (Unix seconds).
+   * Every timestamp `>= frontierSec` (up to `today`) has already been received and folded into `days`.
+   * Decreases monotonically from `todayStart` down to `first` as pages stream in.
+   */
+  frontierSec?: number | null;
+  error?: string | null;
+};
 
 const LEGACY_CACHE = "buzz-vizz:drafting-days:v5";
-const CACHE_PREFIX = "buzz-vizz:drafting-days:v6:";
+const PREV_CACHE_PREFIX = "buzz-vizz:drafting-days:v6:";
+const CACHE_PREFIX = "buzz-vizz:drafting-days:v7:";
 
-function cacheKeyForScope(scopeKey: string | null): string | null {
-  return scopeKey ? `${CACHE_PREFIX}${scopeKey}` : null;
+function downsample5mTo15m(arr5m: Uint16Array): Uint16Array {
+  const out = new Uint16Array(SLOTS);
+  for (let i = 0; i < SLOTS; i++) {
+    const base = i * 3;
+    out[i] = Math.min(65535, (arr5m[base] ?? 0) + (arr5m[base + 1] ?? 0) + (arr5m[base + 2] ?? 0));
+  }
+  return out;
+}
+
+function cacheKeyForScope(scopeKey: string | null, prefix = CACHE_PREFIX): string | null {
+  return scopeKey ? `${prefix}${scopeKey}` : null;
 }
 
 /** This Mac's salt for author tags, made once. */
@@ -56,6 +93,10 @@ function tag(pubkey: string, s: string): number {
 const MAX_DAYS = 180;
 const EMPTY_STOP = 7;
 const SETTLE = 600;
+const PAGE_TIMEOUT_MS = 12_000;
+const EMIT_COALESCE_MS = 65;
+const SAVE_INTERVAL_MS = 4_000;
+
 const sleep = (ms: number, signal?: AbortSignal) =>
   new Promise<void>((resolve) => {
     if (signal?.aborted) {
@@ -73,7 +114,55 @@ const sleep = (ms: number, signal?: AbortSignal) =>
     signal?.addEventListener("abort", onAbort, { once: true });
   });
 
-type Stored = { first?: number | null; days: Record<string, { h: number[]; a: number[]; hp?: number[]; ap?: number[] }> };
+type StoredV6 = { first?: number | null; days: Record<string, { h: number[]; a: number[]; hp?: number[]; ap?: number[] }> };
+type StoredV7 = { first?: number | null; days: Record<string, { h5: number[]; a5: number[]; hp?: number[]; ap?: number[] }> };
+
+type WantDay = {
+  start: number;
+  end: number;
+  settled: boolean;
+};
+
+type ChunkState = {
+  /** Contiguous days in this chunk, ordered newest -> oldest. */
+  days: WantDay[];
+  /** Oldest day's local midnight (inclusive). */
+  chunkStart: number;
+  /** Newest day's next local midnight (exclusive). */
+  chunkEnd: number;
+  /** Live reverse-chronological cursor inside this chunk; starts at chunkEnd and walks down to chunkStart. */
+  cursorSec: number;
+  done: boolean;
+};
+
+type DayAcc = {
+  start: number;
+  end: number;
+  settled: boolean;
+  span5m: number;
+  human5m: Uint16Array;
+  agent5m: Uint16Array;
+  humans: Set<number>;
+  agents: Set<number>;
+  total: number;
+  touched: boolean;
+  finalized: boolean;
+};
+
+function snapshotDayAcc(d: DayAcc): DayRow {
+  const human5m = new Uint16Array(d.human5m);
+  const agent5m = new Uint16Array(d.agent5m);
+  return {
+    start: d.start,
+    human: downsample5mTo15m(human5m),
+    agent: downsample5mTo15m(agent5m),
+    human5m,
+    agent5m,
+    total: d.total,
+    humans: [...d.humans],
+    agents: [...d.agents],
+  };
+}
 
 class History {
   days = new Map<number, DayRow>();
@@ -85,7 +174,16 @@ class History {
   private runEpoch = 0;
   private loaded = false;
   private loadedScopeKey: string | null = null;
-  progress: HistoryProgress = { phase: "idle", daysDone: 0, daysWanted: 0, first: null };
+  private emitTimer: ReturnType<typeof setTimeout> | null = null;
+  private lastEmitMs = 0;
+  progress: HistoryProgress = {
+    phase: "idle",
+    daysDone: 0,
+    daysWanted: 0,
+    eventsFetched: 0,
+    first: null,
+    frontierSec: null,
+  };
 
   private ensureCache() {
     const scopeKey = getCurrentCommunityScopeKey();
@@ -94,34 +192,77 @@ class History {
       this.days.clear();
       this.cached.clear();
       this.first = null;
-      this.progress = { phase: "idle", daysDone: 0, daysWanted: 0, first: null };
+      this.progress = {
+        phase: "idle",
+        daysDone: 0,
+        daysWanted: 0,
+        eventsFetched: 0,
+        first: null,
+        frontierSec: null,
+      };
     }
     this.loaded = true;
     this.loadedScopeKey = scopeKey;
-    const storageKey = cacheKeyForScope(scopeKey);
+    const storageKey = cacheKeyForScope(scopeKey, CACHE_PREFIX);
     if (!storageKey) return;
+    // 1. Seed display immediately from v6 (15m) if present, without marking as v7-cached,
+    //    so charts render instantly while background backfill upgrades each day to 5m precision.
+    const prevKey = cacheKeyForScope(scopeKey, PREV_CACHE_PREFIX);
+    if (prevKey) {
+      try {
+        const rawPrev = localStorage.getItem(prevKey);
+        if (rawPrev) {
+          const parsedPrev = JSON.parse(rawPrev) as StoredV6;
+          if (typeof parsedPrev.first === "number") this.first = parsedPrev.first;
+          for (const [k, v] of Object.entries(parsedPrev.days ?? {})) {
+            const start = Number(k);
+            if (!Number.isFinite(start) || !Array.isArray(v.h) || !Array.isArray(v.a)) continue;
+            const human = new Uint16Array(v.h);
+            const agent = new Uint16Array(v.a);
+            let total = 0;
+            for (let i = 0; i < human.length; i++) total += human[i] + agent[i];
+            this.days.set(start, {
+              start,
+              human,
+              agent,
+              total,
+              humans: Array.isArray(v.hp) ? v.hp : [],
+              agents: Array.isArray(v.ap) ? v.ap : [],
+            });
+          }
+        }
+      } catch {
+        // Ignore corrupt v6 cache.
+      }
+    }
+    // 2. Load authoritative v7 (5m) cache on top.
     try {
       const raw = localStorage.getItem(storageKey);
-      if (!raw) return;
-      const parsed = JSON.parse(raw) as Stored;
-      if (typeof parsed.first === "number") this.first = parsed.first;
-      for (const [k, v] of Object.entries(parsed.days ?? {})) {
-        const start = Number(k);
-        if (!Number.isFinite(start) || !Array.isArray(v.h) || !Array.isArray(v.a)) continue;
-        const human = new Uint16Array(v.h);
-        const agent = new Uint16Array(v.a);
-        let total = 0;
-        for (let i = 0; i < human.length; i++) total += human[i] + agent[i];
-        const row: DayRow = {
-          start,
-          human,
-          agent,
-          total,
-          humans: Array.isArray(v.hp) ? v.hp : [],
-          agents: Array.isArray(v.ap) ? v.ap : [],
-        };
-        this.cached.set(start, row);
-        this.days.set(start, row);
+      if (raw) {
+        const parsed = JSON.parse(raw) as StoredV7;
+        if (typeof parsed.first === "number") this.first = parsed.first;
+        for (const [k, v] of Object.entries(parsed.days ?? {})) {
+          const start = Number(k);
+          if (!Number.isFinite(start) || !Array.isArray(v.h5) || !Array.isArray(v.a5)) continue;
+          const human5m = new Uint16Array(v.h5);
+          const agent5m = new Uint16Array(v.a5);
+          const human = downsample5mTo15m(human5m);
+          const agent = downsample5mTo15m(agent5m);
+          let total = 0;
+          for (let i = 0; i < human5m.length; i++) total += human5m[i] + agent5m[i];
+          const row: DayRow = {
+            start,
+            human,
+            agent,
+            human5m,
+            agent5m,
+            total,
+            humans: Array.isArray(v.hp) ? v.hp : [],
+            agents: Array.isArray(v.ap) ? v.ap : [],
+          };
+          this.cached.set(start, row);
+          this.days.set(start, row);
+        }
       }
       this.progress.first = this.first;
     } catch {
@@ -130,12 +271,13 @@ class History {
   }
 
   private save(scopeKey: string | null) {
-    const storageKey = cacheKeyForScope(scopeKey);
+    const storageKey = cacheKeyForScope(scopeKey, CACHE_PREFIX);
     if (!storageKey) return;
     try {
-      const days: Stored["days"] = {};
+      const days: StoredV7["days"] = {};
       for (const [k, v] of this.cached) {
-        days[String(k)] = { h: Array.from(v.human), a: Array.from(v.agent), hp: v.humans, ap: v.agents };
+        if (!v.human5m || !v.agent5m) continue;
+        days[String(k)] = { h5: Array.from(v.human5m), a5: Array.from(v.agent5m), hp: v.humans, ap: v.agents };
       }
       localStorage.setItem(storageKey, JSON.stringify({ first: this.first, days }));
     } catch {
@@ -144,7 +286,27 @@ class History {
   }
 
   private emit() {
+    if (this.emitTimer !== null) {
+      clearTimeout(this.emitTimer);
+      this.emitTimer = null;
+    }
+    this.lastEmitMs = Date.now();
     this.listeners.forEach((l) => l());
+  }
+
+  private scheduleEmit() {
+    const nowMs = Date.now();
+    const elapsed = nowMs - this.lastEmitMs;
+    if (elapsed >= EMIT_COALESCE_MS) {
+      this.emit();
+      return;
+    }
+    if (this.emitTimer !== null) return;
+    this.emitTimer = setTimeout(() => {
+      this.emitTimer = null;
+      this.lastEmitMs = Date.now();
+      this.listeners.forEach((l) => l());
+    }, EMIT_COALESCE_MS - elapsed);
   }
 
   onChange(cb: () => void) {
@@ -159,6 +321,10 @@ class History {
 
   abort(): void {
     this.runEpoch++;
+    if (this.emitTimer !== null) {
+      clearTimeout(this.emitTimer);
+      this.emitTimer = null;
+    }
     if (this.runController) {
       const ctrl = this.runController;
       this.runController = null;
@@ -178,7 +344,14 @@ class History {
     this.first = null;
     this.loaded = false;
     this.loadedScopeKey = null;
-    this.progress = { phase: "idle", daysDone: 0, daysWanted: 0, first: null };
+    this.progress = {
+      phase: "idle",
+      daysDone: 0,
+      daysWanted: 0,
+      eventsFetched: 0,
+      first: null,
+      frontierSec: null,
+    };
     this.ensureCache();
     this.emit();
     if (this.listeners.size > 0 && this.progress.phase !== "done") {
@@ -221,25 +394,150 @@ class History {
     return [...this.days.values()].sort((a, b) => a.start - b.start);
   }
 
+  /**
+   * Fast resilient bracket probe for the earliest day with kind 9 history (within MAX_DAYS).
+   * Uses 2–3 parallel `limit: 1` queries per round with `Promise.allSettled` so one transient
+   * timeout never aborts discovery; typically completes in 1–3 round-trips (~200–400ms).
+   */
+  private async probeEarliestDay(now: number, signal: AbortSignal): Promise<number | null> {
+    const today = midnight(now);
+    const oldestIdx = MAX_DAYS - 1;
+    const oldestStart = midnight(now, oldestIdx);
+
+    const hasEventAtOrBefore = async (untilSec: number): Promise<number | null> => {
+      const got = await queryEvents(
+        { kinds: [9], until: untilSec, limit: 1 },
+        { timeoutMs: 10_000, signal },
+      );
+      let earliest = Infinity;
+      for (const e of got) {
+        if (e.kind === 9 && e.created_at <= untilSec && e.created_at < earliest) {
+          earliest = e.created_at;
+        }
+      }
+      return Number.isFinite(earliest) ? earliest : null;
+    };
+
+    const runProbes = async (indices: number[]): Promise<{ idx: number; foundTs: number | null }[]> => {
+      const settled = await Promise.allSettled(
+        indices.map(async (idx) => {
+          const dayEnd = midnight(now, idx - 1) - 1;
+          const foundTs = await hasEventAtOrBefore(dayEnd);
+          return { idx, foundTs };
+        }),
+      );
+      const ok: { idx: number; foundTs: number | null }[] = [];
+      for (const s of settled) {
+        if (s.status === "fulfilled") ok.push(s.value);
+      }
+      return ok;
+    };
+
+    try {
+      // Round 1: check oldest bound + 2 interior checkpoints in parallel.
+      const r1 = await runProbes([oldestIdx, 90, 30].filter((idx) => idx > 0 && idx <= oldestIdx));
+      if (signal.aborted || r1.length === 0) return null;
+
+      const oldestHit = r1.find((r) => r.idx === oldestIdx);
+      if (oldestHit && oldestHit.foundTs !== null) return oldestStart;
+
+      let lo = 0;
+      let hi = oldestIdx;
+      let bestStart: number | null = null;
+
+      for (const r of r1) {
+        if (r.foundTs !== null) {
+          const foundStart = Math.max(oldestStart, midnight(r.foundTs));
+          bestStart = bestStart === null ? foundStart : Math.min(bestStart, foundStart);
+          const foundDaysAgo = Math.min(oldestIdx, Math.max(r.idx, Math.round((today - foundStart) / 86400)));
+          if (foundDaysAgo > lo) lo = foundDaysAgo;
+        } else if (r.idx < hi) {
+          hi = r.idx;
+        }
+      }
+      if (lo >= hi) lo = Math.max(0, hi - 1);
+
+      // Rounds 2..5: narrow (lo, hi) with 2 parallel trisection probes per round.
+      for (let round = 0; round < 5 && hi - lo > 1; round++) {
+        if (signal.aborted) return null;
+        const span = hi - lo;
+        const probes: number[] = [];
+        if (span <= 3) {
+          for (let d = lo + 1; d < hi; d++) probes.push(d);
+        } else {
+          const t1 = lo + Math.floor(span / 3);
+          const t2 = lo + Math.floor((2 * span) / 3);
+          if (t1 > lo && t1 < hi) probes.push(t1);
+          if (t2 > lo && t2 < hi && t2 !== t1) probes.push(t2);
+        }
+        if (probes.length === 0) break;
+
+        const results = await runProbes(probes);
+        if (signal.aborted || results.length === 0) break;
+
+        let nextLo = lo;
+        let nextHi = hi;
+        for (const r of results) {
+          if (r.foundTs !== null) {
+            const foundStart = Math.max(oldestStart, midnight(r.foundTs));
+            bestStart = bestStart === null ? foundStart : Math.min(bestStart, foundStart);
+            const foundDaysAgo = Math.min(nextHi - 1, Math.max(r.idx, Math.round((today - foundStart) / 86400)));
+            if (foundDaysAgo > nextLo) nextLo = foundDaysAgo;
+          } else if (r.idx < nextHi) {
+            nextHi = r.idx;
+          }
+        }
+        if (nextLo >= nextHi) nextLo = Math.max(0, nextHi - 1);
+        if (nextLo === lo && nextHi === hi) break;
+        lo = nextLo;
+        hi = nextHi;
+      }
+
+      return bestStart ?? today;
+    } catch {
+      if (signal.aborted) return null;
+      return null;
+    }
+  }
+
   private async run(epoch: number, signal: AbortSignal, scopeKey: string | null) {
     const isStale = () => epoch !== this.runEpoch || signal.aborted;
     const p = this.progress;
     const now = Math.floor(Date.now() / 1000);
     const today = midnight(now);
     p.phase = "loading";
+    p.probing = false;
     p.error = null;
     p.daysDone = 0;
-    const want: number[] = [];
-    // Fetch completed days (starting with yesterday, i = 1) before today so
-    // Coronagraph renders as soon as the very first whole day lands.
-    for (let i = 1; i < MAX_DAYS; i++) {
-      const start = midnight(now, i);
-      if (this.first != null && start < this.first) break;
-      const settled = midnight(start + 86400 + 7200) + SETTLE < now;
-      if (!settled || !this.cached.has(start)) want.push(start);
-    }
+    p.eventsFetched = 0;
+
+    const buildWantList = (): WantDay[] => {
+      const list: WantDay[] = [];
+      for (let i = 1; i < MAX_DAYS; i++) {
+        const start = midnight(now, i);
+        if (this.first != null && start < this.first) break;
+        const end = midnight(start + 86400 + 7200);
+        const settled = end + SETTLE < now;
+        if (!settled || !this.cached.has(start)) {
+          list.push({ start, end, settled });
+        }
+      }
+      return list;
+    };
+
+    let want = buildWantList();
     p.daysWanted = want.length;
+    p.first = this.first;
+    p.frontierSec = want.length > 0 ? want[0].end : (this.first ?? today);
     this.emit();
+
+    // Fast path: everything back to known `first` is already cached in v7.
+    if (this.first != null && want.length === 0) {
+      p.frontierSec = this.first;
+      p.phase = "done";
+      this.emit();
+      return;
+    }
 
     // Wait for either the Firehose WebSocket or Buzz's relay session to be ready.
     let probeErr: string | null = null;
@@ -247,7 +545,7 @@ class History {
       if (isStale()) return;
       if (isFirehoseLive() || getRelayState().status === "live") {
         try {
-          await queryEvents({ kinds: [9], since: today, limit: 1 }, { timeoutMs: 15_000, signal });
+          await queryEvents({ kinds: [9], since: today, limit: 1 }, { timeoutMs: 12_000, signal });
           if (isStale()) return;
           probeErr = null;
           break;
@@ -269,101 +567,358 @@ class History {
         this.emit();
         return;
       }
-      await sleep(1500, signal);
+      await sleep(1200, signal);
     }
 
-    let empties = 0;
-    let consecutiveFailed = 0;
-    for (const start of want) {
+    // Discover the exact earliest day on the relay first (~1-3 parallel round-trips) so Pulsar
+    // immediately draws the full flat-baseline scaffold and skips scanning empty history.
+    if (this.first == null) {
+      p.probing = true;
+      this.emit();
+      const discovered = await this.probeEarliestDay(now, signal);
       if (isStale()) return;
-      const end = midnight(start + 86400 + 7200);
-      let row: DayRow | null = null;
-      let lastErr: string | null = null;
-      for (let attempt = 0; attempt < 4 && !row; attempt++) {
-        if (isStale()) return;
-        if (attempt) await sleep(2000 * attempt, signal);
-        if (isStale()) return;
-        try {
-          row = await this.fetchDay(start, end, signal, scopeKey);
-        } catch (err) {
-          if (isStale()) return;
-          lastErr = err instanceof Error ? err.message : String(err);
-        }
+      p.probing = false;
+      if (discovered != null) {
+        this.first = discovered;
+        p.first = discovered;
+        want = buildWantList();
+        p.daysWanted = want.length;
       }
-      if (isStale()) return;
-      if (!row) {
-        p.error = lastErr;
-        consecutiveFailed++;
-        if (consecutiveFailed >= 10) break;
-        await sleep(Math.min(15_000, 2000 * consecutiveFailed), signal);
-        continue;
-      }
-      consecutiveFailed = 0;
-      p.error = null;
-      this.days.set(start, row);
-      if (end + SETTLE < now) this.cached.set(start, row);
-      p.daysDone++;
-      if (row.total === 0 && start < today - 86400) {
-        if (++empties >= EMPTY_STOP && this.first == null) {
-          const nonEmpty = [...this.days.values()].filter((d) => d.total > 0).map((d) => d.start);
-          this.first = nonEmpty.length ? Math.min(...nonEmpty) : today;
-          break;
-        }
-      } else empties = 0;
-      this.save(scopeKey ?? getCurrentCommunityScopeKey());
+      p.frontierSec = want.length > 0 ? want[0].end : (this.first ?? today);
       this.emit();
     }
-    if (isStale()) return;
-    this.save(scopeKey ?? getCurrentCommunityScopeKey());
-    p.first = this.first;
-    p.phase = consecutiveFailed >= 10 ? "failed" : "done";
-    this.emit();
-  }
 
-  private async fetchSlice(
-    dayStart: number,
-    dayEnd: number,
-    sliceStart: number,
-    sliceEnd: number,
-    s: string,
-    signal: AbortSignal,
-  ) {
-    const human = new Uint16Array(SLOTS);
-    const agent = new Uint16Array(SLOTS);
-    const humans = new Set<number>();
-    const agents = new Set<number>();
-    let total = 0;
-    let until = sliceEnd;
-    const seen = new Set<string>();
-    const span = (dayEnd - dayStart) / SLOTS;
-    for (;;) {
-      if (signal.aborted) throw new Error("Aborted");
-      const pageLimit = isFirehoseLive() ? FIREHOSE_READ_LIMIT : MAX_READ_LIMIT;
-      const got = await queryEvents(
-        { kinds: [9], since: sliceStart, until, limit: pageLimit },
-        { timeoutMs: 30_000, signal },
-      );
-      let oldest = Infinity;
-      let fresh = 0;
-      const ids = new Set<string>();
-      for (const e of got) {
-        ids.add(e.id);
-        if (e.created_at < oldest) oldest = e.created_at;
-        if (seen.has(e.id)) continue;
-        fresh++;
-        const slot = Math.min(SLOTS - 1, Math.max(0, Math.floor((e.created_at - dayStart) / span)));
-        const a = isAgentEvent(e) || !!peekProfile(e.pubkey)?.bot;
-        (a ? agent : human)[slot] = Math.min(65535, (a ? agent : human)[slot] + 1);
-        (a ? agents : humans).add(tag(e.pubkey, s));
-        total++;
-      }
-      if (got.length < pageLimit || fresh === 0 || !Number.isFinite(oldest)) break;
-      until = oldest === until ? oldest - 1 : oldest;
-      seen.clear();
-      ids.forEach((id) => seen.add(id));
-      if (until < sliceStart) break;
+    if (want.length === 0) {
+      this.save(scopeKey ?? getCurrentCommunityScopeKey());
+      p.frontierSec = this.first ?? today;
+      p.phase = "done";
+      this.emit();
+      return;
     }
-    return { human, agent, humans, agents, total };
+
+    // Group contiguous missing days (newest -> oldest) into compact chunks:
+    // - First 4 chunks: 1 day each so the frontier sweeps smoothly with zero head-of-line blocking
+    // - Next chunks (up to 30 days back): 2 days each
+    // - Older sparse chunks: 3 days each (coalesces quiet weekends without trapping a worker)
+    const chunkStates: ChunkState[] = [];
+    {
+      let i = 0;
+      while (i < want.length) {
+        const chunkIdx = chunkStates.length;
+        const maxSize = chunkIdx < 4 ? 1 : i < 30 ? 2 : 3;
+        const days: WantDay[] = [want[i]];
+        i++;
+        while (days.length < maxSize && i < want.length) {
+          const prev = days[days.length - 1];
+          const next = want[i];
+          if (next.end !== prev.start) break;
+          days.push(next);
+          i++;
+        }
+        const chunkStart = days[days.length - 1].start;
+        const chunkEnd = days[0].end;
+        chunkStates.push({
+          days,
+          chunkStart,
+          chunkEnd,
+          cursorSec: chunkEnd,
+          done: false,
+        });
+      }
+    }
+
+    const computeFrontierSec = (): number => {
+      let frontier = today;
+      for (const ch of chunkStates) {
+        if (ch.done) {
+          frontier = Math.min(frontier, ch.chunkStart);
+        } else {
+          frontier = Math.min(frontier, ch.cursorSec);
+          break;
+        }
+      }
+      return frontier;
+    };
+
+    p.frontierSec = computeFrontierSec();
+    this.emit();
+
+    const s = salt();
+    const activeScope = scopeKey ?? getCurrentCommunityScopeKey();
+    let nextChunkIdx = 0;
+    let consecutiveFailed = 0;
+    let abortedTooManyFailures = false;
+    let dirtySinceSave = 0;
+    let lastSaveMs = Date.now();
+    let consecutiveEmpties = 0;
+
+    const maybeSave = (force = false) => {
+      const nowMs = Date.now();
+      if (force || dirtySinceSave >= 12 || nowMs - lastSaveMs >= SAVE_INTERVAL_MS) {
+        dirtySinceSave = 0;
+        lastSaveMs = nowMs;
+        this.save(activeScope);
+      }
+    };
+
+    const recordCompletedDay = (day: WantDay, row: DayRow, cacheable = true) => {
+      this.days.set(day.start, row);
+      if (cacheable && day.settled) this.cached.set(day.start, row);
+      p.daysDone++;
+      dirtySinceSave++;
+
+      // Fallback early-stop only if `first` couldn't be probed ahead of time.
+      if (this.first == null && row.total === 0 && day.start < today - 86400) {
+        if (++consecutiveEmpties >= EMPTY_STOP) {
+          const nonEmpty = [...this.days.values()].filter((d) => d.total > 0).map((d) => d.start);
+          this.first = nonEmpty.length ? Math.min(...nonEmpty) : today;
+          nextChunkIdx = chunkStates.length;
+        }
+      } else if (row.total > 0) {
+        consecutiveEmpties = 0;
+      }
+    };
+
+    const processChunk = async (chunk: ChunkState) => {
+      try {
+        // 1. Check Trace's IndexedDB day cache in parallel to avoid redundant relay traffic.
+        const uncachedDays: WantDay[] = [];
+        const traceHits = await Promise.all(
+          chunk.days.map(async (day) => {
+            try {
+              const cached = await readCachedDay(localDayKeyFromSec(day.start), activeScope);
+              return { day, cached };
+            } catch {
+              return { day, cached: null };
+            }
+          }),
+        );
+        if (isStale()) return;
+
+        let hadTraceHit = false;
+        for (const { day, cached } of traceHits) {
+          if (cached && cached.events.length > 0) {
+            const human5m = new Uint16Array(FINE_SLOTS);
+            const agent5m = new Uint16Array(FINE_SLOTS);
+            const humans = new Set<number>();
+            const agents = new Set<number>();
+            const seen = new Set<string>();
+            const span5m = Math.max(1, (day.end - day.start) / FINE_SLOTS);
+            let total = 0;
+            for (const e of cached.events) {
+              if (e.kind !== 9 || seen.has(e.id)) continue;
+              if (e.created_at < day.start || e.created_at >= day.end) continue;
+              seen.add(e.id);
+              const slot5m = Math.min(FINE_SLOTS - 1, Math.max(0, Math.floor((e.created_at - day.start) / span5m)));
+              const a = isAgentEvent(e) || !!peekProfile(e.pubkey)?.bot;
+              (a ? agent5m : human5m)[slot5m] = Math.min(65535, (a ? agent5m : human5m)[slot5m] + 1);
+              (a ? agents : humans).add(tag(e.pubkey, s));
+              total++;
+            }
+            p.eventsFetched = (p.eventsFetched ?? 0) + total;
+            recordCompletedDay(day, {
+              start: day.start,
+              human: downsample5mTo15m(human5m),
+              agent: downsample5mTo15m(agent5m),
+              human5m,
+              agent5m,
+              total,
+              humans: [...humans],
+              agents: [...agents],
+            });
+            hadTraceHit = true;
+          } else {
+            uncachedDays.push(day);
+          }
+        }
+
+        if (uncachedDays.length === 0) {
+          return;
+        }
+
+        if (hadTraceHit) {
+          chunk.cursorSec = Math.min(chunk.cursorSec, uncachedDays[0].end);
+          p.frontierSec = computeFrontierSec();
+          maybeSave();
+          this.scheduleEmit();
+        }
+
+        // 2. Partition remaining uncached days into contiguous sub-ranges and stream pages backwards,
+        //    emitting partial day buckets & frontierSec on every page!
+        const subRanges: WantDay[][] = [];
+        for (const day of uncachedDays) {
+          const lastGroup = subRanges[subRanges.length - 1];
+          if (lastGroup && day.end === lastGroup[lastGroup.length - 1].start) {
+            lastGroup.push(day);
+          } else {
+            subRanges.push([day]);
+          }
+        }
+
+        for (const rangeDays of subRanges) {
+          if (isStale() || abortedTooManyFailures) return;
+          const subStart = rangeDays[rangeDays.length - 1].start;
+          const subEnd = rangeDays[0].end;
+          const accs: DayAcc[] = rangeDays.map((day) => ({
+            start: day.start,
+            end: day.end,
+            settled: day.settled,
+            span5m: Math.max(1, (day.end - day.start) / FINE_SLOTS),
+            human5m: new Uint16Array(FINE_SLOTS),
+            agent5m: new Uint16Array(FINE_SLOTS),
+            humans: new Set<number>(),
+            agents: new Set<number>(),
+            total: 0,
+            touched: false,
+            finalized: false,
+          }));
+
+          let until = subEnd - 1;
+          const seen = new Set<string>();
+
+          for (;;) {
+            if (isStale() || abortedTooManyFailures) return;
+            const requestedLimit = isFirehoseLive() ? FIREHOSE_READ_LIMIT : MAX_READ_LIMIT;
+            let got: readonly import("./relay-bridge").NostrEvent[] | null = null;
+            let lastErr: string | null = null;
+
+            for (let attempt = 0; attempt < 3 && !got; attempt++) {
+              if (isStale()) return;
+              if (attempt) await sleep(600 * attempt, signal);
+              if (isStale()) return;
+              try {
+                got = await queryEvents(
+                  { kinds: [9], since: subStart, until, limit: requestedLimit },
+                  { timeoutMs: PAGE_TIMEOUT_MS, signal },
+                );
+              } catch (err) {
+                if (isStale()) return;
+                lastErr = err instanceof Error ? err.message : String(err);
+              }
+            }
+            if (isStale()) return;
+
+            if (!got) {
+              // Publish any partial progress we already collected (without caching incomplete days),
+              // then bail cleanly so the `finally` block advances `chunk.done` and never deadlocks frontierSec!
+              p.error = lastErr;
+              consecutiveFailed++;
+              if (consecutiveFailed >= 8) {
+                abortedTooManyFailures = true;
+              }
+              for (let k = 0; k < accs.length; k++) {
+                const d = accs[k];
+                if (!d.finalized && d.touched) {
+                  this.days.set(d.start, snapshotDayAcc(d));
+                  d.touched = false;
+                }
+              }
+              return;
+            }
+
+            consecutiveFailed = 0;
+            p.error = null;
+
+            let oldest = Infinity;
+            let fresh = 0;
+            const pageIds = new Set<string>();
+
+            for (const e of got) {
+              if (e.kind !== 9) continue;
+              pageIds.add(e.id);
+              if (e.created_at < oldest) oldest = e.created_at;
+              if (seen.has(e.id)) continue;
+              fresh++;
+              if (e.created_at < subStart || e.created_at >= subEnd) continue;
+              for (let k = 0; k < accs.length; k++) {
+                const d = accs[k];
+                if (e.created_at >= d.start && e.created_at < d.end) {
+                  const slot5m = Math.min(FINE_SLOTS - 1, Math.max(0, Math.floor((e.created_at - d.start) / d.span5m)));
+                  const a = isAgentEvent(e) || !!peekProfile(e.pubkey)?.bot;
+                  const arr = a ? d.agent5m : d.human5m;
+                  arr[slot5m] = Math.min(65535, arr[slot5m] + 1);
+                  (a ? d.agents : d.humans).add(tag(e.pubkey, s));
+                  d.total++;
+                  d.touched = true;
+                  break;
+                }
+              }
+            }
+
+            p.eventsFetched = (p.eventsFetched ?? 0) + fresh;
+
+            // If Firehose fell back to HTTP mid-call, `queryEvents` caps at MAX_READ_LIMIT (500).
+            // Never mistake a full 500-event HTTP fallback page for the last page of a 1000-limit request.
+            const effectivePageFull =
+              got.length >= requestedLimit || (requestedLimit > MAX_READ_LIMIT && got.length === MAX_READ_LIMIT);
+            const isLastPage = !effectivePageFull || fresh === 0 || !Number.isFinite(oldest);
+            const nextUntil = isLastPage ? subStart - 1 : oldest === until ? oldest - 1 : oldest;
+
+            // Publish live partial buckets & persist any days whose start has been passed!
+            for (let k = 0; k < accs.length; k++) {
+              const d = accs[k];
+              const completedNow = !d.finalized && (isLastPage || nextUntil < d.start);
+              if (d.touched || completedNow) {
+                const row = snapshotDayAcc(d);
+                d.touched = false;
+                if (completedNow) {
+                  d.finalized = true;
+                  recordCompletedDay({ start: d.start, end: d.end, settled: d.settled }, row);
+                } else {
+                  this.days.set(d.start, row);
+                }
+              }
+            }
+
+            chunk.cursorSec = isLastPage ? subStart : Math.max(subStart, Math.min(chunk.cursorSec, nextUntil));
+            p.frontierSec = computeFrontierSec();
+            maybeSave();
+            this.scheduleEmit();
+
+            if (isLastPage || nextUntil < subStart) break;
+            seen.clear();
+            pageIds.forEach((id) => seen.add(id));
+            until = nextUntil;
+          }
+        }
+      } finally {
+        // ALWAYS mark the chunk done on exit (unless aborted) so one transient failure can NEVER
+        // deadlock `computeFrontierSec()` or freeze the backwards plotter cursor.
+        if (!isStale()) {
+          chunk.cursorSec = chunk.chunkStart;
+          chunk.done = true;
+          p.frontierSec = computeFrontierSec();
+          maybeSave();
+          this.scheduleEmit();
+        }
+      }
+    };
+
+    // Bounded worker pool: 2 workers always active on HTTP, 3 workers when Firehose WebSocket is live.
+    // Keeps the relay well below subscription/rate caps while pipelining 3 concurrent 1,000-event streams.
+    const maxWorkers = Math.min(3, chunkStates.length);
+    const worker = async (workerId: number) => {
+      while (!isStale() && !abortedTooManyFailures) {
+        if (nextChunkIdx >= chunkStates.length) break;
+        if (workerId >= 2 && !isFirehoseLive()) {
+          await sleep(250, signal);
+          continue;
+        }
+        const idx = nextChunkIdx++;
+        if (idx >= chunkStates.length) break;
+        await processChunk(chunkStates[idx]);
+      }
+    };
+
+    await Promise.all(Array.from({ length: maxWorkers }, (_, idx) => worker(idx)));
+    if (isStale()) return;
+
+    maybeSave(true);
+    p.first = this.first;
+    p.probing = false;
+    p.frontierSec = abortedTooManyFailures ? computeFrontierSec() : (this.first ?? chunkStates[chunkStates.length - 1].chunkStart);
+    p.phase = abortedTooManyFailures ? "failed" : "done";
+    this.emit();
   }
 
   clearCache(): void {
@@ -373,7 +928,7 @@ class History {
       const keysToRemove: string[] = [];
       for (let i = 0; i < localStorage.length; i++) {
         const k = localStorage.key(i);
-        if (k && k.startsWith(CACHE_PREFIX)) keysToRemove.push(k);
+        if (k && (k.startsWith(CACHE_PREFIX) || k.startsWith(PREV_CACHE_PREFIX))) keysToRemove.push(k);
       }
       for (const k of keysToRemove) localStorage.removeItem(k);
     } catch {
@@ -384,65 +939,20 @@ class History {
     this.first = null;
     this.loaded = false;
     this.loadedScopeKey = null;
-    this.progress = { phase: "idle", daysDone: 0, daysWanted: 0, first: null };
+    this.progress = {
+      phase: "idle",
+      daysDone: 0,
+      daysWanted: 0,
+      eventsFetched: 0,
+      first: null,
+      frontierSec: null,
+    };
     this.emit();
-  }
-
-  private async fetchDay(start: number, end: number, signal: AbortSignal, scopeKey: string | null): Promise<DayRow> {
-    const s = salt();
-    // Reuse Trace's persisted IndexedDB day events when available so Coronagraph avoids a duplicate relay fetch.
-    try {
-      const traceCached = await readCachedDay(localDayKeyFromSec(start), scopeKey);
-      if (signal.aborted) throw new Error("Aborted");
-      if (traceCached && traceCached.events.length > 0) {
-        const human = new Uint16Array(SLOTS);
-        const agent = new Uint16Array(SLOTS);
-        const humans = new Set<number>();
-        const agents = new Set<number>();
-        const seen = new Set<string>();
-        const span = (end - start) / SLOTS;
-        let total = 0;
-        for (const e of traceCached.events) {
-          if (e.kind !== 9 || seen.has(e.id)) continue;
-          if (e.created_at < start || e.created_at >= end) continue;
-          seen.add(e.id);
-          const slot = Math.min(SLOTS - 1, Math.max(0, Math.floor((e.created_at - start) / span)));
-          const a = isAgentEvent(e) || !!peekProfile(e.pubkey)?.bot;
-          (a ? agent : human)[slot] = Math.min(65535, (a ? agent : human)[slot] + 1);
-          (a ? agents : humans).add(tag(e.pubkey, s));
-          total++;
-        }
-        return { start, human, agent, total, humans: [...humans], agents: [...agents] };
-      }
-    } catch (err) {
-      if (signal.aborted) throw err;
-      // Fall through to relay query if IndexedDB is unavailable.
+    // If any visualization (like Pulsar or Coronagraph) is currently mounted, immediately
+    // restart a fresh backfill sweep rather than leaving the view stuck in "idle".
+    if (this.listeners.size > 0) {
+      void this.ensure();
     }
-    const SLICES = 4;
-    const step = Math.ceil((end - start) / SLICES);
-    const slices = await Promise.all(
-      Array.from({ length: SLICES }, (_, i) => {
-        const s0 = start + i * step;
-        const s1 = Math.min(end - 1, start + (i + 1) * step - 1);
-        return s0 <= s1 ? this.fetchSlice(start, end, s0, s1, s, signal) : null;
-      }),
-    );
-    const human = new Uint16Array(SLOTS);
-    const agent = new Uint16Array(SLOTS);
-    const humans = new Set<number>();
-    const agents = new Set<number>();
-    let total = 0;
-    for (const sl of slices) {
-      if (!sl) continue;
-      total += sl.total;
-      for (let i = 0; i < SLOTS; i++) {
-        human[i] = Math.min(65535, human[i] + sl.human[i]);
-        agent[i] = Math.min(65535, agent[i] + sl.agent[i]);
-      }
-      sl.humans.forEach((h) => humans.add(h));
-      sl.agents.forEach((a) => agents.add(a));
-    }
-    return { start, human, agent, total, humans: [...humans], agents: [...agents] };
   }
 }
 
