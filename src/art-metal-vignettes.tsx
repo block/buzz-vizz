@@ -4,14 +4,12 @@
 // DMs, artifacts, reactions, status updates, and agent turns).
 //
 // Features:
-//   - Whisper-clean abstract-art chrome with one-key Clean mode (`H`) for
-//     uncluttered viewing and sharing.
-//   - Soft spatial hover tooltip & gossamer hotspot reticle describing what
-//     sparked the hovered area in plain English (zero React re-renders on move).
-//   - Plain-English About overlay (`?`) with zero protocol jargon.
+//   - Whisper-clean abstract-art chrome with a single minimal About trigger.
+//   - Bare HUD hover reticle & leader callout describing what sparked the
+//     hovered area in plain English (zero React re-renders on move).
+//   - Plain-English About overlay with zero protocol jargon.
 //   - Zero `backdrop-filter` on live HUD layers so macOS WKWebView stays locked
 //     at silky 60 FPS on Retina displays.
-//   - Private channels and encrypted DMs stay strictly anonymous everywhere.
 
 import { React } from "./react";
 import type { VizComponentProps } from "./gallery";
@@ -125,7 +123,6 @@ function describeHotspotMeta(h: ResonatorHotspot, nowMs: number): string {
 
 export function ResonatorVignette({ observer, compact, onControls }: VizComponentProps) {
   const [showAbout, setShowAbout] = React.useState<boolean>(false);
-  const [uiHidden, setUiHidden] = React.useState<boolean>(false);
   const [gpuError, setGpuError] = React.useState<string | null>(null);
 
   const stageRef = React.useRef<HTMLDivElement>(null);
@@ -140,9 +137,7 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
     height: 1,
   });
 
-  const uiHiddenRef = React.useRef(uiHidden);
   const showAboutRef = React.useRef(showAbout);
-  uiHiddenRef.current = uiHidden;
   showAboutRef.current = showAbout;
 
   // Hover state kept strictly in refs so pointermove causes zero React re-renders
@@ -219,7 +214,7 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
     const ret = reticleRef.current;
     if (!tip || !ret) return;
 
-    if (!h.active || uiHiddenRef.current || showAboutRef.current || compact) {
+    if (!h.active || showAboutRef.current || compact) {
       tip.classList.remove("is-visible", "is-flip");
       ret.classList.remove("is-visible");
       return;
@@ -259,8 +254,8 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
   }, [compact]);
 
   React.useEffect(() => {
-    if (uiHidden || showAbout) hideHoverUi();
-  }, [uiHidden, showAbout, hideHoverUi]);
+    if (showAbout) hideHoverUi();
+  }, [showAbout, hideHoverUi]);
 
   // Mount single Apple Metal WebGPU Resonator engine
   React.useEffect(() => {
@@ -434,7 +429,7 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
     return () => window.clearInterval(timer);
   }, [paintHoverUi]);
 
-  // Scoped keyboard shortcuts: ? / I = About, H = Hide UI, Esc = Close About
+  // Scoped keyboard shortcuts: Esc = Close About, ? / I = Toggle About
   React.useEffect(() => {
     const onKey = (ev: KeyboardEvent) => {
       if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
@@ -448,9 +443,6 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
       if (ev.key === "?" || ev.key === "i" || ev.key === "I") {
         ev.preventDefault();
         setShowAbout((prev) => !prev);
-      } else if (ev.key === "h" || ev.key === "H") {
-        ev.preventDefault();
-        setUiHidden((prev) => !prev);
       }
     };
     window.addEventListener("keydown", onKey);
@@ -514,7 +506,7 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
       ) : (
         <>
           {/* Whisper-subtle corner framing hairlines */}
-          <div className={`bv-res-frame${uiHidden ? " is-hidden" : ""}`} aria-hidden="true">
+          <div className="bv-res-frame" aria-hidden="true">
             <span className="bv-res-corner tl" />
             <span className="bv-res-corner tr" />
             <span className="bv-res-corner bl" />
@@ -535,7 +527,7 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
           </div>
 
           {/* Top-Left: Buzz Mark + Quiet Title + Micro Pulse Wave + Latest Redacted Spark */}
-          <div className={`bv-res-tl${uiHidden ? " is-hidden" : ""}`} aria-live="off">
+          <div className="bv-res-tl" aria-live="off">
             <BuzzLogo
               className="bv-res-brand"
               width={compact ? 22 : 30}
@@ -571,26 +563,9 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
             </div>
           </div>
 
-          {uiHidden && (
-            <div className="bv-res-clean-restore">
-              <button
-                type="button"
-                className="bv-res-pillbtn"
-                onClick={() => setUiHidden(false)}
-                title="Show interface (H)"
-              >
-                <span className="bv-res-kbd">H</span>
-                <span>Show</span>
-              </button>
-            </div>
-          )}
-
           {/* Bottom-Left: Minimal 6-Band Whisper Equalizer */}
           {!compact && (
-            <div
-              className={`bv-res-bl${uiHidden ? " is-hidden" : ""}`}
-              aria-label="Live activity colors"
-            >
+            <div className="bv-res-bl" aria-label="Live activity colors">
               <div className="bv-res-eq">
                 {VISIBLE_LANES.map((spec) => (
                   <div
@@ -619,7 +594,7 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
           )}
 
           {/* Bottom-Right: Quiet Tempo Breath */}
-          <div className={`bv-res-br${uiHidden ? " is-hidden" : ""}`} aria-live="off">
+          <div className="bv-res-br" aria-live="off">
             <span ref={rateNumRef} className="bv-res-rate-num" />
             <span ref={rateUnitRef} className="bv-res-rate-unit">
               quiet
@@ -628,29 +603,16 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
         </>
       )}
 
-      {/* Top-Right: Plain-English About & Hide UI */}
-      <div className={`bv-res-tr${uiHidden && !gpuError ? " is-hidden" : ""}`}>
+      {/* Top-Right: Minimal About trigger */}
+      <div className="bv-res-tr">
         <button
           type="button"
-          className={`bv-res-pillbtn${showAbout ? " is-active" : ""}`}
+          className={`bv-res-about-btn${showAbout ? " is-active" : ""}`}
           onClick={() => setShowAbout((v) => !v)}
-          title="What you're seeing and how Resonator works (?)"
           aria-expanded={showAbout}
         >
-          <span className="bv-res-kbd">?</span>
-          <span>About</span>
+          About
         </button>
-        {!compact && !gpuError && (
-          <button
-            type="button"
-            className="bv-res-pillbtn"
-            onClick={() => setUiHidden(true)}
-            title="Hide UI for clean abstract-art viewing & recording (H)"
-          >
-            <span className="bv-res-kbd">H</span>
-            <span>Hide</span>
-          </button>
-        )}
       </div>
 
       {/* Editorial Plain-English About Overlay (zero boxed callouts) */}
@@ -675,8 +637,7 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
                 className="bv-about-close"
                 onClick={() => setShowAbout(false)}
               >
-                <span>Close</span>
-                <span className="bv-res-kbd">ESC</span>
+                Close
               </button>
             </div>
 
@@ -713,15 +674,6 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
                   </div>
                 ))}
               </div>
-            </div>
-
-            <div className="bv-about-foot">
-              <span className="bv-about-key">
-                <span className="bv-res-kbd">H</span> Hide UI
-              </span>
-              <span className="bv-about-key">
-                <span className="bv-res-kbd">?</span> About
-              </span>
             </div>
           </div>
         </div>

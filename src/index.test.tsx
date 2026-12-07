@@ -3860,11 +3860,13 @@ describe("xyz.block.buzz-vizz", () => {
         expect(screen.getByRole("group", { name: "Galaxy trace arcs" })).toBeTruthy();
       });
 
-      // Switching to Resonator mounts zero extra top-bar clutter (always full relay, always redacted, Buzz mark in HUD)
+      // Switching to Resonator mounts zero extra top-bar clutter (always full relay, always redacted, Buzz mark in HUD, bare About only in top-right)
       fireEvent.click(screen.getByRole("button", { name: "Resonator" }));
       await waitFor(() => {
         expect(screen.getByRole("img", { name: "Buzz" })).toBeTruthy();
-        expect(screen.getByRole("button", { name: /About/i })).toBeTruthy();
+        const aboutBtn = screen.getByRole("button", { name: "About" });
+        expect(aboutBtn.textContent).toBe("About");
+        expect(screen.queryByRole("button", { name: /Hide/i })).toBeNull();
         expect(screen.queryByRole("group", { name: "Live aperture" })).toBeNull();
         expect(screen.queryByRole("button", { name: "Public" })).toBeNull();
         expect(screen.queryByRole("button", { name: "Pulse" })).toBeNull();
@@ -3874,11 +3876,11 @@ describe("xyz.block.buzz-vizz", () => {
       });
 
       // Plain-English About overlay opens and closes cleanly
-      fireEvent.click(screen.getByRole("button", { name: /About/i }));
+      fireEvent.click(screen.getByRole("button", { name: "About" }));
       await waitFor(() => {
         expect(screen.getByRole("dialog", { name: "About Resonator" })).toBeTruthy();
       });
-      fireEvent.click(screen.getByRole("button", { name: /Close/i }));
+      fireEvent.click(screen.getByRole("button", { name: "Close" }));
       await waitFor(() => {
         expect(screen.queryByRole("dialog", { name: "About Resonator" })).toBeNull();
       });
