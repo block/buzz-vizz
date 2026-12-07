@@ -311,10 +311,7 @@ export function renderPulsePosterCanvas(
   ctx.fillText(dateRange, frameRight, 75);
 
   const unitWord = grain === "week" ? (days.length === 1 ? "WEEK" : "WEEKS") : days.length === 1 ? "DAY" : "DAYS";
-  const grainLine =
-    grain === "week"
-      ? `WEEKLY ACTIVITY · ${days.length} ${unitWord} · 5-MIN INTERVALS`
-      : `DAILY ACTIVITY · ${days.length} ${unitWord} · 5-MIN INTERVALS`;
+  const grainLine = `SINGLE-RELAY ACTIVITY · ${days.length} ${unitWord} · 5-MIN INTERVALS`;
   const specLine = SCALE_LABELS[scale];
 
   ctx.font = `400 10px ${monoFont}`;

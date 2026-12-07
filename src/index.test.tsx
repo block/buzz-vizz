@@ -3617,7 +3617,7 @@ describe("xyz.block.buzz-vizz", () => {
     });
     const texts = (ctx.fillText as ReturnType<typeof vi.fn>).mock.calls.map((c: unknown[]) => String(c[0]));
     expect(texts.join("")).toContain("PULSE");
-    expect(texts.some((t) => t.includes("WEEKLY ACTIVITY") && t.includes("5-MIN INTERVALS"))).toBe(true);
+    expect(texts.some((t) => t.includes("SINGLE-RELAY ACTIVITY") && t.includes("5-MIN INTERVALS"))).toBe(true);
     expect(texts.some((t) => t === "LINEAR SCALE")).toBe(true);
     expect(texts.some((t) => t.includes("PUBLIC"))).toBe(false);
     expect(texts.some((t) => t.includes("SECRET-RELAY"))).toBe(false);
