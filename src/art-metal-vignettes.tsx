@@ -16,7 +16,8 @@
 import { React } from "./react";
 import type { VizComponentProps } from "./gallery";
 import { BuzzLogo } from "./art-logo";
-import { classifyLiveSignal, type SignalLane } from "./art-metal-events";
+import { RelationalTracker, type SignalLane } from "./art-metal-events";
+import { followNeighborhoods, knownNeighborhoodPeople } from "./art-neighborhoods";
 import {
   ResonatorFieldEngine,
   type ResonatorHotspot,
@@ -130,6 +131,8 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
   const stageRef = React.useRef<HTMLDivElement>(null);
   const canvasRef = React.useRef<HTMLCanvasElement>(null);
   const engineRef = React.useRef<ResonatorFieldEngine | null>(null);
+  const trackerRef = React.useRef<RelationalTracker | null>(null);
+  if (!trackerRef.current) trackerRef.current = new RelationalTracker();
   const rectRef = React.useRef<{ left: number; top: number; width: number; height: number }>({
     left: 0,
     top: 0,
@@ -319,16 +322,23 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
     };
   }, []);
 
+  // Load community working neighborhoods once per session so regions mirror real clusters
+  React.useEffect(() => {
+    return followNeighborhoods(() => knownNeighborhoodPeople(), () => {});
+  }, []);
+
   // Subscribe to the full live relay stream (everything on the relay, always)
   React.useEffect(() => {
     if (!observer) return;
     const unsubscribe = observer.subscribeLive((batch) => {
       const eng = engineRef.current;
+      const tracker = trackerRef.current;
       const st = statsRef.current;
       const now = Date.now();
 
       for (const e of batch) {
-        const sig = classifyLiveSignal(e, observer);
+        const sig = tracker ? tracker.resolve(e, observer, Math.random, now) : null;
+        if (!sig) continue;
 
         eng?.injectSignal(sig);
 
@@ -673,9 +683,10 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
             <div className="bv-about-body">
               <div className="bv-about-story">
                 <p>
-                  Each region of the field maps to a channel or conversation. When something happens,
-                  a wave of color travels outward along nearby threads and gently draws new filaments
-                  together, while background presence keeps the field softly breathing.
+                  Regions mirror the community&rsquo;s working neighborhoods. When someone replies,
+                  mentions, hands work to an agent, or links across channels, a pulse of light
+                  travels along the threads between those regions and gently weaves living filaments
+                  along the connection.
                 </p>
 
                 <div className="bv-about-rule" aria-hidden="true" />

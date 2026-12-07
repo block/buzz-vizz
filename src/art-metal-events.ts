@@ -7,7 +7,23 @@
 // private channels & encrypted DMs strictly anonymous in HUD readouts.
 
 import type { RelayObserver } from "./observer";
-import type { NostrEvent } from "./relay-bridge";
+import { isAgentEvent, ownerOf, type NostrEvent } from "./relay-bridge";
+import { neighborhoodOf } from "./art-neighborhoods";
+
+export type BridgeKind = "reply" | "citation" | "mention" | "agent-owner" | "actor";
+
+export interface SignalBridge {
+  fromX: number;
+  fromY: number;
+  toX: number;
+  toY: number;
+  kind: BridgeKind;
+  r: number;
+  g: number;
+  b: number;
+  /** Relative visual intensity in (0, 1]. */
+  strength: number;
+}
 
 export type SignalLane =
   | "message"
@@ -46,6 +62,8 @@ export interface ClassifiedSignal {
   isAgent: boolean;
   /** Always-redacted, public-safe plain-English activity label (never reveals channel names or contents). */
   label: string;
+  /** Optional real causal/relational bridges (reply, mention, citation, agent-owner, actor) for filament weaving. */
+  bridges?: SignalBridge[];
 }
 
 const PRIVATE_ONLY_KINDS = new Set([
@@ -174,7 +192,10 @@ export function classifyLiveSignal(
   const ch = extractChannelId(e);
   const profile = e.pubkey ? observer.getProfileSummary(e.pubkey) : undefined;
   const isAgent =
-    Boolean(profile?.isAgent) || e.kind === 20003 || AGENT_TELEMETRY_KINDS.has(e.kind);
+    Boolean(profile?.isAgent) ||
+    isAgentEvent(e) ||
+    e.kind === 20003 ||
+    AGENT_TELEMETRY_KINDS.has(e.kind);
   const priv = isPrivateEvent(e, observer);
 
   let lane: SignalLane = "pulse";
@@ -337,4 +358,276 @@ export function classifyLiveSignal(
     isAgent,
     label,
   };
+}
+
+const HEX64 = /^[0-9a-f]{64}$/;
+const BUZZ_MSG_RE = /buzz:\/\/message\?([^\s<>)\]"']+)/gi;
+const BUZZ_CHAN_RE = /buzz:\/\/channel\/([0-9a-f-]{8,64})(?:\/([0-9a-f]{64}))?/gi;
+
+interface TrackedEventPos {
+  x: number;
+  y: number;
+  channelId: string | null;
+  pubkey: string;
+  ts: number;
+}
+
+interface TrackedChannelPos {
+  x: number;
+  y: number;
+  ts: number;
+}
+
+interface TrackedActorPos {
+  channelId: string;
+  x: number;
+  y: number;
+  ts: number;
+}
+
+function clampField(v: number): number {
+  return Math.max(0.11, Math.min(0.89, v));
+}
+
+function mapDiscToField(nx: number, ny: number): [number, number] {
+  return [clampField(0.5 + nx * 0.36), clampField(0.5 + ny * 0.36)];
+}
+
+function pruneOldest<K, V>(map: Map<K, V>, max: number): void {
+  if (map.size <= max) return;
+  const excess = map.size - max;
+  let removed = 0;
+  for (const key of map.keys()) {
+    map.delete(key);
+    if (++removed >= excess) break;
+  }
+}
+
+/**
+ * Resolves live relay events into real social-neighborhood coordinates and
+ * verified causal/relational bridges (replies, mentions, citations, agent-owner
+ * tethers, and cross-channel actor bridges) while keeping all labels strictly
+ * redacted for public viewing.
+ */
+export class RelationalTracker {
+  private readonly eventCoords = new Map<string, TrackedEventPos>();
+  private readonly channelCoords = new Map<string, TrackedChannelPos>();
+  private readonly authorLastChannel = new Map<string, TrackedActorPos>();
+  private readonly lookupNeighborhood: (pk: string) => readonly [number, number] | undefined;
+
+  constructor(
+    lookupNeighborhood: (pk: string) => readonly [number, number] | undefined = neighborhoodOf,
+  ) {
+    this.lookupNeighborhood = lookupNeighborhood;
+  }
+
+  private resolvePersonField(pk: string | null | undefined, observer: RelayObserver): [number, number] | null {
+    if (!pk) return null;
+    const spot = this.lookupNeighborhood(pk);
+    if (spot) return mapDiscToField(spot[0], spot[1]);
+    // For agents without their own neighborhood row, anchor beside their owner's neighborhood
+    const prof = observer.getProfileSummary(pk);
+    if (prof?.owner) {
+      const ownerSpot = this.lookupNeighborhood(prof.owner);
+      if (ownerSpot) return mapDiscToField(ownerSpot[0], ownerSpot[1]);
+    }
+    const last = this.authorLastChannel.get(pk);
+    if (last) return [last.x, last.y];
+    return null;
+  }
+
+  resolve(
+    e: NostrEvent,
+    observer: RelayObserver,
+    jitterFn: () => number = Math.random,
+    nowMs: number = Date.now(),
+  ): ClassifiedSignal {
+    const sig = classifyLiveSignal(e, observer, jitterFn);
+    const ch = extractChannelId(e);
+    const ownerPk = ownerOf(e) || (e.pubkey ? observer.getProfileSummary(e.pubkey)?.owner : undefined) || null;
+
+    // 1. Place event in real community neighborhood topography when available
+    let basePos = this.resolvePersonField(e.pubkey, observer);
+    if (!basePos && ownerPk) {
+      basePos = this.resolvePersonField(ownerPk, observer);
+    }
+    // For NIP-59 gift-wrapped DMs, anchor near the recipient's real neighborhood if known
+    if (!basePos && e.kind === 1059) {
+      for (const t of e.tags) {
+        if (t[0] === "p" && t[1]) {
+          basePos = this.resolvePersonField(t[1], observer);
+          if (basePos) break;
+        }
+      }
+    }
+    if (!basePos && ch) {
+      const chPos = this.channelCoords.get(ch);
+      if (chPos) basePos = [chPos.x, chPos.y];
+    }
+
+    if (basePos) {
+      const spread = sig.priority === "hero" ? 0.085 : 0.065;
+      sig.seedX = clampField(basePos[0] + (jitterFn() - 0.5) * spread);
+      sig.seedY = clampField(basePos[1] + (jitterFn() - 0.5) * spread);
+    }
+
+    // Update running channel centroid from real participants
+    if (ch) {
+      const prevCh = this.channelCoords.get(ch);
+      if (prevCh) {
+        prevCh.x = prevCh.x * 0.78 + sig.seedX * 0.22;
+        prevCh.y = prevCh.y * 0.78 + sig.seedY * 0.22;
+        prevCh.ts = nowMs;
+      } else {
+        this.channelCoords.set(ch, { x: sig.seedX, y: sig.seedY, ts: nowMs });
+        pruneOldest(this.channelCoords, 400);
+      }
+    }
+
+    // 2. Extract real causal/relational bridges for high-signal hero events (max 2 per event)
+    const bridges: SignalBridge[] = [];
+    const seenTargets = new Set<string>();
+    const addBridge = (
+      fromX: number,
+      fromY: number,
+      toX: number,
+      toY: number,
+      kind: BridgeKind,
+      strength: number,
+    ) => {
+      if (bridges.length >= 2) return;
+      const dist = Math.hypot(toX - fromX, toY - fromY);
+      if (dist < 0.045) return;
+      const key = `${Math.round(fromX * 40)},${Math.round(fromY * 40)}->${Math.round(toX * 40)},${Math.round(toY * 40)}`;
+      if (seenTargets.has(key)) return;
+      seenTargets.add(key);
+      bridges.push({
+        fromX: clampField(fromX),
+        fromY: clampField(fromY),
+        toX: clampField(toX),
+        toY: clampField(toY),
+        kind,
+        r: sig.r,
+        g: sig.g,
+        b: sig.b,
+        strength,
+      });
+    };
+
+    if (sig.priority === "hero") {
+      // (a) Direct reply / request / reaction causal edge (`request` or `e` tag)
+      let parentEventId: string | null = null;
+      for (const t of e.tags) {
+        if (t[0] === "request" && t[1]) {
+          parentEventId = t[1];
+          break;
+        }
+      }
+      if (!parentEventId) {
+        let fallbackE: string | null = null;
+        for (const t of e.tags) {
+          if (t[0] === "e" && t[1]) {
+            if (t[3] === "reply") {
+              parentEventId = t[1];
+              break;
+            }
+            if (!fallbackE) fallbackE = t[1];
+          }
+        }
+        if (!parentEventId) parentEventId = fallbackE;
+      }
+      if (parentEventId) {
+        const parent = this.eventCoords.get(parentEventId);
+        if (parent) {
+          // Reactions flow from reactor -> target; replies flow from parent -> reply
+          if (e.kind === 7) {
+            addBridge(sig.seedX, sig.seedY, parent.x, parent.y, "reply", 0.85);
+          } else {
+            addBridge(parent.x, parent.y, sig.seedX, sig.seedY, "reply", 0.96);
+          }
+        }
+      }
+
+      // (b) Explicit cross-channel `buzz://` citations in content
+      if (bridges.length < 2 && typeof e.content === "string" && e.content.includes("buzz://")) {
+        BUZZ_MSG_RE.lastIndex = 0;
+        let m: RegExpExecArray | null;
+        while ((m = BUZZ_MSG_RE.exec(e.content)) !== null && bridges.length < 2) {
+          const qs = new URLSearchParams(m[1]);
+          const citedEv = qs.get("id") || qs.get("event");
+          const citedCh = qs.get("channel") || qs.get("h");
+          const evTarget = citedEv ? this.eventCoords.get(citedEv) : undefined;
+          const chTarget = citedCh ? this.channelCoords.get(citedCh) : undefined;
+          if (evTarget) {
+            addBridge(evTarget.x, evTarget.y, sig.seedX, sig.seedY, "citation", 1.0);
+          } else if (chTarget) {
+            addBridge(chTarget.x, chTarget.y, sig.seedX, sig.seedY, "citation", 0.92);
+          }
+        }
+        BUZZ_CHAN_RE.lastIndex = 0;
+        while ((m = BUZZ_CHAN_RE.exec(e.content)) !== null && bridges.length < 2) {
+          const citedCh = m[1];
+          const chTarget = citedCh ? this.channelCoords.get(citedCh) : undefined;
+          if (chTarget) {
+            addBridge(chTarget.x, chTarget.y, sig.seedX, sig.seedY, "citation", 0.92);
+          }
+        }
+      }
+
+      // (c) Direct @mentions / delegations (`p` tags excluding self)
+      if (bridges.length < 2) {
+        for (const t of e.tags) {
+          if (bridges.length >= 2) break;
+          if (t[0] === "p" && t[1] && t[1] !== e.pubkey && HEX64.test(t[1])) {
+            const targetPos = this.resolvePersonField(t[1], observer);
+            if (targetPos) {
+              addBridge(sig.seedX, sig.seedY, targetPos[0], targetPos[1], "mention", 0.88);
+            }
+          }
+        }
+      }
+
+      // (d) Agent <-> Owner tether
+      if (bridges.length < 2 && sig.isAgent && ownerPk && ownerPk !== e.pubkey) {
+        const ownerPos = this.resolvePersonField(ownerPk, observer);
+        if (ownerPos) {
+          addBridge(ownerPos[0], ownerPos[1], sig.seedX, sig.seedY, "agent-owner", 0.78);
+        }
+      }
+
+      // (e) Cross-channel actor bridge (same person/agent bridging two channels within 10 min)
+      if (bridges.length === 0 && e.pubkey && ch) {
+        const prevActor = this.authorLastChannel.get(e.pubkey);
+        if (prevActor && prevActor.channelId !== ch && nowMs - prevActor.ts < 10 * 60_000) {
+          addBridge(prevActor.x, prevActor.y, sig.seedX, sig.seedY, "actor", 0.68);
+        }
+      }
+    }
+
+    // Record this event & author position for future causal edges
+    if (e.id && sig.priority === "hero") {
+      this.eventCoords.set(e.id, {
+        x: sig.seedX,
+        y: sig.seedY,
+        channelId: ch,
+        pubkey: e.pubkey,
+        ts: nowMs,
+      });
+      pruneOldest(this.eventCoords, 500);
+    }
+    if (e.pubkey && ch) {
+      this.authorLastChannel.set(e.pubkey, {
+        channelId: ch,
+        x: sig.seedX,
+        y: sig.seedY,
+        ts: nowMs,
+      });
+      pruneOldest(this.authorLastChannel, 400);
+    }
+
+    if (bridges.length > 0) {
+      sig.bridges = bridges;
+    }
+    return sig;
+  }
 }

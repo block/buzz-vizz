@@ -4154,4 +4154,78 @@ describe("xyz.block.buzz-vizz", () => {
     expect(privTyping.label).toBe("Private typing");
     expect(privTyping.label).not.toContain("Secret");
   });
+
+  it("encodes real neighborhood coordinates and causal bridges (reply, mention, citation, agent-owner) in RelationalTracker", async () => {
+    const { RelationalTracker } = await import("./art-metal-events");
+    const alice = "a".repeat(64);
+    const bob = "b".repeat(64);
+    const agent = "c".repeat(64);
+    const spots: Record<string, readonly [number, number]> = {
+      [alice]: [-0.7, -0.5],
+      [bob]: [0.7, 0.5],
+    };
+    const mockObserver = {
+      getProfileSummary: (pk: string) => ({
+        pubkey: pk,
+        name: pk === agent ? "Atlas" : pk === bob ? "Bob" : "Alice",
+        isAgent: pk === agent,
+        owner: pk === agent ? alice : undefined,
+      }),
+      getChannelMeta: () => ({ id: "ch1", name: "general", visibility: "public" as const }),
+      getChannelName: () => "general",
+    } as unknown as import("./observer").RelayObserver;
+
+    const tracker = new RelationalTracker((pk) => spots[pk]);
+
+    // 1. Alice posts in ch1 -> anchored in Alice's real neighborhood lobe
+    const rootSig = tracker.resolve(
+      { id: "ev1", kind: 9, pubkey: alice, created_at: 1700000100, tags: [["h", "ch1"]], content: "hello" },
+      mockObserver,
+      () => 0.5,
+      100_000,
+    );
+    expect(rootSig.seedX).toBeCloseTo(0.5 - 0.7 * 0.36, 3);
+    expect(rootSig.seedY).toBeCloseTo(0.5 - 0.5 * 0.36, 3);
+    expect(rootSig.label).toBe("Message");
+
+    // 2. Bob replies to ev1 -> emits real reply bridge from Alice's event -> Bob's neighborhood
+    const replySig = tracker.resolve(
+      { id: "ev2", kind: 9, pubkey: bob, created_at: 1700000105, tags: [["h", "ch1"], ["e", "ev1", "", "reply"]], content: "on it" },
+      mockObserver,
+      () => 0.5,
+      105_000,
+    );
+    expect(replySig.bridges?.some((b) => b.kind === "reply")).toBe(true);
+    const replyBr = replySig.bridges!.find((b) => b.kind === "reply")!;
+    expect(replyBr.fromX).toBeCloseTo(rootSig.seedX, 3);
+    expect(replyBr.toX).toBeCloseTo(replySig.seedX, 3);
+
+    // 3. Alice mentions Bob in ch2 -> emits mention bridge to Bob's neighborhood
+    const mentionSig = tracker.resolve(
+      { id: "ev3", kind: 9, pubkey: alice, created_at: 1700000110, tags: [["h", "ch2"], ["p", bob]], content: "hey @bob" },
+      mockObserver,
+      () => 0.5,
+      110_000,
+    );
+    expect(mentionSig.bridges?.some((b) => b.kind === "mention")).toBe(true);
+
+    // 4. Bob cites ev1 via buzz:// link in ch2 -> emits cross-channel citation bridge
+    const citeSig = tracker.resolve(
+      { id: "ev4", kind: 9, pubkey: bob, created_at: 1700000115, tags: [["h", "ch2"]], content: "see buzz://message?channel=ch1&id=ev1" },
+      mockObserver,
+      () => 0.5,
+      115_000,
+    );
+    expect(citeSig.bridges?.some((b) => b.kind === "citation")).toBe(true);
+
+    // 5. Alice's agent runs a turn -> anchored via owner & cleanly redacted
+    const agentSig = tracker.resolve(
+      { id: "ev5", kind: 44200, pubkey: agent, created_at: 1700000120, tags: [["h", "ch2"], ["auth", alice]], content: "" },
+      mockObserver,
+      () => 0.5,
+      120_000,
+    );
+    expect(agentSig.lane).toBe("agent");
+    expect(agentSig.label).toBe("Agent turn");
+  });
 });
