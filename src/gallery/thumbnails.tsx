@@ -745,12 +745,49 @@ export function PulsarThumbnail({ active, motion }: VizThumbnailProps) {
 
 /**
  * 07 · Resonator — Watch-sized gesture
- * Mimics the Resonator viz: delicate organic luminous filaments and soft
- * expanding energy ripples on a quiet dark field.
+ * Mimics the Resonator viz: an organic, anastomosing filament web of diffused
+ * luminous veins, braided channels, and fine capillary tendrils — no geometric
+ * rings or dots.
  */
 export function ResonatorThumbnail({ active, motion }: VizThumbnailProps) {
-  const pulseA = animClass(motion, "bv-gal-pin-a");
-  const pulseB = animClass(motion, "bv-gal-pin-b");
+  const flowA = animClass(motion, "bv-gal-trace-flow");
+  const flowB = animClass(motion, "bv-gal-handoff-a");
+  const flowC = animClass(motion, "bv-gal-handoff-b");
+
+  // Primary organic arteries weaving and looping around irregular cellular chambers
+  const arterySWNE = "M 14 96 C 24 88, 30 85, 38 80 C 48 73, 50 62, 60 56 C 71 49, 76 44, 84 38 C 92 32, 98 26, 106 18";
+  const arteryNWSE = "M 15 26 C 23 31, 28 37, 34 42 C 44 50, 51 51, 60 56 C 70 61, 74 71, 82 78 C 90 85, 97 89, 105 96";
+  const loopUpper = "M 34 42 C 42 30, 56 26, 67 30 C 74 33, 79 35, 84 38";
+  const loopLeft = "M 34 42 C 26 52, 24 64, 30 73 C 33 77, 35 79, 38 80";
+  const loopLower = "M 38 80 C 48 89, 60 92, 71 86 C 76 83, 79 81, 82 78";
+  const loopRight = "M 84 38 C 93 47, 96 60, 90 70 C 87 74, 85 76, 82 78";
+
+  // Secondary braided strands & asymmetric cross-chamber veins
+  const braidA = "M 22 86 C 32 78, 43 74, 54 64 C 65 54, 74 49, 89 42 C 97 38, 103 35, 108 32";
+  const braidB = "M 13 44 C 22 44, 29 45, 39 48 C 49 51, 58 46, 69 40 C 77 35, 84 26, 88 15";
+  const crossTop = "M 28 54 C 38 55, 45 48, 52 38 C 56 32, 60 22, 64 13";
+  const crossBottom = "M 60 56 C 64 66, 62 76, 56 88 C 53 95, 50 101, 46 107";
+  const crossEast = "M 67 30 C 71 42, 74 52, 86 58 C 94 62, 101 62, 108 60";
+  const crossWest = "M 27 65 C 37 68, 45 71, 52 80 C 57 86, 65 96, 72 106";
+
+  // Delicate outer & inner capillary tendrils
+  const capillaries = [
+    "M 34 42 C 32 32, 34 23, 39 15",
+    "M 38 80 C 34 90, 32 98, 28 106",
+    "M 82 78 C 84 88, 86 96, 89 105",
+    "M 84 38 C 91 36, 99 39, 106 44",
+    "M 26 56 C 20 58, 15 62, 11 68",
+    "M 47 32 C 45 24, 47 18, 51 12",
+    "M 71 86 C 74 93, 75 99, 74 106",
+    "M 92 52 C 98 48, 103 48, 109 50",
+    "M 24 74 C 18 76, 14 78, 10 82",
+    "M 54 64 C 48 64, 42 62, 36 58",
+    "M 69 65 C 74 63, 80 63, 88 64",
+    "M 41 61 C 46 66, 48 73, 46 82",
+    "M 76 47 C 74 55, 76 62, 81 69",
+  ];
+
+  const primaryArteries = [arterySWNE, arteryNWSE, loopUpper, loopLeft, loopLower, loopRight];
 
   return (
     <svg
@@ -758,40 +795,77 @@ export function ResonatorThumbnail({ active, motion }: VizThumbnailProps) {
       viewBox="0 0 120 120"
       data-active={active ? "true" : "false"}
       role="img"
-      aria-label="Resonator miniature: luminous organic threads and ripples"
+      aria-label="Resonator miniature: organic branching and looping filament web"
     >
-      {/* Delicate organic branching filaments */}
-      <g fill="none" stroke="var(--gal-ink)" strokeLinecap="round">
-        <path d="M16,86 C34,68 46,56 62,52 C78,48 92,38 106,24" strokeWidth="1.35" strokeOpacity="0.88" />
-        <path d="M20,38 C38,44 48,54 62,52 C72,50 84,64 102,76" strokeWidth="1.15" strokeOpacity="0.72" />
-        <path d="M36,102 C44,82 54,68 62,52 C68,38 74,24 72,14" strokeWidth="1.0" strokeOpacity="0.62" />
-        <path d="M46,58 C38,68 32,74 18,74" strokeWidth="0.85" strokeOpacity="0.48" />
-        <path d="M76,46 C86,44 96,48 106,56" strokeWidth="0.85" strokeOpacity="0.48" />
-        <path d="M52,32 C58,38 60,44 62,52" strokeWidth="0.8" strokeOpacity="0.44" />
-        <path d="M62,52 C66,68 62,84 74,100" strokeWidth="0.95" strokeOpacity="0.56" />
+      {/* Diffused trail aura under the primary filament trunks */}
+      <g fill="none" strokeLinecap="round" strokeLinejoin="round">
+        {primaryArteries.map((d, idx) => (
+          <path
+            key={`aura-${idx}`}
+            d={d}
+            stroke={idx === 1 ? "var(--gal-agent)" : idx === 2 ? "var(--gal-cite)" : "var(--gal-ink)"}
+            strokeWidth="3.6"
+            strokeOpacity="0.1"
+          />
+        ))}
       </g>
-      {/* Soft expanding wave ripple */}
-      <circle
-        cx="62"
-        cy="52"
-        r="20"
-        fill="none"
-        stroke="var(--gal-agent)"
-        strokeWidth="1.15"
-        strokeOpacity="0.55"
-        strokeDasharray="4 4"
-        className={pulseB}
-      />
-      <circle
-        cx="62"
-        cy="52"
-        r="5.2"
-        fill="var(--gal-ink)"
-        fillOpacity="0.92"
-        className={pulseA}
-      />
-      <circle cx="38" cy="45" r="2.2" fill="var(--gal-ink)" fillOpacity="0.65" />
-      <circle cx="86" cy="64" r="2.2" fill="var(--gal-agent)" fillOpacity="0.75" />
+
+      {/* Fine capillary tendrils & sub-chamber veins */}
+      <g fill="none" stroke="var(--gal-ink)" strokeLinecap="round" strokeWidth="0.52" strokeOpacity="0.3">
+        {capillaries.map((d, idx) => (
+          <path key={`cap-${idx}`} d={d} />
+        ))}
+      </g>
+
+      {/* Secondary braided filaments & cellular cross-veins */}
+      <g fill="none" strokeLinecap="round" strokeLinejoin="round">
+        <path d={braidA} stroke="var(--gal-ink)" strokeWidth="0.82" strokeOpacity="0.52" />
+        <path d={braidB} stroke="var(--gal-cite)" strokeWidth="0.82" strokeOpacity="0.54" />
+        <path d={crossTop} stroke="var(--gal-ink)" strokeWidth="0.75" strokeOpacity="0.46" />
+        <path d={crossBottom} stroke="var(--gal-ink)" strokeWidth="0.78" strokeOpacity="0.48" />
+        <path d={crossEast} stroke="var(--gal-agent)" strokeWidth="0.82" strokeOpacity="0.54" />
+        <path d={crossWest} stroke="var(--gal-cite)" strokeWidth="0.76" strokeOpacity="0.48" />
+      </g>
+
+      {/* Primary luminous filament trunks forming an organic anastomosing web */}
+      <g fill="none" strokeLinecap="round" strokeLinejoin="round">
+        <path d={arterySWNE} stroke="var(--gal-ink)" strokeWidth="1.28" strokeOpacity="0.86" />
+        <path d={arteryNWSE} stroke="var(--gal-ink)" strokeWidth="1.15" strokeOpacity="0.78" />
+        <path d={loopUpper} stroke="var(--gal-cite)" strokeWidth="1.05" strokeOpacity="0.72" />
+        <path d={loopLeft} stroke="var(--gal-ink)" strokeWidth="1.0" strokeOpacity="0.68" />
+        <path d={loopLower} stroke="var(--gal-ink)" strokeWidth="1.05" strokeOpacity="0.72" />
+        <path d={loopRight} stroke="var(--gal-agent)" strokeWidth="1.08" strokeOpacity="0.76" />
+      </g>
+
+      {/* Subtle living signal impulses gliding along the filament arteries */}
+      {motion === "subtle" && (
+        <g fill="none" strokeLinecap="round">
+          <path
+            d={arterySWNE}
+            pathLength="100"
+            stroke="var(--gal-ink)"
+            strokeWidth="1.55"
+            strokeOpacity="0.96"
+            className={flowA}
+          />
+          <path
+            d={arteryNWSE}
+            pathLength="100"
+            stroke="var(--gal-agent)"
+            strokeWidth="1.45"
+            strokeOpacity="0.94"
+            className={flowB}
+          />
+          <path
+            d={`${loopUpper} C 93 47, 96 60, 90 70 C 87 74, 85 76, 82 78`}
+            pathLength="100"
+            stroke="var(--gal-cite)"
+            strokeWidth="1.35"
+            strokeOpacity="0.92"
+            className={flowC}
+          />
+        </g>
+      )}
     </svg>
   );
 }
