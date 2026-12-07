@@ -6698,25 +6698,6 @@ var GALLERY_CSS = `
   to { opacity: 1; transform: translateY(0) scale(1); }
 }
 
-.buzz-vizz .bv-res-frame {
-  position: absolute;
-  inset: 12px;
-  pointer-events: none;
-  z-index: 2;
-}
-.buzz-vizz .bv-res-corner {
-  position: absolute;
-  width: 12px;
-  height: 12px;
-  border-color: rgba(220, 234, 255, 0.18);
-  border-style: solid;
-  border-width: 0;
-}
-.buzz-vizz .bv-res-corner.tl { top: 0; left: 0; border-top-width: 1px; border-left-width: 1px; }
-.buzz-vizz .bv-res-corner.tr { top: 0; right: 0; border-top-width: 1px; border-right-width: 1px; }
-.buzz-vizz .bv-res-corner.bl { bottom: 0; left: 0; border-bottom-width: 1px; border-left-width: 1px; }
-.buzz-vizz .bv-res-corner.br { bottom: 0; right: 0; border-bottom-width: 1px; border-right-width: 1px; }
-
 /* Soft Spatial Hover Reticle & Floating Whisper Tooltip */
 .buzz-vizz .bv-res-reticle {
   position: absolute;
@@ -30262,9 +30243,6 @@ function ResonatorVignette({ observer, compact, onControls }) {
 		onPointerMove,
 		onPointerLeave
 	}), gpuError ? /* @__PURE__ */ React.createElement("div", { className: "bv-rain-error" }, gpuError) : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", {
-		className: "bv-res-frame",
-		"aria-hidden": "true"
-	}, /* @__PURE__ */ React.createElement("span", { className: "bv-res-corner tl" }), /* @__PURE__ */ React.createElement("span", { className: "bv-res-corner tr" }), /* @__PURE__ */ React.createElement("span", { className: "bv-res-corner bl" }), /* @__PURE__ */ React.createElement("span", { className: "bv-res-corner br" })), /* @__PURE__ */ React.createElement("div", {
 		ref: reticleRef,
 		className: "bv-res-reticle",
 		"aria-hidden": "true"

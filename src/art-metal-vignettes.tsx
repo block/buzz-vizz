@@ -536,14 +536,6 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
         <div className="bv-rain-error">{gpuError}</div>
       ) : (
         <>
-          {/* Whisper-subtle corner framing hairlines */}
-          <div className="bv-res-frame" aria-hidden="true">
-            <span className="bv-res-corner tl" />
-            <span className="bv-res-corner tr" />
-            <span className="bv-res-corner bl" />
-            <span className="bv-res-corner br" />
-          </div>
-
           {/* Optical HUD Hover Reticle + Bare Leader Callout (matches HUD language, zero box clutter) */}
           <div ref={reticleRef} className="bv-res-reticle" aria-hidden="true" />
           <div ref={tooltipRef} className="bv-res-callout" role="status" aria-live="off">
