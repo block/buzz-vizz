@@ -21861,6 +21861,8 @@ function buildPosterFilename(params) {
 	const mm = String(d.getMonth() + 1).padStart(2, "0");
 	const dd = String(d.getDate()).padStart(2, "0");
 	const win = params.windowLabel.toLowerCase().replace(/[^a-z0-9]+/g, "");
+	const reliefTag = `${Number(params.relief).toFixed(1)}x`;
+	const sortTag = params.order === "oldest-front" ? "oldest" : "newest";
 	const parts = [
 		"buzz-pulse",
 		params.grain,
@@ -21868,7 +21870,7 @@ function buildPosterFilename(params) {
 	];
 	if (params.redact) parts.push("public");
 	if (params.light) parts.push("light");
-	parts.push(`${yyyy}-${mm}-${dd}`);
+	parts.push(`${yyyy}-${mm}-${dd}`, params.scale, reliefTag, sortTag);
 	return `${parts.join("-")}.png`;
 }
 /** Render the archival Pulse poster onto `ctx` (adaptive height at 900 logical width, dpr=2). */
@@ -22286,6 +22288,9 @@ async function exportPulsePoster(params) {
 	const filename = buildPosterFilename({
 		grain: params.grain,
 		windowLabel: params.windowLabel,
+		scale: params.scale,
+		relief: params.relief,
+		order: params.order,
 		redact: params.redact,
 		light: params.light,
 		nowSec: params.nowSec

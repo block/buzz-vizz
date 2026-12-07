@@ -280,6 +280,9 @@ const SCALE_LABELS: Record<PulsarScale, string> = {
 export function buildPosterFilename(params: {
   grain: PulsarGrain;
   windowLabel: string;
+  scale: PulsarScale;
+  relief: number;
+  order: PulsarOrder;
   redact: boolean;
   light: boolean;
   nowSec?: number;
@@ -289,10 +292,12 @@ export function buildPosterFilename(params: {
   const mm = String(d.getMonth() + 1).padStart(2, "0");
   const dd = String(d.getDate()).padStart(2, "0");
   const win = params.windowLabel.toLowerCase().replace(/[^a-z0-9]+/g, "");
+  const reliefTag = `${Number(params.relief).toFixed(1)}x`;
+  const sortTag = params.order === "oldest-front" ? "oldest" : "newest";
   const parts = ["buzz-pulse", params.grain, win || "all"];
   if (params.redact) parts.push("public");
   if (params.light) parts.push("light");
-  parts.push(`${yyyy}-${mm}-${dd}`);
+  parts.push(`${yyyy}-${mm}-${dd}`, params.scale, reliefTag, sortTag);
   return `${parts.join("-")}.png`;
 }
 
@@ -807,6 +812,9 @@ export async function exportPulsePoster(params: PulsePosterParams): Promise<Puls
   const filename = buildPosterFilename({
     grain: params.grain,
     windowLabel: params.windowLabel,
+    scale: params.scale,
+    relief: params.relief,
+    order: params.order,
     redact: params.redact,
     light: params.light,
     nowSec: params.nowSec,

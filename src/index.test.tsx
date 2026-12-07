@@ -3682,16 +3682,19 @@ describe("xyz.block.buzz-vizz", () => {
     expect(quantPng).not.toBeNull();
     expect(quantPng![25]).toBe(3);
 
-    // 3. Filename helper reflects current view settings
+    // 3. Filename helper reflects current view settings (scale, relief, and sort order after date)
     expect(
       buildPosterFilename({
         grain: "day",
         windowLabel: "60d",
+        scale: "sqrt",
+        relief: 5.2,
+        order: "oldest-front",
         redact: true,
         light: false,
         nowSec: Math.floor(new Date(2026, 11, 7, 12, 0, 0).getTime() / 1000),
       }),
-    ).toBe("buzz-pulse-day-60d-public-2026-12-07.png");
+    ).toBe("buzz-pulse-day-60d-public-2026-12-07-sqrt-5.2x-oldest.png");
 
     // 4. Clicking Export in PulsarVignette encodes & triggers a local PNG download
     const origGetContext = HTMLCanvasElement.prototype.getContext;
@@ -3782,7 +3785,9 @@ describe("xyz.block.buzz-vizz", () => {
       expect(exportBtn).toBeTruthy();
       fireEvent.click(exportBtn!);
       await waitFor(() => expect(exportBtn!.textContent).toContain("Saved ·"));
-      expect(downloadedName).toMatch(/^buzz-pulse-week-(?:all|16w)-\d{4}-\d{2}-\d{2}\.png$/);
+      expect(downloadedName).toMatch(
+        /^buzz-pulse-week-(?:all|16w)-\d{4}-\d{2}-\d{2}-linear-7\.0x-newest\.png$/,
+      );
     } finally {
       view.unmount();
       clickSpy.mockRestore();
