@@ -21156,24 +21156,15 @@ var LIGHT_PALETTE = {
 	penCore: "#fff8dc"
 };
 /** Compute responsive editorial frame geometry for the stacked 2D ridgeline plot. */
-function computePulsarLayout(width, height, rowCount, relief, compact, topContext) {
+function computePulsarLayout(width, height, rowCount, relief, _compact, topContext) {
 	const safeW = Math.max(240, width);
 	const safeH = Math.max(220, height);
-	const isNarrow = compact || safeW < 540;
-	const leftEdgeMin = isNarrow ? 10 : 18;
+	const isNarrow = safeW < 540;
+	const leftEdgeMin = isNarrow ? 10 : 20;
 	const leftGutter = isNarrow ? 50 : 66;
-	const rightPad = isNarrow ? 16 : 36;
-	const bottomPad = isNarrow ? 42 : 56;
+	const rightPad = isNarrow ? 16 : 24;
+	const bottomPad = isNarrow ? 76 : 88;
 	const topHeaderPad = isNarrow ? 44 : 52;
-	const innerW = Math.max(160, safeW - leftEdgeMin - rightPad);
-	const availPlotW = Math.max(120, innerW - leftGutter);
-	const maxPrintW = isNarrow ? availPlotW : Math.min(availPlotW, Math.max(640, Math.min(1080, safeH * 1.32)));
-	const totalBlockW = maxPrintW + leftGutter;
-	const plotLeft = leftEdgeMin + Math.max(0, (innerW - totalBlockW) / 2) + leftGutter;
-	const plotRight = plotLeft + maxPrintW;
-	const shoulder = Math.max(10, Math.min(34, maxPrintW * .04));
-	const dataLeft = plotLeft + shoulder;
-	const dataRight = plotRight - shoulder;
 	const usableH = Math.max(120, safeH - topHeaderPad - bottomPad);
 	const count = Math.max(1, rowCount);
 	const maxPeakCap = Math.min(168, usableH * .27);
@@ -21198,18 +21189,30 @@ function computePulsarLayout(width, height, rowCount, relief, compact, topContex
 		} else topHeadroom = Math.min(peakHeight, Math.max(24, topHeadroom));
 	}
 	const stackH = count > 1 ? (count - 1) * rowStep : 0;
-	const slack = Math.max(0, usableH - (stackH + topHeadroom));
+	const visualH = stackH + topHeadroom;
+	const slack = Math.max(0, usableH - visualH);
 	const topY = topHeaderPad + topHeadroom + slack * .48;
+	const bottomY = topY + stackH;
+	const innerW = Math.max(160, safeW - leftEdgeMin - rightPad);
+	const availPlotW = Math.max(120, innerW - leftGutter);
+	const PORTRAIT_ASPECT = .76;
+	const viewMaxW = isNarrow ? availPlotW : Math.floor(safeW * .72);
+	const portraitW = Math.max(visualH, usableH * .55) * PORTRAIT_ASPECT;
+	const maxPrintW = isNarrow ? Math.min(availPlotW, Math.max(260, portraitW)) : Math.min(availPlotW, Math.max(300, Math.min(viewMaxW, portraitW)));
+	const totalBlockW = maxPrintW + leftGutter;
+	const plotLeft = leftEdgeMin + Math.max(0, (innerW - totalBlockW) / 2) + leftGutter;
+	const plotRight = plotLeft + maxPrintW;
+	const shoulder = Math.max(10, Math.min(34, maxPrintW * .04));
 	return {
 		width: safeW,
 		height: safeH,
 		compact: isNarrow,
 		plotLeft,
 		plotRight,
-		dataLeft,
-		dataRight,
+		dataLeft: plotLeft + shoulder,
+		dataRight: plotRight - shoulder,
 		topY,
-		bottomY: topY + stackH,
+		bottomY,
 		rowStep,
 		peakHeight,
 		labelRightX: plotLeft - (isNarrow ? 8 : 12),

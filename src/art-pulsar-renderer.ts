@@ -129,33 +129,22 @@ export function computePulsarLayout(
   height: number,
   rowCount: number,
   relief: number,
-  compact: boolean,
+  _compact: boolean,
   topContext?: { days: readonly PulsarRow[]; ceiling: number; scale: PulsarScale },
 ): PulsarLayout {
   const safeW = Math.max(240, width);
   const safeH = Math.max(220, height);
-  const isNarrow = compact || safeW < 540;
+  // Base narrow framing on actual canvas width rather than side-panel compact prop so
+  // wide side panels still receive balanced portrait proportions and generous breathing room.
+  const isNarrow = safeW < 540;
 
-  const leftEdgeMin = isNarrow ? 10 : 18;
+  const leftEdgeMin = isNarrow ? 10 : 20;
   const leftGutter = isNarrow ? 50 : 66;
-  const rightPad = isNarrow ? 16 : 36;
-  const bottomPad = isNarrow ? 42 : 56;
+  const rightPad = isNarrow ? 16 : 24;
+  // Reserve generous room below the bottom ridge for the time axis labels (bottomY + 14)
+  // AND clear breathing room above the bottom footer pill (.art-nostr-tag) and Buzz logo.
+  const bottomPad = isNarrow ? 76 : 88;
   const topHeaderPad = isNarrow ? 44 : 52;
-
-  const innerW = Math.max(160, safeW - leftEdgeMin - rightPad);
-  const availPlotW = Math.max(120, innerW - leftGutter);
-  // Generous balanced print proportion centered inside the dedicated canvas pane.
-  const maxPrintW = isNarrow
-    ? availPlotW
-    : Math.min(availPlotW, Math.max(640, Math.min(1080, safeH * 1.32)));
-  const totalBlockW = maxPrintW + leftGutter;
-  const blockLeft = leftEdgeMin + Math.max(0, (innerW - totalBlockW) / 2);
-
-  const plotLeft = blockLeft + leftGutter;
-  const plotRight = plotLeft + maxPrintW;
-  const shoulder = Math.max(10, Math.min(34, maxPrintW * 0.04));
-  const dataLeft = plotLeft + shoulder;
-  const dataRight = plotRight - shoulder;
 
   const usableH = Math.max(120, safeH - topHeaderPad - bottomPad);
   const count = Math.max(1, rowCount);
@@ -190,9 +179,33 @@ export function computePulsarLayout(
   }
 
   const stackH = count > 1 ? (count - 1) * rowStep : 0;
-  const slack = Math.max(0, usableH - (stackH + topHeadroom));
+  const visualH = stackH + topHeadroom;
+  const slack = Math.max(0, usableH - visualH);
   const topY = topHeaderPad + topHeadroom + slack * 0.48;
   const bottomY = topY + stackH;
+
+  // Frame the plot in a classic portrait aspect ratio (CP 1919 ~3:4) capped as a percentage
+  // of view width so wide windows never stretch the ridgelines horizontally. When very few
+  // rows exist, keep a comfortable minimum width so the horizontal time axis stays legible.
+  const innerW = Math.max(160, safeW - leftEdgeMin - rightPad);
+  const availPlotW = Math.max(120, innerW - leftGutter);
+  const PORTRAIT_ASPECT = 0.76;
+  const MAX_VIEW_WIDTH_FRAC = 0.72;
+  const viewMaxW = isNarrow ? availPlotW : Math.floor(safeW * MAX_VIEW_WIDTH_FRAC);
+  const targetH = Math.max(visualH, usableH * 0.55);
+  const portraitW = targetH * PORTRAIT_ASPECT;
+  const maxPrintW = isNarrow
+    ? Math.min(availPlotW, Math.max(260, portraitW))
+    : Math.min(availPlotW, Math.max(300, Math.min(viewMaxW, portraitW)));
+
+  const totalBlockW = maxPrintW + leftGutter;
+  const blockLeft = leftEdgeMin + Math.max(0, (innerW - totalBlockW) / 2);
+
+  const plotLeft = blockLeft + leftGutter;
+  const plotRight = plotLeft + maxPrintW;
+  const shoulder = Math.max(10, Math.min(34, maxPrintW * 0.04));
+  const dataLeft = plotLeft + shoulder;
+  const dataRight = plotRight - shoulder;
 
   return {
     width: safeW,

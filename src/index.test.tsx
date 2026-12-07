@@ -2952,6 +2952,24 @@ describe("xyz.block.buzz-vizz", () => {
     expect(hitToday!.dayIndex).toBe(todayIdx);
     expect(hitToday!.slot).toBe(169);
     expect(computePulsarLayout(380, 500, 80, 4.6, true).compact).toBe(true);
+
+    // Portrait framing & generous bottom footer clearance on wide desktop and side-panel viewports
+    const desktopLayout = computePulsarLayout(1440, 820, 24, 4.6, false);
+    const desktopPlotW = desktopLayout.plotRight - desktopLayout.plotLeft;
+    const desktopStackH = desktopLayout.bottomY - desktopLayout.topY;
+    expect(desktopPlotW).toBeLessThanOrEqual(1440 * 0.72);
+    expect(desktopPlotW / Math.max(1, desktopStackH)).toBeLessThan(0.95);
+    expect(820 - desktopLayout.bottomY).toBeGreaterThanOrEqual(80);
+
+    // Tall narrow viewport still caps plot width as a percentage of view width
+    const tallLayout = computePulsarLayout(720, 1200, 24, 4.6, true);
+    expect(tallLayout.plotRight - tallLayout.plotLeft).toBeLessThanOrEqual(720 * 0.72);
+
+    // Edge case: very few rows still maintains a readable plot width without stretching across the screen
+    const fewRowsLayout = computePulsarLayout(1200, 700, 3, 4.6, false);
+    const fewW = fewRowsLayout.plotRight - fewRowsLayout.plotLeft;
+    expect(fewW).toBeGreaterThanOrEqual(280);
+    expect(fewW).toBeLessThanOrEqual(1200 * 0.72);
   });
 
   it("23. PulsarVignette renders pure-2D subbar controls, supports click/unclick pinning, folds live kind 9 events, and scopes keyboard shortcuts", async () => {
