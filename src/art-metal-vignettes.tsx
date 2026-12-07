@@ -643,6 +643,7 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
               <div className="bv-res-idbar">
                 <span className="bv-res-beacon" />
                 <strong>RESONATOR</strong>
+                {interpreter && <span className="bv-res-paused-flag">PAUSED</span>}
                 <svg
                   className="bv-res-wave"
                   viewBox="0 0 112 22"
@@ -658,11 +659,33 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
                   <span
                     ref={latestPipRef}
                     className="bv-res-latest-pip"
-                    style={{ ["--lane-col" as string]: isLight ? "#1b3358" : "#f0f4ff" }}
+                    style={{
+                      ["--lane-col" as string]: isInterpreting
+                        ? isLight
+                          ? "#b57206"
+                          : "#f5be4f"
+                        : isLight
+                          ? "#1b3358"
+                          : "#f0f4ff",
+                    }}
                   />
-                  <span ref={latestTextRef} className="bv-res-latest-text">
+                  <span
+                    ref={latestTextRef}
+                    className="bv-res-latest-text"
+                    style={isInterpreting ? { display: "none" } : undefined}
+                  >
                     Listening to the live stream…
                   </span>
+                  {interpreter && (
+                    <span className="bv-res-latest-text">
+                      {interpreter.usingRealNeighborhoods
+                        ? `${interpreter.regions.filter((r) => !r.loose).length} neighborhoods`
+                        : "Mapping neighborhoods"}
+                      {" · "}
+                      {interpreter.totalEvents} events ({interpreter.windowSec}s)
+                      {interpreter.bridges.length > 0 && ` · ${interpreter.bridges.length} links`}
+                    </span>
+                  )}
                 </div>
               )}
             </div>
@@ -748,7 +771,7 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
         </>
       )}
 
-      {/* Click-to-Pause Field Interpreter Overlay */}
+      {/* Click-to-Pause Field Interpreter Overlay (HUD-native) */}
       {interpreter && !gpuError && (
         <div
           className="bv-res-interp"
@@ -756,13 +779,13 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
           aria-label="Resonator Field Interpreter"
           onClick={closeInterpreter}
         >
-          {/* Architectural Field Plate SVG: exact pixel-aligned neighborhood contours, bridges & event pips */}
+          {/* Architectural Field Plate SVG: delicate optical hairlines, bridges & selected event coordinates */}
           <svg
             className="bv-res-interp-svg"
             viewBox={`0 0 ${stageSize.width} ${stageSize.height}`}
             aria-hidden="true"
           >
-            {/* 1. Channel-affinity hairlines from the selected neighborhood to its related neighbors */}
+            {/* 1. Channel-affinity hairlines from selected neighborhood to related neighbors */}
             {selectedRegion &&
               selectedRegion.related.map((relId) => {
                 const peer = regionById.get(relId);
@@ -789,7 +812,7 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
               const dy = y1 - y0;
               const dist = Math.hypot(dx, dy);
               if (dist < 6) return null;
-              const bow = Math.min(40, dist * 0.16);
+              const bow = Math.min(38, dist * 0.16);
               const mx = (x0 + x1) * 0.5 - (dy / dist) * bow;
               const my = (y0 + y1) * 0.5 + (dx / dist) * bow;
               const touchesSelected =
@@ -804,12 +827,12 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
                   style={{ ["--lane-col" as string]: col }}
                 >
                   <path d={`M ${x0.toFixed(1)} ${y0.toFixed(1)} Q ${mx.toFixed(1)} ${my.toFixed(1)} ${x1.toFixed(1)} ${y1.toFixed(1)}`} />
-                  <circle cx={x1.toFixed(1)} cy={y1.toFixed(1)} r={touchesSelected ? 2.6 : 1.7} />
+                  {touchesSelected && <circle cx={x1.toFixed(1)} cy={y1.toFixed(1)} r={1.8} />}
                 </g>
               );
             })}
 
-            {/* 3. Working neighborhood contours + plotted recent event coordinates */}
+            {/* 3. Working neighborhood optical hairlines + plotted recent event coordinates */}
             {interpreter.regions.map((reg) => {
               const cx = reg.cx * stageSize.width;
               const cy = reg.cy * stageSize.height;
@@ -824,7 +847,7 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
               );
               const isActive = reg.totalEvents > 0;
               const tint = reg.dominantLane ? palette[reg.dominantLane] : palette.message;
-              const tick = 7;
+              const tick = 5;
 
               return (
                 <g
@@ -852,19 +875,19 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
                   />
                   {isSelected && (
                     <g className="bv-res-interp-ticks">
-                      <line x1={cx} y1={cy - ry - tick} x2={cx} y2={cy - ry + 2} />
-                      <line x1={cx} y1={cy + ry - 2} x2={cx} y2={cy + ry + tick} />
-                      <line x1={cx - rx - tick} y1={cy} x2={cx - rx + 2} y2={cy} />
-                      <line x1={cx + rx - 2} y1={cy} x2={cx + rx + tick} y2={cy} />
+                      <line x1={cx} y1={cy - ry - tick} x2={cx} y2={cy - ry + 1} />
+                      <line x1={cx} y1={cy + ry - 1} x2={cx} y2={cy + ry + tick} />
+                      <line x1={cx - rx - tick} y1={cy} x2={cx - rx + 1} y2={cy} />
+                      <line x1={cx + rx - 1} y1={cy} x2={cx + rx + tick} y2={cy} />
                     </g>
                   )}
                   {reg.plotEvents.map((evItem, idx) => (
                     <circle
                       key={`ev-${evItem.id}`}
-                      className={`bv-res-interp-dot${evItem.priority === "hero" ? " is-hero" : ""}${idx < 3 && isSelected ? " is-fresh" : ""}`}
+                      className={`bv-res-interp-dot${evItem.priority === "hero" ? " is-hero" : ""}${isSelected ? " is-selected-ev" : ""}${idx < 3 && isSelected ? " is-fresh" : ""}`}
                       cx={evItem.x * stageSize.width}
                       cy={evItem.y * stageSize.height}
-                      r={isSelected ? (evItem.priority === "hero" ? 3.4 : 2.1) : evItem.priority === "hero" ? 2.5 : 1.6}
+                      r={isSelected ? (evItem.priority === "hero" ? 2.6 : 1.6) : 1.2}
                       style={{ ["--lane-col" as string]: palette[evItem.lane] }}
                     />
                   ))}
@@ -873,7 +896,7 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
             })}
           </svg>
 
-          {/* Crisp HTML Neighborhood Plate Indices (never aspect-distorted) */}
+          {/* Bare HUD Neighborhood Indices (typographic, zero pill capsules) */}
           <div className="bv-res-interp-tags">
             {interpreter.regions.map((reg) => {
               const isSelected = selectedRegion?.id === reg.id;
@@ -896,102 +919,76 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
                     setSelectedRegionId(reg.id);
                   }}
                 >
+                  {isActive && <span className="bv-res-interp-tag-pip" aria-hidden="true" />}
                   <span className="bv-res-interp-tag-idx">{reg.label}</span>
                   {isActive && (
-                    <>
-                      <span className="bv-res-interp-tag-dot" aria-hidden="true" />
-                      <span className="bv-res-interp-tag-num">{reg.totalEvents}</span>
-                    </>
+                    <span className="bv-res-interp-tag-num">{reg.totalEvents}</span>
                   )}
                 </button>
               );
             })}
           </div>
 
-          {/* Top-Center Quiet Interpreter Status Bar */}
-          <div
-            className="bv-res-interp-bar"
-            onClick={(ev) => ev.stopPropagation()}
-          >
-            <span className="bv-res-interp-badge">
-              <span className="bv-res-interp-pause-dot" aria-hidden="true" />
-              PAUSED · INTERPRETER
-            </span>
-            <span className="bv-res-interp-bar-sep" aria-hidden="true" />
-            <span className="bv-res-interp-bar-meta">
-              {interpreter.usingRealNeighborhoods
-                ? `${interpreter.regions.filter((r) => !r.loose).length} neighborhoods`
-                : "Mapping neighborhoods…"}
-              {" · "}
-              {interpreter.totalEvents} events ({interpreter.windowSec}s)
-              {interpreter.bridges.length > 0 && ` · ${interpreter.bridges.length} links`}
-            </span>
-            <button
-              type="button"
-              className="bv-res-interp-resume"
-              onClick={closeInterpreter}
-            >
-              Resume
-            </button>
-          </div>
-
-          {/* Floating Editorial Neighborhood Inspector Card */}
+          {/* Bottom-Left HUD Neighborhood Readout (styled identically to the live EQ HUD) */}
           <aside
-            className="bv-res-interp-card"
+            className="bv-res-interp-hud"
             aria-label="Neighborhood details"
             onClick={(ev) => ev.stopPropagation()}
           >
             {selectedRegion ? (
               <>
-                <div className="bv-res-interp-card-head">
-                  <div>
-                    <div className="bv-res-interp-card-kicker">
+                <div className="bv-res-interp-hud-head">
+                  <div className="bv-res-interp-hud-id">
+                    <div className="bv-res-interp-hud-kicker">
                       {selectedRegion.synthetic
-                        ? "SPATIAL CLUSTER"
+                        ? `CLUSTER ${selectedRegion.label}`
                         : selectedRegion.loose
                           ? "PERIPHERY"
                           : `NEIGHBORHOOD ${selectedRegion.label}`}
                     </div>
-                    <h3 className="bv-res-interp-card-title">{selectedRegion.title}</h3>
-                  </div>
-                  {interpreter.regions.length > 1 && (
-                    <div className="bv-res-interp-step">
-                      <button
-                        type="button"
-                        className="bv-res-interp-step-btn"
-                        aria-label="Previous neighborhood"
-                        onClick={() => stepSelectedRegion(-1)}
-                      >
-                        ‹
-                      </button>
-                      <button
-                        type="button"
-                        className="bv-res-interp-step-btn"
-                        aria-label="Next neighborhood"
-                        onClick={() => stepSelectedRegion(1)}
-                      >
-                        ›
-                      </button>
+                    <div className="bv-res-interp-hud-sub">
+                      {selectedRegion.synthetic ? (
+                        <span>Spatial cluster · {interpreter.windowSec}s</span>
+                      ) : selectedRegion.loose ? (
+                        <span>Unmapped participants · {interpreter.windowSec}s</span>
+                      ) : (
+                        <span>
+                          ~{selectedRegion.people} people · {selectedRegion.channels} channels
+                        </span>
+                      )}
                     </div>
-                  )}
+                  </div>
+                  <div className="bv-res-interp-hud-right">
+                    <div className="bv-res-interp-hud-count">
+                      <span className="bv-res-interp-hud-num">{selectedRegion.totalEvents}</span>
+                      <span className="bv-res-interp-hud-unit">
+                        {selectedRegion.totalEvents === 1 ? "event" : "events"}
+                      </span>
+                    </div>
+                    {interpreter.regions.length > 1 && (
+                      <div className="bv-res-interp-step">
+                        <button
+                          type="button"
+                          className="bv-res-interp-step-btn"
+                          aria-label="Previous neighborhood"
+                          onClick={() => stepSelectedRegion(-1)}
+                        >
+                          ‹
+                        </button>
+                        <button
+                          type="button"
+                          className="bv-res-interp-step-btn"
+                          aria-label="Next neighborhood"
+                          onClick={() => stepSelectedRegion(1)}
+                        >
+                          ›
+                        </button>
+                      </div>
+                    )}
+                  </div>
                 </div>
 
-                <div className="bv-res-interp-card-meta">
-                  {selectedRegion.synthetic ? (
-                    <span>Active cluster while working neighborhood lists load</span>
-                  ) : selectedRegion.loose ? (
-                    <span>
-                      Participants outside mapped channels · {interpreter.windowSec}s window
-                    </span>
-                  ) : (
-                    <span>
-                      ~{selectedRegion.people} people · {selectedRegion.channels} shared channels ·{" "}
-                      {interpreter.windowSec}s window
-                    </span>
-                  )}
-                </div>
-
-                {/* Proportional Signal Mix Bar */}
+                {/* Hairline Signal Mix Spectrum */}
                 {selectedRegion.totalEvents > 0 && (
                   <div className="bv-res-interp-mix">
                     <div className="bv-res-interp-mix-bar" aria-hidden="true">
@@ -1013,47 +1010,47 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
                           style={{
                             flexGrow: selectedRegion.ambientCount,
                             background: palette.pulse,
-                            opacity: 0.45,
+                            opacity: 0.4,
                           }}
                         />
                       )}
                     </div>
-                    <div className="bv-res-interp-mix-pills">
+                    <div className="bv-res-interp-mix-items">
                       {VISIBLE_LANES.map((spec) => {
                         const cnt = selectedRegion.laneCounts[spec.lane];
                         if (cnt <= 0) return null;
                         return (
                           <span
                             key={spec.lane}
-                            className="bv-res-interp-pill"
+                            className="bv-res-interp-mix-item"
                             style={{ ["--lane-col" as string]: isLight ? spec.lightColor : spec.color }}
                           >
-                            <span className="bv-res-interp-pill-dot" aria-hidden="true" />
-                            {spec.name} <strong>{cnt}</strong>
+                            <span className="bv-res-interp-mix-pip" aria-hidden="true" />
+                            <span>{spec.short}</span>
+                            <strong>{cnt}</strong>
                           </span>
                         );
                       })}
                       {selectedRegion.ambientCount > 0 && (
                         <span
-                          className="bv-res-interp-pill is-muted"
+                          className="bv-res-interp-mix-item is-muted"
                           style={{ ["--lane-col" as string]: palette.pulse }}
                         >
-                          <span className="bv-res-interp-pill-dot" aria-hidden="true" />
-                          Presence &amp; typing <strong>{selectedRegion.ambientCount}</strong>
+                          <span className="bv-res-interp-mix-pip" aria-hidden="true" />
+                          <span>Pulse</span>
+                          <strong>{selectedRegion.ambientCount}</strong>
                         </span>
                       )}
                     </div>
                   </div>
                 )}
 
-                {/* Connected Neighborhoods (Causal Bridges & Channel Affinity) */}
+                {/* Bare Inline Causal Links / Related Neighborhoods */}
                 {(selectedRegion.linkedPeers.length > 0 || selectedRegion.related.length > 0) && (
-                  <div className="bv-res-interp-sec">
-                    <div className="bv-res-interp-sec-head">
-                      {selectedRegion.linkedPeers.length > 0
-                        ? "Recent Causal Links"
-                        : "Closely Related Neighborhoods"}
-                    </div>
+                  <div className="bv-res-interp-links">
+                    <span className="bv-res-interp-links-label">
+                      {selectedRegion.linkedPeers.length > 0 ? "LINKS" : "NEAR"}
+                    </span>
                     <div className="bv-res-interp-peers">
                       {selectedRegion.linkedPeers.length > 0
                         ? selectedRegion.linkedPeers.map((peer) => (
@@ -1081,7 +1078,6 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
                                 onClick={() => setSelectedRegionId(relId)}
                               >
                                 <span className="bv-res-interp-peer-idx">{peer.label}</span>
-                                <span className="bv-res-interp-peer-kind">Shared channels</span>
                               </button>
                             );
                           })}
@@ -1089,78 +1085,71 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
                   </div>
                 )}
 
-                {/* Recent Redacted Events Feed */}
-                <div className="bv-res-interp-sec bv-res-interp-sec-feed">
-                  <div className="bv-res-interp-sec-head">
-                    <span>Recent Events</span>
-                    <span className="bv-res-interp-sec-count">
-                      {selectedRegion.heroCount > 0
-                        ? selectedRegion.heroCount
-                        : selectedRegion.totalEvents}
-                    </span>
-                  </div>
-
-                  {selectedRegion.recentEvents.length > 0 ? (
-                    <div className="bv-res-interp-feed">
-                      {selectedRegion.recentEvents.map((evItem) => (
-                        <div
-                          key={evItem.id}
-                          className="bv-res-interp-ev"
-                          style={{ ["--lane-col" as string]: palette[evItem.lane] }}
-                        >
-                          <span className="bv-res-interp-ev-pip" aria-hidden="true" />
-                          <span className="bv-res-interp-ev-label">{evItem.label}</span>
-                          {evItem.bridgeKind && (
-                            <span className="bv-res-interp-ev-kind">
-                              {BRIDGE_KIND_LABELS[evItem.bridgeKind]}
-                            </span>
-                          )}
-                          <span className="bv-res-interp-ev-ago">
-                            {formatPausedAgo(interpreter.pausedAt - evItem.ts)}
+                {/* Recent Redacted Events (exact bv-res-latest pip + text grammar) */}
+                {selectedRegion.recentEvents.length > 0 ? (
+                  <div className="bv-res-interp-feed">
+                    {selectedRegion.recentEvents.map((evItem) => (
+                      <div
+                        key={evItem.id}
+                        className="bv-res-interp-ev"
+                        style={{ ["--lane-col" as string]: palette[evItem.lane] }}
+                      >
+                        <span className="bv-res-interp-ev-pip" aria-hidden="true" />
+                        <span className="bv-res-interp-ev-label">{evItem.label}</span>
+                        {evItem.bridgeKind && (
+                          <span className="bv-res-interp-ev-kind">
+                            · {BRIDGE_KIND_LABELS[evItem.bridgeKind]}
                           </span>
-                        </div>
-                      ))}
-                      {selectedRegion.heroCount > 0 && selectedRegion.ambientCount > 0 && (
-                        <div className="bv-res-interp-feed-foot">
-                          + {selectedRegion.ambientCount} ambient typing &amp; presence pulses
-                        </div>
-                      )}
-                    </div>
-                  ) : (
-                    <p className="bv-res-interp-empty">
-                      Quiet during the last {interpreter.windowSec} seconds. Click another
-                      neighborhood on the field to inspect its recent activity.
-                    </p>
-                  )}
-                </div>
+                        )}
+                        <span className="bv-res-interp-ev-ago">
+                          {formatPausedAgo(interpreter.pausedAt - evItem.ts)}
+                        </span>
+                      </div>
+                    ))}
+                    {selectedRegion.heroCount > 0 && selectedRegion.ambientCount > 0 && (
+                      <div className="bv-res-interp-feed-foot">
+                        +{selectedRegion.ambientCount} presence &amp; typing pulses
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <p className="bv-res-interp-empty">
+                    Quiet over the last {interpreter.windowSec}s — click another index on the field.
+                  </p>
+                )}
               </>
             ) : (
               <div className="bv-res-interp-empty-wrap">
-                <div className="bv-res-interp-card-kicker">FIELD INTERPRETER</div>
+                <div className="bv-res-interp-hud-kicker">INTERPRETER</div>
                 <p className="bv-res-interp-empty">
-                  Listening for live community events. Resume and let activity flow for a moment,
-                  then click anywhere to inspect neighborhoods and recent signals.
+                  Listening for live signals. Resume for a moment, then click anywhere to inspect.
                 </p>
               </div>
             )}
-
-            <div className="bv-res-interp-card-foot">
-              Click any neighborhood · Click outside or press Esc to resume
-            </div>
           </aside>
         </div>
       )}
 
-      {/* Top-Right: Minimal About trigger */}
+      {/* Top-Right: Bare architectural action — About (live) or Resume (paused) */}
       <div className="bv-res-tr">
-        <button
-          type="button"
-          className={`bv-res-about-btn${showAbout ? " is-active" : ""}`}
-          onClick={() => setShowAbout((v) => !v)}
-          aria-expanded={showAbout}
-        >
-          About
-        </button>
+        {isInterpreting ? (
+          <button
+            type="button"
+            className="bv-res-about-btn bv-res-resume-btn"
+            onClick={closeInterpreter}
+          >
+            Resume
+          </button>
+        ) : (
+          <button
+            type="button"
+            className={`bv-res-about-btn${showAbout ? " is-active" : ""}`}
+            onClick={() => setShowAbout((v) => !v)}
+            aria-expanded={showAbout}
+          >
+            About
+          </button>
+        )}
       </div>
 
       {/* Editorial Plain-English About Overlay (zero boxed callouts) */}

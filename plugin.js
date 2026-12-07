@@ -6944,25 +6944,51 @@ var GALLERY_CSS = `
 }
 
 /* ==========================================================================
-   RESONATOR CLICK-TO-PAUSE FIELD INTERPRETER OVERLAY
-   Architectural plate drafting over the frozen WebGPU filament field.
+   RESONATOR CLICK-TO-PAUSE FIELD INTERPRETER OVERLAY (HUD-NATIVE)
+   Uses the exact architectural HUD grammar of Resonator: bare monospace indices,
+   whisper optical hairlines, translucent bottom-left readout matching bv-res-eq,
+   and integrated top-left/top-right HUD state.
    ========================================================================== */
 @keyframes bvInterpIn {
   from { opacity: 0; }
   to { opacity: 1; }
 }
 .buzz-vizz .bv-metal-stage.is-interpreting .bv-res-tl,
-.buzz-vizz .bv-metal-stage.is-interpreting .bv-res-bl {
-  opacity: 0.22;
-  transition: opacity 200ms ease;
-  pointer-events: none;
+.buzz-vizz .bv-metal-stage.is-interpreting .bv-res-tr,
+.buzz-vizz .bv-metal-stage.is-interpreting .bv-res-br {
+  z-index: 12;
 }
+.buzz-vizz .bv-metal-stage.is-interpreting .bv-res-wave {
+  display: none;
+}
+.buzz-vizz .bv-metal-stage.is-interpreting .bv-res-beacon {
+  background: #f5be4f;
+  box-shadow: 0 0 8px rgba(245, 190, 79, 0.55);
+  animation: none;
+}
+.buzz-vizz .bv-res-paused-flag {
+  font-family: "SF Mono", ui-monospace, Menlo, monospace;
+  font-size: 9.5px;
+  font-weight: 500;
+  letter-spacing: 0.2em;
+  color: rgba(245, 198, 102, 0.84);
+  margin-left: 2px;
+}
+.buzz-vizz .bv-res-resume-btn {
+  color: rgba(240, 246, 255, 0.86);
+}
+.buzz-vizz .bv-metal-stage.is-interpreting .bv-res-bl {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 160ms ease;
+}
+
 .buzz-vizz .bv-res-interp {
   position: absolute;
   inset: 0;
   z-index: 9;
-  background: rgba(3, 6, 12, 0.36);
-  animation: bvInterpIn 190ms ease-out;
+  background: rgba(2, 5, 11, 0.18);
+  animation: bvInterpIn 180ms ease-out;
 }
 .buzz-vizz .bv-res-interp-svg {
   position: absolute;
@@ -6972,8 +6998,8 @@ var GALLERY_CSS = `
   display: block;
 }
 .buzz-vizz .bv-res-interp-affinity {
-  stroke: rgba(210, 228, 255, 0.24);
-  stroke-width: 1;
+  stroke: rgba(210, 228, 255, 0.2);
+  stroke-width: 0.8;
   stroke-dasharray: 2 5;
   pointer-events: none;
 }
@@ -6983,82 +7009,76 @@ var GALLERY_CSS = `
 .buzz-vizz .bv-res-interp-bridge path {
   fill: none;
   stroke: var(--lane-col, #f0f4ff);
-  stroke-opacity: 0.14;
-  stroke-width: 1;
+  stroke-opacity: 0.08;
+  stroke-width: 0.8;
+}
+.buzz-vizz .bv-res-interp-bridge.is-hot path {
+  stroke-opacity: 0.62;
+  stroke-width: 1.05;
 }
 .buzz-vizz .bv-res-interp-bridge circle {
   fill: var(--lane-col, #f0f4ff);
-  fill-opacity: 0.22;
-}
-.buzz-vizz .bv-res-interp-bridge.is-hot path {
-  stroke-opacity: 0.78;
-  stroke-width: 1.5;
-  stroke-dasharray: 5 3;
-}
-.buzz-vizz .bv-res-interp-bridge.is-hot circle {
-  fill-opacity: 0.96;
+  fill-opacity: 0.9;
 }
 .buzz-vizz .bv-res-interp-region {
   cursor: pointer;
 }
 .buzz-vizz .bv-res-interp-fill {
   fill: var(--reg-col, #f0f4ff);
-  fill-opacity: 0.015;
+  fill-opacity: 0;
   transition: fill-opacity 160ms ease;
 }
-.buzz-vizz .bv-res-interp-region.is-active .bv-res-interp-fill {
-  fill-opacity: 0.045;
-}
 .buzz-vizz .bv-res-interp-region:hover .bv-res-interp-fill {
-  fill-opacity: 0.075;
+  fill-opacity: 0.03;
 }
 .buzz-vizz .bv-res-interp-region.is-selected .bv-res-interp-fill {
-  fill-opacity: 0.1;
+  fill-opacity: 0.05;
 }
 .buzz-vizz .bv-res-interp-ring {
   fill: none;
-  stroke: rgba(212, 228, 252, 0.18);
-  stroke-width: 0.9;
-  stroke-dasharray: 2.5 4.5;
+  stroke: rgba(212, 228, 252, 0.14);
+  stroke-width: 0.75;
+  stroke-dasharray: 1.5 4.5;
   transition: stroke-opacity 160ms ease, stroke-width 160ms ease;
 }
 .buzz-vizz .bv-res-interp-region.is-active .bv-res-interp-ring {
   stroke: var(--reg-col, #e4eeff);
-  stroke-opacity: 0.42;
-  stroke-width: 1.1;
-  stroke-dasharray: 4 3;
+  stroke-opacity: 0.3;
+  stroke-width: 0.85;
+  stroke-dasharray: 3 4;
 }
 .buzz-vizz .bv-res-interp-region.is-related .bv-res-interp-ring {
-  stroke: rgba(226, 238, 255, 0.48);
-  stroke-opacity: 0.54;
-  stroke-dasharray: 3 3;
+  stroke: rgba(226, 238, 255, 0.42);
+  stroke-opacity: 0.45;
+  stroke-dasharray: 2.5 3.5;
 }
 .buzz-vizz .bv-res-interp-region.is-selected .bv-res-interp-ring {
   stroke: var(--reg-col, #f4f8ff);
-  stroke-opacity: 0.96;
-  stroke-width: 1.55;
+  stroke-opacity: 0.82;
+  stroke-width: 1.1;
   stroke-dasharray: none;
 }
 .buzz-vizz .bv-res-interp-ticks line {
   stroke: var(--reg-col, #f4f8ff);
-  stroke-width: 1.25;
-  stroke-opacity: 0.85;
+  stroke-width: 0.95;
+  stroke-opacity: 0.78;
 }
 .buzz-vizz .bv-res-interp-dot {
   fill: var(--lane-col, #f0f4ff);
-  fill-opacity: 0.48;
+  fill-opacity: 0.2;
   pointer-events: none;
 }
-.buzz-vizz .bv-res-interp-dot.is-hero {
-  fill-opacity: 0.86;
+.buzz-vizz .bv-res-interp-dot.is-selected-ev {
+  fill-opacity: 0.65;
+}
+.buzz-vizz .bv-res-interp-dot.is-selected-ev.is-hero {
+  fill-opacity: 0.92;
 }
 .buzz-vizz .bv-res-interp-dot.is-fresh {
   fill-opacity: 1;
-  stroke: rgba(5, 8, 15, 0.85);
-  stroke-width: 1;
 }
 
-/* Crisp HTML Plate Index Tags */
+/* Bare Monospace HUD Neighborhood Indices (zero pill capsules) */
 .buzz-vizz .bv-res-interp-tags {
   position: absolute;
   inset: 0;
@@ -7068,559 +7088,486 @@ var GALLERY_CSS = `
   pointer-events: auto;
   position: absolute;
   transform: translate(-50%, -50%);
+  appearance: none;
+  border: 0;
+  background: transparent;
+  padding: 4px 5px;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 2px 6px;
-  border-radius: 999px;
-  border: 1px solid rgba(215, 232, 255, 0.16);
-  background: rgba(6, 10, 18, 0.76);
-  color: rgba(202, 218, 244, 0.62);
+  gap: 5px;
+  color: rgba(202, 218, 244, 0.46);
   font-family: "SF Mono", ui-monospace, Menlo, monospace;
   font-size: 9.5px;
   font-weight: 500;
-  letter-spacing: 0.06em;
-  line-height: 1.3;
+  letter-spacing: 0.14em;
+  line-height: 1;
+  text-shadow: 0 1px 10px rgba(0, 0, 0, 0.95), 0 0 18px rgba(0, 0, 0, 0.88);
   cursor: pointer;
   white-space: nowrap;
-  transition: border-color 140ms ease, color 140ms ease, background 140ms ease, transform 140ms ease;
+  transition: color 150ms ease, opacity 150ms ease;
 }
-.buzz-vizz .bv-res-interp-tag:hover {
-  border-color: rgba(235, 244, 255, 0.46);
-  color: #f4f8ff;
+.buzz-vizz .bv-res-interp-tag::after {
+  content: "";
+  position: absolute;
+  left: 5px;
+  right: 5px;
+  bottom: 0;
+  height: 1px;
+  background: var(--reg-col, rgba(232, 244, 255, 0.7));
+  opacity: 0;
+  transform: scaleX(0.5);
+  transform-origin: center;
+  transition: opacity 150ms ease, transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.buzz-vizz .bv-res-interp-tag:hover,
+.buzz-vizz .bv-res-interp-tag:focus-visible {
+  color: rgba(246, 250, 255, 0.96);
+  outline: none;
+}
+.buzz-vizz .bv-res-interp-tag:hover::after,
+.buzz-vizz .bv-res-interp-tag.is-selected::after {
+  opacity: 0.85;
+  transform: scaleX(1);
 }
 .buzz-vizz .bv-res-interp-tag.is-active {
-  border-color: rgba(220, 236, 255, 0.3);
-  color: rgba(240, 246, 255, 0.9);
+  color: rgba(232, 242, 255, 0.8);
 }
 .buzz-vizz .bv-res-interp-tag.is-selected {
-  border-color: var(--reg-col, #f4f8ff);
-  background: rgba(8, 13, 24, 0.95);
   color: #ffffff;
-  transform: translate(-50%, -50%) scale(1.07);
   z-index: 3;
 }
-.buzz-vizz .bv-res-interp-tag-dot {
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
+.buzz-vizz .bv-res-interp-tag-pip {
+  width: 2px;
+  height: 9px;
+  border-radius: 1px;
   background: var(--reg-col, #f0f4ff);
+  box-shadow: 0 0 6px var(--reg-col, #f0f4ff);
   flex: none;
 }
 .buzz-vizz .bv-res-interp-tag-num {
   font-variant-numeric: tabular-nums;
-  opacity: 0.84;
+  opacity: 0.68;
 }
 
-/* Top-Center Quiet Interpreter Bar */
-.buzz-vizz .bv-res-interp-bar {
+/* Bottom-Left HUD Neighborhood Readout (styled identically to bv-res-eq) */
+.buzz-vizz .bv-res-interp-hud {
   position: absolute;
-  top: 18px;
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 12;
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  padding: 5px 7px 5px 13px;
-  border-radius: 999px;
-  border: 1px solid rgba(215, 232, 255, 0.16);
-  background: rgba(6, 10, 18, 0.9);
-  max-width: calc(100% - 180px);
-  white-space: nowrap;
-}
-.buzz-vizz .bv-res-interp-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  font-family: "SF Mono", ui-monospace, Menlo, monospace;
-  font-size: 9.5px;
-  font-weight: 600;
-  letter-spacing: 0.14em;
-  color: #f4f8ff;
-}
-.buzz-vizz .bv-res-interp-pause-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: #f5be4f;
-  flex: none;
-}
-.buzz-vizz .bv-res-interp-bar-sep {
-  width: 1px;
-  height: 12px;
-  background: rgba(215, 232, 255, 0.16);
-  flex: none;
-}
-.buzz-vizz .bv-res-interp-bar-meta {
-  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
-  font-size: 11px;
-  color: rgba(206, 222, 246, 0.72);
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.buzz-vizz .bv-res-interp-resume {
-  appearance: none;
-  border: 1px solid rgba(220, 236, 255, 0.22);
-  background: rgba(235, 244, 255, 0.1);
-  color: #f6f9ff;
-  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
-  font-size: 11px;
-  font-weight: 500;
-  padding: 3px 10px;
-  border-radius: 999px;
-  cursor: pointer;
-  transition: background 140ms ease, border-color 140ms ease;
-}
-.buzz-vizz .bv-res-interp-resume:hover,
-.buzz-vizz .bv-res-interp-resume:focus-visible {
-  background: rgba(235, 244, 255, 0.2);
-  border-color: rgba(242, 248, 255, 0.45);
-  outline: none;
-}
-
-/* Editorial Floating Neighborhood Inspector Card */
-.buzz-vizz .bv-res-interp-card {
-  position: absolute;
-  top: 66px;
-  right: 22px;
-  bottom: 56px;
-  width: min(326px, calc(100% - 44px));
+  left: 24px;
+  bottom: 20px;
+  width: min(352px, calc(100% - 88px));
+  max-height: min(312px, calc(100% - 110px));
   z-index: 12;
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  border-radius: 8px;
-  border: 1px solid rgba(215, 232, 255, 0.14);
-  background: rgba(6, 10, 18, 0.92);
-  padding: 16px 18px 12px;
+  gap: 9px;
+  padding: 12px 14px 11px;
+  border-radius: 6px;
+  border: 1px solid rgba(215, 232, 255, 0.12);
+  background: rgba(6, 9, 16, 0.78);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
   color: #eaf1ff;
   overflow: hidden;
 }
-.buzz-vizz .bv-res-interp-card-head {
+.buzz-vizz .bv-res-interp-hud-head {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
+  gap: 12px;
+  flex: none;
+}
+.buzz-vizz .bv-res-interp-hud-id {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.buzz-vizz .bv-res-interp-hud-kicker {
+  font-family: "SF Mono", ui-monospace, Menlo, monospace;
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: rgba(242, 247, 255, 0.92);
+}
+.buzz-vizz .bv-res-interp-hud-sub {
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+  font-size: 11px;
+  color: rgba(196, 214, 242, 0.62);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.buzz-vizz .bv-res-interp-hud-right {
+  display: inline-flex;
+  align-items: baseline;
   gap: 10px;
   flex: none;
 }
-.buzz-vizz .bv-res-interp-card-kicker {
-  font-family: "SF Mono", ui-monospace, Menlo, monospace;
-  font-size: 9px;
-  font-weight: 600;
-  letter-spacing: 0.16em;
-  color: rgba(188, 208, 238, 0.56);
-  margin-bottom: 3px;
+.buzz-vizz .bv-res-interp-hud-count {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
 }
-.buzz-vizz .bv-res-interp-card-title {
-  margin: 0;
-  font-family: "SF Pro Display", -apple-system, BlinkMacSystemFont, sans-serif;
-  font-size: 16px;
-  font-weight: 500;
-  letter-spacing: -0.015em;
-  color: #f6f9ff;
+.buzz-vizz .bv-res-interp-hud-num {
+  font-family: "SF Pro Display", -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
+  font-size: 21px;
+  font-weight: 200;
+  letter-spacing: -0.025em;
+  line-height: 1;
+  color: rgba(242, 247, 255, 0.9);
+  font-variant-numeric: tabular-nums;
+}
+.buzz-vizz .bv-res-interp-hud-unit {
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+  font-size: 10px;
+  letter-spacing: 0.03em;
+  color: rgba(196, 214, 242, 0.52);
 }
 .buzz-vizz .bv-res-interp-step {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  flex: none;
+  gap: 2px;
+  padding-left: 8px;
+  border-left: 1px solid rgba(215, 232, 255, 0.12);
 }
 .buzz-vizz .bv-res-interp-step-btn {
   appearance: none;
-  width: 24px;
-  height: 24px;
-  border-radius: 5px;
-  border: 1px solid rgba(215, 232, 255, 0.14);
+  border: 0;
   background: transparent;
-  color: rgba(216, 230, 252, 0.78);
-  font-size: 14px;
+  padding: 2px 5px;
+  color: rgba(206, 222, 246, 0.56);
+  font-size: 15px;
   line-height: 1;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
   cursor: pointer;
-  transition: border-color 140ms ease, color 140ms ease, background 140ms ease;
+  transition: color 140ms ease;
 }
 .buzz-vizz .bv-res-interp-step-btn:hover,
 .buzz-vizz .bv-res-interp-step-btn:focus-visible {
-  border-color: rgba(235, 244, 255, 0.38);
-  background: rgba(235, 244, 255, 0.08);
   color: #ffffff;
   outline: none;
 }
-.buzz-vizz .bv-res-interp-card-meta {
-  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
-  font-size: 11.5px;
-  color: rgba(196, 214, 242, 0.66);
-  margin-top: -6px;
-  padding-bottom: 10px;
-  border-bottom: 1px solid rgba(215, 232, 255, 0.09);
-  flex: none;
-}
+
+/* Hairline Signal Mix Spectrum */
 .buzz-vizz .bv-res-interp-mix {
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  gap: 6px;
   flex: none;
 }
 .buzz-vizz .bv-res-interp-mix-bar {
   display: flex;
-  gap: 2px;
-  height: 3px;
-  border-radius: 2px;
+  gap: 1.5px;
+  height: 2px;
+  border-radius: 1px;
   overflow: hidden;
   background: rgba(215, 232, 255, 0.08);
 }
-.buzz-vizz .bv-res-interp-mix-pills {
+.buzz-vizz .bv-res-interp-mix-items {
   display: flex;
   flex-wrap: wrap;
-  gap: 5px 10px;
+  gap: 4px 10px;
 }
-.buzz-vizz .bv-res-interp-pill {
+.buzz-vizz .bv-res-interp-mix-item {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
-  font-size: 11px;
-  color: rgba(226, 238, 255, 0.84);
+  font-size: 10px;
+  color: rgba(216, 230, 250, 0.74);
 }
-.buzz-vizz .bv-res-interp-pill.is-muted {
-  color: rgba(190, 208, 236, 0.58);
+.buzz-vizz .bv-res-interp-mix-item.is-muted {
+  color: rgba(186, 206, 236, 0.52);
 }
-.buzz-vizz .bv-res-interp-pill strong {
-  font-weight: 600;
+.buzz-vizz .bv-res-interp-mix-item strong {
+  font-weight: 500;
   font-variant-numeric: tabular-nums;
+  color: rgba(242, 247, 255, 0.9);
 }
-.buzz-vizz .bv-res-interp-pill-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
+.buzz-vizz .bv-res-interp-mix-pip {
+  width: 2px;
+  height: 8px;
+  border-radius: 1px;
   background: var(--lane-col, #f0f4ff);
   flex: none;
 }
-.buzz-vizz .bv-res-interp-sec {
+
+/* Bare Inline Causal Links Strip */
+.buzz-vizz .bv-res-interp-links {
   display: flex;
-  flex-direction: column;
-  gap: 7px;
+  align-items: baseline;
+  gap: 9px;
+  padding-top: 7px;
+  border-top: 1px solid rgba(215, 232, 255, 0.08);
   flex: none;
 }
-.buzz-vizz .bv-res-interp-sec-feed {
-  flex: 1 1 auto;
-  min-height: 0;
-}
-.buzz-vizz .bv-res-interp-sec-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
+.buzz-vizz .bv-res-interp-links-label {
   font-family: "SF Mono", ui-monospace, Menlo, monospace;
   font-size: 9px;
-  font-weight: 600;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-  color: rgba(188, 208, 238, 0.56);
-}
-.buzz-vizz .bv-res-interp-sec-count {
-  font-variant-numeric: tabular-nums;
-  color: rgba(222, 236, 255, 0.78);
+  font-weight: 500;
+  letter-spacing: 0.16em;
+  color: rgba(186, 206, 236, 0.5);
+  flex: none;
 }
 .buzz-vizz .bv-res-interp-peers {
   display: flex;
   flex-wrap: wrap;
-  gap: 5px;
+  gap: 4px 10px;
+  min-width: 0;
 }
 .buzz-vizz .bv-res-interp-peer {
   appearance: none;
+  border: 0;
+  background: transparent;
+  padding: 1px 0;
+  position: relative;
   display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 3px 8px;
-  border-radius: 4px;
-  border: 1px solid rgba(215, 232, 255, 0.14);
-  background: rgba(215, 232, 255, 0.04);
-  color: rgba(230, 240, 255, 0.86);
+  align-items: baseline;
+  gap: 4px;
+  color: rgba(226, 238, 255, 0.8);
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
-  font-size: 11px;
+  font-size: 10.5px;
   cursor: pointer;
-  transition: border-color 140ms ease, background 140ms ease;
+  transition: color 140ms ease;
 }
-.buzz-vizz .bv-res-interp-peer:hover {
-  border-color: rgba(235, 244, 255, 0.36);
-  background: rgba(235, 244, 255, 0.1);
+.buzz-vizz .bv-res-interp-peer::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 1px;
+  background: rgba(232, 244, 255, 0.45);
+  opacity: 0;
+  transition: opacity 140ms ease;
+}
+.buzz-vizz .bv-res-interp-peer:hover,
+.buzz-vizz .bv-res-interp-peer:focus-visible {
+  color: #ffffff;
+  outline: none;
+}
+.buzz-vizz .bv-res-interp-peer:hover::after,
+.buzz-vizz .bv-res-interp-peer:focus-visible::after {
+  opacity: 1;
 }
 .buzz-vizz .bv-res-interp-peer-idx {
   font-family: "SF Mono", ui-monospace, Menlo, monospace;
-  font-size: 10px;
+  font-size: 9.5px;
   font-weight: 600;
-  color: #f4f8ff;
+  letter-spacing: 0.08em;
+  color: rgba(244, 248, 255, 0.94);
 }
 .buzz-vizz .bv-res-interp-peer-kind {
-  color: rgba(196, 214, 242, 0.7);
+  color: rgba(196, 214, 242, 0.64);
 }
+
+/* Recent Events Ticker (exact bv-res-latest pip + text language) */
 .buzz-vizz .bv-res-interp-feed {
   display: flex;
   flex-direction: column;
   overflow-y: auto;
   min-height: 0;
-  flex: 1 1 auto;
+  max-height: 142px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(215, 232, 255, 0.08);
   padding-right: 2px;
 }
 .buzz-vizz .bv-res-interp-ev {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 6px 0;
-  border-bottom: 1px solid rgba(215, 232, 255, 0.065);
+  gap: 7px;
+  padding: 4.5px 0;
+  border-bottom: 1px solid rgba(215, 232, 255, 0.055);
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
-  font-size: 11.5px;
+  font-size: 11px;
 }
 .buzz-vizz .bv-res-interp-ev:last-of-type {
   border-bottom: none;
 }
 .buzz-vizz .bv-res-interp-ev-pip {
-  width: 2.5px;
-  height: 12px;
-  border-radius: 1.5px;
+  width: 2px;
+  height: 10px;
+  border-radius: 1px;
   background: var(--lane-col, #f0f4ff);
+  box-shadow: 0 0 6px var(--lane-col, #f0f4ff);
   flex: none;
 }
 .buzz-vizz .bv-res-interp-ev-label {
-  color: rgba(240, 246, 255, 0.92);
-  font-weight: 450;
+  color: rgba(236, 243, 255, 0.88);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .buzz-vizz .bv-res-interp-ev-kind {
-  font-family: "SF Mono", ui-monospace, Menlo, monospace;
-  font-size: 9px;
-  letter-spacing: 0.04em;
-  color: rgba(196, 216, 246, 0.72);
-  border: 1px solid rgba(215, 232, 255, 0.14);
-  border-radius: 3px;
-  padding: 1px 5px;
+  color: rgba(192, 212, 242, 0.56);
+  white-space: nowrap;
   flex: none;
 }
 .buzz-vizz .bv-res-interp-ev-ago {
   margin-left: auto;
   font-family: "SF Mono", ui-monospace, Menlo, monospace;
-  font-size: 9.5px;
-  color: rgba(182, 202, 234, 0.54);
+  font-size: 9px;
+  color: rgba(182, 202, 234, 0.48);
   font-variant-numeric: tabular-nums;
   flex: none;
 }
 .buzz-vizz .bv-res-interp-feed-foot {
-  padding-top: 8px;
-  font-size: 10.5px;
-  color: rgba(182, 202, 234, 0.52);
-}
-.buzz-vizz .bv-res-interp-empty-wrap {
-  flex: 1 1 auto;
-}
-.buzz-vizz .bv-res-interp-empty {
-  margin: 4px 0 0;
-  font-size: 12px;
-  line-height: 1.5;
-  color: rgba(196, 214, 242, 0.66);
-}
-.buzz-vizz .bv-res-interp-card-foot {
-  flex: none;
-  padding-top: 8px;
-  border-top: 1px solid rgba(215, 232, 255, 0.08);
-  font-family: "SF Mono", ui-monospace, Menlo, monospace;
-  font-size: 9px;
-  letter-spacing: 0.04em;
+  padding-top: 5px;
+  font-size: 10px;
   color: rgba(182, 202, 234, 0.48);
 }
+.buzz-vizz .bv-res-interp-empty-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.buzz-vizz .bv-res-interp-empty {
+  margin: 2px 0 0;
+  font-size: 11px;
+  line-height: 1.45;
+  color: rgba(196, 214, 242, 0.62);
+}
 
-/* Compact Side-Panel & Narrow Viewport Layout for Field Interpreter */
-.buzz-vizz .bv-metal-stage.is-compact .bv-res-interp-bar {
-  top: 10px;
-  max-width: calc(100% - 20px);
-  gap: 7px;
-  padding: 4px 6px 4px 10px;
-}
-.buzz-vizz .bv-metal-stage.is-compact .bv-res-interp-bar-meta,
-.buzz-vizz .bv-metal-stage.is-compact .bv-res-interp-bar-sep {
-  display: none;
-}
-.buzz-vizz .bv-metal-stage.is-compact .bv-res-interp-card {
-  top: auto;
-  left: 10px;
-  right: 10px;
-  bottom: 10px;
+/* Compact Side-Panel & Narrow Viewport Layout */
+.buzz-vizz .bv-metal-stage.is-compact .bv-res-interp-hud {
+  left: 12px;
+  right: 12px;
+  bottom: 12px;
   width: auto;
-  max-height: 52%;
-  padding: 12px 14px 10px;
-  gap: 8px;
+  max-height: 46%;
+  padding: 10px 12px 9px;
+  gap: 7px;
 }
-@media (max-width: 720px) {
-  .buzz-vizz .bv-res-interp-bar-meta,
-  .buzz-vizz .bv-res-interp-bar-sep {
-    display: none;
-  }
-  .buzz-vizz .bv-res-interp-card {
-    top: auto;
+.buzz-vizz .bv-metal-stage.is-compact .bv-res-interp-feed {
+  max-height: 108px;
+}
+@media (max-width: 680px) {
+  .buzz-vizz .bv-res-interp-hud {
     left: 14px;
     right: 14px;
     bottom: 14px;
     width: auto;
-    max-height: 48%;
+    max-height: 46%;
   }
 }
 
 /* Field Interpreter — Archival Alabaster & Sumi-Ink Light Mode */
+.buzz-vizz .bv-metal-stage.is-light.is-interpreting .bv-res-beacon {
+  background: #b57206;
+  box-shadow: 0 0 7px rgba(181, 114, 6, 0.35);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-paused-flag {
+  color: rgba(168, 102, 6, 0.88);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-resume-btn {
+  color: rgba(16, 24, 38, 0.88);
+}
 .buzz-vizz .bv-metal-stage.is-light .bv-res-interp {
-  background: rgba(246, 245, 242, 0.36);
+  background: rgba(246, 245, 242, 0.16);
 }
 .buzz-vizz .bv-metal-stage.is-light .bv-res-interp-affinity {
-  stroke: rgba(22, 34, 54, 0.24);
+  stroke: rgba(22, 34, 54, 0.2);
 }
-.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-fill {
-  fill-opacity: 0.025;
-}
-.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-region.is-active .bv-res-interp-fill {
-  fill-opacity: 0.06;
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-region:hover .bv-res-interp-fill {
+  fill-opacity: 0.035;
 }
 .buzz-vizz .bv-metal-stage.is-light .bv-res-interp-region.is-selected .bv-res-interp-fill {
-  fill-opacity: 0.11;
+  fill-opacity: 0.06;
 }
 .buzz-vizz .bv-metal-stage.is-light .bv-res-interp-ring {
-  stroke: rgba(22, 34, 54, 0.2);
+  stroke: rgba(22, 34, 54, 0.16);
 }
 .buzz-vizz .bv-metal-stage.is-light .bv-res-interp-region.is-active .bv-res-interp-ring {
   stroke: var(--reg-col, #1b3358);
-  stroke-opacity: 0.5;
+  stroke-opacity: 0.36;
 }
 .buzz-vizz .bv-metal-stage.is-light .bv-res-interp-region.is-related .bv-res-interp-ring {
-  stroke: rgba(22, 34, 54, 0.48);
+  stroke: rgba(22, 34, 54, 0.44);
 }
 .buzz-vizz .bv-metal-stage.is-light .bv-res-interp-region.is-selected .bv-res-interp-ring {
   stroke: var(--reg-col, #121c2c);
-  stroke-opacity: 0.94;
+  stroke-opacity: 0.86;
 }
 .buzz-vizz .bv-metal-stage.is-light .bv-res-interp-ticks line {
   stroke: var(--reg-col, #121c2c);
 }
-.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-dot.is-fresh {
-  stroke: rgba(251, 250, 247, 0.95);
-}
 .buzz-vizz .bv-metal-stage.is-light .bv-res-interp-tag {
-  border-color: rgba(22, 34, 54, 0.18);
-  background: rgba(251, 250, 247, 0.88);
-  color: rgba(34, 46, 66, 0.72);
+  color: rgba(34, 46, 66, 0.56);
+  text-shadow: 0 1px 8px rgba(246, 245, 242, 0.96), 0 0 14px rgba(246, 245, 242, 0.9);
 }
-.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-tag:hover {
-  border-color: rgba(18, 28, 44, 0.45);
-  color: #101826;
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-tag:hover,
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-tag.is-selected {
+  color: #0e1522;
 }
 .buzz-vizz .bv-metal-stage.is-light .bv-res-interp-tag.is-active {
-  border-color: rgba(22, 34, 54, 0.3);
-  color: #162030;
+  color: rgba(20, 30, 46, 0.82);
 }
-.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-tag.is-selected {
-  border-color: var(--reg-col, #1b3358);
-  background: #fbfaf7;
-  color: #0e1522;
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-tag-pip,
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-ev-pip {
+  box-shadow: none;
 }
-.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-bar {
-  border-color: rgba(22, 34, 54, 0.16);
-  background: rgba(251, 250, 247, 0.94);
-}
-.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-badge {
-  color: #121a28;
-}
-.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-pause-dot {
-  background: #b57206;
-}
-.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-bar-sep {
-  background: rgba(22, 34, 54, 0.16);
-}
-.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-bar-meta {
-  color: rgba(34, 46, 66, 0.74);
-}
-.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-resume {
-  border-color: rgba(22, 34, 54, 0.22);
-  background: rgba(22, 34, 54, 0.07);
-  color: #101826;
-}
-.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-resume:hover,
-.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-resume:focus-visible {
-  background: rgba(22, 34, 54, 0.14);
-  border-color: rgba(16, 24, 38, 0.42);
-}
-.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-card {
-  border-color: rgba(22, 34, 54, 0.14);
-  background: rgba(251, 250, 247, 0.95);
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-hud {
+  border-color: rgba(22, 32, 48, 0.12);
+  background: rgba(250, 249, 246, 0.86);
   color: #161e2c;
 }
-.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-card-kicker,
-.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-sec-head {
-  color: rgba(42, 56, 78, 0.62);
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-hud-kicker {
+  color: #121a28;
 }
-.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-card-title {
-  color: #0e1522;
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-hud-sub,
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-hud-unit,
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-links-label,
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-ev-kind,
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-ev-ago,
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-feed-foot,
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-empty {
+  color: rgba(38, 52, 74, 0.66);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-hud-num {
+  color: #101826;
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-step {
+  border-left-color: rgba(22, 32, 48, 0.14);
 }
 .buzz-vizz .bv-metal-stage.is-light .bv-res-interp-step-btn {
-  border-color: rgba(22, 34, 54, 0.16);
-  color: rgba(22, 34, 54, 0.76);
+  color: rgba(28, 40, 58, 0.56);
 }
 .buzz-vizz .bv-metal-stage.is-light .bv-res-interp-step-btn:hover {
-  border-color: rgba(16, 24, 38, 0.42);
-  background: rgba(22, 34, 54, 0.06);
   color: #0e1522;
 }
-.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-card-meta {
-  color: rgba(38, 52, 74, 0.72);
-  border-bottom-color: rgba(22, 34, 54, 0.1);
-}
 .buzz-vizz .bv-metal-stage.is-light .bv-res-interp-mix-bar {
-  background: rgba(22, 34, 54, 0.08);
+  background: rgba(22, 32, 48, 0.08);
 }
-.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-pill {
-  color: rgba(22, 32, 48, 0.86);
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-mix-item {
+  color: rgba(28, 40, 58, 0.76);
 }
-.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-pill.is-muted {
-  color: rgba(42, 56, 78, 0.6);
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-mix-item strong {
+  color: #101826;
 }
-.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-sec-count {
-  color: #162030;
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-links,
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-feed {
+  border-top-color: rgba(22, 32, 48, 0.09);
 }
 .buzz-vizz .bv-metal-stage.is-light .bv-res-interp-peer {
-  border-color: rgba(22, 34, 54, 0.16);
-  background: rgba(22, 34, 54, 0.04);
-  color: #162030;
+  color: rgba(22, 32, 48, 0.8);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-peer::after {
+  background: rgba(20, 30, 46, 0.45);
 }
 .buzz-vizz .bv-metal-stage.is-light .bv-res-interp-peer:hover {
-  border-color: rgba(16, 24, 38, 0.36);
-  background: rgba(22, 34, 54, 0.09);
+  color: #0e1522;
 }
 .buzz-vizz .bv-metal-stage.is-light .bv-res-interp-peer-idx {
   color: #0e1522;
 }
 .buzz-vizz .bv-metal-stage.is-light .bv-res-interp-peer-kind {
-  color: rgba(38, 52, 74, 0.72);
+  color: rgba(38, 52, 74, 0.68);
 }
 .buzz-vizz .bv-metal-stage.is-light .bv-res-interp-ev {
-  border-bottom-color: rgba(22, 34, 54, 0.075);
+  border-bottom-color: rgba(22, 32, 48, 0.07);
 }
 .buzz-vizz .bv-metal-stage.is-light .bv-res-interp-ev-label {
   color: #121a28;
-}
-.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-ev-kind {
-  color: rgba(34, 46, 66, 0.76);
-  border-color: rgba(22, 34, 54, 0.16);
-}
-.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-ev-ago,
-.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-feed-foot,
-.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-card-foot {
-  color: rgba(42, 56, 78, 0.62);
-}
-.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-empty {
-  color: rgba(34, 46, 66, 0.72);
-}
-.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-card-foot {
-  border-top-color: rgba(22, 34, 54, 0.09);
 }
 `;
 var PULSAR_CSS = `
@@ -28392,7 +28339,7 @@ function ResonatorVignette({ observer, compact, onControls }) {
 	}), /* @__PURE__ */ React.createElement("span", {
 		className: "bv-res-brand-rule",
 		"aria-hidden": "true"
-	}), /* @__PURE__ */ React.createElement("div", { className: "bv-res-tl-stack" }, /* @__PURE__ */ React.createElement("div", { className: "bv-res-idbar" }, /* @__PURE__ */ React.createElement("span", { className: "bv-res-beacon" }), /* @__PURE__ */ React.createElement("strong", null, "RESONATOR"), /* @__PURE__ */ React.createElement("svg", {
+	}), /* @__PURE__ */ React.createElement("div", { className: "bv-res-tl-stack" }, /* @__PURE__ */ React.createElement("div", { className: "bv-res-idbar" }, /* @__PURE__ */ React.createElement("span", { className: "bv-res-beacon" }), /* @__PURE__ */ React.createElement("strong", null, "RESONATOR"), interpreter && /* @__PURE__ */ React.createElement("span", { className: "bv-res-paused-flag" }, "PAUSED"), /* @__PURE__ */ React.createElement("svg", {
 		className: "bv-res-wave",
 		viewBox: "0 0 112 22",
 		preserveAspectRatio: "none",
@@ -28410,11 +28357,12 @@ function ResonatorVignette({ observer, compact, onControls }) {
 	}))), !compact && /* @__PURE__ */ React.createElement("div", { className: "bv-res-latest" }, /* @__PURE__ */ React.createElement("span", {
 		ref: latestPipRef,
 		className: "bv-res-latest-pip",
-		style: { ["--lane-col"]: isLight ? "#1b3358" : "#f0f4ff" }
+		style: { ["--lane-col"]: isInterpreting ? isLight ? "#b57206" : "#f5be4f" : isLight ? "#1b3358" : "#f0f4ff" }
 	}), /* @__PURE__ */ React.createElement("span", {
 		ref: latestTextRef,
-		className: "bv-res-latest-text"
-	}, "Listening to the live stream…")))), /* @__PURE__ */ React.createElement("div", {
+		className: "bv-res-latest-text",
+		style: isInterpreting ? { display: "none" } : void 0
+	}, "Listening to the live stream…"), interpreter && /* @__PURE__ */ React.createElement("span", { className: "bv-res-latest-text" }, interpreter.usingRealNeighborhoods ? `${interpreter.regions.filter((r) => !r.loose).length} neighborhoods` : "Mapping neighborhoods", " · ", interpreter.totalEvents, " events (", interpreter.windowSec, "s)", interpreter.bridges.length > 0 && ` · ${interpreter.bridges.length} links`)))), /* @__PURE__ */ React.createElement("div", {
 		className: "bv-res-bl",
 		"aria-label": "Live activity telemetry"
 	}, !compact && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", { className: "bv-res-eq" }, VISIBLE_LANES.map((spec) => /* @__PURE__ */ React.createElement("div", {
@@ -28489,7 +28437,7 @@ function ResonatorVignette({ observer, compact, onControls }) {
 		const dy = y1 - y0;
 		const dist = Math.hypot(dx, dy);
 		if (dist < 6) return null;
-		const bow = Math.min(40, dist * .16);
+		const bow = Math.min(38, dist * .16);
 		const mx = (x0 + x1) * .5 - dy / dist * bow;
 		const my = (y0 + y1) * .5 + dx / dist * bow;
 		const touchesSelected = !selectedRegion || br.fromGroup === selectedRegion.id || br.toGroup === selectedRegion.id;
@@ -28498,10 +28446,10 @@ function ResonatorVignette({ observer, compact, onControls }) {
 			key: `br-${idx}-${br.ts}`,
 			className: `bv-res-interp-bridge${touchesSelected ? " is-hot" : ""}`,
 			style: { ["--lane-col"]: col }
-		}, /* @__PURE__ */ React.createElement("path", { d: `M ${x0.toFixed(1)} ${y0.toFixed(1)} Q ${mx.toFixed(1)} ${my.toFixed(1)} ${x1.toFixed(1)} ${y1.toFixed(1)}` }), /* @__PURE__ */ React.createElement("circle", {
+		}, /* @__PURE__ */ React.createElement("path", { d: `M ${x0.toFixed(1)} ${y0.toFixed(1)} Q ${mx.toFixed(1)} ${my.toFixed(1)} ${x1.toFixed(1)} ${y1.toFixed(1)}` }), touchesSelected && /* @__PURE__ */ React.createElement("circle", {
 			cx: x1.toFixed(1),
 			cy: y1.toFixed(1),
-			r: touchesSelected ? 2.6 : 1.7
+			r: 1.8
 		}));
 	}), interpreter.regions.map((reg) => {
 		const cx = reg.cx * stageSize.width;
@@ -28512,7 +28460,7 @@ function ResonatorVignette({ observer, compact, onControls }) {
 		const isRelated = Boolean(selectedRegion && !isSelected && (selectedRegion.related.includes(reg.id) || selectedRegion.linkedPeers.some((p) => p.regionId === reg.id)));
 		const isActive = reg.totalEvents > 0;
 		const tint = reg.dominantLane ? palette[reg.dominantLane] : palette.message;
-		const tick = 7;
+		const tick = 5;
 		return /* @__PURE__ */ React.createElement("g", {
 			key: `reg-${reg.id}`,
 			className: `bv-res-interp-region${isSelected ? " is-selected" : ""}${isActive ? " is-active" : ""}${isRelated ? " is-related" : ""}`,
@@ -28537,28 +28485,28 @@ function ResonatorVignette({ observer, compact, onControls }) {
 			x1: cx,
 			y1: cy - ry - tick,
 			x2: cx,
-			y2: cy - ry + 2
+			y2: cy - ry + 1
 		}), /* @__PURE__ */ React.createElement("line", {
 			x1: cx,
-			y1: cy + ry - 2,
+			y1: cy + ry - 1,
 			x2: cx,
 			y2: cy + ry + tick
 		}), /* @__PURE__ */ React.createElement("line", {
 			x1: cx - rx - tick,
 			y1: cy,
-			x2: cx - rx + 2,
+			x2: cx - rx + 1,
 			y2: cy
 		}), /* @__PURE__ */ React.createElement("line", {
-			x1: cx + rx - 2,
+			x1: cx + rx - 1,
 			y1: cy,
 			x2: cx + rx + tick,
 			y2: cy
 		})), reg.plotEvents.map((evItem, idx) => /* @__PURE__ */ React.createElement("circle", {
 			key: `ev-${evItem.id}`,
-			className: `bv-res-interp-dot${evItem.priority === "hero" ? " is-hero" : ""}${idx < 3 && isSelected ? " is-fresh" : ""}`,
+			className: `bv-res-interp-dot${evItem.priority === "hero" ? " is-hero" : ""}${isSelected ? " is-selected-ev" : ""}${idx < 3 && isSelected ? " is-fresh" : ""}`,
 			cx: evItem.x * stageSize.width,
 			cy: evItem.y * stageSize.height,
-			r: isSelected ? evItem.priority === "hero" ? 3.4 : 2.1 : evItem.priority === "hero" ? 2.5 : 1.6,
+			r: isSelected ? evItem.priority === "hero" ? 2.6 : 1.6 : 1.2,
 			style: { ["--lane-col"]: palette[evItem.lane] }
 		})));
 	})), /* @__PURE__ */ React.createElement("div", { className: "bv-res-interp-tags" }, interpreter.regions.map((reg) => {
@@ -28580,28 +28528,15 @@ function ResonatorVignette({ observer, compact, onControls }) {
 				ev.stopPropagation();
 				setSelectedRegionId(reg.id);
 			}
-		}, /* @__PURE__ */ React.createElement("span", { className: "bv-res-interp-tag-idx" }, reg.label), isActive && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("span", {
-			className: "bv-res-interp-tag-dot",
+		}, isActive && /* @__PURE__ */ React.createElement("span", {
+			className: "bv-res-interp-tag-pip",
 			"aria-hidden": "true"
-		}), /* @__PURE__ */ React.createElement("span", { className: "bv-res-interp-tag-num" }, reg.totalEvents)));
-	})), /* @__PURE__ */ React.createElement("div", {
-		className: "bv-res-interp-bar",
-		onClick: (ev) => ev.stopPropagation()
-	}, /* @__PURE__ */ React.createElement("span", { className: "bv-res-interp-badge" }, /* @__PURE__ */ React.createElement("span", {
-		className: "bv-res-interp-pause-dot",
-		"aria-hidden": "true"
-	}), "PAUSED · INTERPRETER"), /* @__PURE__ */ React.createElement("span", {
-		className: "bv-res-interp-bar-sep",
-		"aria-hidden": "true"
-	}), /* @__PURE__ */ React.createElement("span", { className: "bv-res-interp-bar-meta" }, interpreter.usingRealNeighborhoods ? `${interpreter.regions.filter((r) => !r.loose).length} neighborhoods` : "Mapping neighborhoods…", " · ", interpreter.totalEvents, " events (", interpreter.windowSec, "s)", interpreter.bridges.length > 0 && ` · ${interpreter.bridges.length} links`), /* @__PURE__ */ React.createElement("button", {
-		type: "button",
-		className: "bv-res-interp-resume",
-		onClick: closeInterpreter
-	}, "Resume")), /* @__PURE__ */ React.createElement("aside", {
-		className: "bv-res-interp-card",
+		}), /* @__PURE__ */ React.createElement("span", { className: "bv-res-interp-tag-idx" }, reg.label), isActive && /* @__PURE__ */ React.createElement("span", { className: "bv-res-interp-tag-num" }, reg.totalEvents));
+	})), /* @__PURE__ */ React.createElement("aside", {
+		className: "bv-res-interp-hud",
 		"aria-label": "Neighborhood details",
 		onClick: (ev) => ev.stopPropagation()
-	}, selectedRegion ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", { className: "bv-res-interp-card-head" }, /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("div", { className: "bv-res-interp-card-kicker" }, selectedRegion.synthetic ? "SPATIAL CLUSTER" : selectedRegion.loose ? "PERIPHERY" : `NEIGHBORHOOD ${selectedRegion.label}`), /* @__PURE__ */ React.createElement("h3", { className: "bv-res-interp-card-title" }, selectedRegion.title)), interpreter.regions.length > 1 && /* @__PURE__ */ React.createElement("div", { className: "bv-res-interp-step" }, /* @__PURE__ */ React.createElement("button", {
+	}, selectedRegion ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", { className: "bv-res-interp-hud-head" }, /* @__PURE__ */ React.createElement("div", { className: "bv-res-interp-hud-id" }, /* @__PURE__ */ React.createElement("div", { className: "bv-res-interp-hud-kicker" }, selectedRegion.synthetic ? `CLUSTER ${selectedRegion.label}` : selectedRegion.loose ? "PERIPHERY" : `NEIGHBORHOOD ${selectedRegion.label}`), /* @__PURE__ */ React.createElement("div", { className: "bv-res-interp-hud-sub" }, selectedRegion.synthetic ? /* @__PURE__ */ React.createElement("span", null, "Spatial cluster · ", interpreter.windowSec, "s") : selectedRegion.loose ? /* @__PURE__ */ React.createElement("span", null, "Unmapped participants · ", interpreter.windowSec, "s") : /* @__PURE__ */ React.createElement("span", null, "~", selectedRegion.people, " people · ", selectedRegion.channels, " channels"))), /* @__PURE__ */ React.createElement("div", { className: "bv-res-interp-hud-right" }, /* @__PURE__ */ React.createElement("div", { className: "bv-res-interp-hud-count" }, /* @__PURE__ */ React.createElement("span", { className: "bv-res-interp-hud-num" }, selectedRegion.totalEvents), /* @__PURE__ */ React.createElement("span", { className: "bv-res-interp-hud-unit" }, selectedRegion.totalEvents === 1 ? "event" : "events")), interpreter.regions.length > 1 && /* @__PURE__ */ React.createElement("div", { className: "bv-res-interp-step" }, /* @__PURE__ */ React.createElement("button", {
 		type: "button",
 		className: "bv-res-interp-step-btn",
 		"aria-label": "Previous neighborhood",
@@ -28611,7 +28546,7 @@ function ResonatorVignette({ observer, compact, onControls }) {
 		className: "bv-res-interp-step-btn",
 		"aria-label": "Next neighborhood",
 		onClick: () => stepSelectedRegion(1)
-	}, "›"))), /* @__PURE__ */ React.createElement("div", { className: "bv-res-interp-card-meta" }, selectedRegion.synthetic ? /* @__PURE__ */ React.createElement("span", null, "Active cluster while working neighborhood lists load") : selectedRegion.loose ? /* @__PURE__ */ React.createElement("span", null, "Participants outside mapped channels · ", interpreter.windowSec, "s window") : /* @__PURE__ */ React.createElement("span", null, "~", selectedRegion.people, " people · ", selectedRegion.channels, " shared channels ·", " ", interpreter.windowSec, "s window")), selectedRegion.totalEvents > 0 && /* @__PURE__ */ React.createElement("div", { className: "bv-res-interp-mix" }, /* @__PURE__ */ React.createElement("div", {
+	}, "›")))), selectedRegion.totalEvents > 0 && /* @__PURE__ */ React.createElement("div", { className: "bv-res-interp-mix" }, /* @__PURE__ */ React.createElement("div", {
 		className: "bv-res-interp-mix-bar",
 		"aria-hidden": "true"
 	}, VISIBLE_LANES.map((spec) => {
@@ -28627,25 +28562,25 @@ function ResonatorVignette({ observer, compact, onControls }) {
 	}), selectedRegion.ambientCount > 0 && /* @__PURE__ */ React.createElement("span", { style: {
 		flexGrow: selectedRegion.ambientCount,
 		background: palette.pulse,
-		opacity: .45
-	} })), /* @__PURE__ */ React.createElement("div", { className: "bv-res-interp-mix-pills" }, VISIBLE_LANES.map((spec) => {
+		opacity: .4
+	} })), /* @__PURE__ */ React.createElement("div", { className: "bv-res-interp-mix-items" }, VISIBLE_LANES.map((spec) => {
 		const cnt = selectedRegion.laneCounts[spec.lane];
 		if (cnt <= 0) return null;
 		return /* @__PURE__ */ React.createElement("span", {
 			key: spec.lane,
-			className: "bv-res-interp-pill",
+			className: "bv-res-interp-mix-item",
 			style: { ["--lane-col"]: isLight ? spec.lightColor : spec.color }
 		}, /* @__PURE__ */ React.createElement("span", {
-			className: "bv-res-interp-pill-dot",
+			className: "bv-res-interp-mix-pip",
 			"aria-hidden": "true"
-		}), spec.name, " ", /* @__PURE__ */ React.createElement("strong", null, cnt));
+		}), /* @__PURE__ */ React.createElement("span", null, spec.short), /* @__PURE__ */ React.createElement("strong", null, cnt));
 	}), selectedRegion.ambientCount > 0 && /* @__PURE__ */ React.createElement("span", {
-		className: "bv-res-interp-pill is-muted",
+		className: "bv-res-interp-mix-item is-muted",
 		style: { ["--lane-col"]: palette.pulse }
 	}, /* @__PURE__ */ React.createElement("span", {
-		className: "bv-res-interp-pill-dot",
+		className: "bv-res-interp-mix-pip",
 		"aria-hidden": "true"
-	}), "Presence & typing ", /* @__PURE__ */ React.createElement("strong", null, selectedRegion.ambientCount)))), (selectedRegion.linkedPeers.length > 0 || selectedRegion.related.length > 0) && /* @__PURE__ */ React.createElement("div", { className: "bv-res-interp-sec" }, /* @__PURE__ */ React.createElement("div", { className: "bv-res-interp-sec-head" }, selectedRegion.linkedPeers.length > 0 ? "Recent Causal Links" : "Closely Related Neighborhoods"), /* @__PURE__ */ React.createElement("div", { className: "bv-res-interp-peers" }, selectedRegion.linkedPeers.length > 0 ? selectedRegion.linkedPeers.map((peer) => /* @__PURE__ */ React.createElement("button", {
+	}), /* @__PURE__ */ React.createElement("span", null, "Pulse"), /* @__PURE__ */ React.createElement("strong", null, selectedRegion.ambientCount)))), (selectedRegion.linkedPeers.length > 0 || selectedRegion.related.length > 0) && /* @__PURE__ */ React.createElement("div", { className: "bv-res-interp-links" }, /* @__PURE__ */ React.createElement("span", { className: "bv-res-interp-links-label" }, selectedRegion.linkedPeers.length > 0 ? "LINKS" : "NEAR"), /* @__PURE__ */ React.createElement("div", { className: "bv-res-interp-peers" }, selectedRegion.linkedPeers.length > 0 ? selectedRegion.linkedPeers.map((peer) => /* @__PURE__ */ React.createElement("button", {
 		key: `link-${peer.regionId}`,
 		type: "button",
 		className: "bv-res-interp-peer",
@@ -28658,15 +28593,19 @@ function ResonatorVignette({ observer, compact, onControls }) {
 			type: "button",
 			className: "bv-res-interp-peer",
 			onClick: () => setSelectedRegionId(relId)
-		}, /* @__PURE__ */ React.createElement("span", { className: "bv-res-interp-peer-idx" }, peer.label), /* @__PURE__ */ React.createElement("span", { className: "bv-res-interp-peer-kind" }, "Shared channels"));
-	}))), /* @__PURE__ */ React.createElement("div", { className: "bv-res-interp-sec bv-res-interp-sec-feed" }, /* @__PURE__ */ React.createElement("div", { className: "bv-res-interp-sec-head" }, /* @__PURE__ */ React.createElement("span", null, "Recent Events"), /* @__PURE__ */ React.createElement("span", { className: "bv-res-interp-sec-count" }, selectedRegion.heroCount > 0 ? selectedRegion.heroCount : selectedRegion.totalEvents)), selectedRegion.recentEvents.length > 0 ? /* @__PURE__ */ React.createElement("div", { className: "bv-res-interp-feed" }, selectedRegion.recentEvents.map((evItem) => /* @__PURE__ */ React.createElement("div", {
+		}, /* @__PURE__ */ React.createElement("span", { className: "bv-res-interp-peer-idx" }, peer.label));
+	}))), selectedRegion.recentEvents.length > 0 ? /* @__PURE__ */ React.createElement("div", { className: "bv-res-interp-feed" }, selectedRegion.recentEvents.map((evItem) => /* @__PURE__ */ React.createElement("div", {
 		key: evItem.id,
 		className: "bv-res-interp-ev",
 		style: { ["--lane-col"]: palette[evItem.lane] }
 	}, /* @__PURE__ */ React.createElement("span", {
 		className: "bv-res-interp-ev-pip",
 		"aria-hidden": "true"
-	}), /* @__PURE__ */ React.createElement("span", { className: "bv-res-interp-ev-label" }, evItem.label), evItem.bridgeKind && /* @__PURE__ */ React.createElement("span", { className: "bv-res-interp-ev-kind" }, BRIDGE_KIND_LABELS[evItem.bridgeKind]), /* @__PURE__ */ React.createElement("span", { className: "bv-res-interp-ev-ago" }, formatPausedAgo(interpreter.pausedAt - evItem.ts)))), selectedRegion.heroCount > 0 && selectedRegion.ambientCount > 0 && /* @__PURE__ */ React.createElement("div", { className: "bv-res-interp-feed-foot" }, "+ ", selectedRegion.ambientCount, " ambient typing & presence pulses")) : /* @__PURE__ */ React.createElement("p", { className: "bv-res-interp-empty" }, "Quiet during the last ", interpreter.windowSec, " seconds. Click another neighborhood on the field to inspect its recent activity."))) : /* @__PURE__ */ React.createElement("div", { className: "bv-res-interp-empty-wrap" }, /* @__PURE__ */ React.createElement("div", { className: "bv-res-interp-card-kicker" }, "FIELD INTERPRETER"), /* @__PURE__ */ React.createElement("p", { className: "bv-res-interp-empty" }, "Listening for live community events. Resume and let activity flow for a moment, then click anywhere to inspect neighborhoods and recent signals.")), /* @__PURE__ */ React.createElement("div", { className: "bv-res-interp-card-foot" }, "Click any neighborhood · Click outside or press Esc to resume"))), /* @__PURE__ */ React.createElement("div", { className: "bv-res-tr" }, /* @__PURE__ */ React.createElement("button", {
+	}), /* @__PURE__ */ React.createElement("span", { className: "bv-res-interp-ev-label" }, evItem.label), evItem.bridgeKind && /* @__PURE__ */ React.createElement("span", { className: "bv-res-interp-ev-kind" }, "· ", BRIDGE_KIND_LABELS[evItem.bridgeKind]), /* @__PURE__ */ React.createElement("span", { className: "bv-res-interp-ev-ago" }, formatPausedAgo(interpreter.pausedAt - evItem.ts)))), selectedRegion.heroCount > 0 && selectedRegion.ambientCount > 0 && /* @__PURE__ */ React.createElement("div", { className: "bv-res-interp-feed-foot" }, "+", selectedRegion.ambientCount, " presence & typing pulses")) : /* @__PURE__ */ React.createElement("p", { className: "bv-res-interp-empty" }, "Quiet over the last ", interpreter.windowSec, "s — click another index on the field.")) : /* @__PURE__ */ React.createElement("div", { className: "bv-res-interp-empty-wrap" }, /* @__PURE__ */ React.createElement("div", { className: "bv-res-interp-hud-kicker" }, "INTERPRETER"), /* @__PURE__ */ React.createElement("p", { className: "bv-res-interp-empty" }, "Listening for live signals. Resume for a moment, then click anywhere to inspect.")))), /* @__PURE__ */ React.createElement("div", { className: "bv-res-tr" }, isInterpreting ? /* @__PURE__ */ React.createElement("button", {
+		type: "button",
+		className: "bv-res-about-btn bv-res-resume-btn",
+		onClick: closeInterpreter
+	}, "Resume") : /* @__PURE__ */ React.createElement("button", {
 		type: "button",
 		className: `bv-res-about-btn${showAbout ? " is-active" : ""}`,
 		onClick: () => setShowAbout((v) => !v),
