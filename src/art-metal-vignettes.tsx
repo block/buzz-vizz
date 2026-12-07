@@ -65,7 +65,7 @@ const VISIBLE_LANES: ReadonlyArray<VisualLaneMeta> = [
     short: "Priv",
     name: "Private & DMs",
     color: "#b47cff",
-    brief: "Always anonymous",
+    brief: "Direct & encrypted",
   },
   {
     lane: "agent",
@@ -117,7 +117,6 @@ function formatAgoHud(msAgo: number): string {
 
 function describeHotspotMeta(h: ResonatorHotspot, nowMs: number): string {
   const parts: string[] = [];
-  if (h.isPrivate) parts.push("ANONYMOUS");
   if (h.hits > 1) parts.push(`${h.hits}×`);
   parts.push(formatAgoHud(nowMs - h.updatedAt));
   return parts.join(" · ");
@@ -685,13 +684,6 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
                   <div className="bv-about-note">
                     <span className="bv-about-note-label">Explore</span>
                     <p>Hover any glowing ripple to reveal what sparked that region.</p>
-                  </div>
-                  <div className="bv-about-note">
-                    <span className="bv-about-note-label">Privacy</span>
-                    <p>
-                      Always safe to share. Channel names, messages, and private or DM contents are
-                      never shown—only the type and rhythm of live activity across the relay.
-                    </p>
                   </div>
                 </div>
               </div>
