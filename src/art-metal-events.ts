@@ -9,8 +9,6 @@
 import type { RelayObserver } from "./observer";
 import type { NostrEvent } from "./relay-bridge";
 
-export type MetalAperture = "all" | "active" | "private-agents";
-
 export type SignalLane =
   | "message"
   | "artifact"
@@ -46,10 +44,8 @@ export interface ClassifiedSignal {
   isPrivate: boolean;
   /** True when authored by an agent or carrying agent runtime telemetry. */
   isAgent: boolean;
-  /** Safe, privacy-preserving short label for hover tooltips & ticker. */
+  /** Always-redacted, public-safe plain-English activity label (never reveals channel names or contents). */
   label: string;
-  /** Public-redacted label with all channel names stripped for safe sharing/recording. */
-  publicLabel: string;
 }
 
 const PRIVATE_ONLY_KINDS = new Set([
@@ -165,23 +161,10 @@ export function isPrivateEvent(e: NostrEvent, observer: RelayObserver): boolean 
   return false;
 }
 
-export function passesMetalAperture(
-  signal: Pick<ClassifiedSignal, "lane" | "priority" | "isPrivate" | "isAgent">,
-  aperture: MetalAperture,
-): boolean {
-  if (aperture === "all") return true;
-  if (aperture === "private-agents") {
-    return signal.isPrivate || signal.isAgent;
-  }
-  // "active" (Signals): show high-signal events (Messages, Artifacts, Reactions, Status, Private/DMs, Agent turns)
-  // and typing, while hiding routine presence heartbeats.
-  return signal.lane !== "pulse";
-}
-
 /**
  * Map any live Nostr event on the relay firehose to a normalized GPU signal.
- * Private channels & encrypted DMs are anonymized in `label` while preserving
- * full physical visual presence on the Metal canvas.
+ * Labels are always redacted for public viewing — channel names, private/DM
+ * identities, and message contents are never exposed.
  */
 export function classifyLiveSignal(
   e: NostrEvent,
@@ -302,9 +285,8 @@ export function classifyLiveSignal(
     energy = 0.20;
   }
 
-  // Strictly privacy-preserving human-readable label for hover tooltips & ticker
+  // Always-redacted public-safe plain-English label (never reveals channel names or contents)
   let label: string;
-  let publicLabel: string;
   if (priv) {
     if (e.kind === 1059) label = "Encrypted DM";
     else if (e.kind === 20002) label = "Private typing";
@@ -313,34 +295,29 @@ export function classifyLiveSignal(
     else if (MESSAGE_KINDS.has(e.kind)) label = "Private message";
     else if (ARTIFACT_KINDS.has(e.kind)) label = "Private artifact";
     else label = "Private activity";
-    publicLabel = label;
   } else {
-    const chName = ch ? observer.getChannelName(ch) : null;
     const named = KIND_LABELS[e.kind];
-    const kindWord =
-      named
-        ? e.kind === 9 && isAgent
+    label = named
+      ? e.kind === 9 && isAgent
+        ? "Agent message"
+        : e.kind === 45010 && isAgent
+          ? "Agent artifact"
+          : named
+      : lane === "message"
+        ? isAgent
           ? "Agent message"
-          : e.kind === 45010 && isAgent
-            ? "Agent artifact"
-            : named
-        : lane === "message"
+          : "Message"
+        : lane === "artifact"
           ? isAgent
-            ? "Agent message"
-            : "Message"
-          : lane === "artifact"
-            ? isAgent
-              ? "Agent artifact"
-              : "Artifact"
-            : lane === "reaction"
-              ? "Reaction"
-              : lane === "status"
-                ? "Status update"
-                : lane === "agent"
-                  ? "Agent activity"
-                  : "Live activity";
-    label = chName ? `${kindWord} in #${chName}` : kindWord;
-    publicLabel = kindWord;
+            ? "Agent artifact"
+            : "Artifact"
+          : lane === "reaction"
+            ? "Reaction"
+            : lane === "status"
+              ? "Status update"
+              : lane === "agent"
+                ? "Agent activity"
+                : "Live activity";
   }
 
   return {
@@ -359,6 +336,5 @@ export function classifyLiveSignal(
     isPrivate: priv,
     isAgent,
     label,
-    publicLabel,
   };
 }

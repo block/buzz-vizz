@@ -3860,27 +3860,16 @@ describe("xyz.block.buzz-vizz", () => {
         expect(screen.getByRole("group", { name: "Galaxy trace arcs" })).toBeTruthy();
       });
 
-      // Switching to Resonator mounts single clean Resonator controls (Public redaction + Aperture, no synthetic Pulse)
+      // Switching to Resonator mounts zero extra top-bar clutter (always full relay, always redacted)
       fireEvent.click(screen.getByRole("button", { name: "Resonator" }));
       await waitFor(() => {
-        expect(screen.getByRole("group", { name: "Live aperture" })).toBeTruthy();
-        expect(screen.getByRole("button", { name: "Public" })).toBeTruthy();
+        expect(screen.getByRole("button", { name: /About/i })).toBeTruthy();
+        expect(screen.queryByRole("group", { name: "Live aperture" })).toBeNull();
+        expect(screen.queryByRole("button", { name: "Public" })).toBeNull();
         expect(screen.queryByRole("button", { name: "Pulse" })).toBeNull();
         expect(screen.queryByRole("group", { name: "Resonator form" })).toBeNull();
         expect(screen.queryByRole("button", { name: /Ferrofluid/i })).toBeNull();
         expect(screen.queryByRole("button", { name: /Mycelium/i })).toBeNull();
-      });
-
-      // Public redaction button toggles aria-pressed cleanly
-      const pubBtn = screen.getByRole("button", { name: "Public" });
-      expect(pubBtn.getAttribute("aria-pressed")).toBe("false");
-      fireEvent.click(pubBtn);
-      await waitFor(() => {
-        expect(screen.getByRole("button", { name: "Public" }).getAttribute("aria-pressed")).toBe("true");
-      });
-      fireEvent.click(screen.getByRole("button", { name: "Public" }));
-      await waitFor(() => {
-        expect(screen.getByRole("button", { name: "Public" }).getAttribute("aria-pressed")).toBe("false");
       });
 
       // Plain-English About overlay opens and closes cleanly
@@ -4029,8 +4018,8 @@ describe("xyz.block.buzz-vizz", () => {
     expect(focus!.ownedAgents.map((a) => a.pubkey)).toEqual([agentOnline]);
   });
 
-  it("classifies full-aperture live events (open, private, encrypted DMs, agents) without leaking private channel names", async () => {
-    const { classifyLiveSignal, passesMetalAperture } = await import("./art-metal-events");
+  it("classifies full-relay live events (open, private, encrypted DMs, agents) with always-redacted public labels", async () => {
+    const { classifyLiveSignal } = await import("./art-metal-events");
     const mockObserver = {
       getProfileSummary: (pk: string) => ({
         pubkey: pk,
@@ -4078,11 +4067,6 @@ describe("xyz.block.buzz-vizz", () => {
     );
     expect(presence.lane).toBe("pulse");
     expect(presence.priority).toBe("ambient");
-    expect(passesMetalAperture(presence, "all")).toBe(true);
-    expect(passesMetalAperture(presence, "active")).toBe(false);
-    expect(passesMetalAperture(dm, "private-agents")).toBe(true);
-    expect(passesMetalAperture(agentTurn, "private-agents")).toBe(true);
-    expect(passesMetalAperture(presence, "private-agents")).toBe(false);
 
     const msg = classifyLiveSignal(
       { id: "m1", kind: 9, pubkey: "a".repeat(64), created_at: 1700000004, tags: [["h", "ch-open"]], content: "hello" },
@@ -4091,9 +4075,8 @@ describe("xyz.block.buzz-vizz", () => {
     );
     expect(msg.lane).toBe("message");
     expect(msg.priority).toBe("hero");
-    expect(msg.label).toContain("#general");
-    expect(msg.publicLabel).toBe("Message");
-    expect(msg.publicLabel).not.toContain("#general");
+    expect(msg.label).toBe("Message");
+    expect(msg.label).not.toContain("general");
 
     const artifact = classifyLiveSignal(
       { id: "art1", kind: 45010, pubkey: "b".repeat(64), created_at: 1700000005, tags: [["h", "ch-open"]], content: "" },
@@ -4103,6 +4086,8 @@ describe("xyz.block.buzz-vizz", () => {
     expect(artifact.lane).toBe("artifact");
     expect(artifact.priority).toBe("hero");
     expect(artifact.isAgent).toBe(true);
+    expect(artifact.label).toBe("Agent artifact");
+    expect(artifact.label).not.toContain("general");
 
     const reaction = classifyLiveSignal(
       { id: "r1", kind: 7, pubkey: "a".repeat(64), created_at: 1700000006, tags: [["h", "ch-open"]], content: "+" },

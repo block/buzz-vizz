@@ -15,13 +15,7 @@
 
 import { React } from "./react";
 import type { VizComponentProps } from "./gallery";
-import { artPref } from "./art-audio";
-import {
-  classifyLiveSignal,
-  passesMetalAperture,
-  type MetalAperture,
-  type SignalLane,
-} from "./art-metal-events";
+import { classifyLiveSignal, type SignalLane } from "./art-metal-events";
 import {
   ResonatorFieldEngine,
   type ResonatorHotspot,
@@ -94,11 +88,6 @@ const LANE_COLOR_MAP: Record<SignalLane, string> = {
 
 const SCOPE_SAMPLES = 40;
 
-function normalizeAperture(raw: string): MetalAperture {
-  if (raw === "active" || raw === "private-agents") return raw;
-  return "all";
-}
-
 function buildPolylinePoints(
   samples: number[],
   width: number,
@@ -134,12 +123,6 @@ function describeHotspotMeta(h: ResonatorHotspot, nowMs: number): string {
 }
 
 export function ResonatorVignette({ observer, compact, onControls }: VizComponentProps) {
-  const [aperture, setAperture] = React.useState<MetalAperture>(() =>
-    normalizeAperture(artPref.get("metal_aperture", "all")),
-  );
-  const [redact, setRedact] = React.useState<boolean>(() =>
-    artPref.get("resonator-redact", "0") === "1",
-  );
   const [showAbout, setShowAbout] = React.useState<boolean>(false);
   const [uiHidden, setUiHidden] = React.useState<boolean>(false);
   const [gpuError, setGpuError] = React.useState<string | null>(null);
@@ -154,12 +137,8 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
     height: 1,
   });
 
-  const apertureRef = React.useRef(aperture);
-  const redactRef = React.useRef(redact);
   const uiHiddenRef = React.useRef(uiHidden);
   const showAboutRef = React.useRef(showAbout);
-  apertureRef.current = aperture;
-  redactRef.current = redact;
   uiHiddenRef.current = uiHidden;
   showAboutRef.current = showAbout;
 
@@ -204,12 +183,11 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
     lastHeroAt: 0,
     timestamps: [] as number[],
     latestLabel: "Listening to the live stream…",
-    latestPublicLabel: "Listening to the live stream…",
     latestColor: "#f0f4ff",
     latestDirty: false,
   });
 
-  // Direct DOM refs for zero-re-render HUD & soft hover tooltip
+  // Direct DOM refs for zero-re-render HUD & bare hover callout
   const wavePolyRef = React.useRef<SVGPolylineElement>(null);
   const latestPipRef = React.useRef<HTMLSpanElement>(null);
   const latestTextRef = React.useRef<HTMLSpanElement>(null);
@@ -222,22 +200,6 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
   const tooltipTitleRef = React.useRef<HTMLSpanElement>(null);
   const tooltipDetailRef = React.useRef<HTMLDivElement>(null);
   const reticleRef = React.useRef<HTMLDivElement>(null);
-
-  const changeAperture = React.useCallback((next: MetalAperture) => {
-    setAperture(next);
-    apertureRef.current = next;
-    artPref.set("metal_aperture", next);
-  }, []);
-
-  const toggleRedact = React.useCallback(() => {
-    setRedact((cur) => {
-      const next = !cur;
-      redactRef.current = next;
-      artPref.set("resonator-redact", next ? "1" : "0");
-      statsRef.current.latestDirty = true;
-      return next;
-    });
-  }, []);
 
   const hideHoverUi = React.useCallback(() => {
     if (tooltipRef.current) {
@@ -286,7 +248,7 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
     tip.classList.add("is-visible");
 
     if (tooltipTitleRef.current) {
-      tooltipTitleRef.current.textContent = redactRef.current ? spot.publicLabel : spot.label;
+      tooltipTitleRef.current.textContent = spot.label;
     }
     if (tooltipDetailRef.current) {
       tooltipDetailRef.current.textContent = describeHotspotMeta(spot, nowWall);
@@ -296,14 +258,6 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
   React.useEffect(() => {
     if (uiHidden || showAbout) hideHoverUi();
   }, [uiHidden, showAbout, hideHoverUi]);
-
-  React.useEffect(() => {
-    if (latestTextRef.current) {
-      const st = statsRef.current;
-      latestTextRef.current.textContent = redact ? st.latestPublicLabel : st.latestLabel;
-    }
-    if (hoverRef.current.active) paintHoverUi();
-  }, [redact, paintHoverUi]);
 
   // Mount single Apple Metal WebGPU Resonator engine
   React.useEffect(() => {
@@ -365,18 +319,16 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
     };
   }, []);
 
-  // Subscribe to the full live relay stream (open, private, encrypted DMs, agents, ephemeral)
+  // Subscribe to the full live relay stream (everything on the relay, always)
   React.useEffect(() => {
     if (!observer) return;
     const unsubscribe = observer.subscribeLive((batch) => {
       const eng = engineRef.current;
       const st = statsRef.current;
       const now = Date.now();
-      const ap = apertureRef.current;
 
       for (const e of batch) {
         const sig = classifyLiveSignal(e, observer);
-        if (!passesMetalAperture(sig, ap)) continue;
 
         eng?.injectSignal(sig);
 
@@ -390,12 +342,10 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
           st.heroBucket = Math.min(4.5, st.heroBucket + 0.68 + sig.energy * 0.3);
           st.lastHeroAt = now;
           st.latestLabel = sig.label;
-          st.latestPublicLabel = sig.publicLabel;
           st.latestColor = LANE_COLOR_MAP[sig.lane];
           st.latestDirty = true;
         } else if (now - st.lastHeroAt > 6000) {
           st.latestLabel = sig.label;
-          st.latestPublicLabel = sig.publicLabel;
           st.latestColor = LANE_COLOR_MAP[sig.lane];
           st.latestDirty = true;
         }
@@ -446,9 +396,7 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
           latestPipRef.current.style.setProperty("--lane-col", st.latestColor);
         }
         if (latestTextRef.current) {
-          latestTextRef.current.textContent = redactRef.current
-            ? st.latestPublicLabel
-            : st.latestLabel;
+          latestTextRef.current.textContent = st.latestLabel;
         }
         st.latestDirty = false;
       }
@@ -499,44 +447,11 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
     return () => window.removeEventListener("keydown", onKey);
   }, [showAbout]);
 
-  // Minimal top-bar controls: Aperture filter + Public redaction toggle
+  // No top-bar clutter: Resonator always shows the full relay stream, always redacted for public view
   React.useEffect(() => {
-    if (!onControls) return;
-    onControls(
-      <div className="bv-rain-controls">
-        <div className="bv-seg" role="group" aria-label="Live aperture">
-          {(
-            [
-              ["all", "All live", "Every live event across your community"],
-              ["active", "Active", "Messages, artifacts, reactions, status, private & agent activity"],
-              ["private-agents", "Private + Agents", "Focus on private channels, encrypted DMs, and agents"],
-            ] as const
-          ).map(([id, label, tip]) => (
-            <button
-              key={id}
-              type="button"
-              className={`bv-seg-btn${aperture === id ? " is-active" : ""}`}
-              title={tip}
-              onClick={() => changeAperture(id)}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-
-        <button
-          type="button"
-          className={`bv-btn${redact ? " on" : ""}`}
-          aria-pressed={redact}
-          onClick={toggleRedact}
-          title="Public mode: hide channel names on hover and in the HUD for safe sharing and screenshots"
-        >
-          Public
-        </button>
-      </div>,
-    );
-    return () => onControls(null);
-  }, [onControls, aperture, redact, changeAperture, toggleRedact]);
+    onControls?.(null);
+    return () => onControls?.(null);
+  }, [onControls]);
 
   const onPointerMove = React.useCallback(
     (ev: React.PointerEvent<HTMLCanvasElement>) => {
@@ -614,7 +529,6 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
             <div className="bv-res-idbar">
               <span className="bv-res-beacon" />
               <strong>RESONATOR</strong>
-              {redact && <span className="bv-res-public-tag">PUBLIC</span>}
               <svg
                 className="bv-res-wave"
                 viewBox="0 0 112 22"
@@ -766,9 +680,8 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
                   <div className="bv-about-note">
                     <span className="bv-about-note-label">Privacy</span>
                     <p>
-                      Private channels and encrypted DMs shape the violet waves, but their names and
-                      contents are never shown. Toggle <strong>Public</strong> in the toolbar to
-                      redact open channel names too.
+                      Always safe to share. Channel names, messages, and private or DM contents are
+                      never shown—only the type and rhythm of live activity across the relay.
                     </p>
                   </div>
                 </div>
