@@ -3915,10 +3915,7 @@ const GALLERY_CSS = `
   touch-action: none;
 }
 .buzz-vizz .bv-metal-stage .bv-rain-canvas {
-  cursor: grab;
-}
-.buzz-vizz .bv-metal-stage .bv-rain-canvas:active {
-  cursor: grabbing;
+  cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='19' height='19' viewBox='0 0 19 19'%3E%3Cg stroke='%2304060c' stroke-opacity='0.55' stroke-width='2' stroke-linecap='round'%3E%3Cline x1='9.5' y1='2' x2='9.5' y2='6'/%3E%3Cline x1='9.5' y1='13' x2='9.5' y2='17'/%3E%3Cline x1='2' y1='9.5' x2='6' y2='9.5'/%3E%3Cline x1='13' y1='9.5' x2='17' y2='9.5'/%3E%3C/g%3E%3Cg stroke='%23e8f2ff' stroke-opacity='0.82' stroke-width='1' stroke-linecap='round'%3E%3Cline x1='9.5' y1='2' x2='9.5' y2='6'/%3E%3Cline x1='9.5' y1='13' x2='9.5' y2='17'/%3E%3Cline x1='2' y1='9.5' x2='6' y2='9.5'/%3E%3Cline x1='13' y1='9.5' x2='17' y2='9.5'/%3E%3C/g%3E%3Ccircle cx='9.5' cy='9.5' r='1' fill='%23eef5ff' fill-opacity='0.9'/%3E%3C/svg%3E") 9 9, crosshair;
 }
 .buzz-vizz .bv-rain-controls {
   display: inline-flex;
