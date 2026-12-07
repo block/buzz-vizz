@@ -21911,19 +21911,91 @@ function PulsarVignette({ observer, compact = false, onControls }) {
 		setTodayRow((prev) => prev ?? createEmptyTodayRow(todayStart));
 		setTodayLoading(true);
 		let active = true;
-		observer.queryEventsPaged({
-			kinds: [9],
-			since: todayStart
-		}, {
-			maxEvents: 1e4,
-			timeoutMs: 25e3,
-			signal: controller.signal
-		}).then((events) => {
-			if (!active || controller.signal.aborted) return;
-			foldEventsIntoToday(events);
-		}).catch(() => {}).finally(() => {
-			if (active) setTodayLoading(false);
+		const WINDOW_SEC = 7200;
+		const WINDOW_MAX_EVENTS = 25e3;
+		const windows = [];
+		for (let end = Math.max(nowSec, todayStart + 60); end > todayStart; end -= WINDOW_SEC) windows.push({
+			since: Math.max(todayStart, end - WINDOW_SEC),
+			until: end
 		});
+		const waitUntilReady = async () => {
+			const isReady = () => {
+				const st = observer.getState();
+				return st.firehose.status === "live" || st.relay.status === "live";
+			};
+			if (isReady()) return;
+			await new Promise((resolve) => {
+				let done = false;
+				const finish = () => {
+					if (done) return;
+					done = true;
+					clearTimeout(timer);
+					off();
+					controller.signal.removeEventListener("abort", finish);
+					resolve();
+				};
+				const off = observer.subscribeState(() => {
+					if (isReady()) finish();
+				});
+				const timer = window.setTimeout(finish, 12e3);
+				controller.signal.addEventListener("abort", finish, { once: true });
+			});
+		};
+		const fetchWindow = async (w) => {
+			let subUntil = w.until;
+			for (let subPage = 0; subPage < 4; subPage++) {
+				if (!active || controller.signal.aborted) return;
+				let events = null;
+				for (let attempt = 0; attempt < 3 && !events; attempt++) {
+					if (!active || controller.signal.aborted) return;
+					if (attempt > 0) {
+						await new Promise((resolve) => {
+							const t = window.setTimeout(resolve, 700 * attempt);
+							controller.signal.addEventListener("abort", () => {
+								clearTimeout(t);
+								resolve();
+							}, { once: true });
+						});
+						if (!active || controller.signal.aborted) return;
+					}
+					try {
+						events = await observer.queryEventsPaged({
+							kinds: [9],
+							since: w.since,
+							until: subUntil
+						}, {
+							maxEvents: WINDOW_MAX_EVENTS,
+							timeoutMs: 3e4,
+							signal: controller.signal
+						});
+					} catch {}
+				}
+				if (!active || controller.signal.aborted || !events || events.length === 0) return;
+				foldEventsIntoToday(events);
+				if (events.length < WINDOW_MAX_EVENTS) return;
+				let oldest = 1e400;
+				for (const e of events) if (e.created_at < oldest) oldest = e.created_at;
+				if (!Number.isFinite(oldest) || oldest <= w.since) return;
+				subUntil = oldest === subUntil ? oldest - 1 : oldest;
+			}
+		};
+		(async () => {
+			try {
+				await waitUntilReady();
+				if (!active || controller.signal.aborted) return;
+				let cursor = 0;
+				const workerCount = Math.min(2, windows.length);
+				await Promise.all(Array.from({ length: workerCount }, async () => {
+					while (active && !controller.signal.aborted) {
+						const idx = cursor++;
+						if (idx >= windows.length) break;
+						await fetchWindow(windows[idx]);
+					}
+				}));
+			} finally {
+				if (active) setTodayLoading(false);
+			}
+		})();
 		return () => {
 			active = false;
 			controller.abort();

@@ -3452,4 +3452,97 @@ describe("xyz.block.buzz-vizz", () => {
       view.unmount();
     }
   });
+
+  it("fetches Today in 2-hour windows back to local midnight so early-morning activity is never truncated", async () => {
+    const { PulsarVignette } = await import("./art-pulsar");
+    const nowSec = Math.floor(Date.now() / 1000);
+    const todayStart = (() => {
+      const d = new Date(nowSec * 1000);
+      d.setHours(0, 0, 0, 0);
+      return Math.floor(d.getTime() / 1000);
+    })();
+    const earlyMorningSec = todayStart + 90 * 60; // 01:30 local
+    const recentSec = Math.max(todayStart + 120, nowSec - 60);
+    const seenRanges: Array<{ since?: number; until?: number; maxEvents?: number }> = [];
+    const allEvents = [
+      {
+        id: "ev-early-morning",
+        kind: 9,
+        pubkey: "human-early",
+        created_at: earlyMorningSec,
+        content: "early morning",
+        tags: [["h", "ch-1"]],
+      },
+      {
+        id: "ev-recent",
+        kind: 9,
+        pubkey: "human-recent",
+        created_at: recentSec,
+        content: "recent",
+        tags: [["h", "ch-1"]],
+      },
+    ];
+    const queryEventsPaged = vi.fn(
+      async (filter: { since?: number; until?: number }, opts?: { maxEvents?: number }) => {
+        seenRanges.push({ since: filter.since, until: filter.until, maxEvents: opts?.maxEvents });
+        return allEvents.filter(
+          (e) =>
+            (filter.since === undefined || e.created_at >= filter.since) &&
+            (filter.until === undefined || e.created_at <= filter.until),
+        );
+      },
+    );
+    const mockObserver = {
+      getState: () => ({
+        active: true,
+        relay: { status: "live" as const, channels: 1, events: 2 },
+        firehose: { status: "live" as const, channels: 1, error: null },
+        relayUrl: "wss://relay.example.org",
+      }),
+      subscribeState: () => () => {},
+      start: vi.fn(),
+      pause: vi.fn(),
+      pairDirectStream: vi.fn().mockResolvedValue(undefined),
+      unpairDirectStream: vi.fn().mockResolvedValue(undefined),
+      clearAllCaches: vi.fn().mockResolvedValue(undefined),
+      subscribeLive: () => () => {},
+      queryEvents: vi.fn().mockResolvedValue([]),
+      queryEventsPaged,
+      pollPresenceForAuthors: vi.fn().mockResolvedValue(0),
+      getProfileSummary: (pk: string) => ({ pubkey: pk, name: pk, isAgent: false }),
+      ensureProfiles: vi.fn(),
+      subscribeProfiles: () => () => {},
+      listChannels: () => [],
+      getChannelName: () => "general",
+      getChannelMeta: () => undefined,
+      subscribeChannels: () => () => {},
+      getTypingSnapshot: () => [],
+      subscribeTyping: () => () => {},
+      canNavigate: () => true,
+      navigateToConversation: vi.fn(),
+    };
+
+    const view = render(
+      React.createElement(
+        "div",
+        { className: "buzz-vizz", tabIndex: -1 },
+        React.createElement(PulsarVignette, {
+          observer: mockObserver as unknown as import("./observer").RelayObserver,
+          onControls: () => {},
+        }),
+      ),
+    );
+
+    try {
+      const expectedMsgs = earlyMorningSec <= nowSec ? "2 msgs" : "1 msgs";
+      await waitFor(() => expect(view.container.textContent).toContain(expectedMsgs));
+      expect(seenRanges.some((r) => r.since === todayStart)).toBe(true);
+      expect(seenRanges.every((r) => (r.maxEvents ?? 0) >= 25_000)).toBe(true);
+      expect(seenRanges.every((r) => r.since !== undefined && r.until !== undefined && r.until - r.since <= 2 * 3600)).toBe(
+        true,
+      );
+    } finally {
+      view.unmount();
+    }
+  });
 });
