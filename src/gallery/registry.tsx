@@ -111,7 +111,7 @@ export const VIZ_REGISTRY = [
   defineViz({
     id: "pulse",
     title: "Pulse",
-    subtitle: "Single-relay activity stacked by week or day",
+    subtitle: "Buzz community relay messages stacked by week or day",
     cadence: "Live + 24h",
     requires: ["live", "dayHistory"],
     thumbnailSpec: {

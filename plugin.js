@@ -21892,7 +21892,7 @@ function renderPulsePosterCanvas(ctx, params) {
 	ctx.fillStyle = palette.inkMuted;
 	ctx.fillText(dateRange, frameRight, 75);
 	const unitWord = grain === "week" ? days.length === 1 ? "WEEK" : "WEEKS" : days.length === 1 ? "DAY" : "DAYS";
-	const grainLine = `SINGLE-RELAY ACTIVITY · ${days.length} ${unitWord} · 5-MIN INTERVALS`;
+	const grainLine = `BUZZ COMMUNITY RELAY MESSAGES · ${days.length} ${unitWord} · 5-MIN INTERVALS`;
 	const specLine = SCALE_LABELS[scale];
 	ctx.font = `400 10px ${monoFont}`;
 	ctx.fillStyle = palette.inkFaint;
@@ -24717,7 +24717,7 @@ var VIZ_REGISTRY = [
 	defineViz({
 		id: "pulse",
 		title: "Pulse",
-		subtitle: "Single-relay activity stacked by week or day",
+		subtitle: "Buzz community relay messages stacked by week or day",
 		cadence: "Live + 24h",
 		requires: ["live", "dayHistory"],
 		thumbnailSpec: {
