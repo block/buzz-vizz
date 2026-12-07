@@ -10,6 +10,7 @@ export const inject = ["react", "pages", "panels", "relay", "host", "conversatio
 const DEFAULT_PLUGIN_ID = "xyz.block.buzz-vizz";
 const PAGE_ID = "main";
 const PANEL_TARGET = "buzz-vizz:panel";
+const SCOPED_PANEL_PREFIX = "buzz-vizz-panel:";
 
 type ConversationTarget = Extract<OpenTarget, { kind: "conversation" }>;
 
@@ -88,6 +89,10 @@ export function apply(ctx: Context) {
     return registered?.pluginId ?? DEFAULT_PLUGIN_ID;
   };
 
+  // Scope the default side-panel target to this plugin ID (without the shared "buzz-vizz:"
+  // prefix) so sibling dev copies like Galaxy/Pulsar cannot hijack requestOpen().
+  const resolvePanelTarget = (): string => `${SCOPED_PANEL_PREFIX}${resolvePluginId()}`;
+
   const rememberReturnTarget = (target: OpenTarget | undefined) => {
     if (!target || target.kind === "settings") return;
     if (isOwnPageTarget(target, resolvePluginId())) return;
@@ -109,7 +114,7 @@ export function apply(ctx: Context) {
       const tryOpenPanel = (attemptsLeft: number) => {
         if (disposed || token !== redirectToken) return;
         const opened = panels.requestOpen({
-          target: PANEL_TARGET,
+          target: resolvePanelTarget(),
           channelId: convTarget.channelId,
         });
         if (opened) return;
@@ -320,7 +325,10 @@ export function apply(ctx: Context) {
   ctx.panels.register({
     id: "vizz",
     title: "Buzz Vizz",
-    matches: (target) => target === PANEL_TARGET || target.startsWith("buzz-vizz:"),
+    matches: (target) =>
+      target === resolvePanelTarget() ||
+      target === PANEL_TARGET ||
+      target.startsWith("buzz-vizz:"),
     channelPlacement: "side",
     keepOpen: true,
     component: BuzzVizzPanel,

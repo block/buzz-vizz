@@ -19823,6 +19823,7 @@ var inject = [
 var DEFAULT_PLUGIN_ID = "xyz.block.buzz-vizz";
 var PAGE_ID = "main";
 var PANEL_TARGET = "buzz-vizz:panel";
+var SCOPED_PANEL_PREFIX = "buzz-vizz-panel:";
 var VIZZ_ICON = "data:image/svg+xml," + encodeURIComponent("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\"><style>svg{color:#525252}@media (prefers-color-scheme:dark){svg{color:#c7c7c7}}</style><circle cx=\"12\" cy=\"12\" r=\"9\" opacity=\"0.45\"/><circle cx=\"12\" cy=\"12\" r=\"4.8\" opacity=\"0.85\"/><circle cx=\"12\" cy=\"12\" r=\"1.8\" fill=\"currentColor\" stroke=\"none\"/></svg>");
 function VizzIcon() {
 	return /* @__PURE__ */ React.createElement("svg", {
@@ -19886,6 +19887,7 @@ function apply(ctx) {
 	const resolvePluginId = () => {
 		return ((typeof ctx.pages?.snapshot === "function" ? ctx.pages.snapshot() : void 0)?.find((p) => p.component === BuzzVizzWorkspacePage))?.pluginId ?? DEFAULT_PLUGIN_ID;
 	};
+	const resolvePanelTarget = () => `${SCOPED_PANEL_PREFIX}${resolvePluginId()}`;
 	const rememberReturnTarget = (target) => {
 		if (!target || target.kind === "settings") return;
 		if (isOwnPageTarget(target, resolvePluginId())) return;
@@ -19904,7 +19906,7 @@ function apply(ctx) {
 			const tryOpenPanel = (attemptsLeft) => {
 				if (disposed || token !== redirectToken) return;
 				if (panels.requestOpen({
-					target: PANEL_TARGET,
+					target: resolvePanelTarget(),
 					channelId: convTarget.channelId
 				})) return;
 				if (attemptsLeft > 0) {
@@ -20044,7 +20046,7 @@ function apply(ctx) {
 	ctx.panels.register({
 		id: "vizz",
 		title: "Buzz Vizz",
-		matches: (target) => target === PANEL_TARGET || target.startsWith("buzz-vizz:"),
+		matches: (target) => target === resolvePanelTarget() || target === PANEL_TARGET || target.startsWith("buzz-vizz:"),
 		channelPlacement: "side",
 		keepOpen: true,
 		component: BuzzVizzPanel

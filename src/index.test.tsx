@@ -208,6 +208,8 @@ describe("xyz.block.buzz-vizz", () => {
     expect(panels[0].launcher).toBeUndefined();
     expect(panels[0].channelLauncher).toBeUndefined();
     expect(panels[0].channelMenu).toBeUndefined();
+    expect(panels[0].matches("buzz-vizz-panel:xyz.block.buzz-vizz")).toBe(true);
+    expect(panels[0].matches("buzz-vizz-panel:other.plugin")).toBe(false);
     expect(panels[0].matches("buzz-vizz:panel")).toBe(true);
     expect(panels[0].matches("buzz-vizz:trace:abc123")).toBe(true);
     expect(panels[0].matches("other")).toBe(false);
@@ -352,7 +354,7 @@ describe("xyz.block.buzz-vizz", () => {
     await waitFor(() => {
       expect(open).toHaveBeenCalledWith(previousTarget, { replace: true });
       expect(requestOpen).toHaveBeenCalledWith({
-        target: "buzz-vizz:panel",
+        target: "buzz-vizz-panel:xyz.block.buzz-vizz.dev",
         channelId: "ch-general",
       });
     });
