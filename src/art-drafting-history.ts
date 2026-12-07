@@ -2,13 +2,13 @@
 // people and agents, for Coronagraph and Pulsar. Finished days are cached locally as counts only
 // (never ids or text).
 import {
+  createBotClassifier,
   FIREHOSE_READ_LIMIT,
   getCurrentCommunityScopeKey,
   getRelayState,
   isAgentEvent,
   isFirehoseLive,
   MAX_READ_LIMIT,
-  peekProfile,
   queryEvents,
   subscribeFirehoseState,
 } from "./relay-bridge";
@@ -696,6 +696,7 @@ class History {
         if (isStale()) return;
 
         let hadTraceHit = false;
+        const isBotTrace = createBotClassifier();
         for (const { day, cached } of traceHits) {
           if (cached && cached.events.length > 0) {
             const human5m = new Uint16Array(FINE_SLOTS);
@@ -710,7 +711,7 @@ class History {
               if (e.created_at < day.start || e.created_at >= day.end) continue;
               seen.add(e.id);
               const slot5m = Math.min(FINE_SLOTS - 1, Math.max(0, Math.floor((e.created_at - day.start) / span5m)));
-              const a = isAgentEvent(e) || !!peekProfile(e.pubkey)?.bot;
+              const a = isAgentEvent(e) || isBotTrace(e.pubkey);
               (a ? agent5m : human5m)[slot5m] = Math.min(65535, (a ? agent5m : human5m)[slot5m] + 1);
               (a ? agents : humans).add(tag(e.pubkey, s));
               total++;
@@ -822,6 +823,7 @@ class History {
             let oldest = Infinity;
             let fresh = 0;
             const pageIds = new Set<string>();
+            const isBotPage = createBotClassifier();
 
             for (const e of got) {
               if (e.kind !== 9) continue;
@@ -834,7 +836,7 @@ class History {
                 const d = accs[k];
                 if (e.created_at >= d.start && e.created_at < d.end) {
                   const slot5m = Math.min(FINE_SLOTS - 1, Math.max(0, Math.floor((e.created_at - d.start) / d.span5m)));
-                  const a = isAgentEvent(e) || !!peekProfile(e.pubkey)?.bot;
+                  const a = isAgentEvent(e) || isBotPage(e.pubkey);
                   const arr = a ? d.agent5m : d.human5m;
                   arr[slot5m] = Math.min(65535, arr[slot5m] + 1);
                   (a ? d.agents : d.humans).add(tag(e.pubkey, s));

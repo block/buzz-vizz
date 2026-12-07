@@ -16,10 +16,18 @@ import { PresenceScene, type HoverInfo, type PresenceStats } from "./art-presenc
 import { PresenceTelemetry } from "./art-presence-telemetry";
 import { artPref } from "./art-audio";
 import { isEditableTarget, isEventInPluginScope } from "./keyboard-scope";
-import { getLastQueryError, knownProfileKeys, pollPresenceForAuthors, useRelayState } from "./relay-bridge";
+import {
+  getLastFirehosePresenceAt,
+  getLastQueryError,
+  isFirehoseLive,
+  knownProfileKeys,
+  pollPresenceForAuthors,
+  useRelayState,
+} from "./relay-bridge";
 
 const PRESENCE_EMPTY: PresenceStats = { online: 0, away: 0, active: 0, humans: 0, agents: 0, busy: 0 };
 const PRESENCE_POLL_MS = 45_000;
+const FIREHOSE_PRESENCE_FRESH_MS = 90_000;
 const perf = () => location.hash.includes("perf");
 
 export function PresenceVignette({
@@ -199,20 +207,36 @@ export function PresenceVignette({
 
     const pollController = new AbortController();
     let regroupedAfterPoll = false;
+    let pollInFlight = false;
+    let pollQueued = false;
     const runPresencePoll = () => {
+      if (pollController.signal.aborted) return;
+      if (pollInFlight) {
+        pollQueued = true;
+        return;
+      }
       const authors = new Set<string>(knownNeighborhoodPeople());
       for (const pk of knownProfileKeys()) authors.add(pk);
       if (myKey) authors.add(myKey);
       for (const h of humanActiveRoster()) authors.add(h.pubkey);
       for (const a of agentRoster()) authors.add(a.owner);
       if (!authors.size) return;
-      void pollPresenceForAuthors([...authors], pollController.signal).then((count) => {
-        if (pollController.signal.aborted) return;
-        if (!regroupedAfterPoll && count > 0 && neighborhoodsReady()) {
-          regroupedAfterPoll = true;
-          if (regroupNeighborhoods(scene.humanKeys())) scene.regroup();
-        }
-      });
+      pollInFlight = true;
+      void pollPresenceForAuthors([...authors], pollController.signal)
+        .then((count) => {
+          if (pollController.signal.aborted) return;
+          if (!regroupedAfterPoll && count > 0 && neighborhoodsReady()) {
+            regroupedAfterPoll = true;
+            if (regroupNeighborhoods(scene.humanKeys())) scene.regroup();
+          }
+        })
+        .finally(() => {
+          pollInFlight = false;
+          if (pollQueued && !pollController.signal.aborted) {
+            pollQueued = false;
+            runPresencePoll();
+          }
+        });
     };
 
     const offP = subscribePresence((p) => scene.ping(p.pubkey, p.status, performance.now()));
@@ -232,7 +256,10 @@ export function PresenceVignette({
       runPresencePoll();
     }
     const presenceTimer = setInterval(() => {
-      if (!document.hidden) runPresencePoll();
+      if (document.hidden) return;
+      // Skip redundant batched HTTP presence sweeps when Firehose is live and actively delivering kind:20001.
+      if (isFirehoseLive() && Date.now() - getLastFirehosePresenceAt() < FIREHOSE_PRESENCE_FRESH_MS) return;
+      runPresencePoll();
     }, PRESENCE_POLL_MS);
 
     let raf = 0;

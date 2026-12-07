@@ -25,7 +25,7 @@ import { exportPulsePoster, formatExportBytes, triggerBlobDownload } from "./art
 import type { VizComponentProps } from "./gallery";
 import { isHostLightTheme, subscribeHostTheme } from "./host-theme";
 import { isEditableTarget, isEventInPluginScope } from "./keyboard-scope";
-import { isAgentEvent, peekProfile, type NostrEvent } from "./relay-bridge";
+import { createBotClassifier, isAgentEvent, type NostrEvent } from "./relay-bridge";
 
 const GRAIN_OPTIONS: readonly { id: PulsarGrain; label: string; title: string }[] = [
   { id: "week", label: "Week", title: "One line per calendar week (Sun → Sat, 5m buckets) (w)" },
@@ -199,6 +199,7 @@ export function PulsarVignette({ observer, compact = false, publicMode, onContro
       const acc = ensureTodayBucket(nowSec);
       const span = Math.max(1, (acc.end - acc.start) / SLOTS);
       const span5m = Math.max(1, (acc.end - acc.start) / FINE_SLOTS);
+      const isBot = createBotClassifier();
       let added = 0;
       for (const e of events) {
         if (e.kind !== 9) continue;
@@ -207,7 +208,7 @@ export function PulsarVignette({ observer, compact = false, publicMode, onContro
         acc.seenIds.add(e.id);
         const slot = Math.min(SLOTS - 1, Math.max(0, Math.floor((e.created_at - acc.start) / span)));
         const slot5m = Math.min(FINE_SLOTS - 1, Math.max(0, Math.floor((e.created_at - acc.start) / span5m)));
-        const isAgent = isAgentEvent(e) || !!peekProfile(e.pubkey)?.bot;
+        const isAgent = isAgentEvent(e) || isBot(e.pubkey);
         const arr = isAgent ? acc.agent : acc.human;
         const arr5m = isAgent ? acc.agent5m : acc.human5m;
         arr[slot] = Math.min(65535, arr[slot] + 1);

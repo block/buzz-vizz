@@ -4,7 +4,19 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { apply, inject } from "./index";
 import workerSource from "./firehose-worker.cjs?raw";
 import manifestRaw from "../manifest.json?raw";
-import { pollPresenceForAuthors, subscribeLive, type NostrEvent } from "./relay-bridge";
+import {
+  configureRelayBridge,
+  createBotClassifier,
+  emitLiveEvents,
+  getChannelMeta,
+  getChannelName,
+  pollPresenceForAuthors,
+  resetLiveDedup,
+  startRelayBridge,
+  subscribeLive,
+  type NostrEvent,
+} from "./relay-bridge";
+import { resetArtCounters, startArtCounters, subscribePresence } from "./art-counters";
 import {
   extractReferencedEventIds,
   pickHonestColumnSpread,
@@ -4799,6 +4811,146 @@ describe("xyz.block.buzz-vizz", () => {
       HTMLCanvasElement.prototype.captureStream = origCapture;
       URL.createObjectURL = origCreateUrl;
       URL.revokeObjectURL = origRevokeUrl;
+    }
+  });
+
+  it("Batch 1: O(1) channel Map cache invalidates on list updates and createBotClassifier hoists snapshot()", () => {
+    const snapshotMock = vi.fn(() => {
+      const m = new Map<string, { bot?: boolean; isAgent?: boolean; ownerPubkey?: string }>();
+      m.set("bot1", { bot: true });
+      m.set("agent2", { isAgent: true });
+      m.set("owned3", { ownerPubkey: "a".repeat(64) });
+      m.set("human4", {});
+      return m;
+    });
+    const ownerMock = vi.fn((pk: string) => (pk === "ownerfn5" ? "b".repeat(64) : undefined));
+
+    let listVersion = 1;
+    let channelList = [
+      { id: "ch-1", name: "general", visibility: "public" as const, members: ["a", "b"] },
+      { id: "ch-2", name: "design", visibility: "private" as const, members: ["a"] },
+    ];
+    const listSubscribers = new Set<() => void>();
+    const listMock = vi.fn(() => ({ status: "ready", channels: channelList, version: listVersion }));
+
+    const relay = {
+      snapshot: () => ({
+        status: "ready",
+        viewer: "a".repeat(64),
+        origin: "https://buzz.example.com",
+        session: {
+          viewer: "a".repeat(64),
+          profiles: { snapshot: snapshotMock, owner: ownerMock, ensure: vi.fn(), subscribe: () => () => {} },
+          channels: {
+            get: () => undefined,
+            list: listMock,
+            subscribeList: (cb: () => void) => {
+              listSubscribers.add(cb);
+              return () => {
+                listSubscribers.delete(cb);
+              };
+            },
+          },
+          subscribeLive: () => () => {},
+        },
+      }),
+      subscribe: () => () => {},
+    };
+
+    const stop = startRelayBridge(relay as never);
+    try {
+      // Channel lookup resolves via O(1) Map cache and invalidates cleanly when subscribeList notifies
+      expect(getChannelName("ch-1")).toBe("general");
+      expect(getChannelMeta("ch-2")).toMatchObject({ id: "ch-2", name: "design", visibility: "private", memberCount: 1 });
+      expect(getChannelName("ch-missing")).toBeUndefined();
+
+      // Mutate in-place and notify via subscribeList -> cache must rebuild immediately
+      channelList = [
+        { id: "ch-1", name: "general-renamed", visibility: "public" as const, members: ["a", "b", "c"] },
+        { id: "ch-3", name: "new-room", visibility: "public" as const, members: ["a"] },
+      ];
+      listVersion++;
+      listSubscribers.forEach((cb) => cb());
+
+      expect(getChannelName("ch-1")).toBe("general-renamed");
+      expect(getChannelName("ch-2")).toBeUndefined();
+      expect(getChannelName("ch-3")).toBe("new-room");
+
+      // createBotClassifier snapshots profiles once and memoizes repeated pubkey queries
+      snapshotMock.mockClear();
+      ownerMock.mockClear();
+      const isBot = createBotClassifier();
+      for (let i = 0; i < 20; i++) {
+        expect(isBot("bot1")).toBe(true);
+        expect(isBot("agent2")).toBe(true);
+        expect(isBot("owned3")).toBe(true);
+        expect(isBot("ownerfn5")).toBe(true);
+        expect(isBot("human4")).toBe(false);
+        expect(isBot("unknown6")).toBe(false);
+      }
+      expect(snapshotMock).toHaveBeenCalledTimes(1);
+      expect(ownerMock).toHaveBeenCalledTimes(6);
+    } finally {
+      stop();
+    }
+  });
+
+  it("Batch 1: emitLiveEvents deduplicates in O(1) while passing kind 20001 through, and art-counters demand-gates backfillAgents", async () => {
+    resetLiveDedup();
+    resetArtCounters();
+
+    const received: string[] = [];
+    const offLive = subscribeLive((batch) => {
+      for (const e of batch) received.push(`${e.kind}:${e.id}`);
+    });
+    const ev = (id: string, kind = 9): NostrEvent => ({
+      id,
+      pubkey: "a".repeat(64),
+      created_at: Math.floor(Date.now() / 1000),
+      kind,
+      tags: [],
+      content: "",
+    });
+    emitLiveEvents([ev("dup-1"), ev("dup-1"), ev("pres-1", 20001), ev("pres-1", 20001)]);
+    expect(received).toEqual(["9:dup-1", "20001:pres-1", "20001:pres-1"]);
+    offLive();
+
+    // Demand-gated backfillAgents: starting counters without Presence subscribers fires zero reads,
+    // and attaching multiple subscribers fires exactly ONE single-flight backfill.
+    const snapshotRead = vi.fn().mockResolvedValue([]);
+    const relay = {
+      snapshot: () => ({
+        status: "ready",
+        viewer: "a".repeat(64),
+        origin: "https://buzz.example.com",
+        session: {
+          viewer: "a".repeat(64),
+          profiles: { snapshot: () => new Map(), ensure: vi.fn(), subscribe: () => () => {} },
+          channels: { list: () => ({ status: "ready", channels: [] }), subscribeList: () => () => {} },
+          snapshotRead,
+          subscribeLive: () => () => {},
+        },
+      }),
+      subscribe: () => () => {},
+    };
+
+    const unbind = configureRelayBridge(relay as never);
+    const stopCounters = startArtCounters();
+    try {
+      await Promise.resolve();
+      expect(snapshotRead).not.toHaveBeenCalled();
+
+      const offP1 = subscribePresence(() => {});
+      const offP2 = subscribePresence(() => {});
+      await waitFor(() => {
+        expect(snapshotRead).toHaveBeenCalledTimes(1);
+      });
+      offP1();
+      offP2();
+    } finally {
+      stopCounters();
+      unbind();
+      resetArtCounters();
     }
   });
 });

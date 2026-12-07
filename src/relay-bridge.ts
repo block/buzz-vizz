@@ -83,6 +83,8 @@ export function subscribeScopeChange(cb: StateCb): () => void {
 
 function notifyScopeChange() {
   resetLiveDedup();
+  invalidateChannelCache();
+  lastFirehosePresenceAt = 0;
   scopeChangeListeners.forEach((cb) => {
     try {
       cb();
@@ -110,15 +112,19 @@ let currentState: BridgeState = { status: "offline", pubkey: null };
 let bridgeController: AbortController | null = null;
 let activeBridgeStop: (() => void) | null = null;
 
-// Bounded LRU of recently emitted event IDs so joined channels don't double-fire
+// Bounded FIFO of recently emitted event IDs so joined channels don't double-fire
 // when both ctx.relay.subscribeLive and the direct Firehose WebSocket are live.
+// Uses Set insertion order for O(1) eviction instead of Array.shift().
 const DEDUP_CAP = 16_384;
 const seenEventIds = new Set<string>();
-const seenEventOrder: string[] = [];
+let lastFirehosePresenceAt = 0;
+
+export function getLastFirehosePresenceAt(): number {
+  return lastFirehosePresenceAt;
+}
 
 export function resetLiveDedup(): void {
   seenEventIds.clear();
-  seenEventOrder.length = 0;
 }
 
 function mapStatus(snap: RelaySnapshot): BridgeState["status"] {
@@ -144,12 +150,11 @@ export function emitLiveEvents(events: readonly NostrEvent[]) {
     // Allow periodic presence refreshes (kind 20001) through so TTLs stay current.
     if (e.kind !== 20001 && e.id) {
       if (seenEventIds.has(e.id)) continue;
-      seenEventIds.add(e.id);
-      seenEventOrder.push(e.id);
-      if (seenEventOrder.length > DEDUP_CAP) {
-        const oldest = seenEventOrder.shift();
-        if (oldest) seenEventIds.delete(oldest);
+      if (seenEventIds.size >= DEDUP_CAP) {
+        const oldest = seenEventIds.values().next().value;
+        if (oldest !== undefined) seenEventIds.delete(oldest);
       }
+      seenEventIds.add(e.id);
     }
     fresh.push(e);
   }
@@ -170,6 +175,8 @@ export function emitLiveEvents(events: readonly NostrEvent[]) {
  */
 export function configureRelayBridge(relay: RelayData, host?: Host, navigation?: NavLike): () => void {
   deactivateRelayBridge();
+  invalidateChannelCache();
+  lastFirehosePresenceAt = 0;
   relayRef = relay;
   hostRef = host;
   navRef = navigation ?? null;
@@ -198,6 +205,8 @@ export function configureRelayBridge(relay: RelayData, host?: Host, navigation?:
       navRef = null;
     }
     resetLiveDedup();
+    invalidateChannelCache();
+    lastFirehosePresenceAt = 0;
     updateState(null);
   };
 }
@@ -225,6 +234,7 @@ function startActiveBridge(relay: RelayData, host?: Host): () => void {
 
   let boundSession: RelaySnapshot["session"] | null = null;
   let stopLive: (() => void) | null = null;
+  let stopChannelsWatch: (() => void) | null = null;
 
   const sync = () => {
     const snap = relay.snapshot();
@@ -233,10 +243,18 @@ function startActiveBridge(relay: RelayData, host?: Host): () => void {
     if (snap.session !== boundSession) {
       stopLive?.();
       stopLive = null;
+      stopChannelsWatch?.();
+      stopChannelsWatch = null;
+      invalidateChannelCache();
       boundSession = snap.session;
       if (boundSession?.subscribeLive) {
         stopLive = boundSession.subscribeLive((batch) => {
           if (batch.events.length) emitLiveEvents(batch.events as readonly NostrEvent[]);
+        });
+      }
+      if (boundSession?.channels?.subscribeList) {
+        stopChannelsWatch = boundSession.channels.subscribeList(() => {
+          invalidateChannelCache();
         });
       }
     }
@@ -244,7 +262,20 @@ function startActiveBridge(relay: RelayData, host?: Host): () => void {
 
   sync();
   const stopRelay = relay.subscribe(sync);
-  const stopFirehose = startFirehose(host, emitLiveEvents, getCurrentRelayUrl, getCurrentViewerPubkey);
+  const stopFirehose = startFirehose(
+    host,
+    (events) => {
+      for (const e of events) {
+        if (e.kind === 20001) {
+          lastFirehosePresenceAt = Date.now();
+          break;
+        }
+      }
+      emitLiveEvents(events);
+    },
+    getCurrentRelayUrl,
+    getCurrentViewerPubkey,
+  );
 
   return () => {
     controller.abort();
@@ -252,6 +283,10 @@ function startActiveBridge(relay: RelayData, host?: Host): () => void {
     stopFirehose();
     stopLive?.();
     stopLive = null;
+    stopChannelsWatch?.();
+    stopChannelsWatch = null;
+    invalidateChannelCache();
+    lastFirehosePresenceAt = 0;
     stopRelay();
   };
 }
@@ -442,6 +477,34 @@ export function peekProfile(pubkey: string): { bot?: boolean; owner?: string } |
   return undefined;
 }
 
+/**
+ * Capture the current profiles snapshot once and memoize per-pubkey bot checks
+ * for tight event loops (avoids repeated snapshot() calls across thousands of events).
+ */
+export function createBotClassifier(): (pubkey: string) => boolean {
+  const session = relayRef?.snapshot().session;
+  if (!session) return () => false;
+  const profilesMap = session.profiles.snapshot() as ReadonlyMap<
+    string,
+    { bot?: boolean; isAgent?: boolean; ownerPubkey?: string }
+  >;
+  const ownerFn = session.profiles.owner;
+  const memo = new Map<string, boolean>();
+  return (pubkey: string): boolean => {
+    const hit = memo.get(pubkey);
+    if (hit !== undefined) return hit;
+    let bot = false;
+    if (ownerFn?.(pubkey)) {
+      bot = true;
+    } else {
+      const profile = profilesMap.get(pubkey);
+      bot = Boolean(profile && (profile.bot || profile.isAgent || profile.ownerPubkey));
+    }
+    memo.set(pubkey, bot);
+    return bot;
+  };
+}
+
 export function getProfileSummary(pubkey: string): ProfileSummary {
   const session = relayRef?.snapshot().session;
   const short = pubkey.slice(0, 8);
@@ -512,37 +575,74 @@ export function listChannels(): ChannelInfo[] {
     }));
 }
 
+type RawChannelRecord = {
+  id: string;
+  name?: string;
+  channelType?: "stream" | "forum" | "dm" | "solo" | "system";
+  visibility?: "public" | "private";
+  private?: boolean;
+  description?: string;
+  members?: readonly string[];
+  participants?: readonly string[];
+  archived?: boolean;
+  huddle?: boolean;
+  ttlSeconds?: number;
+  labels?: readonly string[];
+};
+
+const CHANNEL_INDEX_TTL_MS = 5_000;
+let cachedChannelsApi: unknown = null;
+let cachedChannelsListRef: readonly unknown[] | null = null;
+let cachedChannelsBuiltAt = 0;
+let cachedChannelById = new Map<string, RawChannelRecord>();
+
+function invalidateChannelCache(): void {
+  cachedChannelsApi = null;
+  cachedChannelsListRef = null;
+  cachedChannelsBuiltAt = 0;
+  cachedChannelById.clear();
+}
+
+function lookupChannelFromList(
+  channelsApi: NonNullable<RelaySnapshot["session"]["channels"]>,
+  channelId: string,
+): RawChannelRecord | undefined {
+  const arr = channelsApi.list?.().channels as readonly RawChannelRecord[] | undefined;
+  if (!arr?.length) return undefined;
+  const now = Date.now();
+  if (
+    channelsApi !== cachedChannelsApi ||
+    arr !== cachedChannelsListRef ||
+    cachedChannelById.size !== arr.length ||
+    now - cachedChannelsBuiltAt > CHANNEL_INDEX_TTL_MS
+  ) {
+    cachedChannelById = new Map<string, RawChannelRecord>();
+    for (let i = 0; i < arr.length; i++) {
+      const ch = arr[i];
+      if (ch?.id) cachedChannelById.set(ch.id, ch);
+    }
+    cachedChannelsApi = channelsApi;
+    cachedChannelsListRef = arr;
+    cachedChannelsBuiltAt = now;
+  }
+  return cachedChannelById.get(channelId);
+}
+
 export function getChannelName(channelId: string): string | undefined {
   const session = relayRef?.snapshot().session;
   const channelsApi = session?.channels;
   if (!channelsApi) return undefined;
   const direct = channelsApi.get?.(channelId);
   if (direct?.name) return direct.name;
-  const found = channelsApi.list?.().channels.find((c) => c.id === channelId);
-  return found?.name;
+  return lookupChannelFromList(channelsApi, channelId)?.name;
 }
 
 export function getChannelMeta(channelId: string): ChannelMeta | undefined {
   const session = relayRef?.snapshot().session;
   const channelsApi = session?.channels;
   if (!channelsApi) return undefined;
-  const raw = (channelsApi.get?.(channelId) ??
-    channelsApi.list?.().channels.find((c) => c.id === channelId)) as
-    | {
-        id: string;
-        name?: string;
-        channelType?: "stream" | "forum" | "dm" | "solo" | "system";
-        visibility?: "public" | "private";
-        private?: boolean;
-        description?: string;
-        members?: readonly string[];
-        participants?: readonly string[];
-        archived?: boolean;
-        huddle?: boolean;
-        ttlSeconds?: number;
-        labels?: readonly string[];
-      }
-    | undefined;
+  const raw = ((channelsApi.get?.(channelId) as RawChannelRecord | undefined) ??
+    lookupChannelFromList(channelsApi, channelId)) as RawChannelRecord | undefined;
   if (!raw) return undefined;
   const memberCount = raw.members?.length ?? raw.participants?.length;
   const visibility = raw.visibility ?? (raw.private ? "private" : undefined);

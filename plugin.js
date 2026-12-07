@@ -454,6 +454,8 @@ function subscribeScopeChange(cb) {
 }
 function notifyScopeChange() {
 	resetLiveDedup();
+	invalidateChannelCache();
+	lastFirehosePresenceAt = 0;
 	scopeChangeListeners.forEach((cb) => {
 		try {
 			cb();
@@ -471,10 +473,12 @@ var bridgeController = null;
 var activeBridgeStop = null;
 var DEDUP_CAP = 16384;
 var seenEventIds = /* @__PURE__ */ new Set();
-var seenEventOrder = [];
+var lastFirehosePresenceAt = 0;
+function getLastFirehosePresenceAt() {
+	return lastFirehosePresenceAt;
+}
 function resetLiveDedup() {
 	seenEventIds.clear();
-	seenEventOrder.length = 0;
 }
 function mapStatus(snap) {
 	if (snap.status === "ready") return "live";
@@ -500,12 +504,11 @@ function emitLiveEvents(events) {
 	for (const e of events) {
 		if (e.kind !== 20001 && e.id) {
 			if (seenEventIds.has(e.id)) continue;
-			seenEventIds.add(e.id);
-			seenEventOrder.push(e.id);
-			if (seenEventOrder.length > DEDUP_CAP) {
-				const oldest = seenEventOrder.shift();
-				if (oldest) seenEventIds.delete(oldest);
+			if (seenEventIds.size >= DEDUP_CAP) {
+				const oldest = seenEventIds.values().next().value;
+				if (oldest !== void 0) seenEventIds.delete(oldest);
 			}
+			seenEventIds.add(e.id);
 		}
 		fresh.push(e);
 	}
@@ -523,6 +526,8 @@ function emitLiveEvents(events) {
 */
 function configureRelayBridge(relay, host, navigation) {
 	deactivateRelayBridge();
+	invalidateChannelCache();
+	lastFirehosePresenceAt = 0;
 	relayRef = relay;
 	hostRef = host;
 	navRef = navigation ?? null;
@@ -549,6 +554,8 @@ function configureRelayBridge(relay, host, navigation) {
 			navRef = null;
 		}
 		resetLiveDedup();
+		invalidateChannelCache();
+		lastFirehosePresenceAt = 0;
 		updateState(null);
 	};
 }
@@ -571,6 +578,7 @@ function startActiveBridge(relay, host) {
 	bridgeController = controller;
 	let boundSession = null;
 	let stopLive = null;
+	let stopChannelsWatch = null;
 	const sync = () => {
 		const snap = relay.snapshot();
 		updateState(snap);
@@ -578,21 +586,37 @@ function startActiveBridge(relay, host) {
 		if (snap.session !== boundSession) {
 			stopLive?.();
 			stopLive = null;
+			stopChannelsWatch?.();
+			stopChannelsWatch = null;
+			invalidateChannelCache();
 			boundSession = snap.session;
 			if (boundSession?.subscribeLive) stopLive = boundSession.subscribeLive((batch) => {
 				if (batch.events.length) emitLiveEvents(batch.events);
+			});
+			if (boundSession?.channels?.subscribeList) stopChannelsWatch = boundSession.channels.subscribeList(() => {
+				invalidateChannelCache();
 			});
 		}
 	};
 	sync();
 	const stopRelay = relay.subscribe(sync);
-	const stopFirehose = startFirehose(host, emitLiveEvents, getCurrentRelayUrl, getCurrentViewerPubkey);
+	const stopFirehose = startFirehose(host, (events) => {
+		for (const e of events) if (e.kind === 20001) {
+			lastFirehosePresenceAt = Date.now();
+			break;
+		}
+		emitLiveEvents(events);
+	}, getCurrentRelayUrl, getCurrentViewerPubkey);
 	return () => {
 		controller.abort();
 		if (bridgeController === controller) bridgeController = null;
 		stopFirehose();
 		stopLive?.();
 		stopLive = null;
+		stopChannelsWatch?.();
+		stopChannelsWatch = null;
+		invalidateChannelCache();
+		lastFirehosePresenceAt = 0;
 		stopRelay();
 	};
 }
@@ -715,6 +739,29 @@ function peekProfile(pubkey) {
 		} : { bot };
 	}
 }
+/**
+* Capture the current profiles snapshot once and memoize per-pubkey bot checks
+* for tight event loops (avoids repeated snapshot() calls across thousands of events).
+*/
+function createBotClassifier() {
+	const session = relayRef?.snapshot().session;
+	if (!session) return () => false;
+	const profilesMap = session.profiles.snapshot();
+	const ownerFn = session.profiles.owner;
+	const memo = /* @__PURE__ */ new Map();
+	return (pubkey) => {
+		const hit = memo.get(pubkey);
+		if (hit !== void 0) return hit;
+		let bot = false;
+		if (ownerFn?.(pubkey)) bot = true;
+		else {
+			const profile = profilesMap.get(pubkey);
+			bot = Boolean(profile && (profile.bot || profile.isAgent || profile.ownerPubkey));
+		}
+		memo.set(pubkey, bot);
+		return bot;
+	};
+}
 function getProfileSummary(pubkey) {
 	const session = relayRef?.snapshot().session;
 	const short = pubkey.slice(0, 8);
@@ -767,17 +814,44 @@ function listChannels() {
 		lastActivityAt: c.lastActivityAt
 	}));
 }
+var CHANNEL_INDEX_TTL_MS = 5e3;
+var cachedChannelsApi = null;
+var cachedChannelsListRef = null;
+var cachedChannelsBuiltAt = 0;
+var cachedChannelById = /* @__PURE__ */ new Map();
+function invalidateChannelCache() {
+	cachedChannelsApi = null;
+	cachedChannelsListRef = null;
+	cachedChannelsBuiltAt = 0;
+	cachedChannelById.clear();
+}
+function lookupChannelFromList(channelsApi, channelId) {
+	const arr = channelsApi.list?.().channels;
+	if (!arr?.length) return void 0;
+	const now = Date.now();
+	if (channelsApi !== cachedChannelsApi || arr !== cachedChannelsListRef || cachedChannelById.size !== arr.length || now - cachedChannelsBuiltAt > CHANNEL_INDEX_TTL_MS) {
+		cachedChannelById = /* @__PURE__ */ new Map();
+		for (let i = 0; i < arr.length; i++) {
+			const ch = arr[i];
+			if (ch?.id) cachedChannelById.set(ch.id, ch);
+		}
+		cachedChannelsApi = channelsApi;
+		cachedChannelsListRef = arr;
+		cachedChannelsBuiltAt = now;
+	}
+	return cachedChannelById.get(channelId);
+}
 function getChannelName(channelId) {
 	const channelsApi = (relayRef?.snapshot().session)?.channels;
 	if (!channelsApi) return void 0;
 	const direct = channelsApi.get?.(channelId);
 	if (direct?.name) return direct.name;
-	return (channelsApi.list?.().channels.find((c) => c.id === channelId))?.name;
+	return lookupChannelFromList(channelsApi, channelId)?.name;
 }
 function getChannelMeta(channelId) {
 	const channelsApi = (relayRef?.snapshot().session)?.channels;
 	if (!channelsApi) return void 0;
-	const raw = channelsApi.get?.(channelId) ?? channelsApi.list?.().channels.find((c) => c.id === channelId);
+	const raw = channelsApi.get?.(channelId) ?? lookupChannelFromList(channelsApi, channelId);
 	if (!raw) return void 0;
 	const memberCount = raw.members?.length ?? raw.participants?.length;
 	const visibility = raw.visibility ?? (raw.private ? "private" : void 0);
@@ -968,7 +1042,13 @@ var presence = {
 var AGENT_WINDOW_MS = 6e5;
 var agents = /* @__PURE__ */ new Map();
 var agentListeners = /* @__PURE__ */ new Set();
-var subscribeAgents = (cb) => (agentListeners.add(cb), () => void agentListeners.delete(cb));
+var subscribeAgents = (cb) => {
+	agentListeners.add(cb);
+	requestCountersBackfill();
+	return () => {
+		agentListeners.delete(cb);
+	};
+};
 var ACTIVE_KINDS = /* @__PURE__ */ new Set([
 	9,
 	7,
@@ -977,12 +1057,18 @@ var ACTIVE_KINDS = /* @__PURE__ */ new Set([
 ]);
 var humansActive = /* @__PURE__ */ new Map();
 var humanListeners = /* @__PURE__ */ new Set();
-var subscribeHumanActivity = (cb) => (humanListeners.add(cb), () => void humanListeners.delete(cb));
+var subscribeHumanActivity = (cb) => {
+	humanListeners.add(cb);
+	requestCountersBackfill();
+	return () => {
+		humanListeners.delete(cb);
+	};
+};
 var HEX64$3 = /^[0-9a-f]{64}$/;
-function noteAgent(e, at, live) {
+function noteAgent(e, at, live, isBotFn) {
 	if (!isAgentEvent(e)) {
 		if (!ACTIVE_KINDS.has(e.kind) || (humansActive.get(e.pubkey) ?? 0) >= at) return;
-		if (agents.has(e.pubkey) || peekProfile(e.pubkey)?.bot) return;
+		if (agents.has(e.pubkey) || (isBotFn ? isBotFn(e.pubkey) : peekProfile(e.pubkey)?.bot)) return;
 		humansActive.set(e.pubkey, at);
 		if (live) humanListeners.forEach((l) => l(e.pubkey));
 		return;
@@ -1001,6 +1087,20 @@ function noteAgent(e, at, live) {
 	}));
 }
 var ACTIVITY_POLL_MS = 3e4;
+var BACKFILL_COOLDOWN_MS = 3e4;
+var activeBackfillTrigger = null;
+var lastBackfillAt = 0;
+var lastBackfillViaFirehose = false;
+function hasCountersDemand() {
+	return presenceListeners.size > 0 || agentListeners.size > 0 || humanListeners.size > 0 || tapListeners.size > 0;
+}
+/**
+* Request an agent/human activity backfill on demand (used when Presence mounts).
+* Safe to call repeatedly: deduplicated single-flight with cooldown and automatic Firehose upgrade.
+*/
+function requestCountersBackfill(windowMs = AGENT_WINDOW_MS, maxEvents = 5e3) {
+	activeBackfillTrigger?.(windowMs, maxEvents, false);
+}
 async function backfillAgents(signal, windowMs = AGENT_WINDOW_MS, maxEvents = 5e3) {
 	try {
 		const got = await queryEventsPaged({
@@ -1017,7 +1117,9 @@ async function backfillAgents(signal, windowMs = AGENT_WINDOW_MS, maxEvents = 5e
 			timeoutMs: 3e4,
 			signal
 		});
-		for (const e of got) noteAgent(e, e.created_at * 1e3, true);
+		if (signal.aborted) return;
+		const isBot = createBotClassifier();
+		for (const e of got) noteAgent(e, e.created_at * 1e3, true, isBot);
 	} catch {}
 }
 function statusOf(content) {
@@ -1031,7 +1133,13 @@ function statusOf(content) {
 	return s === "away" ? "away" : "online";
 }
 var presenceListeners = /* @__PURE__ */ new Set();
-var subscribePresence = (cb) => (presenceListeners.add(cb), () => void presenceListeners.delete(cb));
+var subscribePresence = (cb) => {
+	presenceListeners.add(cb);
+	requestCountersBackfill();
+	return () => {
+		presenceListeners.delete(cb);
+	};
+};
 var TAP_KINDS = /* @__PURE__ */ new Set([
 	20001,
 	20002,
@@ -1040,14 +1148,21 @@ var TAP_KINDS = /* @__PURE__ */ new Set([
 	7
 ]);
 var tapListeners = /* @__PURE__ */ new Set();
-var subscribePresenceTap = (cb) => (tapListeners.add(cb), () => void tapListeners.delete(cb));
+var subscribePresenceTap = (cb) => {
+	tapListeners.add(cb);
+	requestCountersBackfill();
+	return () => {
+		tapListeners.delete(cb);
+	};
+};
 var lastPurge = 0;
 function startArtCounters() {
 	const controller = new AbortController();
 	const stopLive = subscribeLive((batch) => {
 		const now = Date.now();
+		const isBot = batch.length > 1 ? createBotClassifier() : void 0;
 		for (const e of batch) {
-			noteAgent(e, now, true);
+			noteAgent(e, now, true, isBot);
 			if (tapListeners.size && TAP_KINDS.has(e.kind)) {
 				const t = {
 					kind: e.kind,
@@ -1062,7 +1177,7 @@ function startArtCounters() {
 				const pk = subject && HEX64$3.test(subject) ? subject : e.pubkey;
 				presence.total++;
 				const status = statusOf(e.content);
-				const agent = isAgentEvent(e) || !!peekProfile(pk)?.bot || !!presence.byKey.get(pk)?.agent;
+				const agent = isAgentEvent(e) || (isBot ? isBot(pk) : !!peekProfile(pk)?.bot) || !!presence.byKey.get(pk)?.agent;
 				if (status === "offline") presence.byKey.delete(pk);
 				else presence.byKey.set(pk, {
 					at: now,
@@ -1083,24 +1198,55 @@ function startArtCounters() {
 			for (const [k, at] of humansActive) if (now - at > 3e5) humansActive.delete(k);
 		}
 	});
+	let inFlightAbort = null;
+	let inFlightViaFirehose = false;
+	const triggerBackfill = (windowMs = AGENT_WINDOW_MS, maxEvents = 5e3, force = false) => {
+		if (controller.signal.aborted || !hasCountersDemand()) return;
+		const fh = isFirehoseLive();
+		if (!(fh || getRelayState().status === "live")) return;
+		const now = Date.now();
+		const upgradingToFirehose = fh && !lastBackfillViaFirehose;
+		if (inFlightAbort) {
+			if (fh && !inFlightViaFirehose) {
+				inFlightAbort.abort();
+				inFlightAbort = null;
+			} else return;
+		}
+		if (!force && !upgradingToFirehose && now - lastBackfillAt < BACKFILL_COOLDOWN_MS) return;
+		const reqAbort = new AbortController();
+		inFlightAbort = reqAbort;
+		inFlightViaFirehose = fh;
+		lastBackfillAt = now;
+		lastBackfillViaFirehose = fh;
+		const onParentAbort = () => reqAbort.abort();
+		controller.signal.addEventListener("abort", onParentAbort, { once: true });
+		backfillAgents(reqAbort.signal, windowMs, maxEvents).finally(() => {
+			controller.signal.removeEventListener("abort", onParentAbort);
+			if (inFlightAbort === reqAbort) inFlightAbort = null;
+		});
+	};
+	activeBackfillTrigger = triggerBackfill;
 	let wasLive = false;
 	const onState = () => {
 		const live = getRelayState().status === "live" || isFirehoseLive();
-		if (live && !wasLive) backfillAgents(controller.signal);
+		if (live && !wasLive) triggerBackfill();
 		wasLive = live;
 	};
 	const stopState = subscribeRelayState(onState);
 	let wasFirehose = isFirehoseLive();
 	const stopFirehoseState = subscribeFirehoseState(() => {
 		const fh = isFirehoseLive();
-		if (fh && !wasFirehose) backfillAgents(controller.signal);
+		if (fh && !wasFirehose) triggerBackfill();
 		wasFirehose = fh;
 	});
 	onState();
 	const activityTimer = setInterval(() => {
-		if (!isFirehoseLive() && getRelayState().status === "live" && (typeof document === "undefined" || !document.hidden)) backfillAgents(controller.signal, 12e4, 1500);
+		if (hasCountersDemand() && !isFirehoseLive() && getRelayState().status === "live" && (typeof document === "undefined" || !document.hidden)) triggerBackfill(12e4, 1500, true);
 	}, ACTIVITY_POLL_MS);
 	return () => {
+		if (activeBackfillTrigger === triggerBackfill) activeBackfillTrigger = null;
+		inFlightAbort?.abort();
+		inFlightAbort = null;
 		controller.abort();
 		clearInterval(activityTimer);
 		stopFirehoseState();
@@ -1110,13 +1256,14 @@ function startArtCounters() {
 }
 function presenceRoster(now = Date.now()) {
 	const out = [];
+	const isBot = presence.byKey.size > 0 ? createBotClassifier() : null;
 	for (const [pubkey, v] of presence.byKey) {
 		const ageMs = now - v.at;
 		if (ageMs <= 3e5) out.push({
 			pubkey,
 			ageMs,
 			status: v.status,
-			agent: v.agent || !!peekProfile(pubkey)?.bot
+			agent: v.agent || Boolean(isBot?.(pubkey))
 		});
 	}
 	return out.sort((a, b) => a.ageMs - b.ageMs);
@@ -1143,6 +1290,8 @@ function resetArtCounters() {
 	presence.byKey.clear();
 	agents.clear();
 	humansActive.clear();
+	lastBackfillAt = 0;
+	lastBackfillViaFirehose = false;
 }
 // src/art-drafting-lib.ts
 /** Local midnight of the day containing `sec`, `daysBack` days earlier. */
@@ -1888,6 +2037,7 @@ var History = class {
 				}));
 				if (isStale()) return;
 				let hadTraceHit = false;
+				const isBotTrace = createBotClassifier();
 				for (const { day, cached } of traceHits) if (cached && cached.events.length > 0) {
 					const human5m = /* @__PURE__ */ new Uint16Array(288);
 					const agent5m = /* @__PURE__ */ new Uint16Array(288);
@@ -1901,7 +2051,7 @@ var History = class {
 						if (e.created_at < day.start || e.created_at >= day.end) continue;
 						seen.add(e.id);
 						const slot5m = Math.min(287, Math.max(0, Math.floor((e.created_at - day.start) / span5m)));
-						const a = isAgentEvent(e) || !!peekProfile(e.pubkey)?.bot;
+						const a = isAgentEvent(e) || isBotTrace(e.pubkey);
 						(a ? agent5m : human5m)[slot5m] = Math.min(65535, (a ? agent5m : human5m)[slot5m] + 1);
 						(a ? agents : humans).add(tag(e.pubkey, s));
 						total++;
@@ -1994,6 +2144,7 @@ var History = class {
 						let oldest = 1e400;
 						let fresh = 0;
 						const pageIds = /* @__PURE__ */ new Set();
+						const isBotPage = createBotClassifier();
 						for (const e of got) {
 							if (e.kind !== 9) continue;
 							pageIds.add(e.id);
@@ -2005,7 +2156,7 @@ var History = class {
 								const d = accs[k];
 								if (e.created_at >= d.start && e.created_at < d.end) {
 									const slot5m = Math.min(287, Math.max(0, Math.floor((e.created_at - d.start) / d.span5m)));
-									const a = isAgentEvent(e) || !!peekProfile(e.pubkey)?.bot;
+									const a = isAgentEvent(e) || isBotPage(e.pubkey);
 									const arr = a ? d.agent5m : d.human5m;
 									arr[slot5m] = Math.min(65535, arr[slot5m] + 1);
 									(a ? d.agents : d.humans).add(tag(e.pubkey, s));
@@ -16756,6 +16907,7 @@ var PRESENCE_EMPTY = {
 	busy: 0
 };
 var PRESENCE_POLL_MS = 45e3;
+var FIREHOSE_PRESENCE_FRESH_MS = 9e4;
 var perf = () => location.hash.includes("perf");
 function PresenceVignette({ onControls, publicMode = false }) {
 	const stage = React.useRef(null);
@@ -16914,18 +17066,32 @@ function PresenceVignette({ onControls, publicMode = false }) {
 		scene.seedActive(humanActiveRoster(), now);
 		const pollController = new AbortController();
 		let regroupedAfterPoll = false;
+		let pollInFlight = false;
+		let pollQueued = false;
 		const runPresencePoll = () => {
+			if (pollController.signal.aborted) return;
+			if (pollInFlight) {
+				pollQueued = true;
+				return;
+			}
 			const authors = new Set(knownNeighborhoodPeople());
 			for (const pk of knownProfileKeys()) authors.add(pk);
 			if (myKey) authors.add(myKey);
 			for (const h of humanActiveRoster()) authors.add(h.pubkey);
 			for (const a of agentRoster()) authors.add(a.owner);
 			if (!authors.size) return;
+			pollInFlight = true;
 			pollPresenceForAuthors([...authors], pollController.signal).then((count) => {
 				if (pollController.signal.aborted) return;
 				if (!regroupedAfterPoll && count > 0 && neighborhoodsReady()) {
 					regroupedAfterPoll = true;
 					if (regroupNeighborhoods(scene.humanKeys())) scene.regroup();
+				}
+			}).finally(() => {
+				pollInFlight = false;
+				if (pollQueued && !pollController.signal.aborted) {
+					pollQueued = false;
+					runPresencePoll();
 				}
 			});
 		};
@@ -16941,7 +17107,9 @@ function PresenceVignette({ onControls, publicMode = false }) {
 			runPresencePoll();
 		} else runPresencePoll();
 		const presenceTimer = setInterval(() => {
-			if (!document.hidden) runPresencePoll();
+			if (document.hidden) return;
+			if (isFirehoseLive() && Date.now() - getLastFirehosePresenceAt() < FIREHOSE_PRESENCE_FRESH_MS) return;
+			runPresencePoll();
 		}, PRESENCE_POLL_MS);
 		let raf = 0;
 		const loop = (t) => {
@@ -24736,6 +24904,7 @@ function PulsarVignette({ observer, compact = false, publicMode, onControls }) {
 		const acc = ensureTodayBucket(nowSec);
 		const span = Math.max(1, (acc.end - acc.start) / 96);
 		const span5m = Math.max(1, (acc.end - acc.start) / 288);
+		const isBot = createBotClassifier();
 		let added = 0;
 		for (const e of events) {
 			if (e.kind !== 9) continue;
@@ -24744,7 +24913,7 @@ function PulsarVignette({ observer, compact = false, publicMode, onControls }) {
 			acc.seenIds.add(e.id);
 			const slot = Math.min(95, Math.max(0, Math.floor((e.created_at - acc.start) / span)));
 			const slot5m = Math.min(287, Math.max(0, Math.floor((e.created_at - acc.start) / span5m)));
-			const isAgent = isAgentEvent(e) || !!peekProfile(e.pubkey)?.bot;
+			const isAgent = isAgentEvent(e) || isBot(e.pubkey);
 			const arr = isAgent ? acc.agent : acc.human;
 			const arr5m = isAgent ? acc.agent5m : acc.human5m;
 			arr[slot] = Math.min(65535, arr[slot] + 1);
