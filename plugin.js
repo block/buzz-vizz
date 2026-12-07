@@ -21554,6 +21554,7 @@ function renderPulsarCanvas(params) {
 			ctx.restore();
 		}
 	}
+	let focusedAxisReadout = null;
 	if (focusedRow) {
 		const { geom, day } = focusedRow;
 		ctx.save();
@@ -21568,6 +21569,10 @@ function renderPulsarCanvas(params) {
 		const x = slotToX(slot, layout, day.slotCount);
 		const amp = normalizeAmplitude(day.profile[slot], ceiling, scale);
 		const y = geom.baseY - amp * layout.peakHeight;
+		focusedAxisReadout = {
+			x,
+			label: grain === "week" ? formatSlotTime(slot, "week").toUpperCase() : formatSlotTime(slot, "day")
+		};
 		ctx.save();
 		ctx.strokeStyle = palette.crosshair;
 		ctx.lineWidth = 1;
@@ -21650,14 +21655,48 @@ function renderPulsarCanvas(params) {
 		ctx.restore();
 	}
 	ctx.save();
-	ctx.font = `400 ${labelFontSize}px ${monoFont}`;
-	ctx.fillStyle = palette.inkMuted;
 	ctx.textBaseline = "top";
 	const axisY = layout.bottomY + 14;
+	const measureLabelW = (text) => {
+		const measured = typeof ctx.measureText === "function" ? ctx.measureText(text)?.width : 0;
+		return measured && Number.isFinite(measured) && measured > 0 ? measured : text.length * labelFontSize * .62;
+	};
+	let focusSpan = null;
+	if (focusedAxisReadout) {
+		ctx.font = `600 ${labelFontSize}px ${monoFont}`;
+		const halfW = measureLabelW(focusedAxisReadout.label) / 2;
+		const minX = layout.dataLeft + halfW;
+		const maxX = Math.max(minX, layout.dataRight - halfW);
+		const labelX = Math.max(minX, Math.min(maxX, focusedAxisReadout.x));
+		focusSpan = {
+			left: labelX - halfW - 8,
+			right: labelX + halfW + 8,
+			labelX
+		};
+	}
+	ctx.font = `400 ${labelFontSize}px ${monoFont}`;
+	ctx.fillStyle = palette.inkMuted;
 	for (const tick of axisSpec.ticks) {
 		const tx = slotToX(tick.slot, layout, slotCount);
+		if (focusSpan) {
+			const tw = measureLabelW(tick.label);
+			const tLeft = tick.align === "left" ? tx : tick.align === "right" ? tx - tw : tx - tw / 2;
+			if (tLeft + tw >= focusSpan.left && tLeft <= focusSpan.right) continue;
+		}
 		ctx.textAlign = tick.align;
 		ctx.fillText(tick.label, tx, axisY);
+	}
+	if (focusedAxisReadout && focusSpan) {
+		ctx.strokeStyle = palette.accent;
+		ctx.lineWidth = 1.1;
+		ctx.beginPath();
+		ctx.moveTo(focusedAxisReadout.x, layout.bottomY + 9);
+		ctx.lineTo(focusedAxisReadout.x, layout.bottomY + 12.5);
+		ctx.stroke();
+		ctx.font = `600 ${labelFontSize}px ${monoFont}`;
+		ctx.fillStyle = palette.accent;
+		ctx.textAlign = "center";
+		ctx.fillText(focusedAxisReadout.label, focusSpan.labelX, axisY);
 	}
 	ctx.restore();
 	ctx.restore();

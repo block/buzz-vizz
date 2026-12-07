@@ -2900,6 +2900,10 @@ describe("xyz.block.buzz-vizz", () => {
     expect(weekLayout.plotRight).toBeGreaterThan(weekLayout.plotLeft);
     expect(sScaffold.days[0].dayEnds).toHaveLength(7);
     expect(sScaffold.days[0].dayEnds[0]).toBeGreaterThan(sScaffold.days[0].dayStarts[0]);
+    const weekTexts = (ctx.fillText as ReturnType<typeof vi.fn>).mock.calls.map((c: unknown[]) => String(c[0]));
+    expect(weekTexts).toContain("FRI 14:05");
+    expect(weekTexts).not.toContain("FRI");
+    (ctx.fillText as ReturnType<typeof vi.fn>).mockClear();
 
     const layout = renderPulsarCanvas({
       ctx,
@@ -2919,6 +2923,8 @@ describe("xyz.block.buzz-vizz", () => {
       livePulse: 0.6,
     });
     expect(layout.plotRight).toBeGreaterThan(layout.plotLeft);
+    const dayTexts = (ctx.fillText as ReturnType<typeof vi.fn>).mock.calls.map((c: unknown[]) => String(c[0]));
+    expect(dayTexts).toContain("14:05");
 
     renderPulsarCanvas({
       ctx,
