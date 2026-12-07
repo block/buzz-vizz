@@ -23,14 +23,14 @@ import {
  * expand up to the classic 3:4 portrait ceiling (900×1200 -> 1800×2400 px).
  */
 export const POSTER_LOGICAL_WIDTH = 900;
-export const POSTER_MIN_LOGICAL_HEIGHT = 540;
+export const POSTER_MIN_LOGICAL_HEIGHT = 590;
 export const POSTER_LOGICAL_HEIGHT = 1200;
 export const POSTER_DPR = 2;
 export const POSTER_PIXEL_WIDTH = POSTER_LOGICAL_WIDTH * POSTER_DPR;
 export const POSTER_PIXEL_HEIGHT = POSTER_LOGICAL_HEIGHT * POSTER_DPR;
 
-const POSTER_FIELD_TOP = 160; // 47.5px below top masthead rule (y = 112.5)
-const POSTER_BOTTOM_TO_RULE = 78.5; // 25px X-axis labels + 53.5px breathing room above bottom rule
+const POSTER_FIELD_TOP = 186; // 73.5px below top masthead rule (y = 112.5) -> ~81px above top peaks
+const POSTER_BOTTOM_TO_RULE = 104.5; // 25px X-axis labels + 79.5px breathing room above bottom rule
 const POSTER_FOOTER_BAND_H = 105.5; // bottom rule to bottom paper edge (76px below bee center)
 
 /** 300 DPI expressed in pixels per meter for the PNG `pHYs` chunk. */

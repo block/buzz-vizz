@@ -21700,8 +21700,8 @@ function renderPulsarCanvas(params) {
 }
 var POSTER_LOGICAL_HEIGHT = 1200;
 var POSTER_PIXEL_WIDTH = 1800;
-var POSTER_FIELD_TOP = 160;
-var POSTER_BOTTOM_TO_RULE = 78.5;
+var POSTER_FIELD_TOP = 186;
+var POSTER_BOTTOM_TO_RULE = 104.5;
 var POSTER_FOOTER_BAND_H = 105.5;
 /** 300 DPI expressed in pixels per meter for the PNG `pHYs` chunk. */
 var PNG_PPM_300_DPI = 11811;
@@ -21713,7 +21713,7 @@ function computePosterPlotLayout(days, ceiling, scale, relief) {
 	const plotW = 692;
 	const dataLeft = 162;
 	const dataRight = 802;
-	const maxUsableH = 856;
+	const maxUsableH = 804;
 	const count = Math.max(1, days.length);
 	const maxRowStep = Math.max(10, Math.min(14, plotW * .0205));
 	const maxPeakCap = Math.min(182, maxUsableH * .25);
@@ -21740,7 +21740,7 @@ function computePosterPlotLayout(days, ceiling, scale, relief) {
 	const stackH = count > 1 ? (count - 1) * rowStep : 0;
 	const visualH = stackH + topHeadroom;
 	const rawPosterH = count > 1 && (maxUsableH - topHeadroom) / (count - 1) <= maxRowStep ? POSTER_LOGICAL_HEIGHT : POSTER_FIELD_TOP + visualH + POSTER_BOTTOM_TO_RULE + POSTER_FOOTER_BAND_H;
-	const posterHeight = Math.round(Math.max(540, Math.min(POSTER_LOGICAL_HEIGHT, rawPosterH)) / 2) * 2;
+	const posterHeight = Math.round(Math.max(590, Math.min(POSTER_LOGICAL_HEIGHT, rawPosterH)) / 2) * 2;
 	const actualUsableH = Math.max(60, posterHeight - POSTER_FOOTER_BAND_H - POSTER_BOTTOM_TO_RULE - POSTER_FIELD_TOP);
 	const slack = Math.max(0, actualUsableH - visualH);
 	const topY = POSTER_FIELD_TOP + topHeadroom + slack * .48;
