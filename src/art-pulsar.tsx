@@ -1,5 +1,6 @@
 // Pulsar: Joy Division "Unknown Pleasures" (CP 1919) stacked 2D ridgeline visualization
-// of all kind 9 relay activity at 5-minute fidelity (1 week/line Sun->Sat or 1 day/line).
+// of all kind 9 relay activity at 5-minute fidelity (1 week/line Sun->Sat or 1 day/line),
+// with a smooth 60fps backwards-in-time plotter cursor during historical backfill.
 import { React } from "./react";
 import { dayHistory, FINE_SLOTS, SLOTS, type DayRow, type HistoryProgress } from "./art-drafting-history";
 import { midnight } from "./art-drafting-lib";
@@ -101,23 +102,25 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
   // re-highlight on that exact row until the pointer moves to a different row or leaves.
   const unclickSuppressIdxRef = React.useRef<number | null>(null);
 
-  // Live pulse ripple & reverse-chronological backfill surge animation refs.
+  // Live pulse ripple & 60fps backwards plotter cursor animation refs (zero React re-renders/frame).
   const prefersReduced =
     typeof window !== "undefined" && Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches);
   const pulseRef = React.useRef<number>(0);
   const animRafRef = React.useRef<number>(0);
   const reducedMotionRef = React.useRef<boolean>(prefersReduced);
 
-  // Track which days were already present (and whether they had 5m data) so warm-cached loads
-  // appear immediately while newly-arriving backfill days surge upward out of flat baselines.
-  const knownDaysRef = React.useRef<Map<number, boolean>>(
-    new Map(dayHistory.list().map((d) => [d.start, Boolean(d.human5m && d.human5m.length === FINE_SLOTS)])),
-  );
-  const dayAnimsRef = React.useRef<Map<number, { startMs: number; fromScale: number; durationMs: number }>>(
-    new Map(),
-  );
-  const dayScalesRef = React.useRef<Map<number, number>>(new Map());
-  const dayShimmersRef = React.useRef<Map<number, number>>(new Map());
+  const todayStartSecRef = React.useRef<number>(midnight(Math.floor(Date.now() / 1000)));
+  const grainRef = React.useRef<PulsarGrain>(grain);
+  grainRef.current = grain;
+
+  const cursorSecRef = React.useRef<number | null>(null);
+  const cursorVelRef = React.useRef<number>(0);
+  const cursorAlphaRef = React.useRef<number>(0);
+  const cursorBreathRef = React.useRef<number>(0);
+  const frontierSecRef = React.useRef<number | null>(progress.frontierSec ?? null);
+  const progressPhaseRef = React.useRef<HistoryProgress["phase"]>(progress.phase);
+  const earliestStartRef = React.useRef<number | null>(progress.first);
+
   const displayCeilingRef = React.useRef<number>(0);
   const targetCeilingRef = React.useRef<number>(1);
 
@@ -166,6 +169,7 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
 
   const ensureTodayBucket = React.useCallback((nowSec: number) => {
     const start = midnight(nowSec);
+    todayStartSecRef.current = start;
     const end = midnight(start + 86400 + 7200);
     if (!todayAccRef.current || todayAccRef.current.start !== start) {
       todayAccRef.current = {
@@ -222,6 +226,10 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
     reducedMotionRef.current = !!mq?.matches;
     const onChange = () => {
       reducedMotionRef.current = !!mq?.matches;
+      if (reducedMotionRef.current) {
+        cursorSecRef.current = null;
+        cursorAlphaRef.current = 0;
+      }
     };
     mq?.addEventListener?.("change", onChange);
     return () => mq?.removeEventListener?.("change", onChange);
@@ -280,6 +288,7 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
   React.useEffect(() => {
     const updateNow = () => {
       const nowSec = Math.floor(Date.now() / 1000);
+      todayStartSecRef.current = midnight(nowSec);
       setNowSlot(currentSlotForGrain(nowSec, grain));
     };
     updateNow();
@@ -322,11 +331,14 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
     [historyDays, todayRow, progress.first, grain, windowCount, order],
   );
 
-  // Keep target ceiling fresh for smooth scale breathing during backfill.
+  // Keep target ceiling & backfill refs synced for the 60fps RAF loop.
   targetCeilingRef.current = series.summary.ceiling;
   if (displayCeilingRef.current <= 0 || reducedMotionRef.current) {
     displayCeilingRef.current = series.summary.ceiling;
   }
+  frontierSecRef.current = progress.frontierSec ?? null;
+  progressPhaseRef.current = progress.phase;
+  earliestStartRef.current = progress.first;
 
   // Clamp pinned/hover index whenever window or order changes.
   React.useEffect(() => {
@@ -361,6 +373,7 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
 
     const effectiveCeiling =
       displayCeilingRef.current > 0 ? displayCeilingRef.current : series.summary.ceiling;
+    const trailSpanSec = grain === "week" ? 9 * 3600 : 2.2 * 3600;
 
     layoutRef.current = renderPulsarCanvas({
       ctx,
@@ -378,8 +391,11 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
       focusSlot: activeSlot,
       nowSlot,
       livePulse: pulseRef.current,
-      dayScales: dayScalesRef.current.size > 0 ? dayScalesRef.current : undefined,
-      dayShimmers: dayShimmersRef.current.size > 0 ? dayShimmersRef.current : undefined,
+      cursorSec: cursorSecRef.current,
+      cursorTrailSec: trailSpanSec,
+      cursorAlpha: cursorAlphaRef.current,
+      cursorBreath: cursorBreathRef.current,
+      todayStartSec: todayStartSecRef.current,
     });
   }, [
     size.w,
@@ -400,8 +416,11 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
     drawFrame();
   }, [drawFrame]);
 
-  // Unified bounded RAF driver for live pulse ripples, reverse-chronological backfill rise animations,
-  // and smooth ceiling easing. Automatically halts at 0% CPU when all animations settle.
+  // Unified bounded 60fps RAF driver for:
+  // 1) Smooth backwards-in-time pen-plotter cursor chasing `progress.frontierSec` with inertial glide
+  // 2) Smooth ceiling breathing as taller weeks stream in
+  // 3) Live message pulse ripples on the current row
+  // Automatically halts at 0% CPU once backfill & fade-out settle.
   const drawFrameRef = React.useRef(drawFrame);
   drawFrameRef.current = drawFrame;
 
@@ -409,7 +428,7 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
     if (reducedMotionRef.current || animRafRef.current) return;
     let last = performance.now();
     const step = (ts: number) => {
-      const dt = Math.min(0.08, Math.max(0.008, (ts - last) / 1000));
+      const dt = Math.min(0.05, Math.max(0.004, (ts - last) / 1000));
       last = ts;
 
       let keepGoing = false;
@@ -420,47 +439,67 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
         else pulseRef.current = 0;
       }
 
-      // Smoothly ease display ceiling toward target ceiling so newly arriving taller weeks breathe cleanly.
+      // Smoothly ease display ceiling toward target ceiling so taller weeks breathe organically.
       const targetC = targetCeilingRef.current;
       if (displayCeilingRef.current <= 0) {
         displayCeilingRef.current = targetC;
       } else {
         const diff = targetC - displayCeilingRef.current;
-        if (Math.abs(diff) > Math.max(0.15, targetC * 0.004)) {
-          displayCeilingRef.current += diff * Math.min(1, dt * 8.5);
+        if (Math.abs(diff) > Math.max(0.15, targetC * 0.003)) {
+          displayCeilingRef.current += diff * Math.min(1, dt * 7.5);
           keepGoing = true;
         } else {
           displayCeilingRef.current = targetC;
         }
       }
 
-      // Advance per-day reverse-chronological surge animations.
-      const anims = dayAnimsRef.current;
-      const scales = dayScalesRef.current;
-      const shimmers = dayShimmersRef.current;
-      if (anims.size > 0) {
-        for (const [dayStart, anim] of anims) {
-          const elapsed = ts - anim.startMs;
-          if (elapsed <= 0) {
-            scales.set(dayStart, anim.fromScale);
-            shimmers.set(dayStart, 0);
-            keepGoing = true;
-            continue;
-          }
-          const t = Math.min(1, elapsed / anim.durationMs);
-          // Crisp exponential ease-out: surges rapidly out of flat baseline, settles cleanly at peak.
-          const eased = 1 - Math.pow(1 - t, 3.2);
-          const curScale = anim.fromScale + (1 - anim.fromScale) * eased;
-          if (t >= 1) {
-            anims.delete(dayStart);
-            scales.delete(dayStart);
-            shimmers.delete(dayStart);
+      // Advance continuous backwards plotter cursor.
+      if (cursorSecRef.current !== null) {
+        const trailSpanSec = grainRef.current === "week" ? 9 * 3600 : 2.2 * 3600;
+        const phase = progressPhaseRef.current;
+        const todayStart = todayStartSecRef.current;
+        const earliest = earliestStartRef.current ?? (todayStart - 86400);
+        const frontier = frontierSecRef.current ?? todayStart;
+        const targetSec =
+          phase === "done" || phase === "failed"
+            ? Math.min(frontier, earliest) - trailSpanSec
+            : frontier;
+
+        const gap = cursorSecRef.current - targetSec;
+        const totalSpan = Math.max(86400, todayStart - earliest);
+
+        let desiredVel = 0;
+        if (gap > 1) {
+          const minSpeed = grainRef.current === "week" ? 4.2 * 86400 : 1.5 * 86400;
+          const maxSpeed =
+            grainRef.current === "week"
+              ? Math.max(28 * 86400, totalSpan / 2.0)
+              : Math.max(20 * 86400, totalSpan / 2.3);
+          desiredVel = Math.min(maxSpeed, Math.max(minSpeed, gap * 2.6));
+        }
+
+        // Smooth galvanometer-like inertia so chunk boundaries feel completely seamless.
+        cursorVelRef.current += (desiredVel - cursorVelRef.current) * Math.min(1, dt * 11);
+
+        if (gap > 0) {
+          const stepSec = Math.max(0, cursorVelRef.current * dt);
+          cursorSecRef.current = Math.max(targetSec, cursorSecRef.current - stepSec);
+        }
+
+        cursorBreathRef.current = 0.5 + 0.5 * Math.sin(ts * 0.0075);
+
+        if ((phase === "done" || phase === "failed") && cursorSecRef.current <= targetSec + 60) {
+          cursorAlphaRef.current = Math.max(0, cursorAlphaRef.current - dt * 2.4);
+          if (cursorAlphaRef.current <= 0.01) {
+            cursorSecRef.current = null;
+            cursorVelRef.current = 0;
+            cursorAlphaRef.current = 0;
           } else {
-            scales.set(dayStart, curScale);
-            // Warm highlight flash peaks near arrival and fades smoothly to crisp monochrome ink.
-            shimmers.set(dayStart, Math.sin(t * Math.PI) * (1 - t * 0.45));
             keepGoing = true;
           }
+        } else {
+          cursorAlphaRef.current = Math.min(1, cursorAlphaRef.current + dt * 5);
+          keepGoing = true;
         }
       }
 
@@ -475,57 +514,41 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
     animRafRef.current = requestAnimationFrame(step);
   }, []);
 
-  // Detect newly-arriving backfill days (or v6->v7 5m upgrades) and queue reverse-chronological rise waves.
+  // Activate the backwards plotter cursor when historical backfill starts streaming,
+  // and reset cleanly if history is cleared (cache wipe or community switch).
   React.useEffect(() => {
-    const known = knownDaysRef.current;
-    // If history was cleared (e.g. cache clear or community switch), reset tracking.
-    if (historyDays.length === 0) {
-      known.clear();
-      dayAnimsRef.current.clear();
-      dayScalesRef.current.clear();
-      dayShimmersRef.current.clear();
+    if (progress.phase === "idle" && historyDays.length === 0) {
+      cursorSecRef.current = null;
+      cursorVelRef.current = 0;
+      cursorAlphaRef.current = 0;
       displayCeilingRef.current = 0;
       return;
     }
 
-    const newlyArrived: { start: number; fromScale: number }[] = [];
-    for (const d of historyDays) {
-      const hasFine = Boolean(d.human5m && d.human5m.length === FINE_SLOTS);
-      const prev = known.get(d.start);
-      if (prev === undefined) {
-        known.set(d.start, hasFine);
-        if (!reducedMotionRef.current) {
-          newlyArrived.push({ start: d.start, fromScale: 0 });
-        }
-      } else if (!prev && hasFine) {
-        known.set(d.start, true);
-        if (!reducedMotionRef.current) {
-          newlyArrived.push({ start: d.start, fromScale: 0.35 });
-        }
-      }
+    if (reducedMotionRef.current) {
+      cursorSecRef.current = null;
+      cursorAlphaRef.current = 0;
+      return;
     }
 
-    if (newlyArrived.length > 0) {
-      // Stagger newest -> oldest so simultaneous worker arrivals ripple cleanly in reverse chronological order.
-      newlyArrived.sort((a, b) => b.start - a.start);
-      const nowMs = performance.now();
-      for (let i = 0; i < newlyArrived.length; i++) {
-        const item = newlyArrived[i];
-        dayAnimsRef.current.set(item.start, {
-          startMs: nowMs + i * 28,
-          fromScale: item.fromScale,
-          durationMs: 560,
-        });
-        dayScalesRef.current.set(item.start, item.fromScale);
+    if (progress.phase === "loading" && !progress.probing && progress.daysWanted > 0) {
+      if (cursorSecRef.current === null) {
+        const startAnchor =
+          progress.daysDone >= 2 && progress.frontierSec != null
+            ? Math.min(todayStartSecRef.current, progress.frontierSec)
+            : todayStartSecRef.current;
+        cursorSecRef.current = startAnchor;
+        cursorVelRef.current = 0;
+        cursorAlphaRef.current = 1;
       }
       ensureAnimLoop();
-    } else if (
-      !reducedMotionRef.current &&
-      Math.abs(targetCeilingRef.current - displayCeilingRef.current) > 0.5
-    ) {
+    } else if (cursorSecRef.current !== null) {
+      // Ensure fade-out / final wake sweep completes cleanly after phase -> "done" / "failed".
+      ensureAnimLoop();
+    } else if (Math.abs(targetCeilingRef.current - displayCeilingRef.current) > 0.5) {
       ensureAnimLoop();
     }
-  }, [historyDays, ensureAnimLoop]);
+  }, [progress.phase, progress.probing, progress.daysWanted, progress.daysDone, progress.frontierSec, historyDays.length, ensureAnimLoop]);
 
   const triggerLivePulse = React.useCallback(() => {
     if (reducedMotionRef.current) return;
@@ -789,7 +812,7 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
             <span className="bv-pul-status">
               {progress.probing
                 ? "probing history…"
-                : `backfilling ${progress.daysDone}/${Math.max(progress.daysDone, progress.daysWanted)}d…`}
+                : `scanning ${progress.daysDone}/${Math.max(progress.daysDone, progress.daysWanted)}d…`}
             </span>
           )}
           {progress.phase === "failed" && progress.error && (

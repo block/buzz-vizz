@@ -1,5 +1,6 @@
 // Pure Canvas 2D renderer & hit-tester for Pulsar — an Unknown Pleasures (CP 1919)
-// stacked ridgeline visualization at 5-minute fidelity with exact hidden-line occlusion.
+// stacked ridgeline visualization at 5-minute fidelity with exact hidden-line occlusion
+// and a continuous backwards-in-time pen-plotter backfill cursor.
 import {
   DAY_SLOTS,
   getAxisSpec,
@@ -19,40 +20,46 @@ export type PulsarPalette = {
   inkFaint: string;
   todayInk: string;
   accent: string;
+  accentRgb: string;
   accentSoft: string;
   grid: string;
   focusFill: string;
   crosshair: string;
+  penCore: string;
 };
 
 export const DARK_PALETTE: PulsarPalette = {
   bg: "#050506",
   ink: "rgba(244, 244, 248, 0.94)",
   inkWeekend: "rgba(244, 244, 248, 0.62)",
-  inkPending: "rgba(244, 244, 248, 0.2)",
+  inkPending: "rgba(244, 244, 248, 0.19)",
   inkMuted: "rgba(182, 184, 192, 0.72)",
   inkFaint: "rgba(182, 184, 192, 0.42)",
   todayInk: "#ffffff",
   accent: "#ffd400",
+  accentRgb: "255, 212, 0",
   accentSoft: "rgba(255, 212, 0, 0.34)",
   grid: "rgba(244, 244, 248, 0.075)",
   focusFill: "rgba(255, 212, 0, 0.1)",
   crosshair: "rgba(255, 212, 0, 0.48)",
+  penCore: "#ffffff",
 };
 
 export const LIGHT_PALETTE: PulsarPalette = {
   bg: "#f8f7f3",
   ink: "rgba(20, 20, 22, 0.92)",
   inkWeekend: "rgba(20, 20, 22, 0.54)",
-  inkPending: "rgba(20, 20, 22, 0.17)",
+  inkPending: "rgba(20, 20, 22, 0.16)",
   inkMuted: "rgba(68, 70, 76, 0.78)",
   inkFaint: "rgba(68, 70, 76, 0.44)",
   todayInk: "#09090b",
   accent: "#b57400",
+  accentRgb: "181, 116, 0",
   accentSoft: "rgba(181, 116, 0, 0.3)",
   grid: "rgba(20, 20, 22, 0.085)",
   focusFill: "rgba(181, 116, 0, 0.1)",
   crosshair: "rgba(181, 116, 0, 0.48)",
+  penCore: "#fff8dc",
 };
 
 export type PulsarLayout = {
@@ -98,10 +105,20 @@ export type PulsarRenderParams = {
   nowSlot: number;
   /** 0..1 expanding pulse animation progress when a live message arrives on the current row. */
   livePulse: number;
-  /** Optional per-day (keyed by local midnight sec) backfill rise multiplier in `[0, 1]`. */
-  dayScales?: ReadonlyMap<number, number>;
-  /** Optional per-day (keyed by local midnight sec) brief arrival highlight shimmer in `[0, 1]`. */
-  dayShimmers?: ReadonlyMap<number, number>;
+  /**
+   * Active backwards-in-time backfill plotter cursor (Unix seconds).
+   * Historical buckets `< cursorSec` stay flat baselines; buckets inside
+   * `[cursorSec, cursorSec + cursorTrailSec]` grow smoothly behind the luminous pen tip.
+   */
+  cursorSec?: number | null;
+  /** Wake width in seconds behind the pen tip where spikes grow smoothly from 0 -> 1. */
+  cursorTrailSec?: number;
+  /** Opacity multiplier `[0, 1]` for the pen head & glowing trailing wake (fades out on completion). */
+  cursorAlpha?: number;
+  /** Subtle breathing phase `[0, 1]` for the pen halo while streaming. */
+  cursorBreath?: number;
+  /** Local midnight (Unix seconds) of Today so Today's live ridge stays revealed ahead of backfill. */
+  todayStartSec?: number;
 };
 
 export type PulsarHit = {
@@ -182,6 +199,27 @@ export function xToSlot(x: number, layout: PulsarLayout, slotCount = 288): numbe
   return Math.max(0, Math.min(slotCount - 1, Math.floor(frac * slotCount)));
 }
 
+/** Map an exact Unix timestamp inside `row`'s time span to its continuous X coordinate in `[dataLeft, dataRight]`. */
+function timestampToRowX(row: PulsarRow, sec: number, layout: PulsarLayout): number {
+  const dayCount = row.dayStarts.length;
+  const rowStart = row.dayStarts[0];
+  const rowEnd = row.dayEnds[dayCount - 1];
+  if (sec <= rowStart) return layout.dataLeft;
+  if (sec >= rowEnd) return layout.dataRight;
+
+  for (let d = 0; d < dayCount; d++) {
+    const d0 = row.dayStarts[d];
+    const d1 = row.dayEnds[d];
+    if (sec >= d0 && sec <= d1) {
+      const dayFrac = (sec - d0) / Math.max(1, d1 - d0);
+      const frac = (d + dayFrac) / dayCount;
+      return layout.dataLeft + frac * (layout.dataRight - layout.dataLeft);
+    }
+  }
+  const fallbackFrac = (sec - rowStart) / Math.max(1, rowEnd - rowStart);
+  return layout.dataLeft + Math.max(0, Math.min(1, fallbackFrac)) * (layout.dataRight - layout.dataLeft);
+}
+
 type RidgeGeometry = {
   xs: Float64Array;
   ys: Float64Array;
@@ -189,14 +227,21 @@ type RidgeGeometry = {
   len: number;
 };
 
-/** Build 2D polyline vertices for one row across `[plotLeft .. plotRight]` with per-day rise scaling. */
+/**
+ * Build 2D polyline vertices for one row across `[plotLeft .. plotRight]`.
+ * When `cursorSec` is active, buckets strictly older than `cursorSec` (and `< todayStartSec`)
+ * remain flat on the baseline while buckets inside `[cursorSec, cursorSec + trailSpanSec]`
+ * grow smoothly with a cubic ease-out behind the sweeping plotter cursor.
+ */
 function buildRidgePoints(
   row: PulsarRow,
   rowIdx: number,
   ceiling: number,
   scale: PulsarScale,
   layout: PulsarLayout,
-  dayScales?: ReadonlyMap<number, number>,
+  cursorSec: number | null,
+  trailSpanSec: number,
+  todayStartSec: number,
 ): RidgeGeometry {
   const profile = row.profile;
   const slotCount = profile.length;
@@ -209,32 +254,59 @@ function buildRidgePoints(
   const shoulderW = layout.dataLeft - layout.plotLeft;
   const dataSpan = layout.dataRight - layout.dataLeft;
   const invSlotCount = 1 / Math.max(1, slotCount);
-
-  // Precompute per-day vertical scale multiplier (7 entries for week, 1 for day).
   const dayCount = row.dayStarts.length;
-  const dScale = new Float64Array(dayCount);
-  for (let d = 0; d < dayCount; d++) {
-    if (!row.dayLoaded[d]) {
-      dScale[d] = 0;
-    } else if (dayScales) {
-      dScale[d] = dayScales.get(row.dayStarts[d]) ?? 1;
-    } else {
-      dScale[d] = 1;
-    }
-  }
 
   xs[0] = layout.plotLeft;
   ys[0] = baseY;
   xs[1] = layout.plotLeft + shoulderW * 0.65;
   ys[1] = baseY;
 
-  for (let q = 0; q < slotCount; q++) {
-    const x = layout.dataLeft + (q + 0.5) * invSlotCount * dataSpan;
-    const dIdx = dayCount > 1 ? Math.min(dayCount - 1, Math.floor(q / DAY_SLOTS)) : 0;
-    const mult = dScale[dIdx];
-    const amp = mult > 0 ? normalizeAmplitude(profile[q], ceiling, scale) * mult : 0;
-    xs[q + 2] = x;
-    ys[q + 2] = baseY - amp * peakH;
+  if (cursorSec === null) {
+    for (let q = 0; q < slotCount; q++) {
+      const x = layout.dataLeft + (q + 0.5) * invSlotCount * dataSpan;
+      const dIdx = dayCount > 1 ? Math.min(dayCount - 1, Math.floor(q / DAY_SLOTS)) : 0;
+      const amp = row.dayLoaded[dIdx] ? normalizeAmplitude(profile[q], ceiling, scale) : 0;
+      xs[q + 2] = x;
+      ys[q + 2] = baseY - amp * peakH;
+    }
+  } else {
+    const invTrail = 1 / Math.max(1, trailSpanSec);
+    for (let d = 0; d < dayCount; d++) {
+      const dStart = row.dayStarts[d];
+      const dEnd = row.dayEnds[d];
+      const span5m = Math.max(60, (dEnd - dStart) / DAY_SLOTS);
+      const loaded = row.dayLoaded[d];
+      const qOffset = d * DAY_SLOTS;
+      const qEnd = Math.min(slotCount, qOffset + DAY_SLOTS);
+
+      for (let q = qOffset; q < qEnd; q++) {
+        const x = layout.dataLeft + (q + 0.5) * invSlotCount * dataSpan;
+        xs[q + 2] = x;
+        if (!loaded || profile[q] <= 0) {
+          ys[q + 2] = baseY;
+          continue;
+        }
+        const bucketSec = dStart + (q - qOffset + 0.5) * span5m;
+        let reveal: number;
+        if (bucketSec >= todayStartSec) {
+          reveal = 1;
+        } else {
+          const behind = bucketSec - cursorSec;
+          if (behind <= 0) {
+            reveal = 0;
+          } else if (behind >= trailSpanSec) {
+            reveal = 1;
+          } else {
+            const u = behind * invTrail;
+            const inv = 1 - u;
+            // Silky cubic ease-out: spikes spring out of the baseline right behind the pen tip.
+            reveal = 1 - inv * inv * inv;
+          }
+        }
+        const amp = reveal > 0 ? normalizeAmplitude(profile[q], ceiling, scale) * reveal : 0;
+        ys[q + 2] = baseY - amp * peakH;
+      }
+    }
   }
 
   xs[len - 2] = layout.plotRight - shoulderW * 0.65;
@@ -243,6 +315,24 @@ function buildRidgePoints(
   ys[len - 1] = baseY;
 
   return { xs, ys, baseY, len };
+}
+
+/** Linearly sample `geom.ys` at any continuous horizontal X coordinate. */
+function sampleGeomYAtX(geom: RidgeGeometry, targetX: number): number {
+  const { xs, ys, len } = geom;
+  if (targetX <= xs[0]) return ys[0];
+  if (targetX >= xs[len - 1]) return ys[len - 1];
+  let lo = 0;
+  let hi = len - 1;
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1;
+    if (xs[mid] <= targetX) lo = mid;
+    else hi = mid;
+  }
+  const dx = xs[hi] - xs[lo];
+  if (dx <= 1e-6) return ys[lo];
+  const t = (targetX - xs[lo]) / dx;
+  return ys[lo] + (ys[hi] - ys[lo]) * t;
 }
 
 /** Trace a crisp jagged polyline through `(xs, ys)` so 5-minute spikes stay needle-sharp. */
@@ -257,6 +347,32 @@ function traceRidgePolyline(
   for (let i = 1; i < len; i++) {
     ctx.lineTo(xs[i], ys[i]);
   }
+}
+
+/** Trace only the sub-segment of `(xs, ys)` clipped smoothly to `[xMin, xMax]`. */
+function traceRidgeSubsegment(
+  ctx: CanvasRenderingContext2D,
+  geom: RidgeGeometry,
+  xMin: number,
+  xMax: number,
+): boolean {
+  if (xMax <= xMin) return false;
+  const { xs, ys, len } = geom;
+  const yStart = sampleGeomYAtX(geom, xMin);
+  const yEnd = sampleGeomYAtX(geom, xMax);
+
+  ctx.beginPath();
+  ctx.moveTo(xMin, yStart);
+  for (let i = 0; i < len; i++) {
+    const x = xs[i];
+    if (x > xMin && x < xMax) {
+      ctx.lineTo(x, ys[i]);
+    } else if (x >= xMax) {
+      break;
+    }
+  }
+  ctx.lineTo(xMax, yEnd);
+  return true;
 }
 
 /** Close a ridge polyline down to its baseline for opaque hidden-line occlusion. */
@@ -327,13 +443,17 @@ export function renderPulsarCanvas(params: PulsarRenderParams): PulsarLayout {
     focusSlot,
     nowSlot,
     livePulse,
-    dayScales,
-    dayShimmers,
   } = params;
 
   const grain: PulsarGrain = params.grain ?? (days[0] && days[0].slotCount > 288 ? "week" : "day");
   const axisSpec = getAxisSpec(grain);
   const slotCount = days[0]?.slotCount ?? axisSpec.slotCount;
+
+  const cursorSec = typeof params.cursorSec === "number" && Number.isFinite(params.cursorSec) ? params.cursorSec : null;
+  const trailSpanSec = params.cursorTrailSec ?? (grain === "week" ? 9 * 3600 : 2.2 * 3600);
+  const cursorAlpha = Math.max(0, Math.min(1, params.cursorAlpha ?? (cursorSec !== null ? 1 : 0)));
+  const cursorBreath = Math.max(0, Math.min(1, params.cursorBreath ?? 0));
+  const todayStartSec = params.todayStartSec ?? Number.POSITIVE_INFINITY;
 
   const palette = light ? LIGHT_PALETTE : DARK_PALETTE;
   const layout = computePulsarLayout(width, height, days.length, relief, compact);
@@ -372,6 +492,12 @@ export function renderPulsarCanvas(params: PulsarRenderParams): PulsarLayout {
     day: PulsarRow;
   } | null = null;
 
+  let penHead: {
+    x: number;
+    y: number;
+    baseY: number;
+  } | null = null;
+
   const monoFont = 'ui-monospace, "SF Mono", Menlo, monospace';
   const labelFontSize = layout.compact ? 9 : 10;
 
@@ -380,20 +506,42 @@ export function renderPulsarCanvas(params: PulsarRenderParams): PulsarLayout {
   for (let i = 0; i < days.length; i++) {
     const day = days[i];
     const isFocused = focusIndex === i;
-    const geom = buildRidgePoints(day, i, ceiling, scale, layout, dayScales);
+    const baseY = layout.topY + i * layout.rowStep;
+    const rowStart = day.dayStarts[0];
+    const rowEnd = day.dayEnds[day.dayEnds.length - 1];
+
+    // Fast path for rows completely ahead of the sweeping cursor (pure flat pending baseline).
+    const isUntouchedByCursor = cursorSec !== null && rowEnd <= cursorSec && rowEnd <= todayStartSec;
+
+    if (isUntouchedByCursor && !isFocused) {
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(layout.plotLeft, baseY);
+      ctx.lineTo(layout.plotRight, baseY);
+      ctx.strokeStyle = palette.inkPending;
+      ctx.lineWidth = 0.85;
+      ctx.stroke();
+      ctx.restore();
+
+      if (labelIndices.has(i)) {
+        ctx.save();
+        ctx.font = `400 ${labelFontSize}px ${monoFont}`;
+        ctx.textAlign = "right";
+        ctx.textBaseline = "middle";
+        ctx.fillStyle = palette.inkFaint;
+        ctx.fillText(day.labelShort, layout.labelRightX, baseY);
+        ctx.restore();
+      }
+      continue;
+    }
+
+    const geom = buildRidgePoints(day, i, ceiling, scale, layout, cursorSec, trailSpanSec, todayStartSec);
 
     if (isFocused) {
       focusedRow = { geom, rowIdx: i, day };
     }
 
-    // Check if any day within this row is currently surging in from backfill.
-    let rowShimmer = 0;
-    if (dayShimmers && !day.isPending) {
-      for (let d = 0; d < day.dayStarts.length; d++) {
-        const sh = dayShimmers.get(day.dayStarts[d]) ?? 0;
-        if (sh > rowShimmer) rowShimmer = sh;
-      }
-    }
+    const cursorInsideRow = cursorSec !== null && cursorSec >= rowStart && cursorSec < rowEnd && cursorSec < todayStartSec;
 
     // 3a. Opaque hidden-line occlusion fill.
     ctx.save();
@@ -414,38 +562,88 @@ export function renderPulsarCanvas(params: PulsarRenderParams): PulsarLayout {
     }
 
     // 3c. Crisp jagged ridge hairline stroke.
+    const activeStrokeColor = isFocused
+      ? palette.accent
+      : day.isPending && cursorSec === null
+        ? palette.inkPending
+        : day.isCurrent
+          ? palette.todayInk
+          : day.isWeekend
+            ? palette.inkWeekend
+            : palette.ink;
+    const activeStrokeWidth = isFocused
+      ? 1.9
+      : day.isPending && cursorSec === null
+        ? 0.85
+        : day.isCurrent
+          ? 1.35
+          : day.isWeekend
+            ? 0.9
+            : 1.08;
+
     ctx.save();
-    traceRidgePolyline(ctx, geom.xs, geom.ys, geom.len);
     ctx.lineJoin = "miter";
     ctx.miterLimit = 2.4;
     ctx.lineCap = "butt";
 
-    if (isFocused) {
-      ctx.strokeStyle = palette.accent;
-      ctx.lineWidth = 1.9;
-    } else if (day.isPending) {
-      ctx.strokeStyle = palette.inkPending;
-      ctx.lineWidth = 0.85;
-    } else if (day.isCurrent) {
-      ctx.strokeStyle = palette.todayInk;
-      ctx.lineWidth = 1.35;
-    } else {
-      ctx.strokeStyle = day.isWeekend ? palette.inkWeekend : palette.ink;
-      ctx.lineWidth = day.isWeekend ? 0.9 : 1.08;
-    }
-    ctx.stroke();
+    if (cursorInsideRow && cursorSec !== null) {
+      const cx = timestampToRowX(day, cursorSec, layout);
+      const cy = sampleGeomYAtX(geom, cx);
+      penHead = { x: cx, y: cy, baseY };
 
-    // 3c-ii. Brief warm surge sheen as newly-backfilled days rise out of their flat baseline.
-    if (!isFocused && rowShimmer > 0.02) {
-      ctx.strokeStyle = palette.accent;
-      ctx.globalAlpha = Math.min(0.75, rowShimmer * 0.72);
-      ctx.lineWidth = 1.08 + rowShimmer * 0.7;
+      // Left undrawn portion ahead of the pen: faint flat baseline.
+      ctx.beginPath();
+      ctx.moveTo(layout.plotLeft, baseY);
+      ctx.lineTo(cx, baseY);
+      ctx.strokeStyle = isFocused ? palette.accent : palette.inkPending;
+      ctx.lineWidth = isFocused ? 1.5 : 0.85;
+      ctx.stroke();
+
+      // Right drawn portion behind the pen: crisp full-contrast jagged ridge.
+      if (traceRidgeSubsegment(ctx, geom, cx, layout.plotRight)) {
+        ctx.strokeStyle = activeStrokeColor;
+        ctx.lineWidth = activeStrokeWidth;
+        ctx.stroke();
+      }
+    } else {
+      traceRidgePolyline(ctx, geom.xs, geom.ys, geom.len);
+      ctx.strokeStyle = isUntouchedByCursor && !isFocused ? palette.inkPending : activeStrokeColor;
+      ctx.lineWidth = isUntouchedByCursor && !isFocused ? 0.85 : activeStrokeWidth;
       ctx.stroke();
     }
     ctx.restore();
 
+    // 3c-ii. Luminous trailing wake right behind the sweeping pen tip (works seamlessly across row wraps).
+    if (!isFocused && cursorSec !== null && cursorAlpha > 0.01) {
+      const wakeLeftSec = Math.max(rowStart, cursorSec);
+      const wakeRightSec = Math.min(rowEnd, todayStartSec, cursorSec + trailSpanSec);
+      if (wakeRightSec > wakeLeftSec) {
+        const wx0 = timestampToRowX(day, wakeLeftSec, layout);
+        const wx1 = timestampToRowX(day, wakeRightSec, layout);
+        if (wx1 - wx0 >= 1) {
+          const leftStrength = Math.max(0, 1 - (wakeLeftSec - cursorSec) / Math.max(1, trailSpanSec));
+          const rightStrength = Math.max(0, 1 - (wakeRightSec - cursorSec) / Math.max(1, trailSpanSec));
+          const a0 = Math.min(0.95, leftStrength * 0.92 * cursorAlpha);
+          const a1 = Math.min(0.95, rightStrength * 0.92 * cursorAlpha);
+          ctx.save();
+          ctx.lineJoin = "miter";
+          ctx.miterLimit = 2.4;
+          ctx.lineCap = "butt";
+          if (traceRidgeSubsegment(ctx, geom, wx0, wx1)) {
+            const grad = ctx.createLinearGradient(wx0, 0, wx1, 0);
+            grad.addColorStop(0, `rgba(${palette.accentRgb}, ${a0.toFixed(3)})`);
+            grad.addColorStop(1, `rgba(${palette.accentRgb}, ${a1.toFixed(3)})`);
+            ctx.strokeStyle = grad;
+            ctx.lineWidth = 1.65;
+            ctx.stroke();
+          }
+          ctx.restore();
+        }
+      }
+    }
+
     // 3d. Weekend micro-tick in day mode.
-    if (day.isWeekend && !isFocused && !day.isPending) {
+    if (day.isWeekend && !isFocused && !day.isPending && !isUntouchedByCursor) {
       ctx.save();
       ctx.fillStyle = palette.inkMuted;
       ctx.beginPath();
@@ -455,18 +653,20 @@ export function renderPulsarCanvas(params: PulsarRenderParams): PulsarLayout {
     }
 
     // 3e. Quiet left-margin date label.
-    if (labelIndices.has(i) || isFocused) {
+    if (labelIndices.has(i) || isFocused || cursorInsideRow) {
       ctx.save();
-      ctx.font = `${isFocused || day.isCurrent ? "600 " : "400 "}${labelFontSize}px ${monoFont}`;
+      ctx.font = `${isFocused || day.isCurrent || cursorInsideRow ? "600 " : "400 "}${labelFontSize}px ${monoFont}`;
       ctx.textAlign = "right";
       ctx.textBaseline = "middle";
       ctx.fillStyle = isFocused
         ? palette.accent
-        : day.isPending
-          ? palette.inkFaint
-          : day.isCurrent
-            ? palette.todayInk
-            : palette.inkMuted;
+        : cursorInsideRow && cursorAlpha > 0.1
+          ? `rgba(${palette.accentRgb}, ${(0.88 * cursorAlpha).toFixed(3)})`
+          : day.isPending && cursorSec === null
+            ? palette.inkFaint
+            : day.isCurrent
+              ? palette.todayInk
+              : palette.inkMuted;
       ctx.fillText(day.labelShort, layout.labelRightX, geom.baseY);
       ctx.restore();
     }
@@ -511,7 +711,54 @@ export function renderPulsarCanvas(params: PulsarRenderParams): PulsarLayout {
     ctx.restore();
   }
 
-  // 5. Live pulse beacon on the current week/day row.
+  // 5. Luminous backwards plotter pen head & subtle vertical scan hair (drawn above ridges).
+  if (penHead && cursorAlpha > 0.01) {
+    const { x: px, y: py, baseY } = penHead;
+    const topHair = Math.max(layout.topY - 24, baseY - Math.min(layout.peakHeight * 0.78, 68));
+    const botHair = Math.min(layout.bottomY + 12, baseY + 14);
+
+    ctx.save();
+    // 5a. Delicate vertical scan hairline.
+    const hairGrad = ctx.createLinearGradient(0, topHair, 0, botHair);
+    hairGrad.addColorStop(0, `rgba(${palette.accentRgb}, 0)`);
+    hairGrad.addColorStop(0.55, `rgba(${palette.accentRgb}, ${(0.42 * cursorAlpha).toFixed(3)})`);
+    hairGrad.addColorStop(1, `rgba(${palette.accentRgb}, 0)`);
+    ctx.strokeStyle = hairGrad;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(px, topHair);
+    ctx.lineTo(px, botHair);
+    ctx.stroke();
+
+    // 5b. Soft glowing halo around the stylus tip.
+    const haloR = 10 + cursorBreath * 4;
+    const haloGrad = ctx.createRadialGradient(px, py, 0.5, px, py, haloR);
+    haloGrad.addColorStop(0, `rgba(${palette.accentRgb}, ${(0.52 * cursorAlpha).toFixed(3)})`);
+    haloGrad.addColorStop(0.5, `rgba(${palette.accentRgb}, ${(0.18 * cursorAlpha).toFixed(3)})`);
+    haloGrad.addColorStop(1, `rgba(${palette.accentRgb}, 0)`);
+    ctx.fillStyle = haloGrad;
+    ctx.beginPath();
+    ctx.arc(px, py, haloR, 0, Math.PI * 2);
+    ctx.fill();
+
+    // 5c. Crisp glowing stylus dot + hot white core.
+    ctx.globalAlpha = cursorAlpha;
+    ctx.fillStyle = palette.accent;
+    ctx.beginPath();
+    ctx.arc(px, py, 2.7, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = palette.bg;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    ctx.fillStyle = palette.penCore;
+    ctx.beginPath();
+    ctx.arc(px, py, 1.15, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // 6. Live pulse beacon on the current week/day row.
   const currentIdx = days.findIndex((d) => d.isCurrent);
   if (currentIdx >= 0) {
     const currentRow = days[currentIdx];
@@ -540,7 +787,7 @@ export function renderPulsarCanvas(params: PulsarRenderParams): PulsarLayout {
     ctx.restore();
   }
 
-  // 6. Quiet bottom time axis.
+  // 7. Quiet bottom time axis.
   ctx.save();
   ctx.font = `400 ${labelFontSize}px ${monoFont}`;
   ctx.fillStyle = palette.inkMuted;

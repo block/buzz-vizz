@@ -2891,10 +2891,15 @@ describe("xyz.block.buzz-vizz", () => {
       focusSlot: 5 * DAY_SLOTS + 169,
       nowSlot: 5 * DAY_SLOTS + 169,
       livePulse: 0.6,
-      dayScales: new Map([[todayStart, 0.55]]),
-      dayShimmers: new Map([[todayStart, 0.7]]),
+      cursorSec: todayStart - 3 * 86400,
+      cursorTrailSec: 9 * 3600,
+      cursorAlpha: 0.95,
+      cursorBreath: 0.5,
+      todayStartSec: todayStart,
     });
     expect(weekLayout.plotRight).toBeGreaterThan(weekLayout.plotLeft);
+    expect(sScaffold.days[0].dayEnds).toHaveLength(7);
+    expect(sScaffold.days[0].dayEnds[0]).toBeGreaterThan(sScaffold.days[0].dayStarts[0]);
 
     const layout = renderPulsarCanvas({
       ctx,

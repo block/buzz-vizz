@@ -1398,6 +1398,20 @@ var sleep = (ms, signal) => new Promise((resolve) => {
 	}, ms);
 	signal?.addEventListener("abort", onAbort, { once: true });
 });
+function snapshotDayAcc(d) {
+	const human5m = new Uint16Array(d.human5m);
+	const agent5m = new Uint16Array(d.agent5m);
+	return {
+		start: d.start,
+		human: downsample5mTo15m(human5m),
+		agent: downsample5mTo15m(agent5m),
+		human5m,
+		agent5m,
+		total: d.total,
+		humans: [...d.humans],
+		agents: [...d.agents]
+	};
+}
 var History = class {
 	days = /* @__PURE__ */ new Map();
 	cached = /* @__PURE__ */ new Map();
@@ -1412,7 +1426,8 @@ var History = class {
 		phase: "idle",
 		daysDone: 0,
 		daysWanted: 0,
-		first: null
+		first: null,
+		frontierSec: null
 	};
 	ensureCache() {
 		const scopeKey = getCurrentCommunityScopeKey();
@@ -1425,7 +1440,8 @@ var History = class {
 				phase: "idle",
 				daysDone: 0,
 				daysWanted: 0,
-				first: null
+				first: null,
+				frontierSec: null
 			};
 		}
 		this.loaded = true;
@@ -1545,7 +1561,8 @@ var History = class {
 			phase: "idle",
 			daysDone: 0,
 			daysWanted: 0,
-			first: null
+			first: null,
+			frontierSec: null
 		};
 		this.ensureCache();
 		this.emit();
@@ -1581,8 +1598,9 @@ var History = class {
 		return [...this.days.values()].sort((a, b) => a.start - b.start);
 	}
 	/**
-	* Fast binary-search probe for the earliest day with kind 9 history (within MAX_DAYS).
-	* Takes 1 query if history spans >= MAX_DAYS, or at most ~8 tiny `limit: 1` queries otherwise.
+	* Fast parallel-bracket probe for the earliest day with kind 9 history (within MAX_DAYS).
+	* Fires 3–4 tiny `limit: 1` queries in parallel per round, pinpointing the exact earliest day
+	* in 1–3 round-trips (~150–350ms) so Pulsar can scaffold all flat baselines immediately.
 	*/
 	async probeEarliestDay(now, signal) {
 		const today = midnight(now);
@@ -1602,25 +1620,70 @@ var History = class {
 			return Number.isFinite(earliest) ? earliest : null;
 		};
 		try {
-			const hitOldest = await hasEventAtOrBefore(midnight(now, 178) - 1);
+			const initialCheckpoints = [
+				oldestIdx,
+				120,
+				60,
+				20
+			].filter((idx) => idx > 0 && idx <= oldestIdx);
+			const initialResults = await Promise.all(initialCheckpoints.map(async (idx) => {
+				const dayEnd = midnight(now, idx - 1) - 1;
+				return {
+					idx,
+					foundTs: await hasEventAtOrBefore(dayEnd)
+				};
+			}));
 			if (signal.aborted) return null;
-			if (hitOldest !== null) return oldestStart;
+			const oldestHit = initialResults.find((r) => r.idx === oldestIdx);
+			if (oldestHit && oldestHit.foundTs !== null) return oldestStart;
 			let lo = 0;
 			let hi = oldestIdx;
 			let bestStart = null;
+			for (const r of initialResults) if (r.foundTs !== null) {
+				const foundStart = Math.max(oldestStart, midnight(r.foundTs));
+				bestStart = bestStart === null ? foundStart : Math.min(bestStart, foundStart);
+				const foundDaysAgo = Math.min(oldestIdx, Math.max(r.idx, Math.round((today - foundStart) / 86400)));
+				if (foundDaysAgo > lo) lo = foundDaysAgo;
+			} else if (r.idx < hi) hi = r.idx;
+			if (lo >= hi) lo = Math.max(0, hi - 1);
 			while (hi - lo > 1) {
 				if (signal.aborted) return null;
-				const mid = Math.floor((lo + hi) / 2);
-				const foundTs = await hasEventAtOrBefore(midnight(now, mid - 1) - 1);
+				const span = hi - lo;
+				const probes = [];
+				if (span <= 4) for (let d = lo + 1; d < hi; d++) probes.push(d);
+				else {
+					const q1 = lo + Math.floor(span / 4);
+					const q2 = lo + Math.floor(span / 2);
+					const q3 = lo + Math.floor(3 * span / 4);
+					for (const q of [
+						q1,
+						q2,
+						q3
+					]) if (q > lo && q < hi && !probes.includes(q)) probes.push(q);
+				}
+				if (probes.length === 0) break;
+				const results = await Promise.all(probes.map(async (idx) => {
+					const dayEnd = midnight(now, idx - 1) - 1;
+					return {
+						idx,
+						foundTs: await hasEventAtOrBefore(dayEnd)
+					};
+				}));
 				if (signal.aborted) return null;
-				if (foundTs !== null) {
-					const foundStart = Math.max(oldestStart, midnight(foundTs));
+				let nextLo = lo;
+				let nextHi = hi;
+				for (const r of results) if (r.foundTs !== null) {
+					const foundStart = Math.max(oldestStart, midnight(r.foundTs));
 					bestStart = bestStart === null ? foundStart : Math.min(bestStart, foundStart);
-					lo = Math.min(hi - 1, Math.max(mid, Math.round((today - foundStart) / 86400)));
-				} else hi = mid;
+					const foundDaysAgo = Math.min(nextHi - 1, Math.max(r.idx, Math.round((today - foundStart) / 86400)));
+					if (foundDaysAgo > nextLo) nextLo = foundDaysAgo;
+				} else if (r.idx < nextHi) nextHi = r.idx;
+				if (nextLo === lo && nextHi === hi) break;
+				lo = nextLo;
+				hi = nextHi;
 			}
 			return bestStart ?? today;
-		} catch (err) {
+		} catch {
 			if (signal.aborted) return null;
 			return null;
 		}
@@ -1639,15 +1702,23 @@ var History = class {
 			for (let i = 1; i < MAX_DAYS; i++) {
 				const start = midnight(now, i);
 				if (this.first != null && start < this.first) break;
-				if (!(midnight(start + 86400 + 7200) + SETTLE < now) || !this.cached.has(start)) list.push(start);
+				const end = midnight(start + 86400 + 7200);
+				const settled = end + SETTLE < now;
+				if (!settled || !this.cached.has(start)) list.push({
+					start,
+					end,
+					settled
+				});
 			}
 			return list;
 		};
 		let want = buildWantList();
 		p.daysWanted = want.length;
 		p.first = this.first;
+		p.frontierSec = want.length > 0 ? want[0].end : this.first ?? today;
 		this.emit();
 		if (this.first != null && want.length === 0) {
+			p.frontierSec = this.first;
 			p.phase = "done";
 			this.emit();
 			return;
@@ -1698,129 +1769,280 @@ var History = class {
 				want = buildWantList();
 				p.daysWanted = want.length;
 			}
+			p.frontierSec = want.length > 0 ? want[0].end : this.first ?? today;
 			this.emit();
 		}
 		if (want.length === 0) {
 			this.save(scopeKey ?? getCurrentCommunityScopeKey());
+			p.frontierSec = this.first ?? today;
 			p.phase = "done";
 			this.emit();
 			return;
 		}
-		const concurrency = isFirehoseLive() ? 4 : 2;
-		let nextIdx = 0;
+		const chunkStates = [];
+		{
+			let i = 0;
+			while (i < want.length) {
+				const chunkIdx = chunkStates.length;
+				const maxSize = chunkIdx === 0 ? 2 : chunkIdx === 1 ? 3 : chunkIdx === 2 ? 4 : 7;
+				const days = [want[i]];
+				i++;
+				while (days.length < maxSize && i < want.length) {
+					const prev = days[days.length - 1];
+					const next = want[i];
+					if (next.end !== prev.start) break;
+					days.push(next);
+					i++;
+				}
+				const chunkStart = days[days.length - 1].start;
+				const chunkEnd = days[0].end;
+				chunkStates.push({
+					days,
+					chunkStart,
+					chunkEnd,
+					cursorSec: chunkEnd,
+					done: false
+				});
+			}
+		}
+		const computeFrontierSec = () => {
+			let frontier = today;
+			for (const ch of chunkStates) if (ch.done) frontier = Math.min(frontier, ch.chunkStart);
+			else {
+				frontier = Math.min(frontier, ch.cursorSec);
+				break;
+			}
+			return frontier;
+		};
+		p.frontierSec = computeFrontierSec();
+		this.emit();
+		const s = salt();
+		const activeScope = scopeKey ?? getCurrentCommunityScopeKey();
+		let nextChunkIdx = 0;
 		let consecutiveFailed = 0;
 		let abortedTooManyFailures = false;
 		let dirtySinceSave = 0;
 		let lastSaveMs = Date.now();
 		let consecutiveEmpties = 0;
-		const worker = async () => {
-			while (!isStale() && !abortedTooManyFailures) {
-				const idx = nextIdx++;
-				if (idx >= want.length) break;
-				const start = want[idx];
-				const end = midnight(start + 86400 + 7200);
-				let row = null;
-				let lastErr = null;
-				for (let attempt = 0; attempt < 3 && !row; attempt++) {
-					if (isStale()) return;
-					if (attempt) await sleep(1500 * attempt, signal);
-					if (isStale()) return;
-					try {
-						row = await this.fetchDay(start, end, signal, scopeKey);
-					} catch (err) {
-						if (isStale()) return;
-						lastErr = err instanceof Error ? err.message : String(err);
-					}
+		const maybeSave = (force = false) => {
+			const nowMs = Date.now();
+			if (force || dirtySinceSave >= 6 || nowMs - lastSaveMs >= 1500) {
+				dirtySinceSave = 0;
+				lastSaveMs = nowMs;
+				this.save(activeScope);
+			}
+		};
+		const recordCompletedDay = (day, row) => {
+			this.days.set(day.start, row);
+			if (day.settled) this.cached.set(day.start, row);
+			p.daysDone++;
+			dirtySinceSave++;
+			if (this.first == null && row.total === 0 && day.start < today - 86400) {
+				if (++consecutiveEmpties >= EMPTY_STOP) {
+					const nonEmpty = [...this.days.values()].filter((d) => d.total > 0).map((d) => d.start);
+					this.first = nonEmpty.length ? Math.min(...nonEmpty) : today;
+					nextChunkIdx = chunkStates.length;
 				}
-				if (isStale()) return;
-				if (!row) {
-					p.error = lastErr;
-					consecutiveFailed++;
-					if (consecutiveFailed >= 10) {
-						abortedTooManyFailures = true;
-						break;
-					}
-					await sleep(Math.min(1e4, 1500 * consecutiveFailed), signal);
-					continue;
+			} else if (row.total > 0) consecutiveEmpties = 0;
+		};
+		const processChunk = async (chunk) => {
+			const uncachedDays = [];
+			const traceHits = await Promise.all(chunk.days.map(async (day) => {
+				try {
+					return {
+						day,
+						cached: await readCachedDay(localDayKeyFromSec(day.start), activeScope)
+					};
+				} catch {
+					return {
+						day,
+						cached: null
+					};
 				}
-				consecutiveFailed = 0;
-				p.error = null;
-				this.days.set(start, row);
-				if (end + SETTLE < now) this.cached.set(start, row);
-				p.daysDone++;
-				dirtySinceSave++;
-				if (this.first == null && row.total === 0 && start < today - 86400) {
-					if (++consecutiveEmpties >= EMPTY_STOP) {
-						const nonEmpty = [...this.days.values()].filter((d) => d.total > 0).map((d) => d.start);
-						this.first = nonEmpty.length ? Math.min(...nonEmpty) : today;
-						nextIdx = want.length;
-					}
-				} else if (row.total > 0) consecutiveEmpties = 0;
-				const nowMs = Date.now();
-				if (dirtySinceSave >= 6 || nowMs - lastSaveMs >= 1500) {
-					dirtySinceSave = 0;
-					lastSaveMs = nowMs;
-					this.save(scopeKey ?? getCurrentCommunityScopeKey());
+			}));
+			if (isStale()) return;
+			let hadTraceHit = false;
+			for (const { day, cached } of traceHits) if (cached && cached.events.length > 0) {
+				const human5m = /* @__PURE__ */ new Uint16Array(288);
+				const agent5m = /* @__PURE__ */ new Uint16Array(288);
+				const humans = /* @__PURE__ */ new Set();
+				const agents = /* @__PURE__ */ new Set();
+				const seen = /* @__PURE__ */ new Set();
+				const span5m = Math.max(1, (day.end - day.start) / 288);
+				let total = 0;
+				for (const e of cached.events) {
+					if (e.kind !== 9 || seen.has(e.id)) continue;
+					if (e.created_at < day.start || e.created_at >= day.end) continue;
+					seen.add(e.id);
+					const slot5m = Math.min(287, Math.max(0, Math.floor((e.created_at - day.start) / span5m)));
+					const a = isAgentEvent(e) || !!peekProfile(e.pubkey)?.bot;
+					(a ? agent5m : human5m)[slot5m] = Math.min(65535, (a ? agent5m : human5m)[slot5m] + 1);
+					(a ? agents : humans).add(tag(e.pubkey, s));
+					total++;
 				}
+				recordCompletedDay(day, {
+					start: day.start,
+					human: downsample5mTo15m(human5m),
+					agent: downsample5mTo15m(agent5m),
+					human5m,
+					agent5m,
+					total,
+					humans: [...humans],
+					agents: [...agents]
+				});
+				hadTraceHit = true;
+			} else uncachedDays.push(day);
+			if (uncachedDays.length === 0) {
+				chunk.cursorSec = chunk.chunkStart;
+				chunk.done = true;
+				p.frontierSec = computeFrontierSec();
+				maybeSave();
+				this.emit();
+				return;
+			}
+			if (hadTraceHit) {
+				chunk.cursorSec = Math.min(chunk.cursorSec, uncachedDays[0].end);
+				p.frontierSec = computeFrontierSec();
+				maybeSave();
 				this.emit();
 			}
+			const subRanges = [];
+			for (const day of uncachedDays) {
+				const lastGroup = subRanges[subRanges.length - 1];
+				if (lastGroup && day.end === lastGroup[lastGroup.length - 1].start) lastGroup.push(day);
+				else subRanges.push([day]);
+			}
+			for (const rangeDays of subRanges) {
+				if (isStale() || abortedTooManyFailures) return;
+				const subStart = rangeDays[rangeDays.length - 1].start;
+				const subEnd = rangeDays[0].end;
+				const accs = rangeDays.map((day) => ({
+					start: day.start,
+					end: day.end,
+					settled: day.settled,
+					span5m: Math.max(1, (day.end - day.start) / 288),
+					human5m: /* @__PURE__ */ new Uint16Array(288),
+					agent5m: /* @__PURE__ */ new Uint16Array(288),
+					humans: /* @__PURE__ */ new Set(),
+					agents: /* @__PURE__ */ new Set(),
+					total: 0,
+					touched: false,
+					finalized: false
+				}));
+				let until = subEnd - 1;
+				const seen = /* @__PURE__ */ new Set();
+				for (;;) {
+					if (isStale() || abortedTooManyFailures) return;
+					const pageLimit = isFirehoseLive() ? FIREHOSE_READ_LIMIT : 500;
+					let got = null;
+					let lastErr = null;
+					for (let attempt = 0; attempt < 3 && !got; attempt++) {
+						if (isStale()) return;
+						if (attempt) await sleep(1e3 * attempt, signal);
+						if (isStale()) return;
+						try {
+							got = await queryEvents({
+								kinds: [9],
+								since: subStart,
+								until,
+								limit: pageLimit
+							}, {
+								timeoutMs: 3e4,
+								signal
+							});
+						} catch (err) {
+							if (isStale()) return;
+							lastErr = err instanceof Error ? err.message : String(err);
+						}
+					}
+					if (isStale()) return;
+					if (!got) {
+						p.error = lastErr;
+						consecutiveFailed++;
+						if (consecutiveFailed >= 10) abortedTooManyFailures = true;
+						return;
+					}
+					consecutiveFailed = 0;
+					p.error = null;
+					let oldest = 1e400;
+					let fresh = 0;
+					const pageIds = /* @__PURE__ */ new Set();
+					for (const e of got) {
+						if (e.kind !== 9) continue;
+						pageIds.add(e.id);
+						if (e.created_at < oldest) oldest = e.created_at;
+						if (seen.has(e.id)) continue;
+						fresh++;
+						if (e.created_at < subStart || e.created_at >= subEnd) continue;
+						for (let k = 0; k < accs.length; k++) {
+							const d = accs[k];
+							if (e.created_at >= d.start && e.created_at < d.end) {
+								const slot5m = Math.min(287, Math.max(0, Math.floor((e.created_at - d.start) / d.span5m)));
+								const a = isAgentEvent(e) || !!peekProfile(e.pubkey)?.bot;
+								const arr = a ? d.agent5m : d.human5m;
+								arr[slot5m] = Math.min(65535, arr[slot5m] + 1);
+								(a ? d.agents : d.humans).add(tag(e.pubkey, s));
+								d.total++;
+								d.touched = true;
+								break;
+							}
+						}
+					}
+					const isLastPage = got.length < pageLimit || fresh === 0 || !Number.isFinite(oldest);
+					const nextUntil = isLastPage ? subStart - 1 : oldest === until ? oldest - 1 : oldest;
+					for (let k = 0; k < accs.length; k++) {
+						const d = accs[k];
+						const completedNow = !d.finalized && (isLastPage || nextUntil < d.start);
+						if (d.touched || completedNow) {
+							const row = snapshotDayAcc(d);
+							d.touched = false;
+							if (completedNow) {
+								d.finalized = true;
+								recordCompletedDay({
+									start: d.start,
+									end: d.end,
+									settled: d.settled
+								}, row);
+							} else this.days.set(d.start, row);
+						}
+					}
+					chunk.cursorSec = isLastPage ? subStart : Math.max(subStart, Math.min(chunk.cursorSec, nextUntil));
+					p.frontierSec = computeFrontierSec();
+					maybeSave();
+					this.emit();
+					if (isLastPage || nextUntil < subStart) break;
+					seen.clear();
+					pageIds.forEach((id) => seen.add(id));
+					until = nextUntil;
+				}
+			}
+			chunk.cursorSec = chunk.chunkStart;
+			chunk.done = true;
+			p.frontierSec = computeFrontierSec();
+			maybeSave();
+			this.emit();
 		};
-		await Promise.all(Array.from({ length: Math.min(concurrency, want.length) }, () => worker()));
+		const maxWorkers = Math.min(5, chunkStates.length);
+		const worker = async (workerId) => {
+			while (!isStale() && !abortedTooManyFailures) {
+				if (nextChunkIdx >= chunkStates.length) break;
+				if (workerId >= 3 && !isFirehoseLive()) {
+					await sleep(250, signal);
+					continue;
+				}
+				const idx = nextChunkIdx++;
+				if (idx >= chunkStates.length) break;
+				await processChunk(chunkStates[idx]);
+			}
+		};
+		await Promise.all(Array.from({ length: maxWorkers }, (_, idx) => worker(idx)));
 		if (isStale()) return;
-		this.save(scopeKey ?? getCurrentCommunityScopeKey());
+		maybeSave(true);
 		p.first = this.first;
 		p.probing = false;
+		p.frontierSec = abortedTooManyFailures ? computeFrontierSec() : this.first ?? chunkStates[chunkStates.length - 1].chunkStart;
 		p.phase = abortedTooManyFailures ? "failed" : "done";
 		this.emit();
-	}
-	async fetchSlice(dayStart, dayEnd, sliceStart, sliceEnd, s, signal) {
-		const human5m = /* @__PURE__ */ new Uint16Array(288);
-		const agent5m = /* @__PURE__ */ new Uint16Array(288);
-		const humans = /* @__PURE__ */ new Set();
-		const agents = /* @__PURE__ */ new Set();
-		let total = 0;
-		let until = sliceEnd;
-		const seen = /* @__PURE__ */ new Set();
-		const span5m = (dayEnd - dayStart) / 288;
-		for (;;) {
-			if (signal.aborted) throw new Error("Aborted");
-			const pageLimit = isFirehoseLive() ? FIREHOSE_READ_LIMIT : 500;
-			const got = await queryEvents({
-				kinds: [9],
-				since: sliceStart,
-				until,
-				limit: pageLimit
-			}, {
-				timeoutMs: 3e4,
-				signal
-			});
-			let oldest = 1e400;
-			let fresh = 0;
-			const ids = /* @__PURE__ */ new Set();
-			for (const e of got) {
-				ids.add(e.id);
-				if (e.created_at < oldest) oldest = e.created_at;
-				if (seen.has(e.id)) continue;
-				fresh++;
-				const slot5m = Math.min(287, Math.max(0, Math.floor((e.created_at - dayStart) / span5m)));
-				const a = isAgentEvent(e) || !!peekProfile(e.pubkey)?.bot;
-				(a ? agent5m : human5m)[slot5m] = Math.min(65535, (a ? agent5m : human5m)[slot5m] + 1);
-				(a ? agents : humans).add(tag(e.pubkey, s));
-				total++;
-			}
-			if (got.length < pageLimit || fresh === 0 || !Number.isFinite(oldest)) break;
-			until = oldest === until ? oldest - 1 : oldest;
-			seen.clear();
-			ids.forEach((id) => seen.add(id));
-			if (until < sliceStart) break;
-		}
-		return {
-			human5m,
-			agent5m,
-			humans,
-			agents,
-			total
-		};
 	}
 	clearCache() {
 		this.abort();
@@ -1842,118 +2064,10 @@ var History = class {
 			phase: "idle",
 			daysDone: 0,
 			daysWanted: 0,
-			first: null
+			first: null,
+			frontierSec: null
 		};
 		this.emit();
-	}
-	async fetchDay(start, end, signal, scopeKey) {
-		const s = salt();
-		try {
-			const traceCached = await readCachedDay(localDayKeyFromSec(start), scopeKey);
-			if (signal.aborted) throw new Error("Aborted");
-			if (traceCached && traceCached.events.length > 0) {
-				const human5m = /* @__PURE__ */ new Uint16Array(288);
-				const agent5m = /* @__PURE__ */ new Uint16Array(288);
-				const humans = /* @__PURE__ */ new Set();
-				const agents = /* @__PURE__ */ new Set();
-				const seen = /* @__PURE__ */ new Set();
-				const span5m = (end - start) / 288;
-				let total = 0;
-				for (const e of traceCached.events) {
-					if (e.kind !== 9 || seen.has(e.id)) continue;
-					if (e.created_at < start || e.created_at >= end) continue;
-					seen.add(e.id);
-					const slot5m = Math.min(287, Math.max(0, Math.floor((e.created_at - start) / span5m)));
-					const a = isAgentEvent(e) || !!peekProfile(e.pubkey)?.bot;
-					(a ? agent5m : human5m)[slot5m] = Math.min(65535, (a ? agent5m : human5m)[slot5m] + 1);
-					(a ? agents : humans).add(tag(e.pubkey, s));
-					total++;
-				}
-				return {
-					start,
-					human: downsample5mTo15m(human5m),
-					agent: downsample5mTo15m(agent5m),
-					human5m,
-					agent5m,
-					total,
-					humans: [...humans],
-					agents: [...agents]
-				};
-			}
-		} catch (err) {
-			if (signal.aborted) throw err;
-		}
-		if (isFirehoseLive()) {
-			const events = await queryEventsPaged({
-				kinds: [9],
-				since: start,
-				until: end - 1
-			}, {
-				maxEvents: 5e4,
-				timeoutMs: 45e3,
-				signal
-			});
-			if (signal.aborted) throw new Error("Aborted");
-			const human5m = /* @__PURE__ */ new Uint16Array(288);
-			const agent5m = /* @__PURE__ */ new Uint16Array(288);
-			const humans = /* @__PURE__ */ new Set();
-			const agents = /* @__PURE__ */ new Set();
-			const seen = /* @__PURE__ */ new Set();
-			const span5m = (end - start) / 288;
-			let total = 0;
-			for (const e of events) {
-				if (e.kind !== 9 || seen.has(e.id)) continue;
-				if (e.created_at < start || e.created_at >= end) continue;
-				seen.add(e.id);
-				const slot5m = Math.min(287, Math.max(0, Math.floor((e.created_at - start) / span5m)));
-				const a = isAgentEvent(e) || !!peekProfile(e.pubkey)?.bot;
-				(a ? agent5m : human5m)[slot5m] = Math.min(65535, (a ? agent5m : human5m)[slot5m] + 1);
-				(a ? agents : humans).add(tag(e.pubkey, s));
-				total++;
-			}
-			return {
-				start,
-				human: downsample5mTo15m(human5m),
-				agent: downsample5mTo15m(agent5m),
-				human5m,
-				agent5m,
-				total,
-				humans: [...humans],
-				agents: [...agents]
-			};
-		}
-		const SLICES = 2;
-		const step = Math.ceil((end - start) / SLICES);
-		const slices = await Promise.all(Array.from({ length: SLICES }, (_, i) => {
-			const s0 = start + i * step;
-			const s1 = Math.min(end - 1, start + (i + 1) * step - 1);
-			return s0 <= s1 ? this.fetchSlice(start, end, s0, s1, s, signal) : null;
-		}));
-		const human5m = /* @__PURE__ */ new Uint16Array(288);
-		const agent5m = /* @__PURE__ */ new Uint16Array(288);
-		const humans = /* @__PURE__ */ new Set();
-		const agents = /* @__PURE__ */ new Set();
-		let total = 0;
-		for (const sl of slices) {
-			if (!sl) continue;
-			total += sl.total;
-			for (let i = 0; i < 288; i++) {
-				human5m[i] = Math.min(65535, human5m[i] + sl.human5m[i]);
-				agent5m[i] = Math.min(65535, agent5m[i] + sl.agent5m[i]);
-			}
-			sl.humans.forEach((h) => humans.add(h));
-			sl.agents.forEach((a) => agents.add(a));
-		}
-		return {
-			start,
-			human: downsample5mTo15m(human5m),
-			agent: downsample5mTo15m(agent5m),
-			human5m,
-			agent5m,
-			total,
-			humans: [...humans],
-			agents: [...agents]
-		};
 	}
 };
 var dayHistory = new History();
@@ -18895,11 +19009,14 @@ function buildPulsarSeries(params) {
 		const ensureWeek = (ws) => {
 			let wk = weeks.get(ws);
 			if (!wk) {
+				const dayStarts = Array.from({ length: 7 }, (_, d) => addLocalDays(ws, d));
+				const dayEnds = Array.from({ length: 7 }, (_, d) => addLocalDays(ws, d + 1));
 				wk = {
 					start: ws,
 					counts: new Uint32Array(WEEK_SLOTS),
 					authorSet: /* @__PURE__ */ new Set(),
-					dayStarts: Array.from({ length: 7 }, (_, d) => addLocalDays(ws, d)),
+					dayStarts,
+					dayEnds,
 					dayLoaded: [
 						false,
 						false,
@@ -18922,6 +19039,7 @@ function buildPulsarSeries(params) {
 			const wk = ensureWeek(weekStartSunday(dRow.start));
 			const dow = (/* @__PURE__ */ new Date(dRow.start * 1e3)).getDay();
 			wk.dayStarts[dow] = dRow.start;
+			wk.dayEnds[dow] = addLocalDays(dRow.start, 1);
 			wk.dayLoaded[dow] = true;
 			const fine = getDayCombined5m(dRow);
 			const offset = dow * DAY_SLOTS;
@@ -18938,6 +19056,7 @@ function buildPulsarSeries(params) {
 				isWeekend: false,
 				isPending: !anyLoaded,
 				dayStarts: wk.dayStarts,
+				dayEnds: wk.dayEnds,
 				dayLoaded: wk.dayLoaded,
 				weekday: 0,
 				counts: wk.counts,
@@ -18957,6 +19076,7 @@ function buildPulsarSeries(params) {
 					isWeekend: weekday === 0 || weekday === 6,
 					isPending: true,
 					dayStarts: [d],
+					dayEnds: [addLocalDays(d, 1)],
 					dayLoaded: [false],
 					weekday,
 					counts: new Uint32Array(DAY_SLOTS),
@@ -18974,6 +19094,7 @@ function buildPulsarSeries(params) {
 				isWeekend: weekday === 0 || weekday === 6,
 				isPending: false,
 				dayStarts: [row.start],
+				dayEnds: [addLocalDays(row.start, 1)],
 				dayLoaded: [true],
 				weekday,
 				counts: getDayCombined5m(row),
@@ -19014,6 +19135,7 @@ function buildPulsarSeries(params) {
 			isWeekend: row.isWeekend,
 			isPending: row.isPending,
 			dayStarts: row.dayStarts,
+			dayEnds: row.dayEnds,
 			dayLoaded: row.dayLoaded,
 			weekday: row.weekday,
 			counts: row.counts,
@@ -19085,29 +19207,33 @@ var DARK_PALETTE = {
 	bg: "#050506",
 	ink: "rgba(244, 244, 248, 0.94)",
 	inkWeekend: "rgba(244, 244, 248, 0.62)",
-	inkPending: "rgba(244, 244, 248, 0.2)",
+	inkPending: "rgba(244, 244, 248, 0.19)",
 	inkMuted: "rgba(182, 184, 192, 0.72)",
 	inkFaint: "rgba(182, 184, 192, 0.42)",
 	todayInk: "#ffffff",
 	accent: "#ffd400",
+	accentRgb: "255, 212, 0",
 	accentSoft: "rgba(255, 212, 0, 0.34)",
 	grid: "rgba(244, 244, 248, 0.075)",
 	focusFill: "rgba(255, 212, 0, 0.1)",
-	crosshair: "rgba(255, 212, 0, 0.48)"
+	crosshair: "rgba(255, 212, 0, 0.48)",
+	penCore: "#ffffff"
 };
 var LIGHT_PALETTE = {
 	bg: "#f8f7f3",
 	ink: "rgba(20, 20, 22, 0.92)",
 	inkWeekend: "rgba(20, 20, 22, 0.54)",
-	inkPending: "rgba(20, 20, 22, 0.17)",
+	inkPending: "rgba(20, 20, 22, 0.16)",
 	inkMuted: "rgba(68, 70, 76, 0.78)",
 	inkFaint: "rgba(68, 70, 76, 0.44)",
 	todayInk: "#09090b",
 	accent: "#b57400",
+	accentRgb: "181, 116, 0",
 	accentSoft: "rgba(181, 116, 0, 0.3)",
 	grid: "rgba(20, 20, 22, 0.085)",
 	focusFill: "rgba(181, 116, 0, 0.1)",
-	crosshair: "rgba(181, 116, 0, 0.48)"
+	crosshair: "rgba(181, 116, 0, 0.48)",
+	penCore: "#fff8dc"
 };
 /** Compute responsive editorial frame geometry for the stacked 2D ridgeline plot. */
 function computePulsarLayout(width, height, rowCount, relief, compact) {
@@ -19162,8 +19288,32 @@ function xToSlot(x, layout, slotCount = 288) {
 	const frac = (x - layout.dataLeft) / span;
 	return Math.max(0, Math.min(slotCount - 1, Math.floor(frac * slotCount)));
 }
-/** Build 2D polyline vertices for one row across `[plotLeft .. plotRight]` with per-day rise scaling. */
-function buildRidgePoints(row, rowIdx, ceiling, scale, layout, dayScales) {
+/** Map an exact Unix timestamp inside `row`'s time span to its continuous X coordinate in `[dataLeft, dataRight]`. */
+function timestampToRowX(row, sec, layout) {
+	const dayCount = row.dayStarts.length;
+	const rowStart = row.dayStarts[0];
+	const rowEnd = row.dayEnds[dayCount - 1];
+	if (sec <= rowStart) return layout.dataLeft;
+	if (sec >= rowEnd) return layout.dataRight;
+	for (let d = 0; d < dayCount; d++) {
+		const d0 = row.dayStarts[d];
+		const d1 = row.dayEnds[d];
+		if (sec >= d0 && sec <= d1) {
+			const dayFrac = (sec - d0) / Math.max(1, d1 - d0);
+			const frac = (d + dayFrac) / dayCount;
+			return layout.dataLeft + frac * (layout.dataRight - layout.dataLeft);
+		}
+	}
+	const fallbackFrac = (sec - rowStart) / Math.max(1, rowEnd - rowStart);
+	return layout.dataLeft + Math.max(0, Math.min(1, fallbackFrac)) * (layout.dataRight - layout.dataLeft);
+}
+/**
+* Build 2D polyline vertices for one row across `[plotLeft .. plotRight]`.
+* When `cursorSec` is active, buckets strictly older than `cursorSec` (and `< todayStartSec`)
+* remain flat on the baseline while buckets inside `[cursorSec, cursorSec + trailSpanSec]`
+* grow smoothly with a cubic ease-out behind the sweeping plotter cursor.
+*/
+function buildRidgePoints(row, rowIdx, ceiling, scale, layout, cursorSec, trailSpanSec, todayStartSec) {
 	const profile = row.profile;
 	const slotCount = profile.length;
 	const len = slotCount + 4;
@@ -19175,20 +19325,49 @@ function buildRidgePoints(row, rowIdx, ceiling, scale, layout, dayScales) {
 	const dataSpan = layout.dataRight - layout.dataLeft;
 	const invSlotCount = 1 / Math.max(1, slotCount);
 	const dayCount = row.dayStarts.length;
-	const dScale = new Float64Array(dayCount);
-	for (let d = 0; d < dayCount; d++) if (!row.dayLoaded[d]) dScale[d] = 0;
-	else if (dayScales) dScale[d] = dayScales.get(row.dayStarts[d]) ?? 1;
-	else dScale[d] = 1;
 	xs[0] = layout.plotLeft;
 	ys[0] = baseY;
 	xs[1] = layout.plotLeft + shoulderW * .65;
 	ys[1] = baseY;
-	for (let q = 0; q < slotCount; q++) {
+	if (cursorSec === null) for (let q = 0; q < slotCount; q++) {
 		const x = layout.dataLeft + (q + .5) * invSlotCount * dataSpan;
-		const mult = dScale[dayCount > 1 ? Math.min(dayCount - 1, Math.floor(q / DAY_SLOTS)) : 0];
-		const amp = mult > 0 ? normalizeAmplitude(profile[q], ceiling, scale) * mult : 0;
+		const dIdx = dayCount > 1 ? Math.min(dayCount - 1, Math.floor(q / DAY_SLOTS)) : 0;
+		const amp = row.dayLoaded[dIdx] ? normalizeAmplitude(profile[q], ceiling, scale) : 0;
 		xs[q + 2] = x;
 		ys[q + 2] = baseY - amp * peakH;
+	}
+	else {
+		const invTrail = 1 / Math.max(1, trailSpanSec);
+		for (let d = 0; d < dayCount; d++) {
+			const dStart = row.dayStarts[d];
+			const dEnd = row.dayEnds[d];
+			const span5m = Math.max(60, (dEnd - dStart) / DAY_SLOTS);
+			const loaded = row.dayLoaded[d];
+			const qOffset = d * DAY_SLOTS;
+			const qEnd = Math.min(slotCount, qOffset + DAY_SLOTS);
+			for (let q = qOffset; q < qEnd; q++) {
+				const x = layout.dataLeft + (q + .5) * invSlotCount * dataSpan;
+				xs[q + 2] = x;
+				if (!loaded || profile[q] <= 0) {
+					ys[q + 2] = baseY;
+					continue;
+				}
+				const bucketSec = dStart + (q - qOffset + .5) * span5m;
+				let reveal;
+				if (bucketSec >= todayStartSec) reveal = 1;
+				else {
+					const behind = bucketSec - cursorSec;
+					if (behind <= 0) reveal = 0;
+					else if (behind >= trailSpanSec) reveal = 1;
+					else {
+						const inv = 1 - behind * invTrail;
+						reveal = 1 - inv * inv * inv;
+					}
+				}
+				const amp = reveal > 0 ? normalizeAmplitude(profile[q], ceiling, scale) * reveal : 0;
+				ys[q + 2] = baseY - amp * peakH;
+			}
+		}
 	}
 	xs[len - 2] = layout.plotRight - shoulderW * .65;
 	ys[len - 2] = baseY;
@@ -19201,11 +19380,44 @@ function buildRidgePoints(row, rowIdx, ceiling, scale, layout, dayScales) {
 		len
 	};
 }
+/** Linearly sample `geom.ys` at any continuous horizontal X coordinate. */
+function sampleGeomYAtX(geom, targetX) {
+	const { xs, ys, len } = geom;
+	if (targetX <= xs[0]) return ys[0];
+	if (targetX >= xs[len - 1]) return ys[len - 1];
+	let lo = 0;
+	let hi = len - 1;
+	while (hi - lo > 1) {
+		const mid = lo + hi >> 1;
+		if (xs[mid] <= targetX) lo = mid;
+		else hi = mid;
+	}
+	const dx = xs[hi] - xs[lo];
+	if (dx <= 1e-6) return ys[lo];
+	const t = (targetX - xs[lo]) / dx;
+	return ys[lo] + (ys[hi] - ys[lo]) * t;
+}
 /** Trace a crisp jagged polyline through `(xs, ys)` so 5-minute spikes stay needle-sharp. */
 function traceRidgePolyline(ctx, xs, ys, len) {
 	ctx.beginPath();
 	ctx.moveTo(xs[0], ys[0]);
 	for (let i = 1; i < len; i++) ctx.lineTo(xs[i], ys[i]);
+}
+/** Trace only the sub-segment of `(xs, ys)` clipped smoothly to `[xMin, xMax]`. */
+function traceRidgeSubsegment(ctx, geom, xMin, xMax) {
+	if (xMax <= xMin) return false;
+	const { xs, ys, len } = geom;
+	const yStart = sampleGeomYAtX(geom, xMin);
+	const yEnd = sampleGeomYAtX(geom, xMax);
+	ctx.beginPath();
+	ctx.moveTo(xMin, yStart);
+	for (let i = 0; i < len; i++) {
+		const x = xs[i];
+		if (x > xMin && x < xMax) ctx.lineTo(x, ys[i]);
+		else if (x >= xMax) break;
+	}
+	ctx.lineTo(xMax, yEnd);
+	return true;
 }
 /** Close a ridge polyline down to its baseline for opaque hidden-line occlusion. */
 function closeRidgeToBaseline(ctx, layout, baseY, skirtPx = 1.6) {
@@ -19244,9 +19456,15 @@ function hitTestPulsar(x, y, rows, ceiling, scale, layout) {
 }
 /** Render the pure 2D Unknown Pleasures stacked ridgeline frame. */
 function renderPulsarCanvas(params) {
-	const { ctx, width, height, dpr, days, ceiling, scale, relief, light, compact, focusIndex, focusSlot, nowSlot, livePulse, dayScales, dayShimmers } = params;
-	const axisSpec = getAxisSpec(params.grain ?? (days[0] && days[0].slotCount > 288 ? "week" : "day"));
+	const { ctx, width, height, dpr, days, ceiling, scale, relief, light, compact, focusIndex, focusSlot, nowSlot, livePulse } = params;
+	const grain = params.grain ?? (days[0] && days[0].slotCount > 288 ? "week" : "day");
+	const axisSpec = getAxisSpec(grain);
 	const slotCount = days[0]?.slotCount ?? axisSpec.slotCount;
+	const cursorSec = typeof params.cursorSec === "number" && Number.isFinite(params.cursorSec) ? params.cursorSec : null;
+	const trailSpanSec = params.cursorTrailSec ?? (grain === "week" ? 32400 : 2.2 * 3600);
+	const cursorAlpha = Math.max(0, Math.min(1, params.cursorAlpha ?? (cursorSec !== null ? 1 : 0)));
+	const cursorBreath = Math.max(0, Math.min(1, params.cursorBreath ?? 0));
+	const todayStartSec = params.todayStartSec ?? Number.POSITIVE_INFINITY;
 	const palette = light ? LIGHT_PALETTE : DARK_PALETTE;
 	const layout = computePulsarLayout(width, height, days.length, relief, compact);
 	ctx.save();
@@ -19271,22 +19489,43 @@ function renderPulsarCanvas(params) {
 	ctx.restore();
 	const labelIndices = pickMarginLabelIndices(days, layout.rowStep, layout.compact ? 20 : 22);
 	let focusedRow = null;
+	let penHead = null;
 	const monoFont = "ui-monospace, \"SF Mono\", Menlo, monospace";
 	const labelFontSize = layout.compact ? 9 : 10;
 	for (let i = 0; i < days.length; i++) {
 		const day = days[i];
 		const isFocused = focusIndex === i;
-		const geom = buildRidgePoints(day, i, ceiling, scale, layout, dayScales);
+		const baseY = layout.topY + i * layout.rowStep;
+		const rowStart = day.dayStarts[0];
+		const rowEnd = day.dayEnds[day.dayEnds.length - 1];
+		const isUntouchedByCursor = cursorSec !== null && rowEnd <= cursorSec && rowEnd <= todayStartSec;
+		if (isUntouchedByCursor && !isFocused) {
+			ctx.save();
+			ctx.beginPath();
+			ctx.moveTo(layout.plotLeft, baseY);
+			ctx.lineTo(layout.plotRight, baseY);
+			ctx.strokeStyle = palette.inkPending;
+			ctx.lineWidth = .85;
+			ctx.stroke();
+			ctx.restore();
+			if (labelIndices.has(i)) {
+				ctx.save();
+				ctx.font = `400 ${labelFontSize}px ${monoFont}`;
+				ctx.textAlign = "right";
+				ctx.textBaseline = "middle";
+				ctx.fillStyle = palette.inkFaint;
+				ctx.fillText(day.labelShort, layout.labelRightX, baseY);
+				ctx.restore();
+			}
+			continue;
+		}
+		const geom = buildRidgePoints(day, i, ceiling, scale, layout, cursorSec, trailSpanSec, todayStartSec);
 		if (isFocused) focusedRow = {
 			geom,
 			rowIdx: i,
 			day
 		};
-		let rowShimmer = 0;
-		if (dayShimmers && !day.isPending) for (let d = 0; d < day.dayStarts.length; d++) {
-			const sh = dayShimmers.get(day.dayStarts[d]) ?? 0;
-			if (sh > rowShimmer) rowShimmer = sh;
-		}
+		const cursorInsideRow = cursorSec !== null && cursorSec >= rowStart && cursorSec < rowEnd && cursorSec < todayStartSec;
 		ctx.save();
 		traceRidgePolyline(ctx, geom.xs, geom.ys, geom.len);
 		closeRidgeToBaseline(ctx, layout, geom.baseY, 1.6);
@@ -19301,33 +19540,65 @@ function renderPulsarCanvas(params) {
 			ctx.fill();
 			ctx.restore();
 		}
+		const activeStrokeColor = isFocused ? palette.accent : day.isPending && cursorSec === null ? palette.inkPending : day.isCurrent ? palette.todayInk : day.isWeekend ? palette.inkWeekend : palette.ink;
+		const activeStrokeWidth = isFocused ? 1.9 : day.isPending && cursorSec === null ? .85 : day.isCurrent ? 1.35 : day.isWeekend ? .9 : 1.08;
 		ctx.save();
-		traceRidgePolyline(ctx, geom.xs, geom.ys, geom.len);
 		ctx.lineJoin = "miter";
 		ctx.miterLimit = 2.4;
 		ctx.lineCap = "butt";
-		if (isFocused) {
-			ctx.strokeStyle = palette.accent;
-			ctx.lineWidth = 1.9;
-		} else if (day.isPending) {
-			ctx.strokeStyle = palette.inkPending;
-			ctx.lineWidth = .85;
-		} else if (day.isCurrent) {
-			ctx.strokeStyle = palette.todayInk;
-			ctx.lineWidth = 1.35;
+		if (cursorInsideRow && cursorSec !== null) {
+			const cx = timestampToRowX(day, cursorSec, layout);
+			penHead = {
+				x: cx,
+				y: sampleGeomYAtX(geom, cx),
+				baseY
+			};
+			ctx.beginPath();
+			ctx.moveTo(layout.plotLeft, baseY);
+			ctx.lineTo(cx, baseY);
+			ctx.strokeStyle = isFocused ? palette.accent : palette.inkPending;
+			ctx.lineWidth = isFocused ? 1.5 : .85;
+			ctx.stroke();
+			if (traceRidgeSubsegment(ctx, geom, cx, layout.plotRight)) {
+				ctx.strokeStyle = activeStrokeColor;
+				ctx.lineWidth = activeStrokeWidth;
+				ctx.stroke();
+			}
 		} else {
-			ctx.strokeStyle = day.isWeekend ? palette.inkWeekend : palette.ink;
-			ctx.lineWidth = day.isWeekend ? .9 : 1.08;
-		}
-		ctx.stroke();
-		if (!isFocused && rowShimmer > .02) {
-			ctx.strokeStyle = palette.accent;
-			ctx.globalAlpha = Math.min(.75, rowShimmer * .72);
-			ctx.lineWidth = 1.08 + rowShimmer * .7;
+			traceRidgePolyline(ctx, geom.xs, geom.ys, geom.len);
+			ctx.strokeStyle = isUntouchedByCursor && !isFocused ? palette.inkPending : activeStrokeColor;
+			ctx.lineWidth = isUntouchedByCursor && !isFocused ? .85 : activeStrokeWidth;
 			ctx.stroke();
 		}
 		ctx.restore();
-		if (day.isWeekend && !isFocused && !day.isPending) {
+		if (!isFocused && cursorSec !== null && cursorAlpha > .01) {
+			const wakeLeftSec = Math.max(rowStart, cursorSec);
+			const wakeRightSec = Math.min(rowEnd, todayStartSec, cursorSec + trailSpanSec);
+			if (wakeRightSec > wakeLeftSec) {
+				const wx0 = timestampToRowX(day, wakeLeftSec, layout);
+				const wx1 = timestampToRowX(day, wakeRightSec, layout);
+				if (wx1 - wx0 >= 1) {
+					const leftStrength = Math.max(0, 1 - (wakeLeftSec - cursorSec) / Math.max(1, trailSpanSec));
+					const rightStrength = Math.max(0, 1 - (wakeRightSec - cursorSec) / Math.max(1, trailSpanSec));
+					const a0 = Math.min(.95, leftStrength * .92 * cursorAlpha);
+					const a1 = Math.min(.95, rightStrength * .92 * cursorAlpha);
+					ctx.save();
+					ctx.lineJoin = "miter";
+					ctx.miterLimit = 2.4;
+					ctx.lineCap = "butt";
+					if (traceRidgeSubsegment(ctx, geom, wx0, wx1)) {
+						const grad = ctx.createLinearGradient(wx0, 0, wx1, 0);
+						grad.addColorStop(0, `rgba(${palette.accentRgb}, ${a0.toFixed(3)})`);
+						grad.addColorStop(1, `rgba(${palette.accentRgb}, ${a1.toFixed(3)})`);
+						ctx.strokeStyle = grad;
+						ctx.lineWidth = 1.65;
+						ctx.stroke();
+					}
+					ctx.restore();
+				}
+			}
+		}
+		if (day.isWeekend && !isFocused && !day.isPending && !isUntouchedByCursor) {
 			ctx.save();
 			ctx.fillStyle = palette.inkMuted;
 			ctx.beginPath();
@@ -19335,12 +19606,12 @@ function renderPulsarCanvas(params) {
 			ctx.fill();
 			ctx.restore();
 		}
-		if (labelIndices.has(i) || isFocused) {
+		if (labelIndices.has(i) || isFocused || cursorInsideRow) {
 			ctx.save();
-			ctx.font = `${isFocused || day.isCurrent ? "600 " : "400 "}${labelFontSize}px ${monoFont}`;
+			ctx.font = `${isFocused || day.isCurrent || cursorInsideRow ? "600 " : "400 "}${labelFontSize}px ${monoFont}`;
 			ctx.textAlign = "right";
 			ctx.textBaseline = "middle";
-			ctx.fillStyle = isFocused ? palette.accent : day.isPending ? palette.inkFaint : day.isCurrent ? palette.todayInk : palette.inkMuted;
+			ctx.fillStyle = isFocused ? palette.accent : cursorInsideRow && cursorAlpha > .1 ? `rgba(${palette.accentRgb}, ${(.88 * cursorAlpha).toFixed(3)})` : day.isPending && cursorSec === null ? palette.inkFaint : day.isCurrent ? palette.todayInk : palette.inkMuted;
 			ctx.fillText(day.labelShort, layout.labelRightX, geom.baseY);
 			ctx.restore();
 		}
@@ -19375,6 +19646,44 @@ function renderPulsarCanvas(params) {
 		ctx.strokeStyle = palette.bg;
 		ctx.lineWidth = 1.4;
 		ctx.stroke();
+		ctx.restore();
+	}
+	if (penHead && cursorAlpha > .01) {
+		const { x: px, y: py, baseY } = penHead;
+		const topHair = Math.max(layout.topY - 24, baseY - Math.min(layout.peakHeight * .78, 68));
+		const botHair = Math.min(layout.bottomY + 12, baseY + 14);
+		ctx.save();
+		const hairGrad = ctx.createLinearGradient(0, topHair, 0, botHair);
+		hairGrad.addColorStop(0, `rgba(${palette.accentRgb}, 0)`);
+		hairGrad.addColorStop(.55, `rgba(${palette.accentRgb}, ${(.42 * cursorAlpha).toFixed(3)})`);
+		hairGrad.addColorStop(1, `rgba(${palette.accentRgb}, 0)`);
+		ctx.strokeStyle = hairGrad;
+		ctx.lineWidth = 1;
+		ctx.beginPath();
+		ctx.moveTo(px, topHair);
+		ctx.lineTo(px, botHair);
+		ctx.stroke();
+		const haloR = 10 + cursorBreath * 4;
+		const haloGrad = ctx.createRadialGradient(px, py, .5, px, py, haloR);
+		haloGrad.addColorStop(0, `rgba(${palette.accentRgb}, ${(.52 * cursorAlpha).toFixed(3)})`);
+		haloGrad.addColorStop(.5, `rgba(${palette.accentRgb}, ${(.18 * cursorAlpha).toFixed(3)})`);
+		haloGrad.addColorStop(1, `rgba(${palette.accentRgb}, 0)`);
+		ctx.fillStyle = haloGrad;
+		ctx.beginPath();
+		ctx.arc(px, py, haloR, 0, Math.PI * 2);
+		ctx.fill();
+		ctx.globalAlpha = cursorAlpha;
+		ctx.fillStyle = palette.accent;
+		ctx.beginPath();
+		ctx.arc(px, py, 2.7, 0, Math.PI * 2);
+		ctx.fill();
+		ctx.strokeStyle = palette.bg;
+		ctx.lineWidth = 1;
+		ctx.stroke();
+		ctx.fillStyle = palette.penCore;
+		ctx.beginPath();
+		ctx.arc(px, py, 1.15, 0, Math.PI * 2);
+		ctx.fill();
 		ctx.restore();
 	}
 	const currentIdx = days.findIndex((d) => d.isCurrent);
@@ -19534,10 +19843,16 @@ function PulsarVignette({ observer, compact = false, onControls }) {
 	const pulseRef = React.useRef(0);
 	const animRafRef = React.useRef(0);
 	const reducedMotionRef = React.useRef(prefersReduced);
-	const knownDaysRef = React.useRef(new Map(dayHistory.list().map((d) => [d.start, Boolean(d.human5m && d.human5m.length === 288)])));
-	const dayAnimsRef = React.useRef(/* @__PURE__ */ new Map());
-	const dayScalesRef = React.useRef(/* @__PURE__ */ new Map());
-	const dayShimmersRef = React.useRef(/* @__PURE__ */ new Map());
+	const todayStartSecRef = React.useRef(midnight(Math.floor(Date.now() / 1e3)));
+	const grainRef = React.useRef(grain);
+	grainRef.current = grain;
+	const cursorSecRef = React.useRef(null);
+	const cursorVelRef = React.useRef(0);
+	const cursorAlphaRef = React.useRef(0);
+	const cursorBreathRef = React.useRef(0);
+	const frontierSecRef = React.useRef(progress.frontierSec ?? null);
+	const progressPhaseRef = React.useRef(progress.phase);
+	const earliestStartRef = React.useRef(progress.first);
 	const displayCeilingRef = React.useRef(0);
 	const targetCeilingRef = React.useRef(1);
 	const todayAccRef = React.useRef(null);
@@ -19570,6 +19885,7 @@ function PulsarVignette({ observer, compact = false, onControls }) {
 	}, []);
 	const ensureTodayBucket = React.useCallback((nowSec) => {
 		const start = midnight(nowSec);
+		todayStartSecRef.current = start;
 		const end = midnight(start + 86400 + 7200);
 		if (!todayAccRef.current || todayAccRef.current.start !== start) todayAccRef.current = {
 			start,
@@ -19618,6 +19934,10 @@ function PulsarVignette({ observer, compact = false, onControls }) {
 		reducedMotionRef.current = !!mq?.matches;
 		const onChange = () => {
 			reducedMotionRef.current = !!mq?.matches;
+			if (reducedMotionRef.current) {
+				cursorSecRef.current = null;
+				cursorAlphaRef.current = 0;
+			}
 		};
 		mq?.addEventListener?.("change", onChange);
 		return () => mq?.removeEventListener?.("change", onChange);
@@ -19668,6 +19988,7 @@ function PulsarVignette({ observer, compact = false, onControls }) {
 	React.useEffect(() => {
 		const updateNow = () => {
 			const nowSec = Math.floor(Date.now() / 1e3);
+			todayStartSecRef.current = midnight(nowSec);
 			setNowSlot(currentSlotForGrain(nowSec, grain));
 		};
 		updateNow();
@@ -19707,6 +20028,9 @@ function PulsarVignette({ observer, compact = false, onControls }) {
 	]);
 	targetCeilingRef.current = series.summary.ceiling;
 	if (displayCeilingRef.current <= 0 || reducedMotionRef.current) displayCeilingRef.current = series.summary.ceiling;
+	frontierSecRef.current = progress.frontierSec ?? null;
+	progressPhaseRef.current = progress.phase;
+	earliestStartRef.current = progress.first;
 	React.useEffect(() => {
 		setPinnedIdx((cur) => cur !== null && cur >= series.days.length ? null : cur);
 		setHoverIdx((cur) => cur !== null && cur >= series.days.length ? null : cur);
@@ -19727,6 +20051,7 @@ function PulsarVignette({ observer, compact = false, onControls }) {
 			cv.height = ph;
 		}
 		const effectiveCeiling = displayCeilingRef.current > 0 ? displayCeilingRef.current : series.summary.ceiling;
+		const trailSpanSec = grain === "week" ? 32400 : 2.2 * 3600;
 		layoutRef.current = renderPulsarCanvas({
 			ctx,
 			width: size.w,
@@ -19743,8 +20068,11 @@ function PulsarVignette({ observer, compact = false, onControls }) {
 			focusSlot: activeSlot,
 			nowSlot,
 			livePulse: pulseRef.current,
-			dayScales: dayScalesRef.current.size > 0 ? dayScalesRef.current : void 0,
-			dayShimmers: dayShimmersRef.current.size > 0 ? dayShimmersRef.current : void 0
+			cursorSec: cursorSecRef.current,
+			cursorTrailSec: trailSpanSec,
+			cursorAlpha: cursorAlphaRef.current,
+			cursorBreath: cursorBreathRef.current,
+			todayStartSec: todayStartSecRef.current
 		});
 	}, [
 		size.w,
@@ -19769,7 +20097,7 @@ function PulsarVignette({ observer, compact = false, onControls }) {
 		if (reducedMotionRef.current || animRafRef.current) return;
 		let last = performance.now();
 		const step = (ts) => {
-			const dt = Math.min(.08, Math.max(.008, (ts - last) / 1e3));
+			const dt = Math.min(.05, Math.max(.004, (ts - last) / 1e3));
 			last = ts;
 			let keepGoing = false;
 			if (pulseRef.current > .01) {
@@ -19781,32 +20109,41 @@ function PulsarVignette({ observer, compact = false, onControls }) {
 			if (displayCeilingRef.current <= 0) displayCeilingRef.current = targetC;
 			else {
 				const diff = targetC - displayCeilingRef.current;
-				if (Math.abs(diff) > Math.max(.15, targetC * .004)) {
-					displayCeilingRef.current += diff * Math.min(1, dt * 8.5);
+				if (Math.abs(diff) > Math.max(.15, targetC * .003)) {
+					displayCeilingRef.current += diff * Math.min(1, dt * 7.5);
 					keepGoing = true;
 				} else displayCeilingRef.current = targetC;
 			}
-			const anims = dayAnimsRef.current;
-			const scales = dayScalesRef.current;
-			const shimmers = dayShimmersRef.current;
-			if (anims.size > 0) for (const [dayStart, anim] of anims) {
-				const elapsed = ts - anim.startMs;
-				if (elapsed <= 0) {
-					scales.set(dayStart, anim.fromScale);
-					shimmers.set(dayStart, 0);
-					keepGoing = true;
-					continue;
+			if (cursorSecRef.current !== null) {
+				const trailSpanSec = grainRef.current === "week" ? 32400 : 2.2 * 3600;
+				const phase = progressPhaseRef.current;
+				const todayStart = todayStartSecRef.current;
+				const earliest = earliestStartRef.current ?? todayStart - 86400;
+				const frontier = frontierSecRef.current ?? todayStart;
+				const targetSec = phase === "done" || phase === "failed" ? Math.min(frontier, earliest) - trailSpanSec : frontier;
+				const gap = cursorSecRef.current - targetSec;
+				const totalSpan = Math.max(86400, todayStart - earliest);
+				let desiredVel = 0;
+				if (gap > 1) {
+					const minSpeed = grainRef.current === "week" ? 362880 : 129600;
+					const maxSpeed = grainRef.current === "week" ? Math.max(2419200, totalSpan / 2) : Math.max(1728e3, totalSpan / 2.3);
+					desiredVel = Math.min(maxSpeed, Math.max(minSpeed, gap * 2.6));
 				}
-				const t = Math.min(1, elapsed / anim.durationMs);
-				const eased = 1 - Math.pow(1 - t, 3.2);
-				const curScale = anim.fromScale + (1 - anim.fromScale) * eased;
-				if (t >= 1) {
-					anims.delete(dayStart);
-					scales.delete(dayStart);
-					shimmers.delete(dayStart);
+				cursorVelRef.current += (desiredVel - cursorVelRef.current) * Math.min(1, dt * 11);
+				if (gap > 0) {
+					const stepSec = Math.max(0, cursorVelRef.current * dt);
+					cursorSecRef.current = Math.max(targetSec, cursorSecRef.current - stepSec);
+				}
+				cursorBreathRef.current = .5 + .5 * Math.sin(ts * .0075);
+				if ((phase === "done" || phase === "failed") && cursorSecRef.current <= targetSec + 60) {
+					cursorAlphaRef.current = Math.max(0, cursorAlphaRef.current - dt * 2.4);
+					if (cursorAlphaRef.current <= .01) {
+						cursorSecRef.current = null;
+						cursorVelRef.current = 0;
+						cursorAlphaRef.current = 0;
+					} else keepGoing = true;
 				} else {
-					scales.set(dayStart, curScale);
-					shimmers.set(dayStart, Math.sin(t * Math.PI) * (1 - t * .45));
+					cursorAlphaRef.current = Math.min(1, cursorAlphaRef.current + dt * 5);
 					keepGoing = true;
 				}
 			}
@@ -19817,48 +20154,37 @@ function PulsarVignette({ observer, compact = false, onControls }) {
 		animRafRef.current = requestAnimationFrame(step);
 	}, []);
 	React.useEffect(() => {
-		const known = knownDaysRef.current;
-		if (historyDays.length === 0) {
-			known.clear();
-			dayAnimsRef.current.clear();
-			dayScalesRef.current.clear();
-			dayShimmersRef.current.clear();
+		if (progress.phase === "idle" && historyDays.length === 0) {
+			cursorSecRef.current = null;
+			cursorVelRef.current = 0;
+			cursorAlphaRef.current = 0;
 			displayCeilingRef.current = 0;
 			return;
 		}
-		const newlyArrived = [];
-		for (const d of historyDays) {
-			const hasFine = Boolean(d.human5m && d.human5m.length === 288);
-			const prev = known.get(d.start);
-			if (prev === void 0) {
-				known.set(d.start, hasFine);
-				if (!reducedMotionRef.current) newlyArrived.push({
-					start: d.start,
-					fromScale: 0
-				});
-			} else if (!prev && hasFine) {
-				known.set(d.start, true);
-				if (!reducedMotionRef.current) newlyArrived.push({
-					start: d.start,
-					fromScale: .35
-				});
-			}
+		if (reducedMotionRef.current) {
+			cursorSecRef.current = null;
+			cursorAlphaRef.current = 0;
+			return;
 		}
-		if (newlyArrived.length > 0) {
-			newlyArrived.sort((a, b) => b.start - a.start);
-			const nowMs = performance.now();
-			for (let i = 0; i < newlyArrived.length; i++) {
-				const item = newlyArrived[i];
-				dayAnimsRef.current.set(item.start, {
-					startMs: nowMs + i * 28,
-					fromScale: item.fromScale,
-					durationMs: 560
-				});
-				dayScalesRef.current.set(item.start, item.fromScale);
+		if (progress.phase === "loading" && !progress.probing && progress.daysWanted > 0) {
+			if (cursorSecRef.current === null) {
+				const startAnchor = progress.daysDone >= 2 && progress.frontierSec != null ? Math.min(todayStartSecRef.current, progress.frontierSec) : todayStartSecRef.current;
+				cursorSecRef.current = startAnchor;
+				cursorVelRef.current = 0;
+				cursorAlphaRef.current = 1;
 			}
 			ensureAnimLoop();
-		} else if (!reducedMotionRef.current && Math.abs(targetCeilingRef.current - displayCeilingRef.current) > .5) ensureAnimLoop();
-	}, [historyDays, ensureAnimLoop]);
+		} else if (cursorSecRef.current !== null) ensureAnimLoop();
+		else if (Math.abs(targetCeilingRef.current - displayCeilingRef.current) > .5) ensureAnimLoop();
+	}, [
+		progress.phase,
+		progress.probing,
+		progress.daysWanted,
+		progress.daysDone,
+		progress.frontierSec,
+		historyDays.length,
+		ensureAnimLoop
+	]);
 	const triggerLivePulse = React.useCallback(() => {
 		if (reducedMotionRef.current) return;
 		pulseRef.current = 1;
@@ -20077,7 +20403,7 @@ function PulsarVignette({ observer, compact = false, onControls }) {
 	}), /* @__PURE__ */ React.createElement("div", {
 		className: "bv-pul-header",
 		"aria-live": "off"
-	}, /* @__PURE__ */ React.createElement("div", { className: "bv-pul-title-row" }, /* @__PURE__ */ React.createElement("span", { className: "bv-pul-kicker" }, "PULSAR"), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-meta" }, series.summary.dateRangeLabel), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-meta" }, /* @__PURE__ */ React.createElement("strong", null, series.summary.rowCount), " ", unitLabel), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-meta" }, /* @__PURE__ */ React.createElement("strong", null, series.summary.totalMessages.toLocaleString()), " msgs"), isLoadingHistory && /* @__PURE__ */ React.createElement("span", { className: "bv-pul-status" }, progress.probing ? "probing history…" : `backfilling ${progress.daysDone}/${Math.max(progress.daysDone, progress.daysWanted)}d…`), progress.phase === "failed" && progress.error && /* @__PURE__ */ React.createElement("span", { className: "bv-pul-status err" }, progress.error))), focusedRow && activeSlot !== null ? /* @__PURE__ */ React.createElement("aside", {
+	}, /* @__PURE__ */ React.createElement("div", { className: "bv-pul-title-row" }, /* @__PURE__ */ React.createElement("span", { className: "bv-pul-kicker" }, "PULSAR"), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-meta" }, series.summary.dateRangeLabel), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-meta" }, /* @__PURE__ */ React.createElement("strong", null, series.summary.rowCount), " ", unitLabel), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-meta" }, /* @__PURE__ */ React.createElement("strong", null, series.summary.totalMessages.toLocaleString()), " msgs"), isLoadingHistory && /* @__PURE__ */ React.createElement("span", { className: "bv-pul-status" }, progress.probing ? "probing history…" : `scanning ${progress.daysDone}/${Math.max(progress.daysDone, progress.daysWanted)}d…`), progress.phase === "failed" && progress.error && /* @__PURE__ */ React.createElement("span", { className: "bv-pul-status err" }, progress.error))), focusedRow && activeSlot !== null ? /* @__PURE__ */ React.createElement("aside", {
 		className: "bv-pul-inspector",
 		"aria-label": grain === "week" ? "Selected week details" : "Selected day details"
 	}, /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-top" }, /* @__PURE__ */ React.createElement("strong", { className: "bv-pul-insp-date" }, focusedRow.labelFull), pinnedIdx === activeIndex && /* @__PURE__ */ React.createElement("span", { className: "bv-pul-insp-pin" }, "PINNED · CLICK TO UNPIN")), /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-slot" }, /* @__PURE__ */ React.createElement("span", { className: "bv-pul-insp-time" }, formatSlotRange(activeSlot, grain, focusedRow.start)), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-insp-counts" }, focusedRow.isPending ? /* @__PURE__ */ React.createElement("span", null, "backfilling…") : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("strong", null, slotCountValue.toLocaleString()), " msgs"))), /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-day" }, /* @__PURE__ */ React.createElement("span", null, grain === "week" ? "Week" : "Day", ": ", /* @__PURE__ */ React.createElement("strong", null, focusedRow.total.toLocaleString()), " msgs"), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-sep" }, "·"), /* @__PURE__ */ React.createElement("span", null, "Peak ", /* @__PURE__ */ React.createElement("strong", null, focusedRow.peakCount.toLocaleString()), " at", " ", formatSlotTime(focusedRow.peakSlot, grain)), focusedRow.authors > 0 && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("span", { className: "bv-pul-sep" }, "·"), /* @__PURE__ */ React.createElement("span", null, focusedRow.authors, " active")))) : !compact && series.days.length > 0 && /* @__PURE__ */ React.createElement("div", {

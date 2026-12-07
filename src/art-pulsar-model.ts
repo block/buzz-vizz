@@ -24,6 +24,8 @@ export type PulsarRow = {
   isPending: boolean;
   /** Local midnight timestamps for each day slot in this row (7 for week, 1 for day). */
   dayStarts: number[];
+  /** Exclusive next-day local midnight timestamps matching `dayStarts` (DST-safe). */
+  dayEnds: number[];
   /** Whether each day slot in this row has arrived from history or live stream. */
   dayLoaded: boolean[];
   /** Calendar weekday (0=Sun..6=Sat) for day grain; 0 for week grain. */
@@ -291,6 +293,7 @@ type RawBucketRow = {
   isWeekend: boolean;
   isPending: boolean;
   dayStarts: number[];
+  dayEnds: number[];
   dayLoaded: boolean[];
   weekday: number;
   counts: Uint32Array;
@@ -361,6 +364,7 @@ export function buildPulsarSeries(params: {
         counts: Uint32Array;
         authorSet: Set<number>;
         dayStarts: number[];
+        dayEnds: number[];
         dayLoaded: boolean[];
       }
     >();
@@ -368,11 +372,14 @@ export function buildPulsarSeries(params: {
     const ensureWeek = (ws: number) => {
       let wk = weeks.get(ws);
       if (!wk) {
+        const dayStarts = Array.from({ length: 7 }, (_, d) => addLocalDays(ws, d));
+        const dayEnds = Array.from({ length: 7 }, (_, d) => addLocalDays(ws, d + 1));
         wk = {
           start: ws,
           counts: new Uint32Array(WEEK_SLOTS),
           authorSet: new Set<number>(),
-          dayStarts: Array.from({ length: 7 }, (_, d) => addLocalDays(ws, d)),
+          dayStarts,
+          dayEnds,
           dayLoaded: [false, false, false, false, false, false, false],
         };
         weeks.set(ws, wk);
@@ -394,6 +401,7 @@ export function buildPulsarSeries(params: {
       const wk = ensureWeek(ws);
       const dow = new Date(dRow.start * 1000).getDay(); // 0=Sun .. 6=Sat
       wk.dayStarts[dow] = dRow.start;
+      wk.dayEnds[dow] = addLocalDays(dRow.start, 1);
       wk.dayLoaded[dow] = true;
       const fine = getDayCombined5m(dRow);
       const offset = dow * DAY_SLOTS;
@@ -415,6 +423,7 @@ export function buildPulsarSeries(params: {
           isWeekend: false,
           isPending: !anyLoaded,
           dayStarts: wk.dayStarts,
+          dayEnds: wk.dayEnds,
           dayLoaded: wk.dayLoaded,
           weekday: 0,
           counts: wk.counts,
@@ -435,6 +444,7 @@ export function buildPulsarSeries(params: {
           isWeekend: weekday === 0 || weekday === 6,
           isPending: true,
           dayStarts: [d],
+          dayEnds: [addLocalDays(d, 1)],
           dayLoaded: [false],
           weekday,
           counts: new Uint32Array(DAY_SLOTS),
@@ -453,6 +463,7 @@ export function buildPulsarSeries(params: {
         isWeekend: weekday === 0 || weekday === 6,
         isPending: false,
         dayStarts: [row.start],
+        dayEnds: [addLocalDays(row.start, 1)],
         dayLoaded: [true],
         weekday,
         counts: getDayCombined5m(row),
@@ -503,6 +514,7 @@ export function buildPulsarSeries(params: {
       isWeekend: row.isWeekend,
       isPending: row.isPending,
       dayStarts: row.dayStarts,
+      dayEnds: row.dayEnds,
       dayLoaded: row.dayLoaded,
       weekday: row.weekday,
       counts: row.counts,
