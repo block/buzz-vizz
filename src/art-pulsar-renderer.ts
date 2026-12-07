@@ -1,6 +1,7 @@
 // Pure Canvas 2D renderer & hit-tester for Pulsar — an Unknown Pleasures (CP 1919)
 // stacked ridgeline visualization at 5-minute fidelity with exact hidden-line occlusion.
 import {
+  DAY_SLOTS,
   getAxisSpec,
   normalizeAmplitude,
   pickMarginLabelIndices,
@@ -13,6 +14,7 @@ export type PulsarPalette = {
   bg: string;
   ink: string;
   inkWeekend: string;
+  inkPending: string;
   inkMuted: string;
   inkFaint: string;
   todayInk: string;
@@ -27,6 +29,7 @@ export const DARK_PALETTE: PulsarPalette = {
   bg: "#050506",
   ink: "rgba(244, 244, 248, 0.94)",
   inkWeekend: "rgba(244, 244, 248, 0.62)",
+  inkPending: "rgba(244, 244, 248, 0.2)",
   inkMuted: "rgba(182, 184, 192, 0.72)",
   inkFaint: "rgba(182, 184, 192, 0.42)",
   todayInk: "#ffffff",
@@ -41,6 +44,7 @@ export const LIGHT_PALETTE: PulsarPalette = {
   bg: "#f8f7f3",
   ink: "rgba(20, 20, 22, 0.92)",
   inkWeekend: "rgba(20, 20, 22, 0.54)",
+  inkPending: "rgba(20, 20, 22, 0.17)",
   inkMuted: "rgba(68, 70, 76, 0.78)",
   inkFaint: "rgba(68, 70, 76, 0.44)",
   todayInk: "#09090b",
@@ -94,6 +98,10 @@ export type PulsarRenderParams = {
   nowSlot: number;
   /** 0..1 expanding pulse animation progress when a live message arrives on the current row. */
   livePulse: number;
+  /** Optional per-day (keyed by local midnight sec) backfill rise multiplier in `[0, 1]`. */
+  dayScales?: ReadonlyMap<number, number>;
+  /** Optional per-day (keyed by local midnight sec) brief arrival highlight shimmer in `[0, 1]`. */
+  dayShimmers?: ReadonlyMap<number, number>;
 };
 
 export type PulsarHit = {
@@ -181,14 +189,16 @@ type RidgeGeometry = {
   len: number;
 };
 
-/** Build 2D polyline vertices for one row across `[plotLeft .. plotRight]`. */
+/** Build 2D polyline vertices for one row across `[plotLeft .. plotRight]` with per-day rise scaling. */
 function buildRidgePoints(
-  profile: Float32Array,
+  row: PulsarRow,
   rowIdx: number,
   ceiling: number,
   scale: PulsarScale,
   layout: PulsarLayout,
+  dayScales?: ReadonlyMap<number, number>,
 ): RidgeGeometry {
+  const profile = row.profile;
   const slotCount = profile.length;
   const len = slotCount + 4;
   const xs = new Float64Array(len);
@@ -200,6 +210,19 @@ function buildRidgePoints(
   const dataSpan = layout.dataRight - layout.dataLeft;
   const invSlotCount = 1 / Math.max(1, slotCount);
 
+  // Precompute per-day vertical scale multiplier (7 entries for week, 1 for day).
+  const dayCount = row.dayStarts.length;
+  const dScale = new Float64Array(dayCount);
+  for (let d = 0; d < dayCount; d++) {
+    if (!row.dayLoaded[d]) {
+      dScale[d] = 0;
+    } else if (dayScales) {
+      dScale[d] = dayScales.get(row.dayStarts[d]) ?? 1;
+    } else {
+      dScale[d] = 1;
+    }
+  }
+
   xs[0] = layout.plotLeft;
   ys[0] = baseY;
   xs[1] = layout.plotLeft + shoulderW * 0.65;
@@ -207,7 +230,9 @@ function buildRidgePoints(
 
   for (let q = 0; q < slotCount; q++) {
     const x = layout.dataLeft + (q + 0.5) * invSlotCount * dataSpan;
-    const amp = normalizeAmplitude(profile[q], ceiling, scale);
+    const dIdx = dayCount > 1 ? Math.min(dayCount - 1, Math.floor(q / DAY_SLOTS)) : 0;
+    const mult = dScale[dIdx];
+    const amp = mult > 0 ? normalizeAmplitude(profile[q], ceiling, scale) * mult : 0;
     xs[q + 2] = x;
     ys[q + 2] = baseY - amp * peakH;
   }
@@ -302,6 +327,8 @@ export function renderPulsarCanvas(params: PulsarRenderParams): PulsarLayout {
     focusSlot,
     nowSlot,
     livePulse,
+    dayScales,
+    dayShimmers,
   } = params;
 
   const grain: PulsarGrain = params.grain ?? (days[0] && days[0].slotCount > 288 ? "week" : "day");
@@ -353,10 +380,19 @@ export function renderPulsarCanvas(params: PulsarRenderParams): PulsarLayout {
   for (let i = 0; i < days.length; i++) {
     const day = days[i];
     const isFocused = focusIndex === i;
-    const geom = buildRidgePoints(day.profile, i, ceiling, scale, layout);
+    const geom = buildRidgePoints(day, i, ceiling, scale, layout, dayScales);
 
     if (isFocused) {
       focusedRow = { geom, rowIdx: i, day };
+    }
+
+    // Check if any day within this row is currently surging in from backfill.
+    let rowShimmer = 0;
+    if (dayShimmers && !day.isPending) {
+      for (let d = 0; d < day.dayStarts.length; d++) {
+        const sh = dayShimmers.get(day.dayStarts[d]) ?? 0;
+        if (sh > rowShimmer) rowShimmer = sh;
+      }
     }
 
     // 3a. Opaque hidden-line occlusion fill.
@@ -387,6 +423,9 @@ export function renderPulsarCanvas(params: PulsarRenderParams): PulsarLayout {
     if (isFocused) {
       ctx.strokeStyle = palette.accent;
       ctx.lineWidth = 1.9;
+    } else if (day.isPending) {
+      ctx.strokeStyle = palette.inkPending;
+      ctx.lineWidth = 0.85;
     } else if (day.isCurrent) {
       ctx.strokeStyle = palette.todayInk;
       ctx.lineWidth = 1.35;
@@ -395,10 +434,18 @@ export function renderPulsarCanvas(params: PulsarRenderParams): PulsarLayout {
       ctx.lineWidth = day.isWeekend ? 0.9 : 1.08;
     }
     ctx.stroke();
+
+    // 3c-ii. Brief warm surge sheen as newly-backfilled days rise out of their flat baseline.
+    if (!isFocused && rowShimmer > 0.02) {
+      ctx.strokeStyle = palette.accent;
+      ctx.globalAlpha = Math.min(0.75, rowShimmer * 0.72);
+      ctx.lineWidth = 1.08 + rowShimmer * 0.7;
+      ctx.stroke();
+    }
     ctx.restore();
 
     // 3d. Weekend micro-tick in day mode.
-    if (day.isWeekend && !isFocused) {
+    if (day.isWeekend && !isFocused && !day.isPending) {
       ctx.save();
       ctx.fillStyle = palette.inkMuted;
       ctx.beginPath();
@@ -415,9 +462,11 @@ export function renderPulsarCanvas(params: PulsarRenderParams): PulsarLayout {
       ctx.textBaseline = "middle";
       ctx.fillStyle = isFocused
         ? palette.accent
-        : day.isCurrent
-          ? palette.todayInk
-          : palette.inkMuted;
+        : day.isPending
+          ? palette.inkFaint
+          : day.isCurrent
+            ? palette.todayInk
+            : palette.inkMuted;
       ctx.fillText(day.labelShort, layout.labelRightX, geom.baseY);
       ctx.restore();
     }

@@ -20,6 +20,12 @@ export type PulsarRow = {
   isCurrent: boolean;
   /** True for Saturday/Sunday rows in day grain; always false in week grain. */
   isWeekend: boolean;
+  /** True when none of this row's days have been fetched yet (flat baseline scaffold). */
+  isPending: boolean;
+  /** Local midnight timestamps for each day slot in this row (7 for week, 1 for day). */
+  dayStarts: number[];
+  /** Whether each day slot in this row has arrived from history or live stream. */
+  dayLoaded: boolean[];
   /** Calendar weekday (0=Sun..6=Sat) for day grain; 0 for week grain. */
   weekday: number;
   /** Raw combined message counts per 5-minute bucket. */
@@ -283,19 +289,33 @@ type RawBucketRow = {
   slotCount: number;
   isCurrent: boolean;
   isWeekend: boolean;
+  isPending: boolean;
+  dayStarts: number[];
+  dayLoaded: boolean[];
   weekday: number;
   counts: Uint32Array;
   authors: number;
 };
 
+/** Advance a local midnight Unix timestamp by `deltaDays` calendar days (DST-safe). */
+function addLocalDays(midnightSec: number, deltaDays: number): number {
+  const d = new Date(midnightSec * 1000);
+  d.setHours(0, 0, 0, 0);
+  d.setDate(d.getDate() + deltaDays);
+  return Math.floor(d.getTime() / 1000);
+}
+
 /**
  * Merge historical `dayHistory` rows with an optional live Today row, aggregate into either
  * Sunday-anchored calendar weeks (2,016 five-minute buckets) or individual days (288 five-minute buckets),
- * preserve raw jagged 5-minute peaks across all messages, slice to the chosen window, and compute ceiling & summary.
+ * optionally scaffold flat pending baselines back to `earliestStartSec`, preserve raw jagged 5-minute peaks
+ * across all messages, slice to the chosen window, and compute ceiling & summary.
  */
 export function buildPulsarSeries(params: {
   historyDays: readonly DayRow[];
   todayRow?: DayRow | null;
+  /** Optional earliest known relay midnight (seconds) from probe; scaffolds pending baselines back to here. */
+  earliestStartSec?: number | null;
   nowSec?: number;
   grain?: PulsarGrain;
   /** Maximum rows to display (0 = all available). */
@@ -320,13 +340,15 @@ export function buildPulsarSeries(params: {
 
   let sortedDays = [...byStart.values()].sort((a, b) => a.start - b.start);
 
-  // Trim leading empty days so the stack begins where relay history actually starts.
-  let firstNonEmpty = 0;
-  while (firstNonEmpty < sortedDays.length - 1 && sortedDays[firstNonEmpty].total === 0) {
-    firstNonEmpty++;
-  }
-  if (firstNonEmpty > 0) {
-    sortedDays = sortedDays.slice(firstNonEmpty);
+  // Trim leading empty days only when we don't have an explicit probed earliest timestamp.
+  if (params.earliestStartSec == null) {
+    let firstNonEmpty = 0;
+    while (firstNonEmpty < sortedDays.length - 1 && sortedDays[firstNonEmpty].total === 0) {
+      firstNonEmpty++;
+    }
+    if (firstNonEmpty > 0) {
+      sortedDays = sortedDays.slice(firstNonEmpty);
+    }
   }
 
   let rawRows: RawBucketRow[];
@@ -338,21 +360,41 @@ export function buildPulsarSeries(params: {
         start: number;
         counts: Uint32Array;
         authorSet: Set<number>;
+        dayStarts: number[];
+        dayLoaded: boolean[];
       }
     >();
 
-    for (const dRow of sortedDays) {
-      const ws = weekStartSunday(dRow.start);
+    const ensureWeek = (ws: number) => {
       let wk = weeks.get(ws);
       if (!wk) {
         wk = {
           start: ws,
           counts: new Uint32Array(WEEK_SLOTS),
           authorSet: new Set<number>(),
+          dayStarts: Array.from({ length: 7 }, (_, d) => addLocalDays(ws, d)),
+          dayLoaded: [false, false, false, false, false, false, false],
         };
         weeks.set(ws, wk);
       }
+      return wk;
+    };
+
+    // If earliestStartSec is known, scaffold every calendar week from earliest -> This Week
+    // so the full stack of flat baselines renders immediately while history backfills.
+    if (typeof params.earliestStartSec === "number" && Number.isFinite(params.earliestStartSec)) {
+      const startWs = weekStartSunday(Math.min(params.earliestStartSec, todayStart));
+      for (let ws = startWs; ws <= thisWeekStart; ws = addLocalDays(ws, 7)) {
+        ensureWeek(ws);
+      }
+    }
+
+    for (const dRow of sortedDays) {
+      const ws = weekStartSunday(dRow.start);
+      const wk = ensureWeek(ws);
       const dow = new Date(dRow.start * 1000).getDay(); // 0=Sun .. 6=Sat
+      wk.dayStarts[dow] = dRow.start;
+      wk.dayLoaded[dow] = true;
       const fine = getDayCombined5m(dRow);
       const offset = dow * DAY_SLOTS;
       for (let s = 0; s < DAY_SLOTS; s++) {
@@ -364,29 +406,61 @@ export function buildPulsarSeries(params: {
 
     rawRows = [...weeks.values()]
       .sort((a, b) => a.start - b.start)
-      .map((wk) => ({
-        start: wk.start,
-        slotCount: WEEK_SLOTS,
-        isCurrent: wk.start === thisWeekStart,
-        isWeekend: false,
-        weekday: 0,
-        counts: wk.counts,
-        authors: wk.authorSet.size,
-      }));
+      .map((wk) => {
+        const anyLoaded = wk.dayLoaded.some(Boolean);
+        return {
+          start: wk.start,
+          slotCount: WEEK_SLOTS,
+          isCurrent: wk.start === thisWeekStart,
+          isWeekend: false,
+          isPending: !anyLoaded,
+          dayStarts: wk.dayStarts,
+          dayLoaded: wk.dayLoaded,
+          weekday: 0,
+          counts: wk.counts,
+          authors: wk.authorSet.size,
+        };
+      });
   } else {
-    rawRows = sortedDays.map((row) => {
+    const dayMap = new Map<number, RawBucketRow>();
+
+    if (typeof params.earliestStartSec === "number" && Number.isFinite(params.earliestStartSec)) {
+      const firstDay = midnight(Math.min(params.earliestStartSec, todayStart));
+      for (let d = firstDay; d <= todayStart; d = addLocalDays(d, 1)) {
+        const weekday = new Date(d * 1000).getDay();
+        dayMap.set(d, {
+          start: d,
+          slotCount: DAY_SLOTS,
+          isCurrent: d === todayStart,
+          isWeekend: weekday === 0 || weekday === 6,
+          isPending: true,
+          dayStarts: [d],
+          dayLoaded: [false],
+          weekday,
+          counts: new Uint32Array(DAY_SLOTS),
+          authors: 0,
+        });
+      }
+    }
+
+    for (const row of sortedDays) {
       const weekday = new Date(row.start * 1000).getDay();
       const authorSet = new Set<number>([...row.humans, ...row.agents]);
-      return {
+      dayMap.set(row.start, {
         start: row.start,
         slotCount: DAY_SLOTS,
         isCurrent: row.start === todayStart,
         isWeekend: weekday === 0 || weekday === 6,
+        isPending: false,
+        dayStarts: [row.start],
+        dayLoaded: [true],
         weekday,
         counts: getDayCombined5m(row),
         authors: authorSet.size,
-      };
-    });
+      });
+    }
+
+    rawRows = [...dayMap.values()].sort((a, b) => a.start - b.start);
   }
 
   if (maxRows > 0 && rawRows.length > maxRows) {
@@ -427,6 +501,9 @@ export function buildPulsarSeries(params: {
       slotCount: row.slotCount,
       isCurrent: row.isCurrent,
       isWeekend: row.isWeekend,
+      isPending: row.isPending,
+      dayStarts: row.dayStarts,
+      dayLoaded: row.dayLoaded,
       weekday: row.weekday,
       counts: row.counts,
       total,

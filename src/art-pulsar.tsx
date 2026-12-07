@@ -101,12 +101,25 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
   // re-highlight on that exact row until the pointer moves to a different row or leaves.
   const unclickSuppressIdxRef = React.useRef<number | null>(null);
 
-  // Live pulse ripple animation refs.
+  // Live pulse ripple & reverse-chronological backfill surge animation refs.
   const prefersReduced =
     typeof window !== "undefined" && Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches);
   const pulseRef = React.useRef<number>(0);
-  const pulseRafRef = React.useRef<number>(0);
+  const animRafRef = React.useRef<number>(0);
   const reducedMotionRef = React.useRef<boolean>(prefersReduced);
+
+  // Track which days were already present (and whether they had 5m data) so warm-cached loads
+  // appear immediately while newly-arriving backfill days surge upward out of flat baselines.
+  const knownDaysRef = React.useRef<Map<number, boolean>>(
+    new Map(dayHistory.list().map((d) => [d.start, Boolean(d.human5m && d.human5m.length === FINE_SLOTS)])),
+  );
+  const dayAnimsRef = React.useRef<Map<number, { startMs: number; fromScale: number; durationMs: number }>>(
+    new Map(),
+  );
+  const dayScalesRef = React.useRef<Map<number, number>>(new Map());
+  const dayShimmersRef = React.useRef<Map<number, number>>(new Map());
+  const displayCeilingRef = React.useRef<number>(0);
+  const targetCeilingRef = React.useRef<number>(1);
 
   // Mutable accumulator for Today's live kind 9 events so query + live stream dedupe cleanly.
   const todayAccRef = React.useRef<{
@@ -295,18 +308,25 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
     return () => ro.disconnect();
   }, []);
 
-  // Build sorted, windowed Pulsar series (all messages).
+  // Build sorted, windowed Pulsar series (all messages), scaffolding flat baselines back to earliest probed day.
   const series = React.useMemo(
     () =>
       buildPulsarSeries({
         historyDays,
         todayRow,
+        earliestStartSec: progress.first,
         grain,
         windowCount,
         order,
       }),
-    [historyDays, todayRow, grain, windowCount, order],
+    [historyDays, todayRow, progress.first, grain, windowCount, order],
   );
+
+  // Keep target ceiling fresh for smooth scale breathing during backfill.
+  targetCeilingRef.current = series.summary.ceiling;
+  if (displayCeilingRef.current <= 0 || reducedMotionRef.current) {
+    displayCeilingRef.current = series.summary.ceiling;
+  }
 
   // Clamp pinned/hover index whenever window or order changes.
   React.useEffect(() => {
@@ -339,13 +359,16 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
       cv.height = ph;
     }
 
+    const effectiveCeiling =
+      displayCeilingRef.current > 0 ? displayCeilingRef.current : series.summary.ceiling;
+
     layoutRef.current = renderPulsarCanvas({
       ctx,
       width: size.w,
       height: size.h,
       dpr,
       days: series.days,
-      ceiling: series.summary.ceiling,
+      ceiling: effectiveCeiling,
       grain,
       scale,
       relief,
@@ -355,6 +378,8 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
       focusSlot: activeSlot,
       nowSlot,
       livePulse: pulseRef.current,
+      dayScales: dayScalesRef.current.size > 0 ? dayScalesRef.current : undefined,
+      dayShimmers: dayShimmersRef.current.size > 0 ? dayShimmersRef.current : undefined,
     });
   }, [
     size.w,
@@ -375,35 +400,144 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
     drawFrame();
   }, [drawFrame]);
 
-  // Trigger a bounded live pulse ripple on the current ridge when new messages arrive.
+  // Unified bounded RAF driver for live pulse ripples, reverse-chronological backfill rise animations,
+  // and smooth ceiling easing. Automatically halts at 0% CPU when all animations settle.
   const drawFrameRef = React.useRef(drawFrame);
   drawFrameRef.current = drawFrame;
 
-  const triggerLivePulse = React.useCallback(() => {
-    if (reducedMotionRef.current) return;
-    pulseRef.current = 1;
-    if (pulseRafRef.current) return;
+  const ensureAnimLoop = React.useCallback(() => {
+    if (reducedMotionRef.current || animRafRef.current) return;
     let last = performance.now();
     const step = (ts: number) => {
       const dt = Math.min(0.08, Math.max(0.008, (ts - last) / 1000));
       last = ts;
-      pulseRef.current = Math.max(0, pulseRef.current - dt * 1.65);
-      drawFrameRef.current();
+
+      let keepGoing = false;
+
       if (pulseRef.current > 0.01) {
-        pulseRafRef.current = requestAnimationFrame(step);
+        pulseRef.current = Math.max(0, pulseRef.current - dt * 1.65);
+        if (pulseRef.current > 0.01) keepGoing = true;
+        else pulseRef.current = 0;
+      }
+
+      // Smoothly ease display ceiling toward target ceiling so newly arriving taller weeks breathe cleanly.
+      const targetC = targetCeilingRef.current;
+      if (displayCeilingRef.current <= 0) {
+        displayCeilingRef.current = targetC;
       } else {
-        pulseRef.current = 0;
-        pulseRafRef.current = 0;
+        const diff = targetC - displayCeilingRef.current;
+        if (Math.abs(diff) > Math.max(0.15, targetC * 0.004)) {
+          displayCeilingRef.current += diff * Math.min(1, dt * 8.5);
+          keepGoing = true;
+        } else {
+          displayCeilingRef.current = targetC;
+        }
+      }
+
+      // Advance per-day reverse-chronological surge animations.
+      const anims = dayAnimsRef.current;
+      const scales = dayScalesRef.current;
+      const shimmers = dayShimmersRef.current;
+      if (anims.size > 0) {
+        for (const [dayStart, anim] of anims) {
+          const elapsed = ts - anim.startMs;
+          if (elapsed <= 0) {
+            scales.set(dayStart, anim.fromScale);
+            shimmers.set(dayStart, 0);
+            keepGoing = true;
+            continue;
+          }
+          const t = Math.min(1, elapsed / anim.durationMs);
+          // Crisp exponential ease-out: surges rapidly out of flat baseline, settles cleanly at peak.
+          const eased = 1 - Math.pow(1 - t, 3.2);
+          const curScale = anim.fromScale + (1 - anim.fromScale) * eased;
+          if (t >= 1) {
+            anims.delete(dayStart);
+            scales.delete(dayStart);
+            shimmers.delete(dayStart);
+          } else {
+            scales.set(dayStart, curScale);
+            // Warm highlight flash peaks near arrival and fades smoothly to crisp monochrome ink.
+            shimmers.set(dayStart, Math.sin(t * Math.PI) * (1 - t * 0.45));
+            keepGoing = true;
+          }
+        }
+      }
+
+      drawFrameRef.current();
+
+      if (keepGoing) {
+        animRafRef.current = requestAnimationFrame(step);
+      } else {
+        animRafRef.current = 0;
       }
     };
-    pulseRafRef.current = requestAnimationFrame(step);
+    animRafRef.current = requestAnimationFrame(step);
   }, []);
+
+  // Detect newly-arriving backfill days (or v6->v7 5m upgrades) and queue reverse-chronological rise waves.
+  React.useEffect(() => {
+    const known = knownDaysRef.current;
+    // If history was cleared (e.g. cache clear or community switch), reset tracking.
+    if (historyDays.length === 0) {
+      known.clear();
+      dayAnimsRef.current.clear();
+      dayScalesRef.current.clear();
+      dayShimmersRef.current.clear();
+      displayCeilingRef.current = 0;
+      return;
+    }
+
+    const newlyArrived: { start: number; fromScale: number }[] = [];
+    for (const d of historyDays) {
+      const hasFine = Boolean(d.human5m && d.human5m.length === FINE_SLOTS);
+      const prev = known.get(d.start);
+      if (prev === undefined) {
+        known.set(d.start, hasFine);
+        if (!reducedMotionRef.current) {
+          newlyArrived.push({ start: d.start, fromScale: 0 });
+        }
+      } else if (!prev && hasFine) {
+        known.set(d.start, true);
+        if (!reducedMotionRef.current) {
+          newlyArrived.push({ start: d.start, fromScale: 0.35 });
+        }
+      }
+    }
+
+    if (newlyArrived.length > 0) {
+      // Stagger newest -> oldest so simultaneous worker arrivals ripple cleanly in reverse chronological order.
+      newlyArrived.sort((a, b) => b.start - a.start);
+      const nowMs = performance.now();
+      for (let i = 0; i < newlyArrived.length; i++) {
+        const item = newlyArrived[i];
+        dayAnimsRef.current.set(item.start, {
+          startMs: nowMs + i * 28,
+          fromScale: item.fromScale,
+          durationMs: 560,
+        });
+        dayScalesRef.current.set(item.start, item.fromScale);
+      }
+      ensureAnimLoop();
+    } else if (
+      !reducedMotionRef.current &&
+      Math.abs(targetCeilingRef.current - displayCeilingRef.current) > 0.5
+    ) {
+      ensureAnimLoop();
+    }
+  }, [historyDays, ensureAnimLoop]);
+
+  const triggerLivePulse = React.useCallback(() => {
+    if (reducedMotionRef.current) return;
+    pulseRef.current = 1;
+    ensureAnimLoop();
+  }, [ensureAnimLoop]);
 
   React.useEffect(() => {
     return () => {
-      if (pulseRafRef.current) {
-        cancelAnimationFrame(pulseRafRef.current);
-        pulseRafRef.current = 0;
+      if (animRafRef.current) {
+        cancelAnimationFrame(animRafRef.current);
+        animRafRef.current = 0;
       }
     };
   }, []);
@@ -653,7 +787,9 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
           </span>
           {isLoadingHistory && (
             <span className="bv-pul-status">
-              indexing {progress.daysDone}/{Math.max(progress.daysDone, progress.daysWanted)}d…
+              {progress.probing
+                ? "probing history…"
+                : `backfilling ${progress.daysDone}/${Math.max(progress.daysDone, progress.daysWanted)}d…`}
             </span>
           )}
           {progress.phase === "failed" && progress.error && (
@@ -674,7 +810,13 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
           <div className="bv-pul-insp-slot">
             <span className="bv-pul-insp-time">{formatSlotRange(activeSlot, grain, focusedRow.start)}</span>
             <span className="bv-pul-insp-counts">
-              <strong>{slotCountValue.toLocaleString()}</strong> msgs
+              {focusedRow.isPending ? (
+                <span>backfilling…</span>
+              ) : (
+                <>
+                  <strong>{slotCountValue.toLocaleString()}</strong> msgs
+                </>
+              )}
             </span>
           </div>
           <div className="bv-pul-insp-day">

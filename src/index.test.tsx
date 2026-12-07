@@ -2825,6 +2825,22 @@ describe("xyz.block.buzz-vizz", () => {
     expect(sWeek.summary.grain).toBe("week");
     expect(sWeek.summary.rowCount).toBe(sWeek.days.length);
 
+    // Scaffolding with earliestStartSec creates flat pending baseline rows back to the earliest probed date
+    const earliestProbed = midnight(nowSec, 90);
+    const sScaffold = buildPulsarSeries({
+      historyDays: [],
+      todayRow,
+      earliestStartSec: earliestProbed,
+      nowSec,
+      grain: "week",
+      windowCount: 0,
+      order: "newest-front",
+    });
+    expect(sScaffold.days.length).toBeGreaterThanOrEqual(13);
+    expect(sScaffold.days[0].isPending).toBe(true);
+    expect(sScaffold.days[sScaffold.days.length - 1].isCurrent).toBe(true);
+    expect(sScaffold.days[sScaffold.days.length - 1].isPending).toBe(false);
+
     // Day grain: 288 five-minute buckets, slice to 30d window and flip order
     const s30 = buildPulsarSeries({
       historyDays,
@@ -2864,17 +2880,19 @@ describe("xyz.block.buzz-vizz", () => {
       width: 900,
       height: 680,
       dpr: 2,
-      days: sWeek.days,
-      ceiling: sWeek.summary.ceiling,
+      days: sScaffold.days,
+      ceiling: sScaffold.summary.ceiling,
       grain: "week",
       scale: "linear",
       relief: 4.6,
       light: false,
       compact: false,
-      focusIndex: sWeek.days.length - 1,
+      focusIndex: sScaffold.days.length - 1,
       focusSlot: 5 * DAY_SLOTS + 169,
       nowSlot: 5 * DAY_SLOTS + 169,
       livePulse: 0.6,
+      dayScales: new Map([[todayStart, 0.55]]),
+      dayShimmers: new Map([[todayStart, 0.7]]),
     });
     expect(weekLayout.plotRight).toBeGreaterThan(weekLayout.plotLeft);
 

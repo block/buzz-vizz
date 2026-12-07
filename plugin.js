@@ -1580,22 +1580,78 @@ var History = class {
 		this.ensureCache();
 		return [...this.days.values()].sort((a, b) => a.start - b.start);
 	}
+	/**
+	* Fast binary-search probe for the earliest day with kind 9 history (within MAX_DAYS).
+	* Takes 1 query if history spans >= MAX_DAYS, or at most ~8 tiny `limit: 1` queries otherwise.
+	*/
+	async probeEarliestDay(now, signal) {
+		const today = midnight(now);
+		const oldestIdx = 179;
+		const oldestStart = midnight(now, oldestIdx);
+		const hasEventAtOrBefore = async (untilSec) => {
+			const got = await queryEvents({
+				kinds: [9],
+				until: untilSec,
+				limit: 1
+			}, {
+				timeoutMs: 12e3,
+				signal
+			});
+			let earliest = 1e400;
+			for (const e of got) if (e.kind === 9 && e.created_at <= untilSec && e.created_at < earliest) earliest = e.created_at;
+			return Number.isFinite(earliest) ? earliest : null;
+		};
+		try {
+			const hitOldest = await hasEventAtOrBefore(midnight(now, 178) - 1);
+			if (signal.aborted) return null;
+			if (hitOldest !== null) return oldestStart;
+			let lo = 0;
+			let hi = oldestIdx;
+			let bestStart = null;
+			while (hi - lo > 1) {
+				if (signal.aborted) return null;
+				const mid = Math.floor((lo + hi) / 2);
+				const foundTs = await hasEventAtOrBefore(midnight(now, mid - 1) - 1);
+				if (signal.aborted) return null;
+				if (foundTs !== null) {
+					const foundStart = Math.max(oldestStart, midnight(foundTs));
+					bestStart = bestStart === null ? foundStart : Math.min(bestStart, foundStart);
+					lo = Math.min(hi - 1, Math.max(mid, Math.round((today - foundStart) / 86400)));
+				} else hi = mid;
+			}
+			return bestStart ?? today;
+		} catch (err) {
+			if (signal.aborted) return null;
+			return null;
+		}
+	}
 	async run(epoch, signal, scopeKey) {
 		const isStale = () => epoch !== this.runEpoch || signal.aborted;
 		const p = this.progress;
 		const now = Math.floor(Date.now() / 1e3);
 		const today = midnight(now);
 		p.phase = "loading";
+		p.probing = false;
 		p.error = null;
 		p.daysDone = 0;
-		const want = [];
-		for (let i = 1; i < MAX_DAYS; i++) {
-			const start = midnight(now, i);
-			if (this.first != null && start < this.first) break;
-			if (!(midnight(start + 86400 + 7200) + SETTLE < now) || !this.cached.has(start)) want.push(start);
-		}
+		const buildWantList = () => {
+			const list = [];
+			for (let i = 1; i < MAX_DAYS; i++) {
+				const start = midnight(now, i);
+				if (this.first != null && start < this.first) break;
+				if (!(midnight(start + 86400 + 7200) + SETTLE < now) || !this.cached.has(start)) list.push(start);
+			}
+			return list;
+		};
+		let want = buildWantList();
 		p.daysWanted = want.length;
+		p.first = this.first;
 		this.emit();
+		if (this.first != null && want.length === 0) {
+			p.phase = "done";
+			this.emit();
+			return;
+		}
 		let probeErr = null;
 		for (let i = 0;; i++) {
 			if (isStale()) return;
@@ -1630,51 +1686,91 @@ var History = class {
 			}
 			await sleep(1500, signal);
 		}
-		let empties = 0;
-		let consecutiveFailed = 0;
-		for (const start of want) {
+		if (this.first == null) {
+			p.probing = true;
+			this.emit();
+			const discovered = await this.probeEarliestDay(now, signal);
 			if (isStale()) return;
-			const end = midnight(start + 86400 + 7200);
-			let row = null;
-			let lastErr = null;
-			for (let attempt = 0; attempt < 4 && !row; attempt++) {
-				if (isStale()) return;
-				if (attempt) await sleep(2e3 * attempt, signal);
-				if (isStale()) return;
-				try {
-					row = await this.fetchDay(start, end, signal, scopeKey);
-				} catch (err) {
-					if (isStale()) return;
-					lastErr = err instanceof Error ? err.message : String(err);
-				}
+			p.probing = false;
+			if (discovered != null) {
+				this.first = discovered;
+				p.first = discovered;
+				want = buildWantList();
+				p.daysWanted = want.length;
 			}
-			if (isStale()) return;
-			if (!row) {
-				p.error = lastErr;
-				consecutiveFailed++;
-				if (consecutiveFailed >= 10) break;
-				await sleep(Math.min(15e3, 2e3 * consecutiveFailed), signal);
-				continue;
-			}
-			consecutiveFailed = 0;
-			p.error = null;
-			this.days.set(start, row);
-			if (end + SETTLE < now) this.cached.set(start, row);
-			p.daysDone++;
-			if (row.total === 0 && start < today - 86400) {
-				if (++empties >= EMPTY_STOP && this.first == null) {
-					const nonEmpty = [...this.days.values()].filter((d) => d.total > 0).map((d) => d.start);
-					this.first = nonEmpty.length ? Math.min(...nonEmpty) : today;
-					break;
-				}
-			} else empties = 0;
-			this.save(scopeKey ?? getCurrentCommunityScopeKey());
 			this.emit();
 		}
+		if (want.length === 0) {
+			this.save(scopeKey ?? getCurrentCommunityScopeKey());
+			p.phase = "done";
+			this.emit();
+			return;
+		}
+		const concurrency = isFirehoseLive() ? 4 : 2;
+		let nextIdx = 0;
+		let consecutiveFailed = 0;
+		let abortedTooManyFailures = false;
+		let dirtySinceSave = 0;
+		let lastSaveMs = Date.now();
+		let consecutiveEmpties = 0;
+		const worker = async () => {
+			while (!isStale() && !abortedTooManyFailures) {
+				const idx = nextIdx++;
+				if (idx >= want.length) break;
+				const start = want[idx];
+				const end = midnight(start + 86400 + 7200);
+				let row = null;
+				let lastErr = null;
+				for (let attempt = 0; attempt < 3 && !row; attempt++) {
+					if (isStale()) return;
+					if (attempt) await sleep(1500 * attempt, signal);
+					if (isStale()) return;
+					try {
+						row = await this.fetchDay(start, end, signal, scopeKey);
+					} catch (err) {
+						if (isStale()) return;
+						lastErr = err instanceof Error ? err.message : String(err);
+					}
+				}
+				if (isStale()) return;
+				if (!row) {
+					p.error = lastErr;
+					consecutiveFailed++;
+					if (consecutiveFailed >= 10) {
+						abortedTooManyFailures = true;
+						break;
+					}
+					await sleep(Math.min(1e4, 1500 * consecutiveFailed), signal);
+					continue;
+				}
+				consecutiveFailed = 0;
+				p.error = null;
+				this.days.set(start, row);
+				if (end + SETTLE < now) this.cached.set(start, row);
+				p.daysDone++;
+				dirtySinceSave++;
+				if (this.first == null && row.total === 0 && start < today - 86400) {
+					if (++consecutiveEmpties >= EMPTY_STOP) {
+						const nonEmpty = [...this.days.values()].filter((d) => d.total > 0).map((d) => d.start);
+						this.first = nonEmpty.length ? Math.min(...nonEmpty) : today;
+						nextIdx = want.length;
+					}
+				} else if (row.total > 0) consecutiveEmpties = 0;
+				const nowMs = Date.now();
+				if (dirtySinceSave >= 6 || nowMs - lastSaveMs >= 1500) {
+					dirtySinceSave = 0;
+					lastSaveMs = nowMs;
+					this.save(scopeKey ?? getCurrentCommunityScopeKey());
+				}
+				this.emit();
+			}
+		};
+		await Promise.all(Array.from({ length: Math.min(concurrency, want.length) }, () => worker()));
 		if (isStale()) return;
 		this.save(scopeKey ?? getCurrentCommunityScopeKey());
 		p.first = this.first;
-		p.phase = consecutiveFailed >= 10 ? "failed" : "done";
+		p.probing = false;
+		p.phase = abortedTooManyFailures ? "failed" : "done";
 		this.emit();
 	}
 	async fetchSlice(dayStart, dayEnd, sliceStart, sliceEnd, s, signal) {
@@ -1787,7 +1883,46 @@ var History = class {
 		} catch (err) {
 			if (signal.aborted) throw err;
 		}
-		const SLICES = 4;
+		if (isFirehoseLive()) {
+			const events = await queryEventsPaged({
+				kinds: [9],
+				since: start,
+				until: end - 1
+			}, {
+				maxEvents: 5e4,
+				timeoutMs: 45e3,
+				signal
+			});
+			if (signal.aborted) throw new Error("Aborted");
+			const human5m = /* @__PURE__ */ new Uint16Array(288);
+			const agent5m = /* @__PURE__ */ new Uint16Array(288);
+			const humans = /* @__PURE__ */ new Set();
+			const agents = /* @__PURE__ */ new Set();
+			const seen = /* @__PURE__ */ new Set();
+			const span5m = (end - start) / 288;
+			let total = 0;
+			for (const e of events) {
+				if (e.kind !== 9 || seen.has(e.id)) continue;
+				if (e.created_at < start || e.created_at >= end) continue;
+				seen.add(e.id);
+				const slot5m = Math.min(287, Math.max(0, Math.floor((e.created_at - start) / span5m)));
+				const a = isAgentEvent(e) || !!peekProfile(e.pubkey)?.bot;
+				(a ? agent5m : human5m)[slot5m] = Math.min(65535, (a ? agent5m : human5m)[slot5m] + 1);
+				(a ? agents : humans).add(tag(e.pubkey, s));
+				total++;
+			}
+			return {
+				start,
+				human: downsample5mTo15m(human5m),
+				agent: downsample5mTo15m(agent5m),
+				human5m,
+				agent5m,
+				total,
+				humans: [...humans],
+				agents: [...agents]
+			};
+		}
+		const SLICES = 2;
 		const step = Math.ceil((end - start) / SLICES);
 		const slices = await Promise.all(Array.from({ length: SLICES }, (_, i) => {
 			const s0 = start + i * step;
@@ -18726,10 +18861,18 @@ function getDayCombined5m(row) {
 	}
 	return out;
 }
+/** Advance a local midnight Unix timestamp by `deltaDays` calendar days (DST-safe). */
+function addLocalDays(midnightSec, deltaDays) {
+	const d = /* @__PURE__ */ new Date(midnightSec * 1e3);
+	d.setHours(0, 0, 0, 0);
+	d.setDate(d.getDate() + deltaDays);
+	return Math.floor(d.getTime() / 1e3);
+}
 /**
 * Merge historical `dayHistory` rows with an optional live Today row, aggregate into either
 * Sunday-anchored calendar weeks (2,016 five-minute buckets) or individual days (288 five-minute buckets),
-* preserve raw jagged 5-minute peaks across all messages, slice to the chosen window, and compute ceiling & summary.
+* optionally scaffold flat pending baselines back to `earliestStartSec`, preserve raw jagged 5-minute peaks
+* across all messages, slice to the chosen window, and compute ceiling & summary.
 */
 function buildPulsarSeries(params) {
 	const grain = params.grain ?? "week";
@@ -18741,52 +18884,104 @@ function buildPulsarSeries(params) {
 	for (const row of params.historyDays) byStart.set(row.start, row);
 	if (params.todayRow) byStart.set(params.todayRow.start, params.todayRow);
 	let sortedDays = [...byStart.values()].sort((a, b) => a.start - b.start);
-	let firstNonEmpty = 0;
-	while (firstNonEmpty < sortedDays.length - 1 && sortedDays[firstNonEmpty].total === 0) firstNonEmpty++;
-	if (firstNonEmpty > 0) sortedDays = sortedDays.slice(firstNonEmpty);
+	if (params.earliestStartSec == null) {
+		let firstNonEmpty = 0;
+		while (firstNonEmpty < sortedDays.length - 1 && sortedDays[firstNonEmpty].total === 0) firstNonEmpty++;
+		if (firstNonEmpty > 0) sortedDays = sortedDays.slice(firstNonEmpty);
+	}
 	let rawRows;
 	if (grain === "week") {
 		const weeks = /* @__PURE__ */ new Map();
-		for (const dRow of sortedDays) {
-			const ws = weekStartSunday(dRow.start);
+		const ensureWeek = (ws) => {
 			let wk = weeks.get(ws);
 			if (!wk) {
 				wk = {
 					start: ws,
 					counts: new Uint32Array(WEEK_SLOTS),
-					authorSet: /* @__PURE__ */ new Set()
+					authorSet: /* @__PURE__ */ new Set(),
+					dayStarts: Array.from({ length: 7 }, (_, d) => addLocalDays(ws, d)),
+					dayLoaded: [
+						false,
+						false,
+						false,
+						false,
+						false,
+						false,
+						false
+					]
 				};
 				weeks.set(ws, wk);
 			}
+			return wk;
+		};
+		if (typeof params.earliestStartSec === "number" && Number.isFinite(params.earliestStartSec)) {
+			const startWs = weekStartSunday(Math.min(params.earliestStartSec, todayStart));
+			for (let ws = startWs; ws <= thisWeekStart; ws = addLocalDays(ws, 7)) ensureWeek(ws);
+		}
+		for (const dRow of sortedDays) {
+			const wk = ensureWeek(weekStartSunday(dRow.start));
 			const dow = (/* @__PURE__ */ new Date(dRow.start * 1e3)).getDay();
+			wk.dayStarts[dow] = dRow.start;
+			wk.dayLoaded[dow] = true;
 			const fine = getDayCombined5m(dRow);
 			const offset = dow * DAY_SLOTS;
 			for (let s = 0; s < DAY_SLOTS; s++) wk.counts[offset + s] += fine[s];
 			for (const h of dRow.humans) wk.authorSet.add(h);
 			for (const a of dRow.agents) wk.authorSet.add(a);
 		}
-		rawRows = [...weeks.values()].sort((a, b) => a.start - b.start).map((wk) => ({
-			start: wk.start,
-			slotCount: WEEK_SLOTS,
-			isCurrent: wk.start === thisWeekStart,
-			isWeekend: false,
-			weekday: 0,
-			counts: wk.counts,
-			authors: wk.authorSet.size
-		}));
-	} else rawRows = sortedDays.map((row) => {
-		const weekday = (/* @__PURE__ */ new Date(row.start * 1e3)).getDay();
-		const authorSet = /* @__PURE__ */ new Set([...row.humans, ...row.agents]);
-		return {
-			start: row.start,
-			slotCount: DAY_SLOTS,
-			isCurrent: row.start === todayStart,
-			isWeekend: weekday === 0 || weekday === 6,
-			weekday,
-			counts: getDayCombined5m(row),
-			authors: authorSet.size
-		};
-	});
+		rawRows = [...weeks.values()].sort((a, b) => a.start - b.start).map((wk) => {
+			const anyLoaded = wk.dayLoaded.some(Boolean);
+			return {
+				start: wk.start,
+				slotCount: WEEK_SLOTS,
+				isCurrent: wk.start === thisWeekStart,
+				isWeekend: false,
+				isPending: !anyLoaded,
+				dayStarts: wk.dayStarts,
+				dayLoaded: wk.dayLoaded,
+				weekday: 0,
+				counts: wk.counts,
+				authors: wk.authorSet.size
+			};
+		});
+	} else {
+		const dayMap = /* @__PURE__ */ new Map();
+		if (typeof params.earliestStartSec === "number" && Number.isFinite(params.earliestStartSec)) {
+			const firstDay = midnight(Math.min(params.earliestStartSec, todayStart));
+			for (let d = firstDay; d <= todayStart; d = addLocalDays(d, 1)) {
+				const weekday = (/* @__PURE__ */ new Date(d * 1e3)).getDay();
+				dayMap.set(d, {
+					start: d,
+					slotCount: DAY_SLOTS,
+					isCurrent: d === todayStart,
+					isWeekend: weekday === 0 || weekday === 6,
+					isPending: true,
+					dayStarts: [d],
+					dayLoaded: [false],
+					weekday,
+					counts: new Uint32Array(DAY_SLOTS),
+					authors: 0
+				});
+			}
+		}
+		for (const row of sortedDays) {
+			const weekday = (/* @__PURE__ */ new Date(row.start * 1e3)).getDay();
+			const authorSet = /* @__PURE__ */ new Set([...row.humans, ...row.agents]);
+			dayMap.set(row.start, {
+				start: row.start,
+				slotCount: DAY_SLOTS,
+				isCurrent: row.start === todayStart,
+				isWeekend: weekday === 0 || weekday === 6,
+				isPending: false,
+				dayStarts: [row.start],
+				dayLoaded: [true],
+				weekday,
+				counts: getDayCombined5m(row),
+				authors: authorSet.size
+			});
+		}
+		rawRows = [...dayMap.values()].sort((a, b) => a.start - b.start);
+	}
 	if (maxRows > 0 && rawRows.length > maxRows) rawRows = rawRows.slice(rawRows.length - maxRows);
 	let ceiling = 1;
 	let totalMessages = 0;
@@ -18817,6 +19012,9 @@ function buildPulsarSeries(params) {
 			slotCount: row.slotCount,
 			isCurrent: row.isCurrent,
 			isWeekend: row.isWeekend,
+			isPending: row.isPending,
+			dayStarts: row.dayStarts,
+			dayLoaded: row.dayLoaded,
 			weekday: row.weekday,
 			counts: row.counts,
 			total,
@@ -18887,6 +19085,7 @@ var DARK_PALETTE = {
 	bg: "#050506",
 	ink: "rgba(244, 244, 248, 0.94)",
 	inkWeekend: "rgba(244, 244, 248, 0.62)",
+	inkPending: "rgba(244, 244, 248, 0.2)",
 	inkMuted: "rgba(182, 184, 192, 0.72)",
 	inkFaint: "rgba(182, 184, 192, 0.42)",
 	todayInk: "#ffffff",
@@ -18900,6 +19099,7 @@ var LIGHT_PALETTE = {
 	bg: "#f8f7f3",
 	ink: "rgba(20, 20, 22, 0.92)",
 	inkWeekend: "rgba(20, 20, 22, 0.54)",
+	inkPending: "rgba(20, 20, 22, 0.17)",
 	inkMuted: "rgba(68, 70, 76, 0.78)",
 	inkFaint: "rgba(68, 70, 76, 0.44)",
 	todayInk: "#09090b",
@@ -18962,8 +19162,9 @@ function xToSlot(x, layout, slotCount = 288) {
 	const frac = (x - layout.dataLeft) / span;
 	return Math.max(0, Math.min(slotCount - 1, Math.floor(frac * slotCount)));
 }
-/** Build 2D polyline vertices for one row across `[plotLeft .. plotRight]`. */
-function buildRidgePoints(profile, rowIdx, ceiling, scale, layout) {
+/** Build 2D polyline vertices for one row across `[plotLeft .. plotRight]` with per-day rise scaling. */
+function buildRidgePoints(row, rowIdx, ceiling, scale, layout, dayScales) {
+	const profile = row.profile;
 	const slotCount = profile.length;
 	const len = slotCount + 4;
 	const xs = new Float64Array(len);
@@ -18973,13 +19174,19 @@ function buildRidgePoints(profile, rowIdx, ceiling, scale, layout) {
 	const shoulderW = layout.dataLeft - layout.plotLeft;
 	const dataSpan = layout.dataRight - layout.dataLeft;
 	const invSlotCount = 1 / Math.max(1, slotCount);
+	const dayCount = row.dayStarts.length;
+	const dScale = new Float64Array(dayCount);
+	for (let d = 0; d < dayCount; d++) if (!row.dayLoaded[d]) dScale[d] = 0;
+	else if (dayScales) dScale[d] = dayScales.get(row.dayStarts[d]) ?? 1;
+	else dScale[d] = 1;
 	xs[0] = layout.plotLeft;
 	ys[0] = baseY;
 	xs[1] = layout.plotLeft + shoulderW * .65;
 	ys[1] = baseY;
 	for (let q = 0; q < slotCount; q++) {
 		const x = layout.dataLeft + (q + .5) * invSlotCount * dataSpan;
-		const amp = normalizeAmplitude(profile[q], ceiling, scale);
+		const mult = dScale[dayCount > 1 ? Math.min(dayCount - 1, Math.floor(q / DAY_SLOTS)) : 0];
+		const amp = mult > 0 ? normalizeAmplitude(profile[q], ceiling, scale) * mult : 0;
 		xs[q + 2] = x;
 		ys[q + 2] = baseY - amp * peakH;
 	}
@@ -19037,7 +19244,7 @@ function hitTestPulsar(x, y, rows, ceiling, scale, layout) {
 }
 /** Render the pure 2D Unknown Pleasures stacked ridgeline frame. */
 function renderPulsarCanvas(params) {
-	const { ctx, width, height, dpr, days, ceiling, scale, relief, light, compact, focusIndex, focusSlot, nowSlot, livePulse } = params;
+	const { ctx, width, height, dpr, days, ceiling, scale, relief, light, compact, focusIndex, focusSlot, nowSlot, livePulse, dayScales, dayShimmers } = params;
 	const axisSpec = getAxisSpec(params.grain ?? (days[0] && days[0].slotCount > 288 ? "week" : "day"));
 	const slotCount = days[0]?.slotCount ?? axisSpec.slotCount;
 	const palette = light ? LIGHT_PALETTE : DARK_PALETTE;
@@ -19069,12 +19276,17 @@ function renderPulsarCanvas(params) {
 	for (let i = 0; i < days.length; i++) {
 		const day = days[i];
 		const isFocused = focusIndex === i;
-		const geom = buildRidgePoints(day.profile, i, ceiling, scale, layout);
+		const geom = buildRidgePoints(day, i, ceiling, scale, layout, dayScales);
 		if (isFocused) focusedRow = {
 			geom,
 			rowIdx: i,
 			day
 		};
+		let rowShimmer = 0;
+		if (dayShimmers && !day.isPending) for (let d = 0; d < day.dayStarts.length; d++) {
+			const sh = dayShimmers.get(day.dayStarts[d]) ?? 0;
+			if (sh > rowShimmer) rowShimmer = sh;
+		}
 		ctx.save();
 		traceRidgePolyline(ctx, geom.xs, geom.ys, geom.len);
 		closeRidgeToBaseline(ctx, layout, geom.baseY, 1.6);
@@ -19097,6 +19309,9 @@ function renderPulsarCanvas(params) {
 		if (isFocused) {
 			ctx.strokeStyle = palette.accent;
 			ctx.lineWidth = 1.9;
+		} else if (day.isPending) {
+			ctx.strokeStyle = palette.inkPending;
+			ctx.lineWidth = .85;
 		} else if (day.isCurrent) {
 			ctx.strokeStyle = palette.todayInk;
 			ctx.lineWidth = 1.35;
@@ -19105,8 +19320,14 @@ function renderPulsarCanvas(params) {
 			ctx.lineWidth = day.isWeekend ? .9 : 1.08;
 		}
 		ctx.stroke();
+		if (!isFocused && rowShimmer > .02) {
+			ctx.strokeStyle = palette.accent;
+			ctx.globalAlpha = Math.min(.75, rowShimmer * .72);
+			ctx.lineWidth = 1.08 + rowShimmer * .7;
+			ctx.stroke();
+		}
 		ctx.restore();
-		if (day.isWeekend && !isFocused) {
+		if (day.isWeekend && !isFocused && !day.isPending) {
 			ctx.save();
 			ctx.fillStyle = palette.inkMuted;
 			ctx.beginPath();
@@ -19119,7 +19340,7 @@ function renderPulsarCanvas(params) {
 			ctx.font = `${isFocused || day.isCurrent ? "600 " : "400 "}${labelFontSize}px ${monoFont}`;
 			ctx.textAlign = "right";
 			ctx.textBaseline = "middle";
-			ctx.fillStyle = isFocused ? palette.accent : day.isCurrent ? palette.todayInk : palette.inkMuted;
+			ctx.fillStyle = isFocused ? palette.accent : day.isPending ? palette.inkFaint : day.isCurrent ? palette.todayInk : palette.inkMuted;
 			ctx.fillText(day.labelShort, layout.labelRightX, geom.baseY);
 			ctx.restore();
 		}
@@ -19311,8 +19532,14 @@ function PulsarVignette({ observer, compact = false, onControls }) {
 	const unclickSuppressIdxRef = React.useRef(null);
 	const prefersReduced = typeof window !== "undefined" && Boolean(window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches);
 	const pulseRef = React.useRef(0);
-	const pulseRafRef = React.useRef(0);
+	const animRafRef = React.useRef(0);
 	const reducedMotionRef = React.useRef(prefersReduced);
+	const knownDaysRef = React.useRef(new Map(dayHistory.list().map((d) => [d.start, Boolean(d.human5m && d.human5m.length === 288)])));
+	const dayAnimsRef = React.useRef(/* @__PURE__ */ new Map());
+	const dayScalesRef = React.useRef(/* @__PURE__ */ new Map());
+	const dayShimmersRef = React.useRef(/* @__PURE__ */ new Map());
+	const displayCeilingRef = React.useRef(0);
+	const targetCeilingRef = React.useRef(1);
 	const todayAccRef = React.useRef(null);
 	const selectGrain = React.useCallback((next) => {
 		setGrain((cur) => {
@@ -19466,16 +19693,20 @@ function PulsarVignette({ observer, compact = false, onControls }) {
 	const series = React.useMemo(() => buildPulsarSeries({
 		historyDays,
 		todayRow,
+		earliestStartSec: progress.first,
 		grain,
 		windowCount,
 		order
 	}), [
 		historyDays,
 		todayRow,
+		progress.first,
 		grain,
 		windowCount,
 		order
 	]);
+	targetCeilingRef.current = series.summary.ceiling;
+	if (displayCeilingRef.current <= 0 || reducedMotionRef.current) displayCeilingRef.current = series.summary.ceiling;
 	React.useEffect(() => {
 		setPinnedIdx((cur) => cur !== null && cur >= series.days.length ? null : cur);
 		setHoverIdx((cur) => cur !== null && cur >= series.days.length ? null : cur);
@@ -19495,13 +19726,14 @@ function PulsarVignette({ observer, compact = false, onControls }) {
 			cv.width = pw;
 			cv.height = ph;
 		}
+		const effectiveCeiling = displayCeilingRef.current > 0 ? displayCeilingRef.current : series.summary.ceiling;
 		layoutRef.current = renderPulsarCanvas({
 			ctx,
 			width: size.w,
 			height: size.h,
 			dpr,
 			days: series.days,
-			ceiling: series.summary.ceiling,
+			ceiling: effectiveCeiling,
 			grain,
 			scale,
 			relief,
@@ -19510,7 +19742,9 @@ function PulsarVignette({ observer, compact = false, onControls }) {
 			focusIndex: activeIndex,
 			focusSlot: activeSlot,
 			nowSlot,
-			livePulse: pulseRef.current
+			livePulse: pulseRef.current,
+			dayScales: dayScalesRef.current.size > 0 ? dayScalesRef.current : void 0,
+			dayShimmers: dayShimmersRef.current.size > 0 ? dayShimmersRef.current : void 0
 		});
 	}, [
 		size.w,
@@ -19531,29 +19765,110 @@ function PulsarVignette({ observer, compact = false, onControls }) {
 	}, [drawFrame]);
 	const drawFrameRef = React.useRef(drawFrame);
 	drawFrameRef.current = drawFrame;
-	const triggerLivePulse = React.useCallback(() => {
-		if (reducedMotionRef.current) return;
-		pulseRef.current = 1;
-		if (pulseRafRef.current) return;
+	const ensureAnimLoop = React.useCallback(() => {
+		if (reducedMotionRef.current || animRafRef.current) return;
 		let last = performance.now();
 		const step = (ts) => {
 			const dt = Math.min(.08, Math.max(.008, (ts - last) / 1e3));
 			last = ts;
-			pulseRef.current = Math.max(0, pulseRef.current - dt * 1.65);
-			drawFrameRef.current();
-			if (pulseRef.current > .01) pulseRafRef.current = requestAnimationFrame(step);
-			else {
-				pulseRef.current = 0;
-				pulseRafRef.current = 0;
+			let keepGoing = false;
+			if (pulseRef.current > .01) {
+				pulseRef.current = Math.max(0, pulseRef.current - dt * 1.65);
+				if (pulseRef.current > .01) keepGoing = true;
+				else pulseRef.current = 0;
 			}
+			const targetC = targetCeilingRef.current;
+			if (displayCeilingRef.current <= 0) displayCeilingRef.current = targetC;
+			else {
+				const diff = targetC - displayCeilingRef.current;
+				if (Math.abs(diff) > Math.max(.15, targetC * .004)) {
+					displayCeilingRef.current += diff * Math.min(1, dt * 8.5);
+					keepGoing = true;
+				} else displayCeilingRef.current = targetC;
+			}
+			const anims = dayAnimsRef.current;
+			const scales = dayScalesRef.current;
+			const shimmers = dayShimmersRef.current;
+			if (anims.size > 0) for (const [dayStart, anim] of anims) {
+				const elapsed = ts - anim.startMs;
+				if (elapsed <= 0) {
+					scales.set(dayStart, anim.fromScale);
+					shimmers.set(dayStart, 0);
+					keepGoing = true;
+					continue;
+				}
+				const t = Math.min(1, elapsed / anim.durationMs);
+				const eased = 1 - Math.pow(1 - t, 3.2);
+				const curScale = anim.fromScale + (1 - anim.fromScale) * eased;
+				if (t >= 1) {
+					anims.delete(dayStart);
+					scales.delete(dayStart);
+					shimmers.delete(dayStart);
+				} else {
+					scales.set(dayStart, curScale);
+					shimmers.set(dayStart, Math.sin(t * Math.PI) * (1 - t * .45));
+					keepGoing = true;
+				}
+			}
+			drawFrameRef.current();
+			if (keepGoing) animRafRef.current = requestAnimationFrame(step);
+			else animRafRef.current = 0;
 		};
-		pulseRafRef.current = requestAnimationFrame(step);
+		animRafRef.current = requestAnimationFrame(step);
 	}, []);
 	React.useEffect(() => {
+		const known = knownDaysRef.current;
+		if (historyDays.length === 0) {
+			known.clear();
+			dayAnimsRef.current.clear();
+			dayScalesRef.current.clear();
+			dayShimmersRef.current.clear();
+			displayCeilingRef.current = 0;
+			return;
+		}
+		const newlyArrived = [];
+		for (const d of historyDays) {
+			const hasFine = Boolean(d.human5m && d.human5m.length === 288);
+			const prev = known.get(d.start);
+			if (prev === void 0) {
+				known.set(d.start, hasFine);
+				if (!reducedMotionRef.current) newlyArrived.push({
+					start: d.start,
+					fromScale: 0
+				});
+			} else if (!prev && hasFine) {
+				known.set(d.start, true);
+				if (!reducedMotionRef.current) newlyArrived.push({
+					start: d.start,
+					fromScale: .35
+				});
+			}
+		}
+		if (newlyArrived.length > 0) {
+			newlyArrived.sort((a, b) => b.start - a.start);
+			const nowMs = performance.now();
+			for (let i = 0; i < newlyArrived.length; i++) {
+				const item = newlyArrived[i];
+				dayAnimsRef.current.set(item.start, {
+					startMs: nowMs + i * 28,
+					fromScale: item.fromScale,
+					durationMs: 560
+				});
+				dayScalesRef.current.set(item.start, item.fromScale);
+			}
+			ensureAnimLoop();
+		} else if (!reducedMotionRef.current && Math.abs(targetCeilingRef.current - displayCeilingRef.current) > .5) ensureAnimLoop();
+	}, [historyDays, ensureAnimLoop]);
+	const triggerLivePulse = React.useCallback(() => {
+		if (reducedMotionRef.current) return;
+		pulseRef.current = 1;
+		ensureAnimLoop();
+	}, [ensureAnimLoop]);
+	React.useEffect(() => {
 		return () => {
-			if (pulseRafRef.current) {
-				cancelAnimationFrame(pulseRafRef.current);
-				pulseRafRef.current = 0;
+			if (animRafRef.current) {
+				cancelAnimationFrame(animRafRef.current);
+				animRafRef.current = 0;
 			}
 		};
 	}, []);
@@ -19762,10 +20077,10 @@ function PulsarVignette({ observer, compact = false, onControls }) {
 	}), /* @__PURE__ */ React.createElement("div", {
 		className: "bv-pul-header",
 		"aria-live": "off"
-	}, /* @__PURE__ */ React.createElement("div", { className: "bv-pul-title-row" }, /* @__PURE__ */ React.createElement("span", { className: "bv-pul-kicker" }, "PULSAR"), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-meta" }, series.summary.dateRangeLabel), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-meta" }, /* @__PURE__ */ React.createElement("strong", null, series.summary.rowCount), " ", unitLabel), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-meta" }, /* @__PURE__ */ React.createElement("strong", null, series.summary.totalMessages.toLocaleString()), " msgs"), isLoadingHistory && /* @__PURE__ */ React.createElement("span", { className: "bv-pul-status" }, "indexing ", progress.daysDone, "/", Math.max(progress.daysDone, progress.daysWanted), "d…"), progress.phase === "failed" && progress.error && /* @__PURE__ */ React.createElement("span", { className: "bv-pul-status err" }, progress.error))), focusedRow && activeSlot !== null ? /* @__PURE__ */ React.createElement("aside", {
+	}, /* @__PURE__ */ React.createElement("div", { className: "bv-pul-title-row" }, /* @__PURE__ */ React.createElement("span", { className: "bv-pul-kicker" }, "PULSAR"), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-meta" }, series.summary.dateRangeLabel), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-meta" }, /* @__PURE__ */ React.createElement("strong", null, series.summary.rowCount), " ", unitLabel), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-meta" }, /* @__PURE__ */ React.createElement("strong", null, series.summary.totalMessages.toLocaleString()), " msgs"), isLoadingHistory && /* @__PURE__ */ React.createElement("span", { className: "bv-pul-status" }, progress.probing ? "probing history…" : `backfilling ${progress.daysDone}/${Math.max(progress.daysDone, progress.daysWanted)}d…`), progress.phase === "failed" && progress.error && /* @__PURE__ */ React.createElement("span", { className: "bv-pul-status err" }, progress.error))), focusedRow && activeSlot !== null ? /* @__PURE__ */ React.createElement("aside", {
 		className: "bv-pul-inspector",
 		"aria-label": grain === "week" ? "Selected week details" : "Selected day details"
-	}, /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-top" }, /* @__PURE__ */ React.createElement("strong", { className: "bv-pul-insp-date" }, focusedRow.labelFull), pinnedIdx === activeIndex && /* @__PURE__ */ React.createElement("span", { className: "bv-pul-insp-pin" }, "PINNED · CLICK TO UNPIN")), /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-slot" }, /* @__PURE__ */ React.createElement("span", { className: "bv-pul-insp-time" }, formatSlotRange(activeSlot, grain, focusedRow.start)), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-insp-counts" }, /* @__PURE__ */ React.createElement("strong", null, slotCountValue.toLocaleString()), " msgs")), /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-day" }, /* @__PURE__ */ React.createElement("span", null, grain === "week" ? "Week" : "Day", ": ", /* @__PURE__ */ React.createElement("strong", null, focusedRow.total.toLocaleString()), " msgs"), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-sep" }, "·"), /* @__PURE__ */ React.createElement("span", null, "Peak ", /* @__PURE__ */ React.createElement("strong", null, focusedRow.peakCount.toLocaleString()), " at", " ", formatSlotTime(focusedRow.peakSlot, grain)), focusedRow.authors > 0 && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("span", { className: "bv-pul-sep" }, "·"), /* @__PURE__ */ React.createElement("span", null, focusedRow.authors, " active")))) : !compact && series.days.length > 0 && /* @__PURE__ */ React.createElement("div", {
+	}, /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-top" }, /* @__PURE__ */ React.createElement("strong", { className: "bv-pul-insp-date" }, focusedRow.labelFull), pinnedIdx === activeIndex && /* @__PURE__ */ React.createElement("span", { className: "bv-pul-insp-pin" }, "PINNED · CLICK TO UNPIN")), /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-slot" }, /* @__PURE__ */ React.createElement("span", { className: "bv-pul-insp-time" }, formatSlotRange(activeSlot, grain, focusedRow.start)), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-insp-counts" }, focusedRow.isPending ? /* @__PURE__ */ React.createElement("span", null, "backfilling…") : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("strong", null, slotCountValue.toLocaleString()), " msgs"))), /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-day" }, /* @__PURE__ */ React.createElement("span", null, grain === "week" ? "Week" : "Day", ": ", /* @__PURE__ */ React.createElement("strong", null, focusedRow.total.toLocaleString()), " msgs"), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-sep" }, "·"), /* @__PURE__ */ React.createElement("span", null, "Peak ", /* @__PURE__ */ React.createElement("strong", null, focusedRow.peakCount.toLocaleString()), " at", " ", formatSlotTime(focusedRow.peakSlot, grain)), focusedRow.authors > 0 && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("span", { className: "bv-pul-sep" }, "·"), /* @__PURE__ */ React.createElement("span", null, focusedRow.authors, " active")))) : !compact && series.days.length > 0 && /* @__PURE__ */ React.createElement("div", {
 		className: "bv-pul-hint",
 		"aria-hidden": "true"
 	}, "Hover ridge · Click to pin / unpin"), isEmpty && /* @__PURE__ */ React.createElement("div", {

@@ -9,6 +9,7 @@ import {
   MAX_READ_LIMIT,
   peekProfile,
   queryEvents,
+  queryEventsPaged,
   subscribeFirehoseState,
 } from "./relay-bridge";
 import { midnight } from "./art-drafting-lib";
@@ -36,7 +37,14 @@ export type DayRow = {
   humans: number[];
   agents: number[];
 };
-export type HistoryProgress = { phase: "idle" | "loading" | "done" | "failed"; daysDone: number; daysWanted: number; first: number | null; error?: string | null };
+export type HistoryProgress = {
+  phase: "idle" | "loading" | "done" | "failed";
+  probing?: boolean;
+  daysDone: number;
+  daysWanted: number;
+  first: number | null;
+  error?: string | null;
+};
 
 const LEGACY_CACHE = "buzz-vizz:drafting-days:v5";
 const PREV_CACHE_PREFIX = "buzz-vizz:drafting-days:v6:";
@@ -280,25 +288,96 @@ class History {
     return [...this.days.values()].sort((a, b) => a.start - b.start);
   }
 
+  /**
+   * Fast binary-search probe for the earliest day with kind 9 history (within MAX_DAYS).
+   * Takes 1 query if history spans >= MAX_DAYS, or at most ~8 tiny `limit: 1` queries otherwise.
+   */
+  private async probeEarliestDay(now: number, signal: AbortSignal): Promise<number | null> {
+    const today = midnight(now);
+    const oldestIdx = MAX_DAYS - 1;
+    const oldestStart = midnight(now, oldestIdx);
+
+    const hasEventAtOrBefore = async (untilSec: number): Promise<number | null> => {
+      const got = await queryEvents(
+        { kinds: [9], until: untilSec, limit: 1 },
+        { timeoutMs: 12_000, signal },
+      );
+      let earliest = Infinity;
+      for (const e of got) {
+        if (e.kind === 9 && e.created_at <= untilSec && e.created_at < earliest) {
+          earliest = e.created_at;
+        }
+      }
+      return Number.isFinite(earliest) ? earliest : null;
+    };
+
+    try {
+      // Shortcut: if any event exists on or before MAX_DAYS-1 ago, we're done in 1 query.
+      const oldestEnd = midnight(now, oldestIdx - 1) - 1;
+      const hitOldest = await hasEventAtOrBefore(oldestEnd);
+      if (signal.aborted) return null;
+      if (hitOldest !== null) return oldestStart;
+
+      // Binary search day index in [0, oldestIdx] where hi has NO events at or before day hi.
+      let lo = 0;
+      let hi = oldestIdx;
+      let bestStart: number | null = null;
+
+      while (hi - lo > 1) {
+        if (signal.aborted) return null;
+        const mid = Math.floor((lo + hi) / 2);
+        const dayEnd = midnight(now, mid - 1) - 1;
+        const foundTs = await hasEventAtOrBefore(dayEnd);
+        if (signal.aborted) return null;
+        if (foundTs !== null) {
+          const foundStart = Math.max(oldestStart, midnight(foundTs));
+          bestStart = bestStart === null ? foundStart : Math.min(bestStart, foundStart);
+          const foundDaysAgo = Math.min(hi - 1, Math.max(mid, Math.round((today - foundStart) / 86400)));
+          lo = foundDaysAgo;
+        } else {
+          hi = mid;
+        }
+      }
+      return bestStart ?? today;
+    } catch (err) {
+      if (signal.aborted) return null;
+      // Non-fatal: fall back to full sequential scan if probe fails.
+      return null;
+    }
+  }
+
   private async run(epoch: number, signal: AbortSignal, scopeKey: string | null) {
     const isStale = () => epoch !== this.runEpoch || signal.aborted;
     const p = this.progress;
     const now = Math.floor(Date.now() / 1000);
     const today = midnight(now);
     p.phase = "loading";
+    p.probing = false;
     p.error = null;
     p.daysDone = 0;
-    const want: number[] = [];
-    // Fetch completed days (starting with yesterday, i = 1) before today so
-    // Coronagraph renders as soon as the very first whole day lands.
-    for (let i = 1; i < MAX_DAYS; i++) {
-      const start = midnight(now, i);
-      if (this.first != null && start < this.first) break;
-      const settled = midnight(start + 86400 + 7200) + SETTLE < now;
-      if (!settled || !this.cached.has(start)) want.push(start);
-    }
+
+    const buildWantList = (): number[] => {
+      const list: number[] = [];
+      for (let i = 1; i < MAX_DAYS; i++) {
+        const start = midnight(now, i);
+        if (this.first != null && start < this.first) break;
+        const settled = midnight(start + 86400 + 7200) + SETTLE < now;
+        if (!settled || !this.cached.has(start)) list.push(start);
+      }
+      return list;
+    };
+
+    let want = buildWantList();
     p.daysWanted = want.length;
+    p.first = this.first;
     this.emit();
+
+    // Fast path: everything back to known `first` is already cached in v7.
+    if (this.first != null && want.length === 0) {
+      p.phase = "done";
+      this.emit();
+      return;
+    }
 
     // Wait for either the Firehose WebSocket or Buzz's relay session to be ready.
     let probeErr: string | null = null;
@@ -331,51 +410,105 @@ class History {
       await sleep(1500, signal);
     }
 
-    let empties = 0;
-    let consecutiveFailed = 0;
-    for (const start of want) {
+    // Discover the exact earliest day on the relay first (~1-8 tiny limit:1 queries) so Pulsar
+    // can immediately draw the full flat-baseline scaffold and we skip scanning empty history.
+    if (this.first == null) {
+      p.probing = true;
+      this.emit();
+      const discovered = await this.probeEarliestDay(now, signal);
       if (isStale()) return;
-      const end = midnight(start + 86400 + 7200);
-      let row: DayRow | null = null;
-      let lastErr: string | null = null;
-      for (let attempt = 0; attempt < 4 && !row; attempt++) {
-        if (isStale()) return;
-        if (attempt) await sleep(2000 * attempt, signal);
-        if (isStale()) return;
-        try {
-          row = await this.fetchDay(start, end, signal, scopeKey);
-        } catch (err) {
-          if (isStale()) return;
-          lastErr = err instanceof Error ? err.message : String(err);
-        }
+      p.probing = false;
+      if (discovered != null) {
+        this.first = discovered;
+        p.first = discovered;
+        want = buildWantList();
+        p.daysWanted = want.length;
       }
-      if (isStale()) return;
-      if (!row) {
-        p.error = lastErr;
-        consecutiveFailed++;
-        if (consecutiveFailed >= 10) break;
-        await sleep(Math.min(15_000, 2000 * consecutiveFailed), signal);
-        continue;
-      }
-      consecutiveFailed = 0;
-      p.error = null;
-      this.days.set(start, row);
-      if (end + SETTLE < now) this.cached.set(start, row);
-      p.daysDone++;
-      if (row.total === 0 && start < today - 86400) {
-        if (++empties >= EMPTY_STOP && this.first == null) {
-          const nonEmpty = [...this.days.values()].filter((d) => d.total > 0).map((d) => d.start);
-          this.first = nonEmpty.length ? Math.min(...nonEmpty) : today;
-          break;
-        }
-      } else empties = 0;
-      this.save(scopeKey ?? getCurrentCommunityScopeKey());
       this.emit();
     }
+
+    if (want.length === 0) {
+      this.save(scopeKey ?? getCurrentCommunityScopeKey());
+      p.phase = "done";
+      this.emit();
+      return;
+    }
+
+    // Fetch missing days in reverse chronological order (newest -> oldest) with bounded parallelism
+    // and batched localStorage writes so backfill is fast and streams cleanly up the timeline.
+    const concurrency = isFirehoseLive() ? 4 : 2;
+    let nextIdx = 0;
+    let consecutiveFailed = 0;
+    let abortedTooManyFailures = false;
+    let dirtySinceSave = 0;
+    let lastSaveMs = Date.now();
+    let consecutiveEmpties = 0;
+
+    const worker = async () => {
+      while (!isStale() && !abortedTooManyFailures) {
+        const idx = nextIdx++;
+        if (idx >= want.length) break;
+        const start = want[idx];
+        const end = midnight(start + 86400 + 7200);
+        let row: DayRow | null = null;
+        let lastErr: string | null = null;
+        for (let attempt = 0; attempt < 3 && !row; attempt++) {
+          if (isStale()) return;
+          if (attempt) await sleep(1500 * attempt, signal);
+          if (isStale()) return;
+          try {
+            row = await this.fetchDay(start, end, signal, scopeKey);
+          } catch (err) {
+            if (isStale()) return;
+            lastErr = err instanceof Error ? err.message : String(err);
+          }
+        }
+        if (isStale()) return;
+        if (!row) {
+          p.error = lastErr;
+          consecutiveFailed++;
+          if (consecutiveFailed >= 10) {
+            abortedTooManyFailures = true;
+            break;
+          }
+          await sleep(Math.min(10_000, 1500 * consecutiveFailed), signal);
+          continue;
+        }
+        consecutiveFailed = 0;
+        p.error = null;
+        this.days.set(start, row);
+        if (end + SETTLE < now) this.cached.set(start, row);
+        p.daysDone++;
+        dirtySinceSave++;
+
+        // Fallback early-stop only if `first` couldn't be probed ahead of time.
+        if (this.first == null && row.total === 0 && start < today - 86400) {
+          if (++consecutiveEmpties >= EMPTY_STOP) {
+            const nonEmpty = [...this.days.values()].filter((d) => d.total > 0).map((d) => d.start);
+            this.first = nonEmpty.length ? Math.min(...nonEmpty) : today;
+            nextIdx = want.length;
+          }
+        } else if (row.total > 0) {
+          consecutiveEmpties = 0;
+        }
+
+        const nowMs = Date.now();
+        if (dirtySinceSave >= 6 || nowMs - lastSaveMs >= 1500) {
+          dirtySinceSave = 0;
+          lastSaveMs = nowMs;
+          this.save(scopeKey ?? getCurrentCommunityScopeKey());
+        }
+        this.emit();
+      }
+    };
+
+    await Promise.all(Array.from({ length: Math.min(concurrency, want.length) }, () => worker()));
     if (isStale()) return;
+
     this.save(scopeKey ?? getCurrentCommunityScopeKey());
     p.first = this.first;
-    p.phase = consecutiveFailed >= 10 ? "failed" : "done";
+    p.probing = false;
+    p.phase = abortedTooManyFailures ? "failed" : "done";
     this.emit();
   }
 
@@ -486,7 +619,43 @@ class History {
       if (signal.aborted) throw err;
       // Fall through to relay query if IndexedDB is unavailable.
     }
-    const SLICES = 4;
+    // Fast path when Firehose WebSocket is live: a single worker-side paged query per day avoids
+    // 4× redundant REQ/EOSE round-trips on quiet days and pages internally at 1,000 events/page.
+    if (isFirehoseLive()) {
+      const events = await queryEventsPaged(
+        { kinds: [9], since: start, until: end - 1 },
+        { maxEvents: 50_000, timeoutMs: 45_000, signal },
+      );
+      if (signal.aborted) throw new Error("Aborted");
+      const human5m = new Uint16Array(FINE_SLOTS);
+      const agent5m = new Uint16Array(FINE_SLOTS);
+      const humans = new Set<number>();
+      const agents = new Set<number>();
+      const seen = new Set<string>();
+      const span5m = (end - start) / FINE_SLOTS;
+      let total = 0;
+      for (const e of events) {
+        if (e.kind !== 9 || seen.has(e.id)) continue;
+        if (e.created_at < start || e.created_at >= end) continue;
+        seen.add(e.id);
+        const slot5m = Math.min(FINE_SLOTS - 1, Math.max(0, Math.floor((e.created_at - start) / span5m)));
+        const a = isAgentEvent(e) || !!peekProfile(e.pubkey)?.bot;
+        (a ? agent5m : human5m)[slot5m] = Math.min(65535, (a ? agent5m : human5m)[slot5m] + 1);
+        (a ? agents : humans).add(tag(e.pubkey, s));
+        total++;
+      }
+      return {
+        start,
+        human: downsample5mTo15m(human5m),
+        agent: downsample5mTo15m(agent5m),
+        human5m,
+        agent5m,
+        total,
+        humans: [...humans],
+        agents: [...agents],
+      };
+    }
+    const SLICES = 2;
     const step = Math.ceil((end - start) / SLICES);
     const slices = await Promise.all(
       Array.from({ length: SLICES }, (_, i) => {
