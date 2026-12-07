@@ -20844,7 +20844,7 @@ function PulsarInspector({ row, rowIndex, allRows, activeSlot, grain, scale, cei
 		cy: osc.slotY,
 		r: "2.8",
 		className: "bv-pul-osc-dot"
-	})), /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-osc-foot" }, /* @__PURE__ */ React.createElement("span", { className: "bv-pul-insp-osc-hint" }, isPinned ? "Scrub · ←/→" : grain === "week" ? "Sun → Sat · white people · gold agents" : "00:00 → 24:00"), isPinned && /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-osc-btns" }, row.peakCount > 0 && !isAtPeak && /* @__PURE__ */ React.createElement("button", {
+	})), /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-osc-foot" }, /* @__PURE__ */ React.createElement("span", { className: "bv-pul-insp-osc-hint" }, isPinned ? "Scrub · ←/→" : grain === "week" ? "Sun → Sat · people · agents" : "00:00 → 24:00"), isPinned && /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-osc-btns" }, row.peakCount > 0 && !isAtPeak && /* @__PURE__ */ React.createElement("button", {
 		type: "button",
 		className: "bv-pul-insp-jump",
 		onClick: () => onSelectSlot(row.peakSlot)
@@ -20868,8 +20868,8 @@ function PulsarInspector({ row, rowIndex, allRows, activeSlot, grain, scale, cei
 		}
 	}, "›")))), !row.isPending && /* @__PURE__ */ React.createElement("div", {
 		className: "bv-pul-local-wrap",
-		"aria-label": "Local 2-hour 5-minute burst shape"
-	}, /* @__PURE__ */ React.createElement("div", { className: "bv-pul-drill-head" }, /* @__PURE__ */ React.createElement("span", null, "±1H BURST SHAPE (5M BINS)"), /* @__PURE__ */ React.createElement("span", null, localWindow.startLabel, " – ", localWindow.endLabel)), /* @__PURE__ */ React.createElement("div", { className: "bv-pul-local-bars" }, localWindow.bars.map((b) => {
+		"aria-label": "Activity around this moment"
+	}, /* @__PURE__ */ React.createElement("div", { className: "bv-pul-drill-head" }, /* @__PURE__ */ React.createElement("span", null, "AROUND THIS MOMENT"), /* @__PURE__ */ React.createElement("span", null, localWindow.startLabel, " – ", localWindow.endLabel)), /* @__PURE__ */ React.createElement("div", { className: "bv-pul-local-bars" }, localWindow.bars.map((b) => {
 		const totalPct = b.total > 0 ? Math.max(8, Math.round(b.total / localWindow.maxVal * 100)) : 3;
 		const humanShare = b.total > 0 ? b.human / b.total * 100 : 0;
 		const agentShare = b.total > 0 ? 100 - humanShare : 0;
@@ -20895,8 +20895,8 @@ function PulsarInspector({ row, rowIndex, allRows, activeSlot, grain, scale, cei
 		})) : /* @__PURE__ */ React.createElement("span", { className: "bv-pul-local-zero" })));
 	}))), !row.isPending && /* @__PURE__ */ React.createElement("div", {
 		className: "bv-pul-sm-sec",
-		"aria-label": grain === "week" ? "Daily small multiples" : "Time-of-day small multiples"
-	}, /* @__PURE__ */ React.createElement("div", { className: "bv-pul-drill-head" }, /* @__PURE__ */ React.createElement("span", null, grain === "week" ? "DAILY SMALL MULTIPLES (00–24H)" : "6-HOUR SMALL MULTIPLES"), /* @__PURE__ */ React.createElement("span", null, "shared y-scale")), /* @__PURE__ */ React.createElement("div", { className: "bv-pul-sm-grid" }, smallMultiples.map((m) => /* @__PURE__ */ React.createElement("button", {
+		"aria-label": grain === "week" ? "Activity by day" : "Activity by time of day"
+	}, /* @__PURE__ */ React.createElement("div", { className: "bv-pul-drill-head" }, /* @__PURE__ */ React.createElement("span", null, grain === "week" ? "BY DAY" : "BY TIME OF DAY"), /* @__PURE__ */ React.createElement("span", null, grain === "week" ? "00–24h" : "6h blocks")), /* @__PURE__ */ React.createElement("div", { className: "bv-pul-sm-grid" }, smallMultiples.map((m) => /* @__PURE__ */ React.createElement("button", {
 		key: m.key,
 		type: "button",
 		disabled: !isPinned || m.total <= 0,
@@ -20969,7 +20969,7 @@ function PulsarInspector({ row, rowIndex, allRows, activeSlot, grain, scale, cei
 	}), /* @__PURE__ */ React.createElement("span", {
 		className: "bv-pul-ratio-a",
 		style: { width: `${agentPct}%` }
-	})), /* @__PURE__ */ React.createElement("div", { className: "bv-pul-ratio-lbls" }, /* @__PURE__ */ React.createElement("span", null, "People ", /* @__PURE__ */ React.createElement("strong", null, humanPct, "%"), " (", row.humanAuthors, ")"), /* @__PURE__ */ React.createElement("span", null, "Agents ", /* @__PURE__ */ React.createElement("strong", null, agentPct, "%"), " (", row.agentAuthors, ")")))), isPinned && !row.isPending && /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-drill" }, /* @__PURE__ */ React.createElement("div", { className: "bv-pul-drill-head" }, /* @__PURE__ */ React.createElement("span", null, "5M BURST ANATOMY (10S CADENCE)"), spikeLoading && /* @__PURE__ */ React.createElement("span", { className: "bv-pul-drill-loading" }, "sampling…")), slotTotal <= 0 ? /* @__PURE__ */ React.createElement("div", { className: "bv-pul-drill-empty" }, /* @__PURE__ */ React.createElement("span", null, "Quiet 5-minute window."), row.peakCount > 0 && /* @__PURE__ */ React.createElement("button", {
+	})), /* @__PURE__ */ React.createElement("div", { className: "bv-pul-ratio-lbls" }, /* @__PURE__ */ React.createElement("span", null, "People ", /* @__PURE__ */ React.createElement("strong", null, humanPct, "%"), " (", row.humanAuthors, ")"), /* @__PURE__ */ React.createElement("span", null, "Agents ", /* @__PURE__ */ React.createElement("strong", null, agentPct, "%"), " (", row.agentAuthors, ")")))), isPinned && !row.isPending && /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-drill" }, /* @__PURE__ */ React.createElement("div", { className: "bv-pul-drill-head" }, /* @__PURE__ */ React.createElement("span", null, "WITHIN THIS 5-MIN WINDOW"), spikeLoading ? /* @__PURE__ */ React.createElement("span", { className: "bv-pul-drill-loading" }, "reading…") : spikeData && /* @__PURE__ */ React.createElement("span", null, "10s intervals")), slotTotal <= 0 ? /* @__PURE__ */ React.createElement("div", { className: "bv-pul-drill-empty" }, /* @__PURE__ */ React.createElement("span", null, "Quiet 5-minute window."), row.peakCount > 0 && /* @__PURE__ */ React.createElement("button", {
 		type: "button",
 		className: "bv-pul-insp-jump",
 		onClick: () => onSelectSlot(row.peakSlot)
@@ -20999,8 +20999,8 @@ function PulsarInspector({ row, rowIndex, allRows, activeSlot, grain, scale, cei
 		})) : /* @__PURE__ */ React.createElement("span", { className: "bv-pul-local-zero" })));
 	})), /* @__PURE__ */ React.createElement("div", { className: "bv-pul-cad-axis" }, /* @__PURE__ */ React.createElement("span", null, "+0:00"), /* @__PURE__ */ React.createElement("span", null, spikeData.total, " sampled · ", spikeData.humanCount, "p / ", spikeData.agentCount, "a"), /* @__PURE__ */ React.createElement("span", null, "+5:00")), spikeData.channels.length > 0 && /* @__PURE__ */ React.createElement("div", {
 		className: "bv-pul-hbar-sec",
-		"aria-label": "Channel share in this 5-minute burst"
-	}, /* @__PURE__ */ React.createElement("div", { className: "bv-pul-drill-head" }, /* @__PURE__ */ React.createElement("span", null, "CHANNEL SHARE"), /* @__PURE__ */ React.createElement("span", null, spikeData.channels.length, " top")), /* @__PURE__ */ React.createElement("div", { className: "bv-pul-hbars" }, spikeData.channels.map((ch) => {
+		"aria-label": "Channels in this 5-minute window"
+	}, /* @__PURE__ */ React.createElement("div", { className: "bv-pul-drill-head" }, /* @__PURE__ */ React.createElement("span", null, "CHANNELS"), /* @__PURE__ */ React.createElement("span", null, spikeData.channels.length, " active")), /* @__PURE__ */ React.createElement("div", { className: "bv-pul-hbars" }, spikeData.channels.map((ch) => {
 		const name = observer.getChannelName(ch.id) || ch.id.slice(0, 8);
 		const maxCh = Math.max(1, spikeData.channels[0]?.count ?? 1);
 		const wPct = Math.max(8, Math.round(ch.count / maxCh * 100));
@@ -21021,8 +21021,8 @@ function PulsarInspector({ row, rowIndex, allRows, activeSlot, grain, scale, cei
 		}), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-hbar-lbl" }, "#", name), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-hbar-val" }, ch.count, " ", /* @__PURE__ */ React.createElement("small", null, sharePct, "%")));
 	}))), spikeData.voices.length > 0 && /* @__PURE__ */ React.createElement("div", {
 		className: "bv-pul-hbar-sec",
-		"aria-label": "Voice concentration in this 5-minute burst"
-	}, /* @__PURE__ */ React.createElement("div", { className: "bv-pul-drill-head" }, /* @__PURE__ */ React.createElement("span", null, "VOICE CONCENTRATION"), /* @__PURE__ */ React.createElement("span", null, spikeData.voices.length, " top")), /* @__PURE__ */ React.createElement("div", { className: "bv-pul-hbars" }, spikeData.voices.map((v) => {
+		"aria-label": "Voices in this 5-minute window"
+	}, /* @__PURE__ */ React.createElement("div", { className: "bv-pul-drill-head" }, /* @__PURE__ */ React.createElement("span", null, "VOICES"), /* @__PURE__ */ React.createElement("span", null, "top ", spikeData.voices.length)), /* @__PURE__ */ React.createElement("div", { className: "bv-pul-hbars" }, spikeData.voices.map((v) => {
 		const prof = observer.getProfileSummary(v.pubkey);
 		const maxV = Math.max(1, spikeData.voices[0]?.count ?? 1);
 		const wPct = Math.max(8, Math.round(v.count / maxV * 100));
@@ -21034,7 +21034,7 @@ function PulsarInspector({ row, rowIndex, allRows, activeSlot, grain, scale, cei
 			style: { width: `${wPct}%` },
 			"aria-hidden": "true"
 		}), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-hbar-lbl" }, prof.name, v.isAgent && /* @__PURE__ */ React.createElement("span", { className: "bv-pul-voice-tag" }, "AI")), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-hbar-val" }, v.count));
-	})))) : null), !isPinned && !row.isPending && /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-foot" }, "Click ridge to pin, scrub waveforms & inspect 10s cadence"));
+	})))) : null), !isPinned && !row.isPending && /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-foot" }, "Click ridge to pin & inspect"));
 }
 /**
 * Tufte sparkline & small-multiple overview when no ridge is hovered/pinned:
@@ -21176,16 +21176,16 @@ function PulsarOverview({ days, grain, scale, dateRangeLabel, totalMessages, avg
 	const unit = grain === "week" ? "week" : "day";
 	return /* @__PURE__ */ React.createElement("aside", {
 		className: "bv-pul-inspector docked overview",
-		"aria-label": "Relay pulse overview"
-	}, /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-top" }, /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-title-group" }, /* @__PURE__ */ React.createElement("strong", { className: "bv-pul-insp-date" }, "Relay Overview"), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-insp-rank" }, dateRangeLabel, agg.loadedRows > 0 && ` · ${formatCompactCount(Math.round(avgPerRow))}/${unit} avg`)), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-ov-badge" }, days.length, " ", days.length === 1 ? unit : `${unit}s`)), days.length > 1 && /* @__PURE__ */ React.createElement("div", {
+		"aria-label": "Overview"
+	}, /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-top" }, /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-title-group" }, /* @__PURE__ */ React.createElement("strong", { className: "bv-pul-insp-date" }, "Overview"), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-insp-rank" }, dateRangeLabel, agg.loadedRows > 0 && ` · ${formatCompactCount(Math.round(avgPerRow))}/${unit} avg`)), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-ov-badge" }, days.length, " ", days.length === 1 ? unit : `${unit}s`)), days.length > 1 && /* @__PURE__ */ React.createElement("div", {
 		className: "bv-pul-ov-sec",
-		"aria-label": "Volume trajectory sparkline"
-	}, /* @__PURE__ */ React.createElement("div", { className: "bv-pul-drill-head" }, /* @__PURE__ */ React.createElement("span", null, "TRAJECTORY (", days.length, grain === "week" ? "W" : "D", ")"), /* @__PURE__ */ React.createElement("span", null, "white people · gold agents")), /* @__PURE__ */ React.createElement("svg", {
+		"aria-label": "Volume over time"
+	}, /* @__PURE__ */ React.createElement("div", { className: "bv-pul-drill-head" }, /* @__PURE__ */ React.createElement("span", null, "VOLUME OVER TIME"), /* @__PURE__ */ React.createElement("span", null, "people · agents")), /* @__PURE__ */ React.createElement("svg", {
 		className: "bv-pul-insp-osc",
 		viewBox: `0 0 ${agg.macroW} ${agg.macroH}`,
 		preserveAspectRatio: "none",
 		role: "img",
-		"aria-label": "People and agents message trajectory across visible window"
+		"aria-label": "People and agents volume over time"
 	}, /* @__PURE__ */ React.createElement("line", {
 		x1: agg.padX,
 		y1: agg.avgY,
@@ -21207,13 +21207,13 @@ function PulsarOverview({ days, grain, scale, dateRangeLabel, totalMessages, avg
 	}), agg.agentLine && /* @__PURE__ */ React.createElement("path", {
 		d: agg.agentLine,
 		className: "bv-pul-osc-agent"
-	}))), agg.peakRow && agg.peakCount > 0 && /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-hero" }, /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-hero-left" }, /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-time-row" }, /* @__PURE__ */ React.createElement("span", { className: "bv-pul-insp-peak-badge" }, "★ TOP 5M SPIKE")), /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-time" }, agg.peakRow.labelShort, " · ", formatSlotTime(agg.peakSlot, grain)), /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-sub" }, (agg.peakCount / 5).toFixed(1), "/min", /* @__PURE__ */ React.createElement("span", { className: "bv-pul-sep" }, "·"), /* @__PURE__ */ React.createElement("button", {
+	}))), agg.peakRow && agg.peakCount > 0 && /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-hero" }, /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-hero-left" }, /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-time-row" }, /* @__PURE__ */ React.createElement("span", { className: "bv-pul-insp-peak-badge" }, "PEAK 5 MIN")), /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-time" }, agg.peakRow.labelShort, " · ", formatSlotTime(agg.peakSlot, grain)), /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-sub" }, (agg.peakCount / 5).toFixed(1), "/min", /* @__PURE__ */ React.createElement("span", { className: "bv-pul-sep" }, "·"), /* @__PURE__ */ React.createElement("button", {
 		type: "button",
 		className: "bv-pul-insp-link",
 		onClick: () => onPinRow(agg.peakRowIdx, agg.peakSlot)
-	}, "Inspect burst ↗"))), /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-big" }, /* @__PURE__ */ React.createElement("strong", null, agg.peakCount.toLocaleString()), /* @__PURE__ */ React.createElement("span", null, "msgs"))), /* @__PURE__ */ React.createElement("div", { className: "bv-pul-ov-sec" }, /* @__PURE__ */ React.createElement("div", { className: "bv-pul-drill-head" }, /* @__PURE__ */ React.createElement("span", null, grain === "week" ? "CIRCADIAN MATRIX (7D × 24H)" : "24H CADENCE SPARKLINE"), /* @__PURE__ */ React.createElement("span", null, totalMessages.toLocaleString(), " total")), grain === "week" ? /* @__PURE__ */ React.createElement("div", {
+	}, "Inspect ↗"))), /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-big" }, /* @__PURE__ */ React.createElement("strong", null, agg.peakCount.toLocaleString()), /* @__PURE__ */ React.createElement("span", null, "msgs"))), /* @__PURE__ */ React.createElement("div", { className: "bv-pul-ov-sec" }, /* @__PURE__ */ React.createElement("div", { className: "bv-pul-drill-head" }, /* @__PURE__ */ React.createElement("span", null, "ACTIVITY BY HOUR"), /* @__PURE__ */ React.createElement("span", null, totalMessages.toLocaleString(), " msgs")), grain === "week" ? /* @__PURE__ */ React.createElement("div", {
 		className: "bv-pul-heat-wrap",
-		"aria-label": "7 by 24 hourly activity heatmap matrix"
+		"aria-label": "Hourly activity across the week"
 	}, /* @__PURE__ */ React.createElement("div", { className: "bv-pul-heat-grid" }, WEEKDAY_SHORT.map((lbl, dIdx) => /* @__PURE__ */ React.createElement("div", {
 		key: lbl,
 		className: "bv-pul-heat-row"
@@ -21230,7 +21230,7 @@ function PulsarOverview({ days, grain, scale, dateRangeLabel, totalMessages, avg
 		className: "bv-pul-insp-osc",
 		viewBox: `0 0 ${agg.hourW} ${agg.hourH}`,
 		preserveAspectRatio: "none",
-		"aria-label": "Aggregate 24-hour cadence sparkline"
+		"aria-label": "Hourly activity across the day"
 	}, /* @__PURE__ */ React.createElement("line", {
 		x1: 2,
 		y1: agg.hourH - 4,
@@ -21277,7 +21277,7 @@ function PulsarOverview({ days, grain, scale, dateRangeLabel, totalMessages, avg
 	}), /* @__PURE__ */ React.createElement("path", {
 		d: sparkLine,
 		className: "bv-pul-osc-line"
-	})), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-top-val" }, formatCompactCount(row.total)))))), /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-foot" }, "Hover any ridge to inspect · Click to pin & analyze"));
+	})), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-top-val" }, formatCompactCount(row.total)))))), /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-foot" }, "Hover any ridge · Click to pin"));
 }
 // src/art-pulsar-renderer.ts
 var DARK_PALETTE = {

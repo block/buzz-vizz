@@ -640,7 +640,7 @@ export function PulsarInspector({
 
           <div className="bv-pul-insp-osc-foot">
             <span className="bv-pul-insp-osc-hint">
-              {isPinned ? "Scrub · ←/→" : grain === "week" ? "Sun → Sat · white people · gold agents" : "00:00 → 24:00"}
+              {isPinned ? "Scrub · ←/→" : grain === "week" ? "Sun → Sat · people · agents" : "00:00 → 24:00"}
             </span>
             {isPinned && (
               <div className="bv-pul-insp-osc-btns">
@@ -683,11 +683,11 @@ export function PulsarInspector({
         </div>
       )}
 
-      {/* 4. Zoomed ±1h local burst shape (25 × 5m stacked People/Agents micro-bars) */}
+      {/* 4. Zoomed ±1h window around active slot (25 × 5m stacked bars) */}
       {!row.isPending && (
-        <div className="bv-pul-local-wrap" aria-label="Local 2-hour 5-minute burst shape">
+        <div className="bv-pul-local-wrap" aria-label="Activity around this moment">
           <div className="bv-pul-drill-head">
-            <span>±1H BURST SHAPE (5M BINS)</span>
+            <span>AROUND THIS MOMENT</span>
             <span>
               {localWindow.startLabel} – {localWindow.endLabel}
             </span>
@@ -726,12 +726,12 @@ export function PulsarInspector({
         </div>
       )}
 
-      {/* 5. Tufte Small Multiples: 7 aligned daily sparklines (Week) or 4×6h sparklines (Day) */}
+      {/* 5. Daily (Week) or 6-hour (Day) aligned activity traces */}
       {!row.isPending && (
-        <div className="bv-pul-sm-sec" aria-label={grain === "week" ? "Daily small multiples" : "Time-of-day small multiples"}>
+        <div className="bv-pul-sm-sec" aria-label={grain === "week" ? "Activity by day" : "Activity by time of day"}>
           <div className="bv-pul-drill-head">
-            <span>{grain === "week" ? "DAILY SMALL MULTIPLES (00–24H)" : "6-HOUR SMALL MULTIPLES"}</span>
-            <span>shared y-scale</span>
+            <span>{grain === "week" ? "BY DAY" : "BY TIME OF DAY"}</span>
+            <span>{grain === "week" ? "00–24h" : "6h blocks"}</span>
           </div>
           <div className="bv-pul-sm-grid">
             {smallMultiples.map((m) => (
@@ -825,12 +825,16 @@ export function PulsarInspector({
         </div>
       )}
 
-      {/* 7. Pure Data-Viz 5-Minute Burst Anatomy when pinned (NO raw message text) */}
+      {/* 7. 5-Minute window breakdown when pinned */}
       {isPinned && !row.isPending && (
         <div className="bv-pul-insp-drill">
           <div className="bv-pul-drill-head">
-            <span>5M BURST ANATOMY (10S CADENCE)</span>
-            {spikeLoading && <span className="bv-pul-drill-loading">sampling…</span>}
+            <span>WITHIN THIS 5-MIN WINDOW</span>
+            {spikeLoading ? (
+              <span className="bv-pul-drill-loading">reading…</span>
+            ) : (
+              spikeData && <span>10s intervals</span>
+            )}
           </div>
 
           {slotTotal <= 0 ? (
@@ -885,12 +889,12 @@ export function PulsarInspector({
                 <span>+5:00</span>
               </div>
 
-              {/* Channel share horizontal bars (clickable to open in Buzz) */}
+              {/* Active channels (clickable to open in Buzz) */}
               {spikeData.channels.length > 0 && (
-                <div className="bv-pul-hbar-sec" aria-label="Channel share in this 5-minute burst">
+                <div className="bv-pul-hbar-sec" aria-label="Channels in this 5-minute window">
                   <div className="bv-pul-drill-head">
-                    <span>CHANNEL SHARE</span>
-                    <span>{spikeData.channels.length} top</span>
+                    <span>CHANNELS</span>
+                    <span>{spikeData.channels.length} active</span>
                   </div>
                   <div className="bv-pul-hbars">
                     {spikeData.channels.map((ch) => {
@@ -921,12 +925,12 @@ export function PulsarInspector({
                 </div>
               )}
 
-              {/* Voice concentration horizontal bars */}
+              {/* Active voices */}
               {spikeData.voices.length > 0 && (
-                <div className="bv-pul-hbar-sec" aria-label="Voice concentration in this 5-minute burst">
+                <div className="bv-pul-hbar-sec" aria-label="Voices in this 5-minute window">
                   <div className="bv-pul-drill-head">
-                    <span>VOICE CONCENTRATION</span>
-                    <span>{spikeData.voices.length} top</span>
+                    <span>VOICES</span>
+                    <span>top {spikeData.voices.length}</span>
                   </div>
                   <div className="bv-pul-hbars">
                     {spikeData.voices.map((v) => {
@@ -957,7 +961,7 @@ export function PulsarInspector({
       )}
 
       {!isPinned && !row.isPending && (
-        <div className="bv-pul-insp-foot">Click ridge to pin, scrub waveforms &amp; inspect 10s cadence</div>
+        <div className="bv-pul-insp-foot">Click ridge to pin &amp; inspect</div>
       )}
     </aside>
   );
@@ -1149,10 +1153,10 @@ export function PulsarOverview({
   const unit = grain === "week" ? "week" : "day";
 
   return (
-    <aside className="bv-pul-inspector docked overview" aria-label="Relay pulse overview">
+    <aside className="bv-pul-inspector docked overview" aria-label="Overview">
       <div className="bv-pul-insp-top">
         <div className="bv-pul-insp-title-group">
-          <strong className="bv-pul-insp-date">Relay Overview</strong>
+          <strong className="bv-pul-insp-date">Overview</strong>
           <span className="bv-pul-insp-rank">
             {dateRangeLabel}
             {agg.loadedRows > 0 && ` · ${formatCompactCount(Math.round(avgPerRow))}/${unit} avg`}
@@ -1161,19 +1165,19 @@ export function PulsarOverview({
         <span className="bv-pul-ov-badge">{days.length} {days.length === 1 ? unit : `${unit}s`}</span>
       </div>
 
-      {/* 1. Macro Trajectory Sparkline (People vs. Agents over time) */}
+      {/* 1. Volume over time (People vs. Agents) */}
       {days.length > 1 && (
-        <div className="bv-pul-ov-sec" aria-label="Volume trajectory sparkline">
+        <div className="bv-pul-ov-sec" aria-label="Volume over time">
           <div className="bv-pul-drill-head">
-            <span>TRAJECTORY ({days.length}{grain === "week" ? "W" : "D"})</span>
-            <span>white people · gold agents</span>
+            <span>VOLUME OVER TIME</span>
+            <span>people · agents</span>
           </div>
           <svg
             className="bv-pul-insp-osc"
             viewBox={`0 0 ${agg.macroW} ${agg.macroH}`}
             preserveAspectRatio="none"
             role="img"
-            aria-label="People and agents message trajectory across visible window"
+            aria-label="People and agents volume over time"
           >
             <line
               x1={agg.padX}
@@ -1196,12 +1200,12 @@ export function PulsarOverview({
         </div>
       )}
 
-      {/* 2. All-time Peak 5m spike hero */}
+      {/* 2. All-time Peak 5-minute window */}
       {agg.peakRow && agg.peakCount > 0 && (
         <div className="bv-pul-insp-hero">
           <div className="bv-pul-insp-hero-left">
             <div className="bv-pul-insp-time-row">
-              <span className="bv-pul-insp-peak-badge">★ TOP 5M SPIKE</span>
+              <span className="bv-pul-insp-peak-badge">PEAK 5 MIN</span>
             </div>
             <div className="bv-pul-insp-time">
               {agg.peakRow.labelShort} · {formatSlotTime(agg.peakSlot, grain)}
@@ -1214,7 +1218,7 @@ export function PulsarOverview({
                 className="bv-pul-insp-link"
                 onClick={() => onPinRow(agg.peakRowIdx, agg.peakSlot)}
               >
-                Inspect burst ↗
+                Inspect ↗
               </button>
             </div>
           </div>
@@ -1225,14 +1229,14 @@ export function PulsarOverview({
         </div>
       )}
 
-      {/* 3. Small-Multiple Circadian Heatmap Matrix (7d × 24h in Week mode) or 24h Dual Sparkline (Day mode) */}
+      {/* 3. Hourly activity across the week (Week) or day (Day) */}
       <div className="bv-pul-ov-sec">
         <div className="bv-pul-drill-head">
-          <span>{grain === "week" ? "CIRCADIAN MATRIX (7D × 24H)" : "24H CADENCE SPARKLINE"}</span>
-          <span>{totalMessages.toLocaleString()} total</span>
+          <span>ACTIVITY BY HOUR</span>
+          <span>{totalMessages.toLocaleString()} msgs</span>
         </div>
         {grain === "week" ? (
-          <div className="bv-pul-heat-wrap" aria-label="7 by 24 hourly activity heatmap matrix">
+          <div className="bv-pul-heat-wrap" aria-label="Hourly activity across the week">
             <div className="bv-pul-heat-grid">
               {WEEKDAY_SHORT.map((lbl, dIdx) => (
                 <div key={lbl} className="bv-pul-heat-row">
@@ -1267,7 +1271,7 @@ export function PulsarOverview({
             className="bv-pul-insp-osc"
             viewBox={`0 0 ${agg.hourW} ${agg.hourH}`}
             preserveAspectRatio="none"
-            aria-label="Aggregate 24-hour cadence sparkline"
+            aria-label="Hourly activity across the day"
           >
             <line x1={2} y1={agg.hourH - 4} x2={agg.hourW - 2} y2={agg.hourH - 4} className="bv-pul-osc-base" />
             <path d={agg.hourHumanLine} className="bv-pul-osc-human" />
@@ -1296,7 +1300,7 @@ export function PulsarOverview({
         </div>
       )}
 
-      {/* 5. Top 5 Busiest Rows — Small-Multiple Inline Sparkline Leaderboard */}
+      {/* 5. Top 5 Busiest Rows */}
       {agg.topRows.length > 0 && (
         <div className="bv-pul-ov-sec bv-pul-ov-top">
           <div className="bv-pul-drill-head">
@@ -1330,7 +1334,7 @@ export function PulsarOverview({
         </div>
       )}
 
-      <div className="bv-pul-insp-foot">Hover any ridge to inspect · Click to pin &amp; analyze</div>
+      <div className="bv-pul-insp-foot">Hover any ridge · Click to pin</div>
     </aside>
   );
 }

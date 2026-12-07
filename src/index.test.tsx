@@ -3219,39 +3219,45 @@ describe("xyz.block.buzz-vizz", () => {
     try {
       await waitFor(() => expect(view.container.textContent).toContain("3 msgs"));
 
-      // Desktop docked rail defaults to Relay Overview with Circadian Matrix, Top 5m Spike & inline sparkline leaderboard
+      // Desktop docked rail defaults to Overview with Activity by Hour, Peak 5 Min & Busiest Weeks
       expect(view.container.querySelector(".bv-pul-rail")).not.toBeNull();
-      expect(view.container.textContent).toContain("Relay Overview");
-      expect(view.container.textContent).toContain("TOP 5M SPIKE");
-      expect(view.container.textContent).toContain("CIRCADIAN MATRIX");
+      expect(view.container.textContent).toContain("Overview");
+      expect(view.container.textContent).toContain("PEAK 5 MIN");
+      expect(view.container.textContent).toContain("ACTIVITY BY HOUR");
       expect(view.container.querySelectorAll(".bv-pul-heat-cell").length).toBe(7 * 24);
       expect(view.container.textContent).toContain("BUSIEST WEEKS");
       expect(view.container.querySelector("svg.bv-pul-top-spark")).not.toBeNull();
+      expect(view.container.textContent?.toLowerCase()).not.toContain("sparkline");
+      expect(view.container.textContent?.toLowerCase()).not.toContain("small multiple");
 
-      // Clicking "Inspect burst ↗" pins that peak ridge right at its peak 5m slot
+      // Clicking "Inspect ↗" pins that peak ridge right at its peak 5m slot
       const inspectPeakBtn = Array.from(view.container.querySelectorAll("button")).find((b) =>
-        b.textContent?.includes("Inspect burst"),
+        b.textContent?.includes("Inspect"),
       ) as HTMLButtonElement;
       expect(inspectPeakBtn).toBeTruthy();
       fireEvent.click(inspectPeakBtn);
 
       await waitFor(() => expect(view.container.textContent).toContain("PINNED"));
       expect(view.container.querySelector("svg.bv-pul-insp-osc")).not.toBeNull();
-      expect(view.container.querySelector('[aria-label="Local 2-hour 5-minute burst shape"]')).not.toBeNull();
+      expect(view.container.querySelector('[aria-label="Activity around this moment"]')).not.toBeNull();
       expect(view.container.querySelectorAll(".bv-pul-local-col").length).toBe(25);
-      expect(view.container.querySelector('[aria-label="Daily small multiples"]')).not.toBeNull();
+      expect(view.container.querySelector('[aria-label="Activity by day"]')).not.toBeNull();
       expect(view.container.querySelectorAll(".bv-pul-sm-row").length).toBe(7);
+      expect(view.container.textContent).toContain("AROUND THIS MOMENT");
+      expect(view.container.textContent).toContain("BY DAY");
       expect(view.container.textContent).toContain("★ PEAK");
       expect(view.container.textContent).toContain("People");
       expect(view.container.textContent).toContain("Agents");
-      expect(view.container.textContent).toContain("5M BURST ANATOMY (10S CADENCE)");
+      expect(view.container.textContent).toContain("WITHIN THIS 5-MIN WINDOW");
+      expect(view.container.textContent?.toLowerCase()).not.toContain("sparkline");
+      expect(view.container.textContent?.toLowerCase()).not.toContain("small multiple");
 
-      // Wait for debounced on-demand 5-minute burst anatomy (10s cadence, channel share & voice concentration — NO raw message prose)
+      // Wait for debounced on-demand 5-minute window breakdown (10s intervals, channels & voices — NO raw message prose)
       await waitFor(() => expect(view.container.textContent).toContain("#design-lab"));
       expect(queryEventsSpy).toHaveBeenCalledTimes(1);
       expect(view.container.querySelectorAll(".bv-pul-cad-col").length).toBe(30);
-      expect(view.container.textContent).toContain("CHANNEL SHARE");
-      expect(view.container.textContent).toContain("VOICE CONCENTRATION");
+      expect(view.container.textContent).toContain("CHANNELS");
+      expect(view.container.textContent).toContain("VOICES");
       expect(view.container.textContent).toContain("Gemini n4h");
       expect(view.container.textContent).toContain("AI");
       expect(view.container.textContent).not.toContain("Ship the new Pulsar inspector!");
@@ -3269,10 +3275,10 @@ describe("xyz.block.buzz-vizz", () => {
       fireEvent.click(nextBtn);
       await waitFor(() => expect(view.container.textContent).not.toContain("★ PEAK"));
 
-      // Clicking × unpins cleanly back to Relay Overview
+      // Clicking × unpins cleanly back to Overview
       const closeBtn = view.container.querySelector('button[aria-label="Unpin ridge"]') as HTMLButtonElement;
       fireEvent.click(closeBtn);
-      await waitFor(() => expect(view.container.textContent).toContain("Relay Overview"));
+      await waitFor(() => expect(view.container.textContent).toContain("Overview"));
 
       // Collapsing the rail switches to full-bleed poster view and restores cleanly
       const toggleBtn = view.container.querySelector("button.bv-pul-rail-toggle") as HTMLButtonElement;
