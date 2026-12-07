@@ -4266,6 +4266,29 @@ describe("xyz.block.buzz-vizz", () => {
       expect(bufStarts).toBeGreaterThan(baseBuf);
       expect(panRamps).toBeGreaterThanOrEqual(1);
 
+      // Pausing hushes new foley triggers until resumed
+      const pausedOsc = oscStarts;
+      engine.setPaused(true);
+      engine.triggerSignal({
+        lane: "message",
+        priority: "hero",
+        kind: 9,
+        r: 1,
+        g: 1,
+        b: 1,
+        energy: 0.9,
+        seedX: 0.5,
+        seedY: 0.5,
+        dirX: 0,
+        dirY: 0,
+        dirZ: 1,
+        isPrivate: false,
+        isAgent: false,
+        label: "Message",
+      });
+      expect(oscStarts).toBe(pausedOsc);
+      engine.setPaused(false);
+
       // Muting persists across visits so next autoStart respects muted preference
       engine.toggle();
       expect(engine.enabled).toBe(false);
@@ -4281,6 +4304,175 @@ describe("xyz.block.buzz-vizz", () => {
     } finally {
       window.localStorage?.removeItem("buzz-vizz:pref:resonator-muted");
       (window as unknown as { AudioContext: unknown }).AudioContext = prevAC;
+    }
+  });
+
+  it("builds click-to-pause Field Interpreter snapshots for real neighborhoods, bridges, and fallback zones", async () => {
+    const { buildInterpreterSnapshot, formatPausedAgo } = await import("./art-resonator-interpreter");
+    const now = 1_700_000_000_000;
+
+    const regions = [
+      { group: 0, label: 1, loose: false, x: -0.5, y: 0.0, r: 0.35, people: 180, channels: 22, related: [1] },
+      { group: 1, label: 2, loose: false, x: 0.5, y: 0.0, r: 0.3, people: 110, channels: 14, related: [0] },
+      { group: 2, label: 0, loose: true, x: 0.0, y: 0.65, r: 0.22, people: 24, channels: 0, related: [] },
+    ];
+    const events = [
+      {
+        id: 1,
+        ts: now - 4_000,
+        lane: "message" as const,
+        priority: "hero" as const,
+        label: "Message",
+        x: 0.32,
+        y: 0.5,
+        group: 0,
+        isAgent: false,
+        isPrivate: false,
+      },
+      {
+        id: 2,
+        ts: now - 2_000,
+        lane: "agent" as const,
+        priority: "hero" as const,
+        label: "Agent turn",
+        x: 0.68,
+        y: 0.5,
+        group: 1,
+        isAgent: true,
+        isPrivate: false,
+        bridgeKind: "reply" as const,
+      },
+      {
+        id: 3,
+        ts: now - 15_000,
+        lane: "private" as const,
+        priority: "hero" as const,
+        label: "Encrypted DM",
+        x: 0.69,
+        y: 0.52,
+        group: 1,
+        isAgent: false,
+        isPrivate: true,
+      },
+    ];
+    const bridges = [
+      {
+        ts: now - 2_000,
+        fromX: 0.32,
+        fromY: 0.5,
+        toX: 0.68,
+        toY: 0.5,
+        fromGroup: 0,
+        toGroup: 1,
+        kind: "reply" as const,
+        lane: "agent" as const,
+      },
+    ];
+
+    // Clicking inside Neighborhood 02 (x=0.68, y=0.5) selects it immediately
+    const snap = buildInterpreterSnapshot({
+      regions,
+      events,
+      bridges,
+      pausedAt: now,
+      clickUv: [0.68, 0.5],
+    });
+    expect(snap.usingRealNeighborhoods).toBe(true);
+    expect(snap.initialSelectedId).toBe(1);
+    expect(snap.totalEvents).toBe(3);
+    expect(snap.totalHeroEvents).toBe(3);
+    expect(snap.activeRegionCount).toBe(2);
+
+    const n2 = snap.regions.find((r) => r.id === 1)!;
+    expect(n2.title).toBe("Neighborhood 02");
+    expect(n2.recentEvents.map((e) => e.label)).toEqual(["Agent turn", "Encrypted DM"]);
+    expect(n2.linkedPeers[0]?.regionId).toBe(0);
+    expect(n2.linkedPeers[0]?.kinds).toContain("reply");
+    expect(formatPausedAgo(2_000)).toBe("2s ago");
+
+    // Fallback spatial clustering works cleanly before neighborhood member lists finish loading
+    const fallback = buildInterpreterSnapshot({
+      regions: [],
+      events,
+      bridges,
+      pausedAt: now,
+      clickUv: null,
+    });
+    expect(fallback.usingRealNeighborhoods).toBe(false);
+    expect(fallback.regions.length).toBeGreaterThanOrEqual(2);
+    expect(fallback.regions[0].synthetic).toBe(true);
+  });
+
+  it("pauses Resonator into the Field Interpreter on canvas click and resumes cleanly", async () => {
+    setupDomMocks();
+    const { setWebGpuSupportForTest } = await import("./webgpu-support");
+    const { ResonatorFieldEngine } = await import("./art-resonator-field-webgpu");
+    const setPaused = vi.fn();
+    const createSpy = vi.spyOn(ResonatorFieldEngine, "create").mockResolvedValue({
+      setLightMode: vi.fn(),
+      setPaused,
+      isPaused: () => false,
+      resize: vi.fn(),
+      injectSignal: vi.fn(),
+      renderFrame: vi.fn(),
+      getLastFrameMs: () => 0,
+      destroy: vi.fn(),
+    } as unknown as Awaited<ReturnType<typeof ResonatorFieldEngine.create>>);
+
+    const { relay } = makeRelayMock();
+    const registeredPages: Array<{ component: React.ComponentType<Record<string, unknown>> }> = [];
+    const cleanups: Array<() => void> = [];
+
+    apply({
+      react: React,
+      relay,
+      pages: {
+        register: (p: { component: React.ComponentType<Record<string, unknown>> }) => {
+          registeredPages.push(p);
+        },
+      },
+      panels: { register: () => {} },
+      conversation: { registerMessageAction: () => {} },
+      navigation: { open: async () => ({ status: "opened" }) },
+      effect: (fn: () => void | (() => void)) => {
+        const stop = fn();
+        if (typeof stop === "function") cleanups.push(stop);
+      },
+    } as unknown as Parameters<typeof apply>[0]);
+
+    const Page = registeredPages[0].component;
+
+    try {
+      setWebGpuSupportForTest("supported", "WebGPU · Metal");
+      const view = render(React.createElement(Page));
+      fireEvent.click(screen.getByRole("button", { name: /Resonator/i }));
+
+      await waitFor(() => {
+        expect(screen.getByRole("button", { name: "About" })).toBeTruthy();
+        expect(createSpy).toHaveBeenCalled();
+      });
+
+      const canvas = view.container.querySelector("canvas.bv-rain-canvas");
+      expect(canvas).not.toBeNull();
+
+      // Clicking the canvas pauses the WebGPU engine and opens the Field Interpreter overlay
+      fireEvent.click(canvas!);
+      await waitFor(() => {
+        expect(screen.getByRole("region", { name: "Resonator Field Interpreter" })).toBeTruthy();
+        expect(screen.getByRole("button", { name: "Resume" })).toBeTruthy();
+      });
+      expect(setPaused).toHaveBeenCalledWith(true);
+
+      // Clicking Resume unpauses the engine and dismisses the Interpreter overlay
+      fireEvent.click(screen.getByRole("button", { name: "Resume" }));
+      await waitFor(() => {
+        expect(screen.queryByRole("region", { name: "Resonator Field Interpreter" })).toBeNull();
+      });
+      expect(setPaused).toHaveBeenCalledWith(false);
+    } finally {
+      createSpy.mockRestore();
+      setWebGpuSupportForTest("unknown");
+      cleanups.forEach((fn) => fn());
     }
   });
 });

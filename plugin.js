@@ -2155,6 +2155,23 @@ function groupInfo(k) {
 		channels: layout.channels[k]
 	};
 }
+function neighborhoodRegions() {
+	const l = layout;
+	if (!l) return [];
+	const out = [];
+	for (let k = 0; k < l.label.length; k++) out.push({
+		group: k,
+		label: l.label[k],
+		loose: k === l.loose,
+		x: l.x[k],
+		y: l.y[k],
+		r: l.r[k],
+		people: Math.round(l.size[k]),
+		channels: l.channels[k],
+		related: l.related[k]
+	});
+	return out;
+}
 var neighborhoodsReady = () => !!layout;
 /** Load the neighborhoods once per session; `here` names the people to group; `cb` runs when ready. */
 function followNeighborhoods(here, cb) {
@@ -2405,6 +2422,7 @@ function group(here) {
 		x: px,
 		y: py,
 		r: R,
+		size,
 		loose: K,
 		label,
 		related: Array.from({ length: G }, (_, a) => a === K ? [] : Array.from({ length: K }, (_, b) => b).filter((b) => b !== a && aff[a][b] > .02).sort((x, y) => aff[a][y] - aff[a][x]).slice(0, 2)),
@@ -6923,6 +6941,686 @@ var GALLERY_CSS = `
 }
 .buzz-vizz .bv-metal-stage.is-light .bv-rain-error {
   color: #1c2638;
+}
+
+/* ==========================================================================
+   RESONATOR CLICK-TO-PAUSE FIELD INTERPRETER OVERLAY
+   Architectural plate drafting over the frozen WebGPU filament field.
+   ========================================================================== */
+@keyframes bvInterpIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+.buzz-vizz .bv-metal-stage.is-interpreting .bv-res-tl,
+.buzz-vizz .bv-metal-stage.is-interpreting .bv-res-bl {
+  opacity: 0.22;
+  transition: opacity 200ms ease;
+  pointer-events: none;
+}
+.buzz-vizz .bv-res-interp {
+  position: absolute;
+  inset: 0;
+  z-index: 9;
+  background: rgba(3, 6, 12, 0.36);
+  animation: bvInterpIn 190ms ease-out;
+}
+.buzz-vizz .bv-res-interp-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.buzz-vizz .bv-res-interp-affinity {
+  stroke: rgba(210, 228, 255, 0.24);
+  stroke-width: 1;
+  stroke-dasharray: 2 5;
+  pointer-events: none;
+}
+.buzz-vizz .bv-res-interp-bridge {
+  pointer-events: none;
+}
+.buzz-vizz .bv-res-interp-bridge path {
+  fill: none;
+  stroke: var(--lane-col, #f0f4ff);
+  stroke-opacity: 0.14;
+  stroke-width: 1;
+}
+.buzz-vizz .bv-res-interp-bridge circle {
+  fill: var(--lane-col, #f0f4ff);
+  fill-opacity: 0.22;
+}
+.buzz-vizz .bv-res-interp-bridge.is-hot path {
+  stroke-opacity: 0.78;
+  stroke-width: 1.5;
+  stroke-dasharray: 5 3;
+}
+.buzz-vizz .bv-res-interp-bridge.is-hot circle {
+  fill-opacity: 0.96;
+}
+.buzz-vizz .bv-res-interp-region {
+  cursor: pointer;
+}
+.buzz-vizz .bv-res-interp-fill {
+  fill: var(--reg-col, #f0f4ff);
+  fill-opacity: 0.015;
+  transition: fill-opacity 160ms ease;
+}
+.buzz-vizz .bv-res-interp-region.is-active .bv-res-interp-fill {
+  fill-opacity: 0.045;
+}
+.buzz-vizz .bv-res-interp-region:hover .bv-res-interp-fill {
+  fill-opacity: 0.075;
+}
+.buzz-vizz .bv-res-interp-region.is-selected .bv-res-interp-fill {
+  fill-opacity: 0.1;
+}
+.buzz-vizz .bv-res-interp-ring {
+  fill: none;
+  stroke: rgba(212, 228, 252, 0.18);
+  stroke-width: 0.9;
+  stroke-dasharray: 2.5 4.5;
+  transition: stroke-opacity 160ms ease, stroke-width 160ms ease;
+}
+.buzz-vizz .bv-res-interp-region.is-active .bv-res-interp-ring {
+  stroke: var(--reg-col, #e4eeff);
+  stroke-opacity: 0.42;
+  stroke-width: 1.1;
+  stroke-dasharray: 4 3;
+}
+.buzz-vizz .bv-res-interp-region.is-related .bv-res-interp-ring {
+  stroke: rgba(226, 238, 255, 0.48);
+  stroke-opacity: 0.54;
+  stroke-dasharray: 3 3;
+}
+.buzz-vizz .bv-res-interp-region.is-selected .bv-res-interp-ring {
+  stroke: var(--reg-col, #f4f8ff);
+  stroke-opacity: 0.96;
+  stroke-width: 1.55;
+  stroke-dasharray: none;
+}
+.buzz-vizz .bv-res-interp-ticks line {
+  stroke: var(--reg-col, #f4f8ff);
+  stroke-width: 1.25;
+  stroke-opacity: 0.85;
+}
+.buzz-vizz .bv-res-interp-dot {
+  fill: var(--lane-col, #f0f4ff);
+  fill-opacity: 0.48;
+  pointer-events: none;
+}
+.buzz-vizz .bv-res-interp-dot.is-hero {
+  fill-opacity: 0.86;
+}
+.buzz-vizz .bv-res-interp-dot.is-fresh {
+  fill-opacity: 1;
+  stroke: rgba(5, 8, 15, 0.85);
+  stroke-width: 1;
+}
+
+/* Crisp HTML Plate Index Tags */
+.buzz-vizz .bv-res-interp-tags {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.buzz-vizz .bv-res-interp-tag {
+  pointer-events: auto;
+  position: absolute;
+  transform: translate(-50%, -50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  border-radius: 999px;
+  border: 1px solid rgba(215, 232, 255, 0.16);
+  background: rgba(6, 10, 18, 0.76);
+  color: rgba(202, 218, 244, 0.62);
+  font-family: "SF Mono", ui-monospace, Menlo, monospace;
+  font-size: 9.5px;
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  line-height: 1.3;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color 140ms ease, color 140ms ease, background 140ms ease, transform 140ms ease;
+}
+.buzz-vizz .bv-res-interp-tag:hover {
+  border-color: rgba(235, 244, 255, 0.46);
+  color: #f4f8ff;
+}
+.buzz-vizz .bv-res-interp-tag.is-active {
+  border-color: rgba(220, 236, 255, 0.3);
+  color: rgba(240, 246, 255, 0.9);
+}
+.buzz-vizz .bv-res-interp-tag.is-selected {
+  border-color: var(--reg-col, #f4f8ff);
+  background: rgba(8, 13, 24, 0.95);
+  color: #ffffff;
+  transform: translate(-50%, -50%) scale(1.07);
+  z-index: 3;
+}
+.buzz-vizz .bv-res-interp-tag-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--reg-col, #f0f4ff);
+  flex: none;
+}
+.buzz-vizz .bv-res-interp-tag-num {
+  font-variant-numeric: tabular-nums;
+  opacity: 0.84;
+}
+
+/* Top-Center Quiet Interpreter Bar */
+.buzz-vizz .bv-res-interp-bar {
+  position: absolute;
+  top: 18px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 12;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 5px 7px 5px 13px;
+  border-radius: 999px;
+  border: 1px solid rgba(215, 232, 255, 0.16);
+  background: rgba(6, 10, 18, 0.9);
+  max-width: calc(100% - 180px);
+  white-space: nowrap;
+}
+.buzz-vizz .bv-res-interp-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-family: "SF Mono", ui-monospace, Menlo, monospace;
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  color: #f4f8ff;
+}
+.buzz-vizz .bv-res-interp-pause-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #f5be4f;
+  flex: none;
+}
+.buzz-vizz .bv-res-interp-bar-sep {
+  width: 1px;
+  height: 12px;
+  background: rgba(215, 232, 255, 0.16);
+  flex: none;
+}
+.buzz-vizz .bv-res-interp-bar-meta {
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+  font-size: 11px;
+  color: rgba(206, 222, 246, 0.72);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.buzz-vizz .bv-res-interp-resume {
+  appearance: none;
+  border: 1px solid rgba(220, 236, 255, 0.22);
+  background: rgba(235, 244, 255, 0.1);
+  color: #f6f9ff;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+  font-size: 11px;
+  font-weight: 500;
+  padding: 3px 10px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease;
+}
+.buzz-vizz .bv-res-interp-resume:hover,
+.buzz-vizz .bv-res-interp-resume:focus-visible {
+  background: rgba(235, 244, 255, 0.2);
+  border-color: rgba(242, 248, 255, 0.45);
+  outline: none;
+}
+
+/* Editorial Floating Neighborhood Inspector Card */
+.buzz-vizz .bv-res-interp-card {
+  position: absolute;
+  top: 66px;
+  right: 22px;
+  bottom: 56px;
+  width: min(326px, calc(100% - 44px));
+  z-index: 12;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  border-radius: 8px;
+  border: 1px solid rgba(215, 232, 255, 0.14);
+  background: rgba(6, 10, 18, 0.92);
+  padding: 16px 18px 12px;
+  color: #eaf1ff;
+  overflow: hidden;
+}
+.buzz-vizz .bv-res-interp-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  flex: none;
+}
+.buzz-vizz .bv-res-interp-card-kicker {
+  font-family: "SF Mono", ui-monospace, Menlo, monospace;
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.16em;
+  color: rgba(188, 208, 238, 0.56);
+  margin-bottom: 3px;
+}
+.buzz-vizz .bv-res-interp-card-title {
+  margin: 0;
+  font-family: "SF Pro Display", -apple-system, BlinkMacSystemFont, sans-serif;
+  font-size: 16px;
+  font-weight: 500;
+  letter-spacing: -0.015em;
+  color: #f6f9ff;
+}
+.buzz-vizz .bv-res-interp-step {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+.buzz-vizz .bv-res-interp-step-btn {
+  appearance: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 5px;
+  border: 1px solid rgba(215, 232, 255, 0.14);
+  background: transparent;
+  color: rgba(216, 230, 252, 0.78);
+  font-size: 14px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: border-color 140ms ease, color 140ms ease, background 140ms ease;
+}
+.buzz-vizz .bv-res-interp-step-btn:hover,
+.buzz-vizz .bv-res-interp-step-btn:focus-visible {
+  border-color: rgba(235, 244, 255, 0.38);
+  background: rgba(235, 244, 255, 0.08);
+  color: #ffffff;
+  outline: none;
+}
+.buzz-vizz .bv-res-interp-card-meta {
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+  font-size: 11.5px;
+  color: rgba(196, 214, 242, 0.66);
+  margin-top: -6px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid rgba(215, 232, 255, 0.09);
+  flex: none;
+}
+.buzz-vizz .bv-res-interp-mix {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  flex: none;
+}
+.buzz-vizz .bv-res-interp-mix-bar {
+  display: flex;
+  gap: 2px;
+  height: 3px;
+  border-radius: 2px;
+  overflow: hidden;
+  background: rgba(215, 232, 255, 0.08);
+}
+.buzz-vizz .bv-res-interp-mix-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px 10px;
+}
+.buzz-vizz .bv-res-interp-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+  font-size: 11px;
+  color: rgba(226, 238, 255, 0.84);
+}
+.buzz-vizz .bv-res-interp-pill.is-muted {
+  color: rgba(190, 208, 236, 0.58);
+}
+.buzz-vizz .bv-res-interp-pill strong {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.buzz-vizz .bv-res-interp-pill-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--lane-col, #f0f4ff);
+  flex: none;
+}
+.buzz-vizz .bv-res-interp-sec {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  flex: none;
+}
+.buzz-vizz .bv-res-interp-sec-feed {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+.buzz-vizz .bv-res-interp-sec-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-family: "SF Mono", ui-monospace, Menlo, monospace;
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: rgba(188, 208, 238, 0.56);
+}
+.buzz-vizz .bv-res-interp-sec-count {
+  font-variant-numeric: tabular-nums;
+  color: rgba(222, 236, 255, 0.78);
+}
+.buzz-vizz .bv-res-interp-peers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.buzz-vizz .bv-res-interp-peer {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  border-radius: 4px;
+  border: 1px solid rgba(215, 232, 255, 0.14);
+  background: rgba(215, 232, 255, 0.04);
+  color: rgba(230, 240, 255, 0.86);
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+  font-size: 11px;
+  cursor: pointer;
+  transition: border-color 140ms ease, background 140ms ease;
+}
+.buzz-vizz .bv-res-interp-peer:hover {
+  border-color: rgba(235, 244, 255, 0.36);
+  background: rgba(235, 244, 255, 0.1);
+}
+.buzz-vizz .bv-res-interp-peer-idx {
+  font-family: "SF Mono", ui-monospace, Menlo, monospace;
+  font-size: 10px;
+  font-weight: 600;
+  color: #f4f8ff;
+}
+.buzz-vizz .bv-res-interp-peer-kind {
+  color: rgba(196, 214, 242, 0.7);
+}
+.buzz-vizz .bv-res-interp-feed {
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  min-height: 0;
+  flex: 1 1 auto;
+  padding-right: 2px;
+}
+.buzz-vizz .bv-res-interp-ev {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 0;
+  border-bottom: 1px solid rgba(215, 232, 255, 0.065);
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+  font-size: 11.5px;
+}
+.buzz-vizz .bv-res-interp-ev:last-of-type {
+  border-bottom: none;
+}
+.buzz-vizz .bv-res-interp-ev-pip {
+  width: 2.5px;
+  height: 12px;
+  border-radius: 1.5px;
+  background: var(--lane-col, #f0f4ff);
+  flex: none;
+}
+.buzz-vizz .bv-res-interp-ev-label {
+  color: rgba(240, 246, 255, 0.92);
+  font-weight: 450;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.buzz-vizz .bv-res-interp-ev-kind {
+  font-family: "SF Mono", ui-monospace, Menlo, monospace;
+  font-size: 9px;
+  letter-spacing: 0.04em;
+  color: rgba(196, 216, 246, 0.72);
+  border: 1px solid rgba(215, 232, 255, 0.14);
+  border-radius: 3px;
+  padding: 1px 5px;
+  flex: none;
+}
+.buzz-vizz .bv-res-interp-ev-ago {
+  margin-left: auto;
+  font-family: "SF Mono", ui-monospace, Menlo, monospace;
+  font-size: 9.5px;
+  color: rgba(182, 202, 234, 0.54);
+  font-variant-numeric: tabular-nums;
+  flex: none;
+}
+.buzz-vizz .bv-res-interp-feed-foot {
+  padding-top: 8px;
+  font-size: 10.5px;
+  color: rgba(182, 202, 234, 0.52);
+}
+.buzz-vizz .bv-res-interp-empty-wrap {
+  flex: 1 1 auto;
+}
+.buzz-vizz .bv-res-interp-empty {
+  margin: 4px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: rgba(196, 214, 242, 0.66);
+}
+.buzz-vizz .bv-res-interp-card-foot {
+  flex: none;
+  padding-top: 8px;
+  border-top: 1px solid rgba(215, 232, 255, 0.08);
+  font-family: "SF Mono", ui-monospace, Menlo, monospace;
+  font-size: 9px;
+  letter-spacing: 0.04em;
+  color: rgba(182, 202, 234, 0.48);
+}
+
+/* Compact Side-Panel & Narrow Viewport Layout for Field Interpreter */
+.buzz-vizz .bv-metal-stage.is-compact .bv-res-interp-bar {
+  top: 10px;
+  max-width: calc(100% - 20px);
+  gap: 7px;
+  padding: 4px 6px 4px 10px;
+}
+.buzz-vizz .bv-metal-stage.is-compact .bv-res-interp-bar-meta,
+.buzz-vizz .bv-metal-stage.is-compact .bv-res-interp-bar-sep {
+  display: none;
+}
+.buzz-vizz .bv-metal-stage.is-compact .bv-res-interp-card {
+  top: auto;
+  left: 10px;
+  right: 10px;
+  bottom: 10px;
+  width: auto;
+  max-height: 52%;
+  padding: 12px 14px 10px;
+  gap: 8px;
+}
+@media (max-width: 720px) {
+  .buzz-vizz .bv-res-interp-bar-meta,
+  .buzz-vizz .bv-res-interp-bar-sep {
+    display: none;
+  }
+  .buzz-vizz .bv-res-interp-card {
+    top: auto;
+    left: 14px;
+    right: 14px;
+    bottom: 14px;
+    width: auto;
+    max-height: 48%;
+  }
+}
+
+/* Field Interpreter — Archival Alabaster & Sumi-Ink Light Mode */
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp {
+  background: rgba(246, 245, 242, 0.36);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-affinity {
+  stroke: rgba(22, 34, 54, 0.24);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-fill {
+  fill-opacity: 0.025;
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-region.is-active .bv-res-interp-fill {
+  fill-opacity: 0.06;
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-region.is-selected .bv-res-interp-fill {
+  fill-opacity: 0.11;
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-ring {
+  stroke: rgba(22, 34, 54, 0.2);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-region.is-active .bv-res-interp-ring {
+  stroke: var(--reg-col, #1b3358);
+  stroke-opacity: 0.5;
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-region.is-related .bv-res-interp-ring {
+  stroke: rgba(22, 34, 54, 0.48);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-region.is-selected .bv-res-interp-ring {
+  stroke: var(--reg-col, #121c2c);
+  stroke-opacity: 0.94;
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-ticks line {
+  stroke: var(--reg-col, #121c2c);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-dot.is-fresh {
+  stroke: rgba(251, 250, 247, 0.95);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-tag {
+  border-color: rgba(22, 34, 54, 0.18);
+  background: rgba(251, 250, 247, 0.88);
+  color: rgba(34, 46, 66, 0.72);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-tag:hover {
+  border-color: rgba(18, 28, 44, 0.45);
+  color: #101826;
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-tag.is-active {
+  border-color: rgba(22, 34, 54, 0.3);
+  color: #162030;
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-tag.is-selected {
+  border-color: var(--reg-col, #1b3358);
+  background: #fbfaf7;
+  color: #0e1522;
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-bar {
+  border-color: rgba(22, 34, 54, 0.16);
+  background: rgba(251, 250, 247, 0.94);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-badge {
+  color: #121a28;
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-pause-dot {
+  background: #b57206;
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-bar-sep {
+  background: rgba(22, 34, 54, 0.16);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-bar-meta {
+  color: rgba(34, 46, 66, 0.74);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-resume {
+  border-color: rgba(22, 34, 54, 0.22);
+  background: rgba(22, 34, 54, 0.07);
+  color: #101826;
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-resume:hover,
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-resume:focus-visible {
+  background: rgba(22, 34, 54, 0.14);
+  border-color: rgba(16, 24, 38, 0.42);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-card {
+  border-color: rgba(22, 34, 54, 0.14);
+  background: rgba(251, 250, 247, 0.95);
+  color: #161e2c;
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-card-kicker,
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-sec-head {
+  color: rgba(42, 56, 78, 0.62);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-card-title {
+  color: #0e1522;
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-step-btn {
+  border-color: rgba(22, 34, 54, 0.16);
+  color: rgba(22, 34, 54, 0.76);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-step-btn:hover {
+  border-color: rgba(16, 24, 38, 0.42);
+  background: rgba(22, 34, 54, 0.06);
+  color: #0e1522;
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-card-meta {
+  color: rgba(38, 52, 74, 0.72);
+  border-bottom-color: rgba(22, 34, 54, 0.1);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-mix-bar {
+  background: rgba(22, 34, 54, 0.08);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-pill {
+  color: rgba(22, 32, 48, 0.86);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-pill.is-muted {
+  color: rgba(42, 56, 78, 0.6);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-sec-count {
+  color: #162030;
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-peer {
+  border-color: rgba(22, 34, 54, 0.16);
+  background: rgba(22, 34, 54, 0.04);
+  color: #162030;
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-peer:hover {
+  border-color: rgba(16, 24, 38, 0.36);
+  background: rgba(22, 34, 54, 0.09);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-peer-idx {
+  color: #0e1522;
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-peer-kind {
+  color: rgba(38, 52, 74, 0.72);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-ev {
+  border-bottom-color: rgba(22, 34, 54, 0.075);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-ev-label {
+  color: #121a28;
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-ev-kind {
+  color: rgba(34, 46, 66, 0.76);
+  border-color: rgba(22, 34, 54, 0.16);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-ev-ago,
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-feed-foot,
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-card-foot {
+  color: rgba(42, 56, 78, 0.62);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-empty {
+  color: rgba(34, 46, 66, 0.72);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-card-foot {
+  border-top-color: rgba(22, 34, 54, 0.09);
 }
 `;
 var PULSAR_CSS = `
@@ -24479,11 +25177,12 @@ function classifyLiveSignal(e, observer, jitterFn = Math.random) {
 var HEX64 = /^[0-9a-f]{64}$/;
 var BUZZ_MSG_RE = /buzz:\/\/message\?([^\s<>)\]"']+)/gi;
 var BUZZ_CHAN_RE = /buzz:\/\/channel\/([0-9a-f-]{8,64})(?:\/([0-9a-f]{64}))?/gi;
+var FIELD_DISC_SCALE = .36;
 function clampField(v) {
 	return Math.max(.11, Math.min(.89, v));
 }
 function mapDiscToField(nx, ny) {
-	return [clampField(.5 + nx * .36), clampField(.5 + ny * .36)];
+	return [clampField(.5 + nx * FIELD_DISC_SCALE), clampField(.5 + ny * FIELD_DISC_SCALE)];
 }
 function pruneOldest(map, max) {
 	if (map.size <= max) return;
@@ -24505,53 +25204,71 @@ var RelationalTracker = class {
 	channelCoords = /* @__PURE__ */ new Map();
 	authorLastChannel = /* @__PURE__ */ new Map();
 	lookupNeighborhood;
-	constructor(lookupNeighborhood = neighborhoodOf) {
+	lookupGroup;
+	constructor(lookupNeighborhood = neighborhoodOf, lookupGroup = neighborhoodGroup) {
 		this.lookupNeighborhood = lookupNeighborhood;
+		this.lookupGroup = lookupGroup;
 	}
 	resolvePersonField(pk, observer) {
 		if (!pk) return null;
 		const spot = this.lookupNeighborhood(pk);
-		if (spot) return mapDiscToField(spot[0], spot[1]);
+		if (spot) return {
+			pos: mapDiscToField(spot[0], spot[1]),
+			group: this.lookupGroup(pk)
+		};
 		const prof = observer.getProfileSummary(pk);
 		if (prof?.owner) {
 			const ownerSpot = this.lookupNeighborhood(prof.owner);
-			if (ownerSpot) return mapDiscToField(ownerSpot[0], ownerSpot[1]);
+			if (ownerSpot) return {
+				pos: mapDiscToField(ownerSpot[0], ownerSpot[1]),
+				group: this.lookupGroup(prof.owner)
+			};
 		}
 		const last = this.authorLastChannel.get(pk);
-		if (last) return [last.x, last.y];
+		if (last) return {
+			pos: [last.x, last.y],
+			group: last.group
+		};
 		return null;
 	}
 	resolve(e, observer, jitterFn = Math.random, nowMs = Date.now()) {
 		const sig = classifyLiveSignal(e, observer, jitterFn);
 		const ch = extractChannelId(e);
 		const ownerPk = ownerOf(e) || (e.pubkey ? observer.getProfileSummary(e.pubkey)?.owner : void 0) || null;
-		let basePos = this.resolvePersonField(e.pubkey, observer);
-		if (!basePos && ownerPk) basePos = this.resolvePersonField(ownerPk, observer);
-		if (!basePos && e.kind === 1059) {
+		let resolved = this.resolvePersonField(e.pubkey, observer);
+		if (!resolved && ownerPk) resolved = this.resolvePersonField(ownerPk, observer);
+		if (!resolved && e.kind === 1059) {
 			for (const t of e.tags) if (t[0] === "p" && t[1]) {
-				basePos = this.resolvePersonField(t[1], observer);
-				if (basePos) break;
+				resolved = this.resolvePersonField(t[1], observer);
+				if (resolved) break;
 			}
 		}
-		if (!basePos && ch) {
+		if (!resolved && ch) {
 			const chPos = this.channelCoords.get(ch);
-			if (chPos) basePos = [chPos.x, chPos.y];
+			if (chPos) resolved = {
+				pos: [chPos.x, chPos.y],
+				group: chPos.group
+			};
 		}
-		if (basePos) {
+		const myGroup = resolved ? resolved.group : -1;
+		sig.neighborhoodGroup = myGroup;
+		if (resolved) {
 			const spread = sig.priority === "hero" ? .085 : .065;
-			sig.seedX = clampField(basePos[0] + (jitterFn() - .5) * spread);
-			sig.seedY = clampField(basePos[1] + (jitterFn() - .5) * spread);
+			sig.seedX = clampField(resolved.pos[0] + (jitterFn() - .5) * spread);
+			sig.seedY = clampField(resolved.pos[1] + (jitterFn() - .5) * spread);
 		}
 		if (ch) {
 			const prevCh = this.channelCoords.get(ch);
 			if (prevCh) {
 				prevCh.x = prevCh.x * .78 + sig.seedX * .22;
 				prevCh.y = prevCh.y * .78 + sig.seedY * .22;
+				if (myGroup >= 0) prevCh.group = myGroup;
 				prevCh.ts = nowMs;
 			} else {
 				this.channelCoords.set(ch, {
 					x: sig.seedX,
 					y: sig.seedY,
+					group: myGroup,
 					ts: nowMs
 				});
 				pruneOldest(this.channelCoords, 400);
@@ -24559,7 +25276,7 @@ var RelationalTracker = class {
 		}
 		const bridges = [];
 		const seenTargets = /* @__PURE__ */ new Set();
-		const addBridge = (fromX, fromY, toX, toY, kind, strength) => {
+		const addBridge = (fromX, fromY, toX, toY, kind, strength, fromGroup = -1, toGroup = -1) => {
 			if (bridges.length >= 2) return;
 			if (Math.hypot(toX - fromX, toY - fromY) < .045) return;
 			const key = `${Math.round(fromX * 40)},${Math.round(fromY * 40)}->${Math.round(toX * 40)},${Math.round(toY * 40)}`;
@@ -24570,6 +25287,8 @@ var RelationalTracker = class {
 				fromY: clampField(fromY),
 				toX: clampField(toX),
 				toY: clampField(toY),
+				fromGroup,
+				toGroup,
 				kind,
 				r: sig.r,
 				g: sig.g,
@@ -24597,8 +25316,8 @@ var RelationalTracker = class {
 			if (parentEventId) {
 				const parent = this.eventCoords.get(parentEventId);
 				if (parent) {
-					if (e.kind === 7) addBridge(sig.seedX, sig.seedY, parent.x, parent.y, "reply", .85);
-					else addBridge(parent.x, parent.y, sig.seedX, sig.seedY, "reply", .96);
+					if (e.kind === 7) addBridge(sig.seedX, sig.seedY, parent.x, parent.y, "reply", .85, myGroup, parent.group);
+					else addBridge(parent.x, parent.y, sig.seedX, sig.seedY, "reply", .96, parent.group, myGroup);
 				}
 			}
 			if (bridges.length < 2 && typeof e.content === "string" && e.content.includes("buzz://")) {
@@ -24610,36 +25329,37 @@ var RelationalTracker = class {
 					const citedCh = qs.get("channel") || qs.get("h");
 					const evTarget = citedEv ? this.eventCoords.get(citedEv) : void 0;
 					const chTarget = citedCh ? this.channelCoords.get(citedCh) : void 0;
-					if (evTarget) addBridge(evTarget.x, evTarget.y, sig.seedX, sig.seedY, "citation", 1);
-					else if (chTarget) addBridge(chTarget.x, chTarget.y, sig.seedX, sig.seedY, "citation", .92);
+					if (evTarget) addBridge(evTarget.x, evTarget.y, sig.seedX, sig.seedY, "citation", 1, evTarget.group, myGroup);
+					else if (chTarget) addBridge(chTarget.x, chTarget.y, sig.seedX, sig.seedY, "citation", .92, chTarget.group, myGroup);
 				}
 				BUZZ_CHAN_RE.lastIndex = 0;
 				while ((m = BUZZ_CHAN_RE.exec(e.content)) !== null && bridges.length < 2) {
 					const citedCh = m[1];
 					const chTarget = citedCh ? this.channelCoords.get(citedCh) : void 0;
-					if (chTarget) addBridge(chTarget.x, chTarget.y, sig.seedX, sig.seedY, "citation", .92);
+					if (chTarget) addBridge(chTarget.x, chTarget.y, sig.seedX, sig.seedY, "citation", .92, chTarget.group, myGroup);
 				}
 			}
 			if (bridges.length < 2) for (const t of e.tags) {
 				if (bridges.length >= 2) break;
 				if (t[0] === "p" && t[1] && t[1] !== e.pubkey && HEX64.test(t[1])) {
-					const targetPos = this.resolvePersonField(t[1], observer);
-					if (targetPos) addBridge(sig.seedX, sig.seedY, targetPos[0], targetPos[1], "mention", .88);
+					const target = this.resolvePersonField(t[1], observer);
+					if (target) addBridge(sig.seedX, sig.seedY, target.pos[0], target.pos[1], "mention", .88, myGroup, target.group);
 				}
 			}
 			if (bridges.length < 2 && sig.isAgent && ownerPk && ownerPk !== e.pubkey) {
-				const ownerPos = this.resolvePersonField(ownerPk, observer);
-				if (ownerPos) addBridge(ownerPos[0], ownerPos[1], sig.seedX, sig.seedY, "agent-owner", .78);
+				const owner = this.resolvePersonField(ownerPk, observer);
+				if (owner) addBridge(owner.pos[0], owner.pos[1], sig.seedX, sig.seedY, "agent-owner", .78, owner.group, myGroup);
 			}
 			if (bridges.length === 0 && e.pubkey && ch) {
 				const prevActor = this.authorLastChannel.get(e.pubkey);
-				if (prevActor && prevActor.channelId !== ch && nowMs - prevActor.ts < 6e5) addBridge(prevActor.x, prevActor.y, sig.seedX, sig.seedY, "actor", .68);
+				if (prevActor && prevActor.channelId !== ch && nowMs - prevActor.ts < 6e5) addBridge(prevActor.x, prevActor.y, sig.seedX, sig.seedY, "actor", .68, prevActor.group, myGroup);
 			}
 		}
 		if (e.id && sig.priority === "hero") {
 			this.eventCoords.set(e.id, {
 				x: sig.seedX,
 				y: sig.seedY,
+				group: myGroup,
 				channelId: ch,
 				pubkey: e.pubkey,
 				ts: nowMs
@@ -24651,6 +25371,7 @@ var RelationalTracker = class {
 				channelId: ch,
 				x: sig.seedX,
 				y: sig.seedY,
+				group: myGroup,
 				ts: nowMs
 			});
 			pruneOldest(this.authorLastChannel, 400);
@@ -24791,6 +25512,7 @@ var ResonatorAudioEngine = class {
 	eventGate = new RateGate(14, 5, 2, 14);
 	bridgeGate = new RateGate(2.4, 2, 0, 4);
 	_enabled = false;
+	_paused = false;
 	_disposed = false;
 	suspendTimer = null;
 	unlockCleanup = null;
@@ -25068,7 +25790,7 @@ var ResonatorAudioEngine = class {
 		const tau = opts?.fadeTau ?? .16;
 		const now = ctx.currentTime;
 		this.masterGain.gain.cancelScheduledValues(now);
-		this.masterGain.gain.setTargetAtTime(.86, now, tau);
+		this.masterGain.gain.setTargetAtTime(this._paused ? .15 : .86, now, tau);
 		const resumed = ctx.resume();
 		this.emit();
 		resumed.then(() => {
@@ -25103,6 +25825,20 @@ var ResonatorAudioEngine = class {
 		else this.enable();
 	}
 	/**
+	* Gently hush the chamber soundscape and halt new foley triggers while the
+	* user pauses Resonator in Field Interpreter mode.
+	*/
+	setPaused(paused) {
+		if (this._paused === paused) return;
+		this._paused = paused;
+		const ctx = this.ctx;
+		if (ctx && this.masterGain && this._enabled) {
+			const now = ctx.currentTime;
+			this.masterGain.gain.cancelScheduledValues(now);
+			this.masterGain.gain.setTargetAtTime(paused ? .15 : .86, now, paused ? .14 : .18);
+		}
+	}
+	/**
 	* Smoothly modulate the continuous room hum and stereo air bed based on
 	* live relay event rate (called ~8 Hz from the HUD flush loop).
 	*/
@@ -25123,7 +25859,7 @@ var ResonatorAudioEngine = class {
 	* plus stereo-panning filament air sweeps for any causal bridges it carries.
 	*/
 	triggerSignal(sig) {
-		if (!this.ready || !this.ctx || !this.dryBus || !this.wetBus) return;
+		if (this._paused || !this.ready || !this.ctx || !this.dryBus || !this.wetBus) return;
 		const ctx = this.ctx;
 		const now = ctx.currentTime + .004;
 		if (sig.lane !== "pulse") {
@@ -25425,7 +26161,7 @@ var ResonatorAudioEngine = class {
 	* traveling between two community neighborhoods.
 	*/
 	triggerBridge(br) {
-		if (!this.ready || !this.ctx || !this.dryBus || !this.wetBus || !this.pinkBuf) return;
+		if (this._paused || !this.ready || !this.ctx || !this.dryBus || !this.wetBus || !this.pinkBuf) return;
 		const ctx = this.ctx;
 		const now = ctx.currentTime + .01;
 		const dist = Math.hypot(br.toX - br.fromX, br.toY - br.fromY);
@@ -26085,6 +26821,7 @@ var ResonatorFieldEngine = class ResonatorFieldEngine {
 	simTime = 0;
 	lastNow = 0;
 	lastFrameMs = 0;
+	paused = false;
 	destroyed = false;
 	constructor(canvas, device, ctx, format) {
 		this.canvas = canvas;
@@ -26474,7 +27211,7 @@ var ResonatorFieldEngine = class ResonatorFieldEngine {
 		return best;
 	}
 	injectSignal(sig) {
-		if (this.destroyed) return;
+		if (this.destroyed || this.paused) return;
 		const nowPerf = performance.now();
 		const nowWall = Date.now();
 		const sx = Math.max(.11, Math.min(.89, sig.seedX));
@@ -26634,6 +27371,13 @@ var ResonatorFieldEngine = class ResonatorFieldEngine {
 		this.lightTarget = target;
 		if (immediate) this.lightMix = target;
 	}
+	setPaused(paused) {
+		this.paused = paused;
+		if (!paused) this.lastNow = 0;
+	}
+	isPaused() {
+		return this.paused;
+	}
 	getLastFrameMs() {
 		return this.lastFrameMs;
 	}
@@ -26642,34 +27386,49 @@ var ResonatorFieldEngine = class ResonatorFieldEngine {
 		const t0 = performance.now();
 		const dt = this.lastNow > 0 ? Math.min(.045, Math.max(.004, (nowMs - this.lastNow) / 1e3)) : .01667;
 		this.lastNow = nowMs;
-		const dtScale = Math.min(1.35, Math.max(.5, dt / .01667));
-		this.simTime += dt;
-		this.heroEnergy *= Math.exp(-dt * 1.1);
 		if (Math.abs(this.lightMix - this.lightTarget) > .001) this.lightMix += (this.lightTarget - this.lightMix) * Math.min(1, dt * 6.5);
 		else this.lightMix = this.lightTarget;
-		this.uploadBuffers(dt);
-		this.uniUpload[0] = MW;
-		this.uniUpload[1] = MH;
-		this.uniUpload[2] = this.simTime;
-		this.uniUpload[3] = AGENT_COUNT;
-		this.uniUpload[4] = dtScale;
-		this.uniUpload[5] = this.heroEnergy;
-		this.uniUpload[6] = this.hasActiveBridges ? .075 : 0;
-		this.uniUpload[7] = this.lightMix;
-		this.device.queue.writeBuffer(this.uniBuf, 0, this.uniUpload);
 		const enc = this.device.createCommandEncoder();
-		const useA = this.stepParity === 0;
-		this.stepParity = 1 - this.stepParity;
-		const c1 = enc.beginComputePass();
-		c1.setPipeline(this.pAgent);
-		c1.setBindGroup(0, useA ? this.bgA_A : this.bgA_B);
-		c1.dispatchWorkgroups(Math.ceil(AGENT_COUNT / 128));
-		c1.end();
-		const c2 = enc.beginComputePass();
-		c2.setPipeline(this.pDiff);
-		c2.setBindGroup(0, useA ? this.bgD_A2B : this.bgD_B2A);
-		c2.dispatchWorkgroups(Math.ceil(MW / 16), Math.ceil(MH / 16));
-		c2.end();
+		let renBindGroup;
+		if (this.paused) {
+			this.uniUpload[0] = MW;
+			this.uniUpload[1] = MH;
+			this.uniUpload[2] = this.simTime;
+			this.uniUpload[3] = AGENT_COUNT;
+			this.uniUpload[4] = 0;
+			this.uniUpload[5] = this.heroEnergy;
+			this.uniUpload[6] = this.hasActiveBridges ? .075 : 0;
+			this.uniUpload[7] = this.lightMix;
+			this.device.queue.writeBuffer(this.uniBuf, 0, this.uniUpload);
+			renBindGroup = this.stepParity === 1 ? this.bgRenB : this.bgRenA;
+		} else {
+			const dtScale = Math.min(1.35, Math.max(.5, dt / .01667));
+			this.simTime += dt;
+			this.heroEnergy *= Math.exp(-dt * 1.1);
+			this.uploadBuffers(dt);
+			this.uniUpload[0] = MW;
+			this.uniUpload[1] = MH;
+			this.uniUpload[2] = this.simTime;
+			this.uniUpload[3] = AGENT_COUNT;
+			this.uniUpload[4] = dtScale;
+			this.uniUpload[5] = this.heroEnergy;
+			this.uniUpload[6] = this.hasActiveBridges ? .075 : 0;
+			this.uniUpload[7] = this.lightMix;
+			this.device.queue.writeBuffer(this.uniBuf, 0, this.uniUpload);
+			const useA = this.stepParity === 0;
+			this.stepParity = 1 - this.stepParity;
+			const c1 = enc.beginComputePass();
+			c1.setPipeline(this.pAgent);
+			c1.setBindGroup(0, useA ? this.bgA_A : this.bgA_B);
+			c1.dispatchWorkgroups(Math.ceil(AGENT_COUNT / 128));
+			c1.end();
+			const c2 = enc.beginComputePass();
+			c2.setPipeline(this.pDiff);
+			c2.setBindGroup(0, useA ? this.bgD_A2B : this.bgD_B2A);
+			c2.dispatchWorkgroups(Math.ceil(MW / 16), Math.ceil(MH / 16));
+			c2.end();
+			renBindGroup = useA ? this.bgRenB : this.bgRenA;
+		}
 		const lm = this.lightMix;
 		const rp = enc.beginRenderPass({ colorAttachments: [{
 			view: this.ctx.getCurrentTexture().createView(),
@@ -26683,7 +27442,7 @@ var ResonatorFieldEngine = class ResonatorFieldEngine {
 			}
 		}] });
 		rp.setPipeline(this.pRen);
-		rp.setBindGroup(0, useA ? this.bgRenB : this.bgRenA);
+		rp.setBindGroup(0, renBindGroup);
 		rp.draw(3);
 		rp.end();
 		this.device.queue.submit([enc.finish()]);
@@ -26704,6 +27463,269 @@ var ResonatorFieldEngine = class ResonatorFieldEngine {
 		} catch {}
 	}
 };
+// src/art-resonator-interpreter.ts
+var BRIDGE_KIND_LABELS = {
+	reply: "Reply",
+	citation: "Citation",
+	mention: "Mention",
+	"agent-owner": "Agent handoff",
+	actor: "Shared actor"
+};
+var VISIBLE_LANE_ORDER = [
+	"message",
+	"agent",
+	"artifact",
+	"reaction",
+	"status",
+	"private"
+];
+function emptyLaneCounts() {
+	return {
+		message: 0,
+		artifact: 0,
+		reaction: 0,
+		status: 0,
+		agent: 0,
+		private: 0,
+		typing: 0,
+		pulse: 0
+	};
+}
+function formatPausedAgo(msAgo) {
+	const sec = Math.max(0, Math.round(msAgo / 1e3));
+	if (sec <= 1) return "just now";
+	if (sec < 60) return `${sec}s ago`;
+	const m = Math.floor(sec / 60);
+	const rem = sec % 60;
+	return rem > 0 ? `${m}m ${rem}s ago` : `${m}m ago`;
+}
+function padTwo(n) {
+	return n < 10 ? `0${n}` : String(n);
+}
+function nearestRegionForPoint(x, y, regions) {
+	let bestId = -1;
+	let bestScore = 1e400;
+	for (const r of regions) {
+		const dx = (x - r.cx) / Math.max(.035, r.rx);
+		const dy = (y - r.cy) / Math.max(.035, r.ry);
+		const normDist = Math.hypot(dx, dy);
+		const score = normDist <= 1.08 ? normDist * .6 : normDist;
+		if (score < bestScore) {
+			bestScore = score;
+			bestId = r.id;
+		}
+	}
+	return bestId;
+}
+function buildFallbackZones(events) {
+	if (events.length === 0) return [];
+	const ordered = [...events].sort((a, b) => b.ts - a.ts);
+	const clusters = [];
+	const MERGE_DIST = .17;
+	const MAX_ZONES = 6;
+	for (const ev of ordered) {
+		let bestIdx = -1;
+		let bestD = 1e400;
+		for (let i = 0; i < clusters.length; i++) {
+			const d = Math.hypot(ev.x - clusters[i].cx, ev.y - clusters[i].cy);
+			if (d < bestD) {
+				bestD = d;
+				bestIdx = i;
+			}
+		}
+		if (bestIdx >= 0 && (bestD <= MERGE_DIST || clusters.length >= MAX_ZONES)) {
+			const c = clusters[bestIdx];
+			const n = c.count + 1;
+			c.cx = (c.cx * c.count + ev.x) / n;
+			c.cy = (c.cy * c.count + ev.y) / n;
+			c.spread = Math.max(c.spread, Math.min(.14, bestD));
+			c.count = n;
+		} else clusters.push({
+			cx: ev.x,
+			cy: ev.y,
+			count: 1,
+			spread: .075
+		});
+	}
+	clusters.sort((a, b) => b.count - a.count);
+	const letters = "ABCDEF";
+	return clusters.map((c, idx) => {
+		const rad = Math.max(.068, Math.min(.135, c.spread + .035));
+		const letter = letters[idx] ?? String(idx + 1);
+		return {
+			id: idx,
+			label: letter,
+			title: `Active Zone ${letter}`,
+			loose: false,
+			synthetic: true,
+			cx: Math.max(.12, Math.min(.88, c.cx)),
+			cy: Math.max(.14, Math.min(.86, c.cy)),
+			rx: rad,
+			ry: rad,
+			people: 0,
+			channels: 0,
+			related: [],
+			totalEvents: 0,
+			heroCount: 0,
+			ambientCount: 0,
+			laneCounts: emptyLaneCounts(),
+			dominantLane: null,
+			recentEvents: [],
+			plotEvents: [],
+			linkedPeers: []
+		};
+	});
+}
+function buildInterpreterSnapshot(params) {
+	const windowMs = params.windowMs ?? 9e4;
+	const cutoff = params.pausedAt - windowMs;
+	const recentEvents = params.events.filter((e) => e.ts >= cutoff);
+	const recentBridges = params.bridges.filter((b) => b.ts >= params.pausedAt - Math.min(windowMs, 6e4));
+	const usingRealNeighborhoods = params.regions.length > 0;
+	let regions;
+	if (usingRealNeighborhoods) regions = params.regions.map((reg) => {
+		const cx = Math.max(.09, Math.min(.91, .5 + reg.x * FIELD_DISC_SCALE));
+		const cy = Math.max(.1, Math.min(.9, .5 + reg.y * FIELD_DISC_SCALE));
+		const rad = Math.max(.034, reg.r * FIELD_DISC_SCALE);
+		const label = reg.loose ? "U" : padTwo(reg.label);
+		const title = reg.loose ? "Unclustered" : `Neighborhood ${padTwo(reg.label)}`;
+		return {
+			id: reg.group,
+			label,
+			title,
+			loose: reg.loose,
+			synthetic: false,
+			cx,
+			cy,
+			rx: rad,
+			ry: rad,
+			people: reg.people,
+			channels: reg.channels,
+			related: [...reg.related],
+			totalEvents: 0,
+			heroCount: 0,
+			ambientCount: 0,
+			laneCounts: emptyLaneCounts(),
+			dominantLane: null,
+			recentEvents: [],
+			plotEvents: [],
+			linkedPeers: []
+		};
+	}).sort((a, b) => {
+		if (a.loose !== b.loose) return a.loose ? 1 : -1;
+		return Number(a.label) - Number(b.label);
+	});
+	else regions = buildFallbackZones(recentEvents);
+	const byId = /* @__PURE__ */ new Map();
+	for (const r of regions) byId.set(r.id, r);
+	const regionEvents = /* @__PURE__ */ new Map();
+	for (const r of regions) regionEvents.set(r.id, []);
+	for (const ev of recentEvents) {
+		let targetId = usingRealNeighborhoods && byId.has(ev.group) ? ev.group : -1;
+		if (targetId < 0 && regions.length > 0) targetId = nearestRegionForPoint(ev.x, ev.y, regions);
+		const r = byId.get(targetId);
+		if (!r) continue;
+		r.totalEvents++;
+		if (ev.priority === "hero") r.heroCount++;
+		else r.ambientCount++;
+		r.laneCounts[ev.lane] = (r.laneCounts[ev.lane] ?? 0) + 1;
+		regionEvents.get(r.id).push(ev);
+	}
+	const resolvedBridges = [];
+	const peerAcc = /* @__PURE__ */ new Map();
+	const noteLink = (a, b, kind) => {
+		if (a < 0 || b < 0 || a === b) return;
+		let m = peerAcc.get(a);
+		if (!m) {
+			m = /* @__PURE__ */ new Map();
+			peerAcc.set(a, m);
+		}
+		let entry = m.get(b);
+		if (!entry) {
+			entry = {
+				count: 0,
+				kinds: /* @__PURE__ */ new Set()
+			};
+			m.set(b, entry);
+		}
+		entry.count++;
+		entry.kinds.add(kind);
+	};
+	for (const br of recentBridges) {
+		let fromId = usingRealNeighborhoods && byId.has(br.fromGroup) ? br.fromGroup : -1;
+		let toId = usingRealNeighborhoods && byId.has(br.toGroup) ? br.toGroup : -1;
+		if (fromId < 0 && regions.length > 0) fromId = nearestRegionForPoint(br.fromX, br.fromY, regions);
+		if (toId < 0 && regions.length > 0) toId = nearestRegionForPoint(br.toX, br.toY, regions);
+		resolvedBridges.push({
+			...br,
+			fromGroup: fromId,
+			toGroup: toId
+		});
+		noteLink(fromId, toId, br.kind);
+		noteLink(toId, fromId, br.kind);
+	}
+	for (const r of regions) {
+		const evs = regionEvents.get(r.id) ?? [];
+		evs.sort((a, b) => b.ts - a.ts);
+		let bestLane = null;
+		let bestCount = 0;
+		for (const lane of VISIBLE_LANE_ORDER) {
+			const c = r.laneCounts[lane];
+			if (c > bestCount) {
+				bestCount = c;
+				bestLane = lane;
+			}
+		}
+		if (!bestLane && r.totalEvents > 0) bestLane = r.laneCounts.typing >= r.laneCounts.pulse ? "typing" : "pulse";
+		r.dominantLane = bestLane;
+		const heroes = evs.filter((e) => e.priority === "hero");
+		r.recentEvents = (heroes.length > 0 ? heroes : evs).slice(0, 24);
+		r.plotEvents = (heroes.length > 0 ? heroes : evs).slice(0, 14);
+		const peers = peerAcc.get(r.id);
+		if (peers) r.linkedPeers = [...peers.entries()].map(([peerId, data]) => {
+			const peer = byId.get(peerId);
+			return {
+				regionId: peerId,
+				label: peer?.label ?? String(peerId),
+				title: peer?.title ?? `Neighborhood ${peerId}`,
+				count: data.count,
+				kinds: [...data.kinds]
+			};
+		}).sort((a, b) => b.count - a.count).slice(0, 5);
+	}
+	let initialSelectedId = null;
+	if (params.clickUv && regions.length > 0) {
+		const [u, v] = params.clickUv;
+		let insideId = null;
+		let insideScore = 1e400;
+		for (const r of regions) {
+			const d = Math.hypot((u - r.cx) / Math.max(.04, r.rx), (v - r.cy) / Math.max(.04, r.ry));
+			if (d <= 1.15 && d < insideScore) {
+				insideScore = d;
+				insideId = r.id;
+			}
+		}
+		if (insideId !== null) initialSelectedId = insideId;
+	}
+	if (initialSelectedId === null && regions.length > 0) initialSelectedId = [...regions].sort((a, b) => {
+		if (b.heroCount !== a.heroCount) return b.heroCount - a.heroCount;
+		if (b.totalEvents !== a.totalEvents) return b.totalEvents - a.totalEvents;
+		return b.people - a.people;
+	})[0].id;
+	const totalHeroEvents = recentEvents.reduce((acc, e) => acc + (e.priority === "hero" ? 1 : 0), 0);
+	const activeRegionCount = regions.filter((r) => r.totalEvents > 0).length;
+	return {
+		pausedAt: params.pausedAt,
+		windowSec: Math.round(windowMs / 1e3),
+		usingRealNeighborhoods,
+		regions,
+		bridges: resolvedBridges.slice(-36),
+		totalEvents: recentEvents.length,
+		totalHeroEvents,
+		activeRegionCount,
+		initialSelectedId
+	};
+}
 // src/art-metal-vignettes.tsx
 var VISIBLE_LANES = [
 	{
@@ -26793,15 +27815,31 @@ function ResonatorVignette({ observer, compact, onControls }) {
 	const [soundOn, setSoundOn] = React.useState(false);
 	const [isLight, setIsLight] = React.useState(() => isHostLightTheme());
 	const [gpuError, setGpuError] = React.useState(null);
+	const [interpreter, setInterpreter] = React.useState(null);
+	const [selectedRegionId, setSelectedRegionId] = React.useState(null);
+	const [stageSize, setStageSize] = React.useState({
+		width: 960,
+		height: 600
+	});
 	const stageRef = React.useRef(null);
 	const isLightRef = React.useRef(isLight);
 	isLightRef.current = isLight;
+	const pausedRef = React.useRef(false);
+	const stageSizeRef = React.useRef({
+		width: 960,
+		height: 600
+	});
 	const canvasRef = React.useRef(null);
 	const engineRef = React.useRef(null);
 	const audioRef = React.useRef(null);
 	if (!audioRef.current) audioRef.current = new ResonatorAudioEngine();
 	const trackerRef = React.useRef(null);
 	if (!trackerRef.current) trackerRef.current = new RelationalTracker();
+	const recordedHeroRef = React.useRef([]);
+	const recordedAmbientRef = React.useRef([]);
+	const recordedBridgesRef = React.useRef([]);
+	const lastAmbientRecRef = React.useRef(0);
+	const nextEventSeqRef = React.useRef(1);
 	const statsRef = React.useRef({
 		heroBucket: 0,
 		wave: new Array(SCOPE_SAMPLES).fill(0),
@@ -26848,7 +27886,17 @@ function ResonatorVignette({ observer, compact, onControls }) {
 		let ro = null;
 		const updateSize = (eng) => {
 			const rect = stage.getBoundingClientRect();
-			eng.resize(rect.width || 960, rect.height || 600, window.devicePixelRatio || 1);
+			const w = Math.max(1, Math.round(rect.width || 960));
+			const h = Math.max(1, Math.round(rect.height || 600));
+			stageSizeRef.current = {
+				width: w,
+				height: h
+			};
+			if (pausedRef.current) setStageSize((prev) => prev.width === w && prev.height === h ? prev : {
+				width: w,
+				height: h
+			});
+			eng.resize(w, h, window.devicePixelRatio || 1);
 		};
 		ResonatorFieldEngine.create(canvas).then((created) => {
 			if (cancelled) {
@@ -26918,24 +27966,71 @@ function ResonatorVignette({ observer, compact, onControls }) {
 			for (const e of batch) {
 				const sig = tracker ? tracker.resolve(e, observer, Math.random, now) : null;
 				if (!sig) continue;
-				eng?.injectSignal(sig);
-				audio?.triggerSignal(sig);
-				st.lastHitAt[sig.lane] = now;
-				st.timestamps.push(now);
-				const kick = sig.priority === "hero" ? .58 + sig.energy * .22 : .1;
-				st.vuLevel[sig.lane] = Math.min(1, st.vuLevel[sig.lane] + kick);
-				if (sig.priority === "hero") {
-					st.heroBucket = Math.min(4.5, st.heroBucket + .68 + sig.energy * .3);
-					st.lastHeroAt = now;
-					st.latestLabel = sig.label;
-					st.latestLane = sig.lane;
-					st.latestDirty = true;
-				} else if (now - st.lastHeroAt > 6e3) {
-					st.latestLabel = sig.label;
-					st.latestLane = sig.lane;
-					st.latestDirty = true;
+				const rec = {
+					id: nextEventSeqRef.current++,
+					ts: now,
+					lane: sig.lane,
+					priority: sig.priority,
+					label: sig.label,
+					x: sig.seedX,
+					y: sig.seedY,
+					group: sig.neighborhoodGroup ?? -1,
+					isAgent: sig.isAgent,
+					isPrivate: sig.isPrivate,
+					bridgeKind: sig.bridges?.[0]?.kind
+				};
+				if (sig.priority === "hero") recordedHeroRef.current.push(rec);
+				else if (now - lastAmbientRecRef.current >= 140) {
+					lastAmbientRecRef.current = now;
+					recordedAmbientRef.current.push(rec);
+				}
+				if (sig.bridges && sig.bridges.length > 0) for (const br of sig.bridges) recordedBridgesRef.current.push({
+					ts: now,
+					fromX: br.fromX,
+					fromY: br.fromY,
+					toX: br.toX,
+					toY: br.toY,
+					fromGroup: br.fromGroup ?? -1,
+					toGroup: br.toGroup ?? -1,
+					kind: br.kind,
+					lane: sig.lane
+				});
+				if (!pausedRef.current) {
+					eng?.injectSignal(sig);
+					audio?.triggerSignal(sig);
+					st.lastHitAt[sig.lane] = now;
+					st.timestamps.push(now);
+					const kick = sig.priority === "hero" ? .58 + sig.energy * .22 : .1;
+					st.vuLevel[sig.lane] = Math.min(1, st.vuLevel[sig.lane] + kick);
+					if (sig.priority === "hero") {
+						st.heroBucket = Math.min(4.5, st.heroBucket + .68 + sig.energy * .3);
+						st.lastHeroAt = now;
+						st.latestLabel = sig.label;
+						st.latestLane = sig.lane;
+						st.latestDirty = true;
+					} else if (now - st.lastHeroAt > 6e3) {
+						st.latestLabel = sig.label;
+						st.latestLane = sig.lane;
+						st.latestDirty = true;
+					}
 				}
 			}
+			const histCutoff = now - 12e4;
+			const heroes = recordedHeroRef.current;
+			let hDrop = 0;
+			while (hDrop < heroes.length && heroes[hDrop].ts < histCutoff) hDrop++;
+			if (hDrop > 0) heroes.splice(0, hDrop);
+			if (heroes.length > 360) heroes.splice(0, heroes.length - 360);
+			const amb = recordedAmbientRef.current;
+			let aDrop = 0;
+			while (aDrop < amb.length && amb[aDrop].ts < histCutoff) aDrop++;
+			if (aDrop > 0) amb.splice(0, aDrop);
+			if (amb.length > 180) amb.splice(0, amb.length - 180);
+			const brs = recordedBridgesRef.current;
+			let bDrop = 0;
+			while (bDrop < brs.length && brs[bDrop].ts < now - 9e4) bDrop++;
+			if (bDrop > 0) brs.splice(0, bDrop);
+			if (brs.length > 96) brs.splice(0, brs.length - 96);
 			const trimCutoff = now - 1e4;
 			let drop = 0;
 			while (drop < st.timestamps.length && st.timestamps[drop] < trimCutoff) drop++;
@@ -26945,6 +28040,7 @@ function ResonatorVignette({ observer, compact, onControls }) {
 	}, [observer]);
 	React.useEffect(() => {
 		const flush = () => {
+			if (pausedRef.current) return;
 			const st = statsRef.current;
 			const now = Date.now();
 			const cutoff = now - 1e4;
@@ -26980,15 +28076,102 @@ function ResonatorVignette({ observer, compact, onControls }) {
 		const timer = window.setInterval(flush, 125);
 		return () => window.clearInterval(timer);
 	}, []);
+	const openInterpreter = React.useCallback((clickUv = null) => {
+		const stage = stageRef.current;
+		if (stage) {
+			const rect = stage.getBoundingClientRect();
+			const w = Math.max(1, Math.round(rect.width || stageSizeRef.current.width || 960));
+			const h = Math.max(1, Math.round(rect.height || stageSizeRef.current.height || 600));
+			stageSizeRef.current = {
+				width: w,
+				height: h
+			};
+			setStageSize({
+				width: w,
+				height: h
+			});
+		}
+		const snap = buildInterpreterSnapshot({
+			regions: neighborhoodRegions(),
+			events: [...recordedHeroRef.current, ...recordedAmbientRef.current],
+			bridges: recordedBridgesRef.current,
+			pausedAt: Date.now(),
+			windowMs: 9e4,
+			clickUv
+		});
+		pausedRef.current = true;
+		engineRef.current?.setPaused(true);
+		audioRef.current?.setPaused(true);
+		setInterpreter(snap);
+		setSelectedRegionId(snap.initialSelectedId);
+	}, []);
+	const closeInterpreter = React.useCallback(() => {
+		pausedRef.current = false;
+		engineRef.current?.setPaused(false);
+		audioRef.current?.setPaused(false);
+		setInterpreter(null);
+		setSelectedRegionId(null);
+	}, []);
+	const stepSelectedRegion = React.useCallback((delta) => {
+		if (!interpreter || interpreter.regions.length === 0) return;
+		const list = interpreter.regions;
+		const idx = list.findIndex((r) => r.id === selectedRegionId);
+		const nextIdx = idx < 0 ? 0 : (idx + delta + list.length) % list.length;
+		setSelectedRegionId(list[nextIdx].id);
+	}, [interpreter, selectedRegionId]);
+	const onCanvasClick = React.useCallback((ev) => {
+		if (showAbout || gpuError) return;
+		if (pausedRef.current) {
+			closeInterpreter();
+			return;
+		}
+		const stage = stageRef.current;
+		let clickUv = null;
+		if (stage) {
+			const rect = stage.getBoundingClientRect();
+			if (rect.width > 0 && rect.height > 0) clickUv = [Math.max(0, Math.min(1, (ev.clientX - rect.left) / rect.width)), Math.max(0, Math.min(1, (ev.clientY - rect.top) / rect.height))];
+		}
+		openInterpreter(clickUv);
+	}, [
+		showAbout,
+		gpuError,
+		openInterpreter,
+		closeInterpreter
+	]);
 	React.useEffect(() => {
 		const onKey = (ev) => {
 			if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
 			if (!isEventInPluginScope(ev, stageRef.current)) return;
 			if (isEditableTarget(ev.target)) return;
-			if (ev.key === "Escape" && showAbout) {
+			if (ev.key === "Escape") {
+				if (showAbout) {
+					ev.preventDefault();
+					setShowAbout(false);
+					return;
+				}
+				if (interpreter) {
+					ev.preventDefault();
+					closeInterpreter();
+					return;
+				}
+			}
+			if (ev.key === " " && !showAbout && !gpuError) {
 				ev.preventDefault();
-				setShowAbout(false);
+				if (interpreter) closeInterpreter();
+				else openInterpreter(null);
 				return;
+			}
+			if (interpreter && !showAbout) {
+				if (ev.key === "ArrowRight") {
+					ev.preventDefault();
+					stepSelectedRegion(1);
+					return;
+				}
+				if (ev.key === "ArrowLeft") {
+					ev.preventDefault();
+					stepSelectedRegion(-1);
+					return;
+				}
 			}
 			if (ev.key === "?" || ev.key === "i" || ev.key === "I") {
 				ev.preventDefault();
@@ -27000,19 +28183,38 @@ function ResonatorVignette({ observer, compact, onControls }) {
 		};
 		window.addEventListener("keydown", onKey);
 		return () => window.removeEventListener("keydown", onKey);
-	}, [showAbout]);
+	}, [
+		showAbout,
+		gpuError,
+		interpreter,
+		openInterpreter,
+		closeInterpreter,
+		stepSelectedRegion
+	]);
 	React.useEffect(() => {
 		onControls?.(null);
 		return () => onControls?.(null);
 	}, [onControls]);
+	const palette = isLight ? LANE_COLOR_MAP_LIGHT : LANE_COLOR_MAP;
+	const selectedRegion = React.useMemo(() => {
+		if (!interpreter || interpreter.regions.length === 0) return null;
+		return interpreter.regions.find((r) => r.id === selectedRegionId) ?? interpreter.regions[0] ?? null;
+	}, [interpreter, selectedRegionId]);
+	const regionById = React.useMemo(() => {
+		const map = /* @__PURE__ */ new Map();
+		if (interpreter) for (const r of interpreter.regions) map.set(r.id, r);
+		return map;
+	}, [interpreter]);
+	const isInterpreting = interpreter !== null;
 	return /* @__PURE__ */ React.createElement("div", {
 		ref: stageRef,
-		className: `bv-rain-stage bv-metal-stage${compact ? " is-compact" : ""}${isLight ? " is-light" : ""}`,
+		className: `bv-rain-stage bv-metal-stage${compact ? " is-compact" : ""}${isLight ? " is-light" : ""}${isInterpreting ? " is-interpreting" : ""}`,
 		tabIndex: 0,
 		"aria-label": "Resonator — living abstract field of luminous threads shaped by live Buzz activity"
 	}, /* @__PURE__ */ React.createElement("canvas", {
 		ref: canvasRef,
-		className: "bv-rain-canvas"
+		className: "bv-rain-canvas",
+		onClick: onCanvasClick
 	}), gpuError ? /* @__PURE__ */ React.createElement("div", { className: "bv-rain-error" }, gpuError) : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", {
 		className: "bv-res-tl",
 		"aria-live": "off"
@@ -27091,7 +28293,213 @@ function ResonatorVignette({ observer, compact, onControls }) {
 		strokeLinecap: "round",
 		strokeLinejoin: "round",
 		"aria-hidden": "true"
-	}, /* @__PURE__ */ React.createElement("path", { d: "M3.5 7.75H6.8L10.75 4.25V15.75L6.8 12.25H3.5V7.75Z" }), soundOn ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("path", { d: "M13.5 7.3C14.55 8.15 15.15 9.05 15.15 10C15.15 10.95 14.55 11.85 13.5 12.7" }), /* @__PURE__ */ React.createElement("path", { d: "M15.7 5.2C17.25 6.45 18.1 8.1 18.1 10C18.1 11.9 17.25 13.55 15.7 14.8" })) : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("path", { d: "M13.75 7.75L18 12.25" }), /* @__PURE__ */ React.createElement("path", { d: "M18 7.75L13.75 12.25" })))))), /* @__PURE__ */ React.createElement("div", { className: "bv-res-tr" }, /* @__PURE__ */ React.createElement("button", {
+	}, /* @__PURE__ */ React.createElement("path", { d: "M3.5 7.75H6.8L10.75 4.25V15.75L6.8 12.25H3.5V7.75Z" }), soundOn ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("path", { d: "M13.5 7.3C14.55 8.15 15.15 9.05 15.15 10C15.15 10.95 14.55 11.85 13.5 12.7" }), /* @__PURE__ */ React.createElement("path", { d: "M15.7 5.2C17.25 6.45 18.1 8.1 18.1 10C18.1 11.9 17.25 13.55 15.7 14.8" })) : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("path", { d: "M13.75 7.75L18 12.25" }), /* @__PURE__ */ React.createElement("path", { d: "M18 7.75L13.75 12.25" })))))), interpreter && !gpuError && /* @__PURE__ */ React.createElement("div", {
+		className: "bv-res-interp",
+		role: "region",
+		"aria-label": "Resonator Field Interpreter",
+		onClick: closeInterpreter
+	}, /* @__PURE__ */ React.createElement("svg", {
+		className: "bv-res-interp-svg",
+		viewBox: `0 0 ${stageSize.width} ${stageSize.height}`,
+		"aria-hidden": "true"
+	}, selectedRegion && selectedRegion.related.map((relId) => {
+		const peer = regionById.get(relId);
+		if (!peer) return null;
+		return /* @__PURE__ */ React.createElement("line", {
+			key: `rel-${selectedRegion.id}-${peer.id}`,
+			className: "bv-res-interp-affinity",
+			x1: selectedRegion.cx * stageSize.width,
+			y1: selectedRegion.cy * stageSize.height,
+			x2: peer.cx * stageSize.width,
+			y2: peer.cy * stageSize.height
+		});
+	}), interpreter.bridges.map((br, idx) => {
+		const x0 = br.fromX * stageSize.width;
+		const y0 = br.fromY * stageSize.height;
+		const x1 = br.toX * stageSize.width;
+		const y1 = br.toY * stageSize.height;
+		const dx = x1 - x0;
+		const dy = y1 - y0;
+		const dist = Math.hypot(dx, dy);
+		if (dist < 6) return null;
+		const bow = Math.min(40, dist * .16);
+		const mx = (x0 + x1) * .5 - dy / dist * bow;
+		const my = (y0 + y1) * .5 + dx / dist * bow;
+		const touchesSelected = !selectedRegion || br.fromGroup === selectedRegion.id || br.toGroup === selectedRegion.id;
+		const col = palette[br.lane] ?? palette.message;
+		return /* @__PURE__ */ React.createElement("g", {
+			key: `br-${idx}-${br.ts}`,
+			className: `bv-res-interp-bridge${touchesSelected ? " is-hot" : ""}`,
+			style: { ["--lane-col"]: col }
+		}, /* @__PURE__ */ React.createElement("path", { d: `M ${x0.toFixed(1)} ${y0.toFixed(1)} Q ${mx.toFixed(1)} ${my.toFixed(1)} ${x1.toFixed(1)} ${y1.toFixed(1)}` }), /* @__PURE__ */ React.createElement("circle", {
+			cx: x1.toFixed(1),
+			cy: y1.toFixed(1),
+			r: touchesSelected ? 2.6 : 1.7
+		}));
+	}), interpreter.regions.map((reg) => {
+		const cx = reg.cx * stageSize.width;
+		const cy = reg.cy * stageSize.height;
+		const rx = reg.rx * stageSize.width;
+		const ry = reg.ry * stageSize.height;
+		const isSelected = selectedRegion?.id === reg.id;
+		const isRelated = Boolean(selectedRegion && !isSelected && (selectedRegion.related.includes(reg.id) || selectedRegion.linkedPeers.some((p) => p.regionId === reg.id)));
+		const isActive = reg.totalEvents > 0;
+		const tint = reg.dominantLane ? palette[reg.dominantLane] : palette.message;
+		const tick = 7;
+		return /* @__PURE__ */ React.createElement("g", {
+			key: `reg-${reg.id}`,
+			className: `bv-res-interp-region${isSelected ? " is-selected" : ""}${isActive ? " is-active" : ""}${isRelated ? " is-related" : ""}`,
+			style: { ["--reg-col"]: tint },
+			onClick: (ev) => {
+				ev.stopPropagation();
+				setSelectedRegionId(reg.id);
+			}
+		}, /* @__PURE__ */ React.createElement("ellipse", {
+			className: "bv-res-interp-fill",
+			cx,
+			cy,
+			rx,
+			ry
+		}), /* @__PURE__ */ React.createElement("ellipse", {
+			className: "bv-res-interp-ring",
+			cx,
+			cy,
+			rx,
+			ry
+		}), isSelected && /* @__PURE__ */ React.createElement("g", { className: "bv-res-interp-ticks" }, /* @__PURE__ */ React.createElement("line", {
+			x1: cx,
+			y1: cy - ry - tick,
+			x2: cx,
+			y2: cy - ry + 2
+		}), /* @__PURE__ */ React.createElement("line", {
+			x1: cx,
+			y1: cy + ry - 2,
+			x2: cx,
+			y2: cy + ry + tick
+		}), /* @__PURE__ */ React.createElement("line", {
+			x1: cx - rx - tick,
+			y1: cy,
+			x2: cx - rx + 2,
+			y2: cy
+		}), /* @__PURE__ */ React.createElement("line", {
+			x1: cx + rx - 2,
+			y1: cy,
+			x2: cx + rx + tick,
+			y2: cy
+		})), reg.plotEvents.map((evItem, idx) => /* @__PURE__ */ React.createElement("circle", {
+			key: `ev-${evItem.id}`,
+			className: `bv-res-interp-dot${evItem.priority === "hero" ? " is-hero" : ""}${idx < 3 && isSelected ? " is-fresh" : ""}`,
+			cx: evItem.x * stageSize.width,
+			cy: evItem.y * stageSize.height,
+			r: isSelected ? evItem.priority === "hero" ? 3.4 : 2.1 : evItem.priority === "hero" ? 2.5 : 1.6,
+			style: { ["--lane-col"]: palette[evItem.lane] }
+		})));
+	})), /* @__PURE__ */ React.createElement("div", { className: "bv-res-interp-tags" }, interpreter.regions.map((reg) => {
+		const isSelected = selectedRegion?.id === reg.id;
+		const isActive = reg.totalEvents > 0;
+		const tint = reg.dominantLane ? palette[reg.dominantLane] : palette.message;
+		return /* @__PURE__ */ React.createElement("button", {
+			key: `tag-${reg.id}`,
+			type: "button",
+			className: `bv-res-interp-tag${isSelected ? " is-selected" : ""}${isActive ? " is-active" : ""}`,
+			style: {
+				left: `${(reg.cx * 100).toFixed(2)}%`,
+				top: `${(reg.cy * 100).toFixed(2)}%`,
+				["--reg-col"]: tint
+			},
+			"aria-pressed": isSelected,
+			"aria-label": `${reg.title}: ${reg.totalEvents} recent events`,
+			onClick: (ev) => {
+				ev.stopPropagation();
+				setSelectedRegionId(reg.id);
+			}
+		}, /* @__PURE__ */ React.createElement("span", { className: "bv-res-interp-tag-idx" }, reg.label), isActive && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("span", {
+			className: "bv-res-interp-tag-dot",
+			"aria-hidden": "true"
+		}), /* @__PURE__ */ React.createElement("span", { className: "bv-res-interp-tag-num" }, reg.totalEvents)));
+	})), /* @__PURE__ */ React.createElement("div", {
+		className: "bv-res-interp-bar",
+		onClick: (ev) => ev.stopPropagation()
+	}, /* @__PURE__ */ React.createElement("span", { className: "bv-res-interp-badge" }, /* @__PURE__ */ React.createElement("span", {
+		className: "bv-res-interp-pause-dot",
+		"aria-hidden": "true"
+	}), "PAUSED · INTERPRETER"), /* @__PURE__ */ React.createElement("span", {
+		className: "bv-res-interp-bar-sep",
+		"aria-hidden": "true"
+	}), /* @__PURE__ */ React.createElement("span", { className: "bv-res-interp-bar-meta" }, interpreter.usingRealNeighborhoods ? `${interpreter.regions.filter((r) => !r.loose).length} neighborhoods` : "Mapping neighborhoods…", " · ", interpreter.totalEvents, " events (", interpreter.windowSec, "s)", interpreter.bridges.length > 0 && ` · ${interpreter.bridges.length} links`), /* @__PURE__ */ React.createElement("button", {
+		type: "button",
+		className: "bv-res-interp-resume",
+		onClick: closeInterpreter
+	}, "Resume")), /* @__PURE__ */ React.createElement("aside", {
+		className: "bv-res-interp-card",
+		"aria-label": "Neighborhood details",
+		onClick: (ev) => ev.stopPropagation()
+	}, selectedRegion ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", { className: "bv-res-interp-card-head" }, /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("div", { className: "bv-res-interp-card-kicker" }, selectedRegion.synthetic ? "SPATIAL CLUSTER" : selectedRegion.loose ? "PERIPHERY" : `NEIGHBORHOOD ${selectedRegion.label}`), /* @__PURE__ */ React.createElement("h3", { className: "bv-res-interp-card-title" }, selectedRegion.title)), interpreter.regions.length > 1 && /* @__PURE__ */ React.createElement("div", { className: "bv-res-interp-step" }, /* @__PURE__ */ React.createElement("button", {
+		type: "button",
+		className: "bv-res-interp-step-btn",
+		"aria-label": "Previous neighborhood",
+		onClick: () => stepSelectedRegion(-1)
+	}, "‹"), /* @__PURE__ */ React.createElement("button", {
+		type: "button",
+		className: "bv-res-interp-step-btn",
+		"aria-label": "Next neighborhood",
+		onClick: () => stepSelectedRegion(1)
+	}, "›"))), /* @__PURE__ */ React.createElement("div", { className: "bv-res-interp-card-meta" }, selectedRegion.synthetic ? /* @__PURE__ */ React.createElement("span", null, "Active cluster while working neighborhood lists load") : selectedRegion.loose ? /* @__PURE__ */ React.createElement("span", null, "Participants outside mapped channels · ", interpreter.windowSec, "s window") : /* @__PURE__ */ React.createElement("span", null, "~", selectedRegion.people, " people · ", selectedRegion.channels, " shared channels ·", " ", interpreter.windowSec, "s window")), selectedRegion.totalEvents > 0 && /* @__PURE__ */ React.createElement("div", { className: "bv-res-interp-mix" }, /* @__PURE__ */ React.createElement("div", {
+		className: "bv-res-interp-mix-bar",
+		"aria-hidden": "true"
+	}, VISIBLE_LANES.map((spec) => {
+		const cnt = selectedRegion.laneCounts[spec.lane];
+		if (cnt <= 0) return null;
+		return /* @__PURE__ */ React.createElement("span", {
+			key: spec.lane,
+			style: {
+				flexGrow: cnt,
+				background: isLight ? spec.lightColor : spec.color
+			}
+		});
+	}), selectedRegion.ambientCount > 0 && /* @__PURE__ */ React.createElement("span", { style: {
+		flexGrow: selectedRegion.ambientCount,
+		background: palette.pulse,
+		opacity: .45
+	} })), /* @__PURE__ */ React.createElement("div", { className: "bv-res-interp-mix-pills" }, VISIBLE_LANES.map((spec) => {
+		const cnt = selectedRegion.laneCounts[spec.lane];
+		if (cnt <= 0) return null;
+		return /* @__PURE__ */ React.createElement("span", {
+			key: spec.lane,
+			className: "bv-res-interp-pill",
+			style: { ["--lane-col"]: isLight ? spec.lightColor : spec.color }
+		}, /* @__PURE__ */ React.createElement("span", {
+			className: "bv-res-interp-pill-dot",
+			"aria-hidden": "true"
+		}), spec.name, " ", /* @__PURE__ */ React.createElement("strong", null, cnt));
+	}), selectedRegion.ambientCount > 0 && /* @__PURE__ */ React.createElement("span", {
+		className: "bv-res-interp-pill is-muted",
+		style: { ["--lane-col"]: palette.pulse }
+	}, /* @__PURE__ */ React.createElement("span", {
+		className: "bv-res-interp-pill-dot",
+		"aria-hidden": "true"
+	}), "Presence & typing ", /* @__PURE__ */ React.createElement("strong", null, selectedRegion.ambientCount)))), (selectedRegion.linkedPeers.length > 0 || selectedRegion.related.length > 0) && /* @__PURE__ */ React.createElement("div", { className: "bv-res-interp-sec" }, /* @__PURE__ */ React.createElement("div", { className: "bv-res-interp-sec-head" }, selectedRegion.linkedPeers.length > 0 ? "Recent Causal Links" : "Closely Related Neighborhoods"), /* @__PURE__ */ React.createElement("div", { className: "bv-res-interp-peers" }, selectedRegion.linkedPeers.length > 0 ? selectedRegion.linkedPeers.map((peer) => /* @__PURE__ */ React.createElement("button", {
+		key: `link-${peer.regionId}`,
+		type: "button",
+		className: "bv-res-interp-peer",
+		onClick: () => setSelectedRegionId(peer.regionId)
+	}, /* @__PURE__ */ React.createElement("span", { className: "bv-res-interp-peer-idx" }, peer.label), /* @__PURE__ */ React.createElement("span", { className: "bv-res-interp-peer-kind" }, BRIDGE_KIND_LABELS[peer.kinds[0]], peer.count > 1 ? ` ×${peer.count}` : ""))) : selectedRegion.related.map((relId) => {
+		const peer = regionById.get(relId);
+		if (!peer) return null;
+		return /* @__PURE__ */ React.createElement("button", {
+			key: `aff-${relId}`,
+			type: "button",
+			className: "bv-res-interp-peer",
+			onClick: () => setSelectedRegionId(relId)
+		}, /* @__PURE__ */ React.createElement("span", { className: "bv-res-interp-peer-idx" }, peer.label), /* @__PURE__ */ React.createElement("span", { className: "bv-res-interp-peer-kind" }, "Shared channels"));
+	}))), /* @__PURE__ */ React.createElement("div", { className: "bv-res-interp-sec bv-res-interp-sec-feed" }, /* @__PURE__ */ React.createElement("div", { className: "bv-res-interp-sec-head" }, /* @__PURE__ */ React.createElement("span", null, "Recent Events"), /* @__PURE__ */ React.createElement("span", { className: "bv-res-interp-sec-count" }, selectedRegion.heroCount > 0 ? selectedRegion.heroCount : selectedRegion.totalEvents)), selectedRegion.recentEvents.length > 0 ? /* @__PURE__ */ React.createElement("div", { className: "bv-res-interp-feed" }, selectedRegion.recentEvents.map((evItem) => /* @__PURE__ */ React.createElement("div", {
+		key: evItem.id,
+		className: "bv-res-interp-ev",
+		style: { ["--lane-col"]: palette[evItem.lane] }
+	}, /* @__PURE__ */ React.createElement("span", {
+		className: "bv-res-interp-ev-pip",
+		"aria-hidden": "true"
+	}), /* @__PURE__ */ React.createElement("span", { className: "bv-res-interp-ev-label" }, evItem.label), evItem.bridgeKind && /* @__PURE__ */ React.createElement("span", { className: "bv-res-interp-ev-kind" }, BRIDGE_KIND_LABELS[evItem.bridgeKind]), /* @__PURE__ */ React.createElement("span", { className: "bv-res-interp-ev-ago" }, formatPausedAgo(interpreter.pausedAt - evItem.ts)))), selectedRegion.heroCount > 0 && selectedRegion.ambientCount > 0 && /* @__PURE__ */ React.createElement("div", { className: "bv-res-interp-feed-foot" }, "+ ", selectedRegion.ambientCount, " ambient typing & presence pulses")) : /* @__PURE__ */ React.createElement("p", { className: "bv-res-interp-empty" }, "Quiet during the last ", interpreter.windowSec, " seconds. Click another neighborhood on the field to inspect its recent activity."))) : /* @__PURE__ */ React.createElement("div", { className: "bv-res-interp-empty-wrap" }, /* @__PURE__ */ React.createElement("div", { className: "bv-res-interp-card-kicker" }, "FIELD INTERPRETER"), /* @__PURE__ */ React.createElement("p", { className: "bv-res-interp-empty" }, "Listening for live community events. Resume and let activity flow for a moment, then click anywhere to inspect neighborhoods and recent signals.")), /* @__PURE__ */ React.createElement("div", { className: "bv-res-interp-card-foot" }, "Click any neighborhood · Click outside or press Esc to resume"))), /* @__PURE__ */ React.createElement("div", { className: "bv-res-tr" }, /* @__PURE__ */ React.createElement("button", {
 		type: "button",
 		className: `bv-res-about-btn${showAbout ? " is-active" : ""}`,
 		onClick: () => setShowAbout((v) => !v),
@@ -27111,7 +28519,7 @@ function ResonatorVignette({ observer, compact, onControls }) {
 	}, "Close")), /* @__PURE__ */ React.createElement("div", { className: "bv-about-body" }, /* @__PURE__ */ React.createElement("div", { className: "bv-about-story" }, /* @__PURE__ */ React.createElement("p", null, "Regions mirror the community’s working neighborhoods. When someone replies, mentions, hands work to an agent, or links across channels, a pulse of light travels along the threads between those regions and gently weaves living filaments along the connection."), /* @__PURE__ */ React.createElement("div", {
 		className: "bv-about-rule",
 		"aria-hidden": "true"
-	}), /* @__PURE__ */ React.createElement("div", { className: "bv-about-notes" }, /* @__PURE__ */ React.createElement("div", { className: "bv-about-note" }, /* @__PURE__ */ React.createElement("span", { className: "bv-about-note-label" }, "Sound"), /* @__PURE__ */ React.createElement("p", null, "Each pulse triggers a spatial texture in the room soundscape. Use the bottom-right speaker control (or press M) to mute or unmute.")))), /* @__PURE__ */ React.createElement("div", { className: "bv-about-legend" }, /* @__PURE__ */ React.createElement("div", { className: "bv-about-sec" }, "Signal Colors"), VISIBLE_LANES.map((spec) => /* @__PURE__ */ React.createElement("div", {
+	}), /* @__PURE__ */ React.createElement("div", { className: "bv-about-notes" }, /* @__PURE__ */ React.createElement("div", { className: "bv-about-note" }, /* @__PURE__ */ React.createElement("span", { className: "bv-about-note-label" }, "Interpreter"), /* @__PURE__ */ React.createElement("p", null, "Click anywhere on the field (or press Space) to pause and inspect the community’s working neighborhoods, causal links, and the recent events each region received.")), /* @__PURE__ */ React.createElement("div", { className: "bv-about-note" }, /* @__PURE__ */ React.createElement("span", { className: "bv-about-note-label" }, "Sound"), /* @__PURE__ */ React.createElement("p", null, "Each pulse triggers a spatial texture in the room soundscape. Use the bottom-right speaker control (or press M) to mute or unmute.")))), /* @__PURE__ */ React.createElement("div", { className: "bv-about-legend" }, /* @__PURE__ */ React.createElement("div", { className: "bv-about-sec" }, "Signal Colors"), VISIBLE_LANES.map((spec) => /* @__PURE__ */ React.createElement("div", {
 		key: spec.lane,
 		className: "bv-about-row",
 		style: { ["--lane-col"]: isLight ? spec.lightColor : spec.color }

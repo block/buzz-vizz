@@ -4328,6 +4328,686 @@ const GALLERY_CSS = `
 .buzz-vizz .bv-metal-stage.is-light .bv-rain-error {
   color: #1c2638;
 }
+
+/* ==========================================================================
+   RESONATOR CLICK-TO-PAUSE FIELD INTERPRETER OVERLAY
+   Architectural plate drafting over the frozen WebGPU filament field.
+   ========================================================================== */
+@keyframes bvInterpIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+.buzz-vizz .bv-metal-stage.is-interpreting .bv-res-tl,
+.buzz-vizz .bv-metal-stage.is-interpreting .bv-res-bl {
+  opacity: 0.22;
+  transition: opacity 200ms ease;
+  pointer-events: none;
+}
+.buzz-vizz .bv-res-interp {
+  position: absolute;
+  inset: 0;
+  z-index: 9;
+  background: rgba(3, 6, 12, 0.36);
+  animation: bvInterpIn 190ms ease-out;
+}
+.buzz-vizz .bv-res-interp-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.buzz-vizz .bv-res-interp-affinity {
+  stroke: rgba(210, 228, 255, 0.24);
+  stroke-width: 1;
+  stroke-dasharray: 2 5;
+  pointer-events: none;
+}
+.buzz-vizz .bv-res-interp-bridge {
+  pointer-events: none;
+}
+.buzz-vizz .bv-res-interp-bridge path {
+  fill: none;
+  stroke: var(--lane-col, #f0f4ff);
+  stroke-opacity: 0.14;
+  stroke-width: 1;
+}
+.buzz-vizz .bv-res-interp-bridge circle {
+  fill: var(--lane-col, #f0f4ff);
+  fill-opacity: 0.22;
+}
+.buzz-vizz .bv-res-interp-bridge.is-hot path {
+  stroke-opacity: 0.78;
+  stroke-width: 1.5;
+  stroke-dasharray: 5 3;
+}
+.buzz-vizz .bv-res-interp-bridge.is-hot circle {
+  fill-opacity: 0.96;
+}
+.buzz-vizz .bv-res-interp-region {
+  cursor: pointer;
+}
+.buzz-vizz .bv-res-interp-fill {
+  fill: var(--reg-col, #f0f4ff);
+  fill-opacity: 0.015;
+  transition: fill-opacity 160ms ease;
+}
+.buzz-vizz .bv-res-interp-region.is-active .bv-res-interp-fill {
+  fill-opacity: 0.045;
+}
+.buzz-vizz .bv-res-interp-region:hover .bv-res-interp-fill {
+  fill-opacity: 0.075;
+}
+.buzz-vizz .bv-res-interp-region.is-selected .bv-res-interp-fill {
+  fill-opacity: 0.1;
+}
+.buzz-vizz .bv-res-interp-ring {
+  fill: none;
+  stroke: rgba(212, 228, 252, 0.18);
+  stroke-width: 0.9;
+  stroke-dasharray: 2.5 4.5;
+  transition: stroke-opacity 160ms ease, stroke-width 160ms ease;
+}
+.buzz-vizz .bv-res-interp-region.is-active .bv-res-interp-ring {
+  stroke: var(--reg-col, #e4eeff);
+  stroke-opacity: 0.42;
+  stroke-width: 1.1;
+  stroke-dasharray: 4 3;
+}
+.buzz-vizz .bv-res-interp-region.is-related .bv-res-interp-ring {
+  stroke: rgba(226, 238, 255, 0.48);
+  stroke-opacity: 0.54;
+  stroke-dasharray: 3 3;
+}
+.buzz-vizz .bv-res-interp-region.is-selected .bv-res-interp-ring {
+  stroke: var(--reg-col, #f4f8ff);
+  stroke-opacity: 0.96;
+  stroke-width: 1.55;
+  stroke-dasharray: none;
+}
+.buzz-vizz .bv-res-interp-ticks line {
+  stroke: var(--reg-col, #f4f8ff);
+  stroke-width: 1.25;
+  stroke-opacity: 0.85;
+}
+.buzz-vizz .bv-res-interp-dot {
+  fill: var(--lane-col, #f0f4ff);
+  fill-opacity: 0.48;
+  pointer-events: none;
+}
+.buzz-vizz .bv-res-interp-dot.is-hero {
+  fill-opacity: 0.86;
+}
+.buzz-vizz .bv-res-interp-dot.is-fresh {
+  fill-opacity: 1;
+  stroke: rgba(5, 8, 15, 0.85);
+  stroke-width: 1;
+}
+
+/* Crisp HTML Plate Index Tags */
+.buzz-vizz .bv-res-interp-tags {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.buzz-vizz .bv-res-interp-tag {
+  pointer-events: auto;
+  position: absolute;
+  transform: translate(-50%, -50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  border-radius: 999px;
+  border: 1px solid rgba(215, 232, 255, 0.16);
+  background: rgba(6, 10, 18, 0.76);
+  color: rgba(202, 218, 244, 0.62);
+  font-family: "SF Mono", ui-monospace, Menlo, monospace;
+  font-size: 9.5px;
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  line-height: 1.3;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color 140ms ease, color 140ms ease, background 140ms ease, transform 140ms ease;
+}
+.buzz-vizz .bv-res-interp-tag:hover {
+  border-color: rgba(235, 244, 255, 0.46);
+  color: #f4f8ff;
+}
+.buzz-vizz .bv-res-interp-tag.is-active {
+  border-color: rgba(220, 236, 255, 0.3);
+  color: rgba(240, 246, 255, 0.9);
+}
+.buzz-vizz .bv-res-interp-tag.is-selected {
+  border-color: var(--reg-col, #f4f8ff);
+  background: rgba(8, 13, 24, 0.95);
+  color: #ffffff;
+  transform: translate(-50%, -50%) scale(1.07);
+  z-index: 3;
+}
+.buzz-vizz .bv-res-interp-tag-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--reg-col, #f0f4ff);
+  flex: none;
+}
+.buzz-vizz .bv-res-interp-tag-num {
+  font-variant-numeric: tabular-nums;
+  opacity: 0.84;
+}
+
+/* Top-Center Quiet Interpreter Bar */
+.buzz-vizz .bv-res-interp-bar {
+  position: absolute;
+  top: 18px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 12;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 5px 7px 5px 13px;
+  border-radius: 999px;
+  border: 1px solid rgba(215, 232, 255, 0.16);
+  background: rgba(6, 10, 18, 0.9);
+  max-width: calc(100% - 180px);
+  white-space: nowrap;
+}
+.buzz-vizz .bv-res-interp-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-family: "SF Mono", ui-monospace, Menlo, monospace;
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  color: #f4f8ff;
+}
+.buzz-vizz .bv-res-interp-pause-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #f5be4f;
+  flex: none;
+}
+.buzz-vizz .bv-res-interp-bar-sep {
+  width: 1px;
+  height: 12px;
+  background: rgba(215, 232, 255, 0.16);
+  flex: none;
+}
+.buzz-vizz .bv-res-interp-bar-meta {
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+  font-size: 11px;
+  color: rgba(206, 222, 246, 0.72);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.buzz-vizz .bv-res-interp-resume {
+  appearance: none;
+  border: 1px solid rgba(220, 236, 255, 0.22);
+  background: rgba(235, 244, 255, 0.1);
+  color: #f6f9ff;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+  font-size: 11px;
+  font-weight: 500;
+  padding: 3px 10px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease;
+}
+.buzz-vizz .bv-res-interp-resume:hover,
+.buzz-vizz .bv-res-interp-resume:focus-visible {
+  background: rgba(235, 244, 255, 0.2);
+  border-color: rgba(242, 248, 255, 0.45);
+  outline: none;
+}
+
+/* Editorial Floating Neighborhood Inspector Card */
+.buzz-vizz .bv-res-interp-card {
+  position: absolute;
+  top: 66px;
+  right: 22px;
+  bottom: 56px;
+  width: min(326px, calc(100% - 44px));
+  z-index: 12;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  border-radius: 8px;
+  border: 1px solid rgba(215, 232, 255, 0.14);
+  background: rgba(6, 10, 18, 0.92);
+  padding: 16px 18px 12px;
+  color: #eaf1ff;
+  overflow: hidden;
+}
+.buzz-vizz .bv-res-interp-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  flex: none;
+}
+.buzz-vizz .bv-res-interp-card-kicker {
+  font-family: "SF Mono", ui-monospace, Menlo, monospace;
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.16em;
+  color: rgba(188, 208, 238, 0.56);
+  margin-bottom: 3px;
+}
+.buzz-vizz .bv-res-interp-card-title {
+  margin: 0;
+  font-family: "SF Pro Display", -apple-system, BlinkMacSystemFont, sans-serif;
+  font-size: 16px;
+  font-weight: 500;
+  letter-spacing: -0.015em;
+  color: #f6f9ff;
+}
+.buzz-vizz .bv-res-interp-step {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+.buzz-vizz .bv-res-interp-step-btn {
+  appearance: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 5px;
+  border: 1px solid rgba(215, 232, 255, 0.14);
+  background: transparent;
+  color: rgba(216, 230, 252, 0.78);
+  font-size: 14px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: border-color 140ms ease, color 140ms ease, background 140ms ease;
+}
+.buzz-vizz .bv-res-interp-step-btn:hover,
+.buzz-vizz .bv-res-interp-step-btn:focus-visible {
+  border-color: rgba(235, 244, 255, 0.38);
+  background: rgba(235, 244, 255, 0.08);
+  color: #ffffff;
+  outline: none;
+}
+.buzz-vizz .bv-res-interp-card-meta {
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+  font-size: 11.5px;
+  color: rgba(196, 214, 242, 0.66);
+  margin-top: -6px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid rgba(215, 232, 255, 0.09);
+  flex: none;
+}
+.buzz-vizz .bv-res-interp-mix {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  flex: none;
+}
+.buzz-vizz .bv-res-interp-mix-bar {
+  display: flex;
+  gap: 2px;
+  height: 3px;
+  border-radius: 2px;
+  overflow: hidden;
+  background: rgba(215, 232, 255, 0.08);
+}
+.buzz-vizz .bv-res-interp-mix-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px 10px;
+}
+.buzz-vizz .bv-res-interp-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+  font-size: 11px;
+  color: rgba(226, 238, 255, 0.84);
+}
+.buzz-vizz .bv-res-interp-pill.is-muted {
+  color: rgba(190, 208, 236, 0.58);
+}
+.buzz-vizz .bv-res-interp-pill strong {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.buzz-vizz .bv-res-interp-pill-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--lane-col, #f0f4ff);
+  flex: none;
+}
+.buzz-vizz .bv-res-interp-sec {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  flex: none;
+}
+.buzz-vizz .bv-res-interp-sec-feed {
+  flex: 1 1 auto;
+  min-height: 0;
+}
+.buzz-vizz .bv-res-interp-sec-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-family: "SF Mono", ui-monospace, Menlo, monospace;
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: rgba(188, 208, 238, 0.56);
+}
+.buzz-vizz .bv-res-interp-sec-count {
+  font-variant-numeric: tabular-nums;
+  color: rgba(222, 236, 255, 0.78);
+}
+.buzz-vizz .bv-res-interp-peers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+.buzz-vizz .bv-res-interp-peer {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  border-radius: 4px;
+  border: 1px solid rgba(215, 232, 255, 0.14);
+  background: rgba(215, 232, 255, 0.04);
+  color: rgba(230, 240, 255, 0.86);
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+  font-size: 11px;
+  cursor: pointer;
+  transition: border-color 140ms ease, background 140ms ease;
+}
+.buzz-vizz .bv-res-interp-peer:hover {
+  border-color: rgba(235, 244, 255, 0.36);
+  background: rgba(235, 244, 255, 0.1);
+}
+.buzz-vizz .bv-res-interp-peer-idx {
+  font-family: "SF Mono", ui-monospace, Menlo, monospace;
+  font-size: 10px;
+  font-weight: 600;
+  color: #f4f8ff;
+}
+.buzz-vizz .bv-res-interp-peer-kind {
+  color: rgba(196, 214, 242, 0.7);
+}
+.buzz-vizz .bv-res-interp-feed {
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  min-height: 0;
+  flex: 1 1 auto;
+  padding-right: 2px;
+}
+.buzz-vizz .bv-res-interp-ev {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 0;
+  border-bottom: 1px solid rgba(215, 232, 255, 0.065);
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+  font-size: 11.5px;
+}
+.buzz-vizz .bv-res-interp-ev:last-of-type {
+  border-bottom: none;
+}
+.buzz-vizz .bv-res-interp-ev-pip {
+  width: 2.5px;
+  height: 12px;
+  border-radius: 1.5px;
+  background: var(--lane-col, #f0f4ff);
+  flex: none;
+}
+.buzz-vizz .bv-res-interp-ev-label {
+  color: rgba(240, 246, 255, 0.92);
+  font-weight: 450;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.buzz-vizz .bv-res-interp-ev-kind {
+  font-family: "SF Mono", ui-monospace, Menlo, monospace;
+  font-size: 9px;
+  letter-spacing: 0.04em;
+  color: rgba(196, 216, 246, 0.72);
+  border: 1px solid rgba(215, 232, 255, 0.14);
+  border-radius: 3px;
+  padding: 1px 5px;
+  flex: none;
+}
+.buzz-vizz .bv-res-interp-ev-ago {
+  margin-left: auto;
+  font-family: "SF Mono", ui-monospace, Menlo, monospace;
+  font-size: 9.5px;
+  color: rgba(182, 202, 234, 0.54);
+  font-variant-numeric: tabular-nums;
+  flex: none;
+}
+.buzz-vizz .bv-res-interp-feed-foot {
+  padding-top: 8px;
+  font-size: 10.5px;
+  color: rgba(182, 202, 234, 0.52);
+}
+.buzz-vizz .bv-res-interp-empty-wrap {
+  flex: 1 1 auto;
+}
+.buzz-vizz .bv-res-interp-empty {
+  margin: 4px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: rgba(196, 214, 242, 0.66);
+}
+.buzz-vizz .bv-res-interp-card-foot {
+  flex: none;
+  padding-top: 8px;
+  border-top: 1px solid rgba(215, 232, 255, 0.08);
+  font-family: "SF Mono", ui-monospace, Menlo, monospace;
+  font-size: 9px;
+  letter-spacing: 0.04em;
+  color: rgba(182, 202, 234, 0.48);
+}
+
+/* Compact Side-Panel & Narrow Viewport Layout for Field Interpreter */
+.buzz-vizz .bv-metal-stage.is-compact .bv-res-interp-bar {
+  top: 10px;
+  max-width: calc(100% - 20px);
+  gap: 7px;
+  padding: 4px 6px 4px 10px;
+}
+.buzz-vizz .bv-metal-stage.is-compact .bv-res-interp-bar-meta,
+.buzz-vizz .bv-metal-stage.is-compact .bv-res-interp-bar-sep {
+  display: none;
+}
+.buzz-vizz .bv-metal-stage.is-compact .bv-res-interp-card {
+  top: auto;
+  left: 10px;
+  right: 10px;
+  bottom: 10px;
+  width: auto;
+  max-height: 52%;
+  padding: 12px 14px 10px;
+  gap: 8px;
+}
+@media (max-width: 720px) {
+  .buzz-vizz .bv-res-interp-bar-meta,
+  .buzz-vizz .bv-res-interp-bar-sep {
+    display: none;
+  }
+  .buzz-vizz .bv-res-interp-card {
+    top: auto;
+    left: 14px;
+    right: 14px;
+    bottom: 14px;
+    width: auto;
+    max-height: 48%;
+  }
+}
+
+/* Field Interpreter — Archival Alabaster & Sumi-Ink Light Mode */
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp {
+  background: rgba(246, 245, 242, 0.36);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-affinity {
+  stroke: rgba(22, 34, 54, 0.24);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-fill {
+  fill-opacity: 0.025;
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-region.is-active .bv-res-interp-fill {
+  fill-opacity: 0.06;
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-region.is-selected .bv-res-interp-fill {
+  fill-opacity: 0.11;
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-ring {
+  stroke: rgba(22, 34, 54, 0.2);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-region.is-active .bv-res-interp-ring {
+  stroke: var(--reg-col, #1b3358);
+  stroke-opacity: 0.5;
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-region.is-related .bv-res-interp-ring {
+  stroke: rgba(22, 34, 54, 0.48);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-region.is-selected .bv-res-interp-ring {
+  stroke: var(--reg-col, #121c2c);
+  stroke-opacity: 0.94;
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-ticks line {
+  stroke: var(--reg-col, #121c2c);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-dot.is-fresh {
+  stroke: rgba(251, 250, 247, 0.95);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-tag {
+  border-color: rgba(22, 34, 54, 0.18);
+  background: rgba(251, 250, 247, 0.88);
+  color: rgba(34, 46, 66, 0.72);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-tag:hover {
+  border-color: rgba(18, 28, 44, 0.45);
+  color: #101826;
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-tag.is-active {
+  border-color: rgba(22, 34, 54, 0.3);
+  color: #162030;
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-tag.is-selected {
+  border-color: var(--reg-col, #1b3358);
+  background: #fbfaf7;
+  color: #0e1522;
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-bar {
+  border-color: rgba(22, 34, 54, 0.16);
+  background: rgba(251, 250, 247, 0.94);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-badge {
+  color: #121a28;
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-pause-dot {
+  background: #b57206;
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-bar-sep {
+  background: rgba(22, 34, 54, 0.16);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-bar-meta {
+  color: rgba(34, 46, 66, 0.74);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-resume {
+  border-color: rgba(22, 34, 54, 0.22);
+  background: rgba(22, 34, 54, 0.07);
+  color: #101826;
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-resume:hover,
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-resume:focus-visible {
+  background: rgba(22, 34, 54, 0.14);
+  border-color: rgba(16, 24, 38, 0.42);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-card {
+  border-color: rgba(22, 34, 54, 0.14);
+  background: rgba(251, 250, 247, 0.95);
+  color: #161e2c;
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-card-kicker,
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-sec-head {
+  color: rgba(42, 56, 78, 0.62);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-card-title {
+  color: #0e1522;
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-step-btn {
+  border-color: rgba(22, 34, 54, 0.16);
+  color: rgba(22, 34, 54, 0.76);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-step-btn:hover {
+  border-color: rgba(16, 24, 38, 0.42);
+  background: rgba(22, 34, 54, 0.06);
+  color: #0e1522;
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-card-meta {
+  color: rgba(38, 52, 74, 0.72);
+  border-bottom-color: rgba(22, 34, 54, 0.1);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-mix-bar {
+  background: rgba(22, 34, 54, 0.08);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-pill {
+  color: rgba(22, 32, 48, 0.86);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-pill.is-muted {
+  color: rgba(42, 56, 78, 0.6);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-sec-count {
+  color: #162030;
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-peer {
+  border-color: rgba(22, 34, 54, 0.16);
+  background: rgba(22, 34, 54, 0.04);
+  color: #162030;
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-peer:hover {
+  border-color: rgba(16, 24, 38, 0.36);
+  background: rgba(22, 34, 54, 0.09);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-peer-idx {
+  color: #0e1522;
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-peer-kind {
+  color: rgba(38, 52, 74, 0.72);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-ev {
+  border-bottom-color: rgba(22, 34, 54, 0.075);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-ev-label {
+  color: #121a28;
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-ev-kind {
+  color: rgba(34, 46, 66, 0.76);
+  border-color: rgba(22, 34, 54, 0.16);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-ev-ago,
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-feed-foot,
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-card-foot {
+  color: rgba(42, 56, 78, 0.62);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-empty {
+  color: rgba(34, 46, 66, 0.72);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-card-foot {
+  border-top-color: rgba(22, 34, 54, 0.09);
+}
 `;
 
 const PULSAR_CSS = `

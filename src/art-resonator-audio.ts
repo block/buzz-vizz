@@ -172,6 +172,7 @@ export class ResonatorAudioEngine {
   private bridgeGate = new RateGate(2.4, 2, 0, 4);
 
   private _enabled = false;
+  private _paused = false;
   private _disposed = false;
   private suspendTimer: ReturnType<typeof setTimeout> | null = null;
   private unlockCleanup: (() => void) | null = null;
@@ -530,7 +531,7 @@ export class ResonatorAudioEngine {
     const tau = opts?.fadeTau ?? 0.16;
     const now = ctx.currentTime;
     this.masterGain.gain.cancelScheduledValues(now);
-    this.masterGain.gain.setTargetAtTime(0.86, now, tau);
+    this.masterGain.gain.setTargetAtTime(this._paused ? 0.15 : 0.86, now, tau);
     const resumed = ctx.resume();
     this.emit();
     void resumed
@@ -575,6 +576,21 @@ export class ResonatorAudioEngine {
   }
 
   /**
+   * Gently hush the chamber soundscape and halt new foley triggers while the
+   * user pauses Resonator in Field Interpreter mode.
+   */
+  setPaused(paused: boolean): void {
+    if (this._paused === paused) return;
+    this._paused = paused;
+    const ctx = this.ctx;
+    if (ctx && this.masterGain && this._enabled) {
+      const now = ctx.currentTime;
+      this.masterGain.gain.cancelScheduledValues(now);
+      this.masterGain.gain.setTargetAtTime(paused ? 0.15 : 0.86, now, paused ? 0.14 : 0.18);
+    }
+  }
+
+  /**
    * Smoothly modulate the continuous room hum and stereo air bed based on
    * live relay event rate (called ~8 Hz from the HUD flush loop).
    */
@@ -599,7 +615,7 @@ export class ResonatorAudioEngine {
    * plus stereo-panning filament air sweeps for any causal bridges it carries.
    */
   triggerSignal(sig: ClassifiedSignal): void {
-    if (!this.ready || !this.ctx || !this.dryBus || !this.wetBus) return;
+    if (this._paused || !this.ready || !this.ctx || !this.dryBus || !this.wetBus) return;
     const ctx = this.ctx;
     const now = ctx.currentTime + 0.004;
 
@@ -981,7 +997,7 @@ export class ResonatorAudioEngine {
    * traveling between two community neighborhoods.
    */
   triggerBridge(br: SignalBridge): void {
-    if (!this.ready || !this.ctx || !this.dryBus || !this.wetBus || !this.pinkBuf) return;
+    if (this._paused || !this.ready || !this.ctx || !this.dryBus || !this.wetBus || !this.pinkBuf) return;
     const ctx = this.ctx;
     const now = ctx.currentTime + 0.01;
 

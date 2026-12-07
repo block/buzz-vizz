@@ -653,6 +653,7 @@ export class ResonatorFieldEngine {
   private simTime = 0;
   private lastNow = 0;
   private lastFrameMs = 0;
+  private paused = false;
   private destroyed = false;
 
   private constructor(
@@ -973,7 +974,7 @@ export class ResonatorFieldEngine {
   }
 
   injectSignal(sig: ClassifiedSignal): void {
-    if (this.destroyed) return;
+    if (this.destroyed || this.paused) return;
     const nowPerf = performance.now();
     const nowWall = Date.now();
     const sx = Math.max(0.11, Math.min(0.89, sig.seedX));
@@ -1175,6 +1176,17 @@ export class ResonatorFieldEngine {
     if (immediate) this.lightMix = target;
   }
 
+  setPaused(paused: boolean): void {
+    this.paused = paused;
+    if (!paused) {
+      this.lastNow = 0;
+    }
+  }
+
+  isPaused(): boolean {
+    return this.paused;
+  }
+
   getLastFrameMs(): number {
     return this.lastFrameMs;
   }
@@ -1184,42 +1196,63 @@ export class ResonatorFieldEngine {
     const t0 = performance.now();
     const dt = this.lastNow > 0 ? Math.min(0.045, Math.max(0.004, (nowMs - this.lastNow) / 1000)) : 0.01667;
     this.lastNow = nowMs;
-    const dtScale = Math.min(1.35, Math.max(0.5, dt / 0.01667));
-    this.simTime += dt;
-    this.heroEnergy *= Math.exp(-dt * 1.1);
+
     if (Math.abs(this.lightMix - this.lightTarget) > 0.001) {
       this.lightMix += (this.lightTarget - this.lightMix) * Math.min(1, dt * 6.5);
     } else {
       this.lightMix = this.lightTarget;
     }
 
-    this.uploadBuffers(dt);
-
-    this.uniUpload[0] = MW;
-    this.uniUpload[1] = MH;
-    this.uniUpload[2] = this.simTime;
-    this.uniUpload[3] = AGENT_COUNT;
-    this.uniUpload[4] = dtScale;
-    this.uniUpload[5] = this.heroEnergy;
-    this.uniUpload[6] = this.hasActiveBridges ? 0.075 : 0;
-    this.uniUpload[7] = this.lightMix;
-    this.device.queue.writeBuffer(this.uniBuf, 0, this.uniUpload);
-
     const enc = this.device.createCommandEncoder();
-    const useA = this.stepParity === 0;
-    this.stepParity = 1 - this.stepParity;
+    let renBindGroup: GPUBindGroup;
 
-    const c1 = enc.beginComputePass();
-    c1.setPipeline(this.pAgent);
-    c1.setBindGroup(0, useA ? this.bgA_A : this.bgA_B);
-    c1.dispatchWorkgroups(Math.ceil(AGENT_COUNT / 128));
-    c1.end();
+    if (this.paused) {
+      // Freeze physics, filaments, pulses & bridges while still repainting the frozen canvas
+      // cleanly on resize or dark/light theme transitions.
+      this.uniUpload[0] = MW;
+      this.uniUpload[1] = MH;
+      this.uniUpload[2] = this.simTime;
+      this.uniUpload[3] = AGENT_COUNT;
+      this.uniUpload[4] = 0;
+      this.uniUpload[5] = this.heroEnergy;
+      this.uniUpload[6] = this.hasActiveBridges ? 0.075 : 0;
+      this.uniUpload[7] = this.lightMix;
+      this.device.queue.writeBuffer(this.uniBuf, 0, this.uniUpload);
+      renBindGroup = this.stepParity === 1 ? this.bgRenB : this.bgRenA;
+    } else {
+      const dtScale = Math.min(1.35, Math.max(0.5, dt / 0.01667));
+      this.simTime += dt;
+      this.heroEnergy *= Math.exp(-dt * 1.1);
 
-    const c2 = enc.beginComputePass();
-    c2.setPipeline(this.pDiff);
-    c2.setBindGroup(0, useA ? this.bgD_A2B : this.bgD_B2A);
-    c2.dispatchWorkgroups(Math.ceil(MW / 16), Math.ceil(MH / 16));
-    c2.end();
+      this.uploadBuffers(dt);
+
+      this.uniUpload[0] = MW;
+      this.uniUpload[1] = MH;
+      this.uniUpload[2] = this.simTime;
+      this.uniUpload[3] = AGENT_COUNT;
+      this.uniUpload[4] = dtScale;
+      this.uniUpload[5] = this.heroEnergy;
+      this.uniUpload[6] = this.hasActiveBridges ? 0.075 : 0;
+      this.uniUpload[7] = this.lightMix;
+      this.device.queue.writeBuffer(this.uniBuf, 0, this.uniUpload);
+
+      const useA = this.stepParity === 0;
+      this.stepParity = 1 - this.stepParity;
+
+      const c1 = enc.beginComputePass();
+      c1.setPipeline(this.pAgent);
+      c1.setBindGroup(0, useA ? this.bgA_A : this.bgA_B);
+      c1.dispatchWorkgroups(Math.ceil(AGENT_COUNT / 128));
+      c1.end();
+
+      const c2 = enc.beginComputePass();
+      c2.setPipeline(this.pDiff);
+      c2.setBindGroup(0, useA ? this.bgD_A2B : this.bgD_B2A);
+      c2.dispatchWorkgroups(Math.ceil(MW / 16), Math.ceil(MH / 16));
+      c2.end();
+
+      renBindGroup = useA ? this.bgRenB : this.bgRenA;
+    }
 
     const lm = this.lightMix;
     const rp = enc.beginRenderPass({
@@ -1238,7 +1271,7 @@ export class ResonatorFieldEngine {
       ],
     });
     rp.setPipeline(this.pRen);
-    rp.setBindGroup(0, useA ? this.bgRenB : this.bgRenA);
+    rp.setBindGroup(0, renBindGroup);
     rp.draw(3);
     rp.end();
 

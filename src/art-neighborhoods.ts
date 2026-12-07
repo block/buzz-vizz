@@ -32,6 +32,7 @@ type Layout = {
   x: Float64Array;
   y: Float64Array;
   r: Float64Array;
+  size: Float64Array;
   loose: number;
   /** Per group: its number for people (1 = biggest), the groups it shares most with, and how many channels shape it. */
   label: number[];
@@ -40,6 +41,18 @@ type Layout = {
 };
 /** What hovering shows about a group: nothing that names a person or a channel. */
 export type GroupInfo = { group: number; label: number; loose: boolean; related: number[]; channels: number };
+/** Privacy-safe geometric region of a working neighborhood in unit-disc coordinates ([-1, 1]). */
+export type NeighborhoodRegion = {
+  group: number;
+  label: number;
+  loose: boolean;
+  x: number;
+  y: number;
+  r: number;
+  people: number;
+  channels: number;
+  related: number[];
+};
 
 /** Each person's channels (as indices into the lists we read, never ids), weighted and unit length. */
 let rows = new Map<string, Row>();
@@ -76,6 +89,25 @@ export function neighborhoodGroup(pk: string) {
 export function groupInfo(k: number): GroupInfo | null {
   if (!layout || k < 0 || k >= layout.label.length) return null;
   return { group: k, label: layout.label[k], loose: k === layout.loose, related: layout.related[k], channels: layout.channels[k] };
+}
+export function neighborhoodRegions(): NeighborhoodRegion[] {
+  const l = layout;
+  if (!l) return [];
+  const out: NeighborhoodRegion[] = [];
+  for (let k = 0; k < l.label.length; k++) {
+    out.push({
+      group: k,
+      label: l.label[k],
+      loose: k === l.loose,
+      x: l.x[k],
+      y: l.y[k],
+      r: l.r[k],
+      people: Math.round(l.size[k]),
+      channels: l.channels[k],
+      related: l.related[k],
+    });
+  }
+  return out;
 }
 export const neighborhoodsReady = () => !!layout;
 
@@ -345,7 +377,7 @@ function group(here: string[]): Layout {
     for (const v of cen[k]) if (v > 0.02) n++;
     return n;
   });
-  return { cen, x: px, y: py, r: R, loose: K, label, related, channels: chans };
+  return { cen, x: px, y: py, r: R, size, loose: K, label, related, channels: chans };
 }
 
 /**

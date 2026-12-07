@@ -8,7 +8,7 @@
 
 import type { RelayObserver } from "./observer";
 import { isAgentEvent, ownerOf, type NostrEvent } from "./relay-bridge";
-import { neighborhoodOf } from "./art-neighborhoods";
+import { neighborhoodGroup, neighborhoodOf } from "./art-neighborhoods";
 
 export type BridgeKind = "reply" | "citation" | "mention" | "agent-owner" | "actor";
 
@@ -17,6 +17,8 @@ export interface SignalBridge {
   fromY: number;
   toX: number;
   toY: number;
+  fromGroup?: number;
+  toGroup?: number;
   kind: BridgeKind;
   r: number;
   g: number;
@@ -62,6 +64,8 @@ export interface ClassifiedSignal {
   isAgent: boolean;
   /** Always-redacted, public-safe plain-English activity label (never reveals channel names or contents). */
   label: string;
+  /** Working neighborhood group index from art-neighborhoods (-1 when unmapped). */
+  neighborhoodGroup?: number;
   /** Optional real causal/relational bridges (reply, mention, citation, agent-owner, actor) for filament weaving. */
   bridges?: SignalBridge[];
 }
@@ -367,6 +371,7 @@ const BUZZ_CHAN_RE = /buzz:\/\/channel\/([0-9a-f-]{8,64})(?:\/([0-9a-f]{64}))?/g
 interface TrackedEventPos {
   x: number;
   y: number;
+  group: number;
   channelId: string | null;
   pubkey: string;
   ts: number;
@@ -375,6 +380,7 @@ interface TrackedEventPos {
 interface TrackedChannelPos {
   x: number;
   y: number;
+  group: number;
   ts: number;
 }
 
@@ -382,15 +388,18 @@ interface TrackedActorPos {
   channelId: string;
   x: number;
   y: number;
+  group: number;
   ts: number;
 }
+
+export const FIELD_DISC_SCALE = 0.36;
 
 function clampField(v: number): number {
   return Math.max(0.11, Math.min(0.89, v));
 }
 
-function mapDiscToField(nx: number, ny: number): [number, number] {
-  return [clampField(0.5 + nx * 0.36), clampField(0.5 + ny * 0.36)];
+export function mapDiscToField(nx: number, ny: number): [number, number] {
+  return [clampField(0.5 + nx * FIELD_DISC_SCALE), clampField(0.5 + ny * FIELD_DISC_SCALE)];
 }
 
 function pruneOldest<K, V>(map: Map<K, V>, max: number): void {
@@ -414,25 +423,31 @@ export class RelationalTracker {
   private readonly channelCoords = new Map<string, TrackedChannelPos>();
   private readonly authorLastChannel = new Map<string, TrackedActorPos>();
   private readonly lookupNeighborhood: (pk: string) => readonly [number, number] | undefined;
+  private readonly lookupGroup: (pk: string) => number;
 
   constructor(
     lookupNeighborhood: (pk: string) => readonly [number, number] | undefined = neighborhoodOf,
+    lookupGroup: (pk: string) => number = neighborhoodGroup,
   ) {
     this.lookupNeighborhood = lookupNeighborhood;
+    this.lookupGroup = lookupGroup;
   }
 
-  private resolvePersonField(pk: string | null | undefined, observer: RelayObserver): [number, number] | null {
+  private resolvePersonField(
+    pk: string | null | undefined,
+    observer: RelayObserver,
+  ): { pos: [number, number]; group: number } | null {
     if (!pk) return null;
     const spot = this.lookupNeighborhood(pk);
-    if (spot) return mapDiscToField(spot[0], spot[1]);
+    if (spot) return { pos: mapDiscToField(spot[0], spot[1]), group: this.lookupGroup(pk) };
     // For agents without their own neighborhood row, anchor beside their owner's neighborhood
     const prof = observer.getProfileSummary(pk);
     if (prof?.owner) {
       const ownerSpot = this.lookupNeighborhood(prof.owner);
-      if (ownerSpot) return mapDiscToField(ownerSpot[0], ownerSpot[1]);
+      if (ownerSpot) return { pos: mapDiscToField(ownerSpot[0], ownerSpot[1]), group: this.lookupGroup(prof.owner) };
     }
     const last = this.authorLastChannel.get(pk);
-    if (last) return [last.x, last.y];
+    if (last) return { pos: [last.x, last.y], group: last.group };
     return null;
   }
 
@@ -447,28 +462,31 @@ export class RelationalTracker {
     const ownerPk = ownerOf(e) || (e.pubkey ? observer.getProfileSummary(e.pubkey)?.owner : undefined) || null;
 
     // 1. Place event in real community neighborhood topography when available
-    let basePos = this.resolvePersonField(e.pubkey, observer);
-    if (!basePos && ownerPk) {
-      basePos = this.resolvePersonField(ownerPk, observer);
+    let resolved = this.resolvePersonField(e.pubkey, observer);
+    if (!resolved && ownerPk) {
+      resolved = this.resolvePersonField(ownerPk, observer);
     }
     // For NIP-59 gift-wrapped DMs, anchor near the recipient's real neighborhood if known
-    if (!basePos && e.kind === 1059) {
+    if (!resolved && e.kind === 1059) {
       for (const t of e.tags) {
         if (t[0] === "p" && t[1]) {
-          basePos = this.resolvePersonField(t[1], observer);
-          if (basePos) break;
+          resolved = this.resolvePersonField(t[1], observer);
+          if (resolved) break;
         }
       }
     }
-    if (!basePos && ch) {
+    if (!resolved && ch) {
       const chPos = this.channelCoords.get(ch);
-      if (chPos) basePos = [chPos.x, chPos.y];
+      if (chPos) resolved = { pos: [chPos.x, chPos.y], group: chPos.group };
     }
 
-    if (basePos) {
+    const myGroup = resolved ? resolved.group : -1;
+    sig.neighborhoodGroup = myGroup;
+
+    if (resolved) {
       const spread = sig.priority === "hero" ? 0.085 : 0.065;
-      sig.seedX = clampField(basePos[0] + (jitterFn() - 0.5) * spread);
-      sig.seedY = clampField(basePos[1] + (jitterFn() - 0.5) * spread);
+      sig.seedX = clampField(resolved.pos[0] + (jitterFn() - 0.5) * spread);
+      sig.seedY = clampField(resolved.pos[1] + (jitterFn() - 0.5) * spread);
     }
 
     // Update running channel centroid from real participants
@@ -477,9 +495,10 @@ export class RelationalTracker {
       if (prevCh) {
         prevCh.x = prevCh.x * 0.78 + sig.seedX * 0.22;
         prevCh.y = prevCh.y * 0.78 + sig.seedY * 0.22;
+        if (myGroup >= 0) prevCh.group = myGroup;
         prevCh.ts = nowMs;
       } else {
-        this.channelCoords.set(ch, { x: sig.seedX, y: sig.seedY, ts: nowMs });
+        this.channelCoords.set(ch, { x: sig.seedX, y: sig.seedY, group: myGroup, ts: nowMs });
         pruneOldest(this.channelCoords, 400);
       }
     }
@@ -494,6 +513,8 @@ export class RelationalTracker {
       toY: number,
       kind: BridgeKind,
       strength: number,
+      fromGroup = -1,
+      toGroup = -1,
     ) => {
       if (bridges.length >= 2) return;
       const dist = Math.hypot(toX - fromX, toY - fromY);
@@ -506,6 +527,8 @@ export class RelationalTracker {
         fromY: clampField(fromY),
         toX: clampField(toX),
         toY: clampField(toY),
+        fromGroup,
+        toGroup,
         kind,
         r: sig.r,
         g: sig.g,
@@ -541,9 +564,9 @@ export class RelationalTracker {
         if (parent) {
           // Reactions flow from reactor -> target; replies flow from parent -> reply
           if (e.kind === 7) {
-            addBridge(sig.seedX, sig.seedY, parent.x, parent.y, "reply", 0.85);
+            addBridge(sig.seedX, sig.seedY, parent.x, parent.y, "reply", 0.85, myGroup, parent.group);
           } else {
-            addBridge(parent.x, parent.y, sig.seedX, sig.seedY, "reply", 0.96);
+            addBridge(parent.x, parent.y, sig.seedX, sig.seedY, "reply", 0.96, parent.group, myGroup);
           }
         }
       }
@@ -559,9 +582,9 @@ export class RelationalTracker {
           const evTarget = citedEv ? this.eventCoords.get(citedEv) : undefined;
           const chTarget = citedCh ? this.channelCoords.get(citedCh) : undefined;
           if (evTarget) {
-            addBridge(evTarget.x, evTarget.y, sig.seedX, sig.seedY, "citation", 1.0);
+            addBridge(evTarget.x, evTarget.y, sig.seedX, sig.seedY, "citation", 1.0, evTarget.group, myGroup);
           } else if (chTarget) {
-            addBridge(chTarget.x, chTarget.y, sig.seedX, sig.seedY, "citation", 0.92);
+            addBridge(chTarget.x, chTarget.y, sig.seedX, sig.seedY, "citation", 0.92, chTarget.group, myGroup);
           }
         }
         BUZZ_CHAN_RE.lastIndex = 0;
@@ -569,7 +592,7 @@ export class RelationalTracker {
           const citedCh = m[1];
           const chTarget = citedCh ? this.channelCoords.get(citedCh) : undefined;
           if (chTarget) {
-            addBridge(chTarget.x, chTarget.y, sig.seedX, sig.seedY, "citation", 0.92);
+            addBridge(chTarget.x, chTarget.y, sig.seedX, sig.seedY, "citation", 0.92, chTarget.group, myGroup);
           }
         }
       }
@@ -579,9 +602,9 @@ export class RelationalTracker {
         for (const t of e.tags) {
           if (bridges.length >= 2) break;
           if (t[0] === "p" && t[1] && t[1] !== e.pubkey && HEX64.test(t[1])) {
-            const targetPos = this.resolvePersonField(t[1], observer);
-            if (targetPos) {
-              addBridge(sig.seedX, sig.seedY, targetPos[0], targetPos[1], "mention", 0.88);
+            const target = this.resolvePersonField(t[1], observer);
+            if (target) {
+              addBridge(sig.seedX, sig.seedY, target.pos[0], target.pos[1], "mention", 0.88, myGroup, target.group);
             }
           }
         }
@@ -589,9 +612,9 @@ export class RelationalTracker {
 
       // (d) Agent <-> Owner tether
       if (bridges.length < 2 && sig.isAgent && ownerPk && ownerPk !== e.pubkey) {
-        const ownerPos = this.resolvePersonField(ownerPk, observer);
-        if (ownerPos) {
-          addBridge(ownerPos[0], ownerPos[1], sig.seedX, sig.seedY, "agent-owner", 0.78);
+        const owner = this.resolvePersonField(ownerPk, observer);
+        if (owner) {
+          addBridge(owner.pos[0], owner.pos[1], sig.seedX, sig.seedY, "agent-owner", 0.78, owner.group, myGroup);
         }
       }
 
@@ -599,7 +622,7 @@ export class RelationalTracker {
       if (bridges.length === 0 && e.pubkey && ch) {
         const prevActor = this.authorLastChannel.get(e.pubkey);
         if (prevActor && prevActor.channelId !== ch && nowMs - prevActor.ts < 10 * 60_000) {
-          addBridge(prevActor.x, prevActor.y, sig.seedX, sig.seedY, "actor", 0.68);
+          addBridge(prevActor.x, prevActor.y, sig.seedX, sig.seedY, "actor", 0.68, prevActor.group, myGroup);
         }
       }
     }
@@ -609,6 +632,7 @@ export class RelationalTracker {
       this.eventCoords.set(e.id, {
         x: sig.seedX,
         y: sig.seedY,
+        group: myGroup,
         channelId: ch,
         pubkey: e.pubkey,
         ts: nowMs,
@@ -620,6 +644,7 @@ export class RelationalTracker {
         channelId: ch,
         x: sig.seedX,
         y: sig.seedY,
+        group: myGroup,
         ts: nowMs,
       });
       pruneOldest(this.authorLastChannel, 400);
