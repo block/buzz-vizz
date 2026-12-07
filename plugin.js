@@ -28070,7 +28070,7 @@ function ResonatorVignette({ observer, compact, onControls }) {
 			const ratePerSec = st.timestamps.length / 10;
 			audioRef.current?.setActivity(ratePerSec);
 			if (rateNumRef.current) rateNumRef.current.textContent = ratePerSec >= 10 ? ratePerSec.toFixed(0) : ratePerSec > 0 ? ratePerSec.toFixed(1) : "";
-			if (rateUnitRef.current) rateUnitRef.current.textContent = ratePerSec > 0 ? "Nostr events/s" : "quiet";
+			if (rateUnitRef.current) rateUnitRef.current.textContent = ratePerSec > 0 ? "Nostr events per second" : "quiet";
 		};
 		flush();
 		const timer = window.setInterval(flush, 125);

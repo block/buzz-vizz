@@ -464,7 +464,7 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
       }
       if (rateUnitRef.current) {
         rateUnitRef.current.textContent =
-          ratePerSec > 0 ? "Nostr events/s" : "quiet";
+          ratePerSec > 0 ? "Nostr events per second" : "quiet";
       }
     };
 
