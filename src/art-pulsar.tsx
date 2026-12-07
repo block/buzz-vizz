@@ -2,6 +2,7 @@
 // of all kind 9 relay activity at 5-minute fidelity (1 week/line Sun->Sat or 1 day/line),
 // with a smooth 60fps backwards-in-time plotter cursor during historical backfill.
 import { React } from "./react";
+import { artPref } from "./art-audio";
 import { dayHistory, FINE_SLOTS, SLOTS, type DayRow, type HistoryProgress } from "./art-drafting-history";
 import { midnight } from "./art-drafting-lib";
 import { NostrCard } from "./art-nostr";
@@ -87,6 +88,14 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
   const [scale, setScale] = React.useState<PulsarScale>("linear");
   const [relief, setRelief] = React.useState<number>(4.6);
   const [order, setOrder] = React.useState<PulsarOrder>("newest-front");
+  const [redact, setRedact] = React.useState<boolean>(() => artPref.get("pulse-redact", "0") === "1");
+  const toggleRedact = React.useCallback(() => {
+    setRedact((cur) => {
+      const next = !cur;
+      artPref.set("pulse-redact", next ? "1" : "0");
+      return next;
+    });
+  }, []);
 
   const [hoverIdx, setHoverIdx] = React.useState<number | null>(null);
   const [hoverSlot, setHoverSlot] = React.useState<number | null>(null);
@@ -741,10 +750,22 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
         >
           {order === "newest-front" ? "Newest ↓" : "Oldest ↓"}
         </button>
+
+        <span className="bv-sub-sep" aria-hidden />
+
+        <button
+          type="button"
+          className={`bv-btn${redact ? " on" : ""}`}
+          aria-pressed={redact}
+          onClick={toggleRedact}
+          title="Public mode: pseudonymize channel names and voices for safe sharing and screenshots"
+        >
+          Public
+        </button>
       </div>,
     );
     return () => onControls(null);
-  }, [onControls, grain, selectGrain, windowCount, scale, relief, order]);
+  }, [onControls, grain, selectGrain, windowCount, scale, relief, order, redact, toggleRedact]);
 
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const cv = canvasRef.current;
@@ -834,7 +855,7 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
           ref={canvasRef}
           className="art-canvas bv-pul-canvas"
           role="img"
-          aria-label={`Pulsar ${grain === "week" ? "weekly" : "daily"} ridgeline across ${series.summary.rowCount} ${unitLabel}`}
+          aria-label={`Pulse ${grain === "week" ? "weekly" : "daily"} ridgeline across ${series.summary.rowCount} ${unitLabel}`}
           onPointerMove={handlePointerMove}
           onClick={handlePointerClick}
           onPointerLeave={handlePointerLeave}
@@ -843,7 +864,7 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
         {/* Quiet top editorial plate header */}
         <div className="bv-pul-header" aria-live="off">
           <div className="bv-pul-title-row">
-            <span className="bv-pul-kicker">PULSAR</span>
+            <span className="bv-pul-kicker">PULSE</span>
             <span className="bv-pul-meta">{series.summary.dateRangeLabel}</span>
             <span className="bv-pul-meta">
               <strong>{series.summary.rowCount}</strong> {unitLabel}
@@ -851,6 +872,7 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
             <span className="bv-pul-meta">
               <strong>{series.summary.totalMessages.toLocaleString()}</strong> msgs
             </span>
+            {redact && <span className="bv-pul-redact-badge">Public mode · redacted</span>}
             {isLoadingHistory && (
               <span className="bv-pul-status">
                 {progress.probing
@@ -897,6 +919,7 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
             ceiling={series.summary.ceiling}
             loadedRowCount={loadedRowCount}
             isPinned
+            redact={redact}
             observer={observer}
             onSelectSlot={(slot) => {
               setPinnedSlot(slot);
@@ -961,6 +984,7 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
                 ceiling={series.summary.ceiling}
                 loadedRowCount={loadedRowCount}
                 isPinned
+                redact={redact}
                 observer={observer}
                 onSelectSlot={(slot) => {
                   setPinnedSlot(slot);

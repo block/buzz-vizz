@@ -1212,7 +1212,7 @@ describe("xyz.block.buzz-vizz", () => {
       "coronagraph",
       "presence",
       "trace",
-      "pulsar",
+      "pulse",
     ]);
     expect(() => validateVizRegistry(VIZ_REGISTRY)).not.toThrow();
 
@@ -3020,7 +3020,8 @@ describe("xyz.block.buzz-vizz", () => {
     }
 
     const view = render(React.createElement(Harness));
-    await waitFor(() => expect(view.container.textContent).toContain("PULSAR"));
+    await waitFor(() => expect(view.container.textContent).toContain("PULSE"));
+    expect(view.container.textContent).toContain("Public");
     expect(view.container.textContent).toContain("Week");
     expect(view.container.textContent).toContain("Day");
     expect(view.container.textContent).toContain("Linear");
@@ -3278,6 +3279,31 @@ describe("xyz.block.buzz-vizz", () => {
       const chBar = view.container.querySelector("button.bv-pul-hbar-row") as HTMLButtonElement;
       fireEvent.click(chBar);
       expect(navigateSpy).toHaveBeenCalledWith("ch-design");
+
+      // Public mode pseudonymizes channels and voices, stamps PUBLIC, and disables Buzz navigation
+      const publicBtn = Array.from(view.container.querySelectorAll("button")).find(
+        (b) => b.textContent?.trim() === "Public",
+      ) as HTMLButtonElement;
+      expect(publicBtn).toBeTruthy();
+      expect(publicBtn.getAttribute("aria-pressed")).toBe("false");
+      fireEvent.click(publicBtn);
+      await waitFor(() => expect(publicBtn.getAttribute("aria-pressed")).toBe("true"));
+      expect(view.container.textContent).toContain("Public mode · redacted");
+      expect(view.container.textContent).toContain("PUBLIC");
+      expect(view.container.textContent).toContain("#ch-01");
+      expect(view.container.textContent).toContain("Agent 01");
+      expect(view.container.textContent).toContain("Human 01");
+      expect(view.container.textContent).not.toContain("#design-lab");
+      expect(view.container.textContent).not.toContain("Gemini n4h");
+      expect(view.container.textContent).not.toContain("Alex");
+      expect(view.container.querySelector("button.bv-pul-hbar-row")).toBeNull();
+
+      // Turning Public mode back off restores real names and clickable navigation
+      fireEvent.click(publicBtn);
+      await waitFor(() => expect(publicBtn.getAttribute("aria-pressed")).toBe("false"));
+      expect(view.container.textContent).toContain("#design-lab");
+      expect(view.container.textContent).toContain("Gemini n4h");
+      expect(view.container.querySelector("button.bv-pul-hbar-row")).not.toBeNull();
 
       // Stepping to the next active burst updates the readout from peak (2 msgs) to burstTwo (1 msg)
       const nextBtn = view.container.querySelector(

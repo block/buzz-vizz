@@ -193,6 +193,7 @@ export type PulsarInspectorProps = {
   loadedRowCount: number;
   isPinned: boolean;
   docked?: boolean;
+  redact?: boolean;
   observer: RelayObserver;
   onSelectSlot: (slot: number) => void;
   onUnpin: () => void;
@@ -209,12 +210,36 @@ export function PulsarInspector({
   loadedRowCount,
   isPinned,
   docked = false,
+  redact = false,
   observer,
   onSelectSlot,
   onUnpin,
 }: PulsarInspectorProps) {
   const svgRef = React.useRef<SVGSVGElement>(null);
   const draggingRef = React.useRef(false);
+  const redactionRef = React.useRef({
+    ch: new Map<string, string>(),
+    human: new Map<string, string>(),
+    agent: new Map<string, string>(),
+  });
+  const redactChannel = (id: string): string => {
+    const m = redactionRef.current.ch;
+    let label = m.get(id);
+    if (!label) {
+      label = `ch-${String(m.size + 1).padStart(2, "0")}`;
+      m.set(id, label);
+    }
+    return label;
+  };
+  const redactVoice = (pubkey: string, isAgent: boolean): string => {
+    const m = isAgent ? redactionRef.current.agent : redactionRef.current.human;
+    let label = m.get(pubkey);
+    if (!label) {
+      label = `${isAgent ? "Agent" : "Human"} ${String(m.size + 1).padStart(2, "0")}`;
+      m.set(pubkey, label);
+    }
+    return label;
+  };
 
   const [spikeData, setSpikeData] = React.useState<SpikeAnatomy | null>(null);
   const [spikeLoading, setSpikeLoading] = React.useState(false);
@@ -494,7 +519,7 @@ export function PulsarInspector({
 
   const humanPct = row.total > 0 ? Math.round((row.humanTotal / row.total) * 100) : 0;
   const agentPct = row.total > 0 ? 100 - humanPct : 0;
-  const canNav = observer.canNavigate();
+  const canNav = !redact && observer.canNavigate();
   const prevActiveSlot = isPinned && !row.isPending ? findAdjacentActiveSlot(row.counts, clampedSlot, -1) : null;
   const nextActiveSlot = isPinned && !row.isPending ? findAdjacentActiveSlot(row.counts, clampedSlot, 1) : null;
 
@@ -521,6 +546,7 @@ export function PulsarInspector({
         </div>
         {isPinned && (
           <div className="bv-pul-insp-actions">
+            {redact && <span className="bv-pul-insp-public">PUBLIC</span>}
             <span className="bv-pul-insp-pin">PINNED</span>
             <button
               type="button"
@@ -898,10 +924,23 @@ export function PulsarInspector({
                   </div>
                   <div className="bv-pul-hbars">
                     {spikeData.channels.map((ch) => {
-                      const name = observer.getChannelName(ch.id) || ch.id.slice(0, 8);
+                      const name = redact
+                        ? redactChannel(ch.id)
+                        : observer.getChannelName(ch.id) || ch.id.slice(0, 8);
                       const maxCh = Math.max(1, spikeData.channels[0]?.count ?? 1);
                       const wPct = Math.max(8, Math.round((ch.count / maxCh) * 100));
                       const sharePct = spikeData.total > 0 ? Math.round((ch.count / spikeData.total) * 100) : 0;
+                      if (redact) {
+                        return (
+                          <div key={ch.id} className="bv-pul-hbar-row" title={`#${name}`}>
+                            <span className="bv-pul-hbar-fill" style={{ width: `${wPct}%` }} aria-hidden="true" />
+                            <span className="bv-pul-hbar-lbl">#{name}</span>
+                            <span className="bv-pul-hbar-val">
+                              {ch.count} <small>{sharePct}%</small>
+                            </span>
+                          </div>
+                        );
+                      }
                       return (
                         <button
                           key={ch.id}
@@ -934,7 +973,9 @@ export function PulsarInspector({
                   </div>
                   <div className="bv-pul-hbars">
                     {spikeData.voices.map((v) => {
-                      const prof = observer.getProfileSummary(v.pubkey);
+                      const voiceName = redact
+                        ? redactVoice(v.pubkey, v.isAgent)
+                        : observer.getProfileSummary(v.pubkey).name;
                       const maxV = Math.max(1, spikeData.voices[0]?.count ?? 1);
                       const wPct = Math.max(8, Math.round((v.count / maxV) * 100));
                       return (
@@ -945,7 +986,7 @@ export function PulsarInspector({
                             aria-hidden="true"
                           />
                           <span className="bv-pul-hbar-lbl">
-                            {prof.name}
+                            {voiceName}
                             {v.isAgent && <span className="bv-pul-voice-tag">AI</span>}
                           </span>
                           <span className="bv-pul-hbar-val">{v.count}</span>

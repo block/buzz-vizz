@@ -109,8 +109,8 @@ export const VIZ_REGISTRY = [
     showLogo: false,
   }),
   defineViz({
-    id: "pulsar",
-    title: "Pulsar",
+    id: "pulse",
+    title: "Pulse",
     subtitle: "Weekly stacked ridgeline of relay pulses",
     cadence: "Live + 24h",
     requires: ["live", "dayHistory"],

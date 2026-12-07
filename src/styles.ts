@@ -3651,6 +3651,13 @@ const PULSAR_CSS = `
   color: var(--pul-accent);
   font-size: 11px;
 }
+.buzz-vizz .bv-pul-redact-badge {
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--pul-accent);
+  white-space: nowrap;
+}
 .buzz-vizz .bv-pul-status.err {
   color: var(--bad);
 }
@@ -3748,6 +3755,15 @@ const PULSAR_CSS = `
   color: var(--pul-accent);
   background: var(--pul-accent-soft);
   padding: 2px 6px;
+  border-radius: 4px;
+}
+.buzz-vizz .bv-pul-insp-public {
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  color: var(--pul-accent);
+  border: 1px solid var(--pul-accent-line);
+  padding: 1px 5px;
   border-radius: 4px;
 }
 .buzz-vizz .bv-pul-insp-close {

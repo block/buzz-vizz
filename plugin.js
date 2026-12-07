@@ -6246,6 +6246,13 @@ var PULSAR_CSS = `
   color: var(--pul-accent);
   font-size: 11px;
 }
+.buzz-vizz .bv-pul-redact-badge {
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--pul-accent);
+  white-space: nowrap;
+}
 .buzz-vizz .bv-pul-status.err {
   color: var(--bad);
 }
@@ -6343,6 +6350,15 @@ var PULSAR_CSS = `
   color: var(--pul-accent);
   background: var(--pul-accent-soft);
   padding: 2px 6px;
+  border-radius: 4px;
+}
+.buzz-vizz .bv-pul-insp-public {
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  color: var(--pul-accent);
+  border: 1px solid var(--pul-accent-line);
+  padding: 1px 5px;
   border-radius: 4px;
 }
 .buzz-vizz .bv-pul-insp-close {
@@ -20511,9 +20527,32 @@ function buildSpikeAnatomy(events, startSec, endSec, observer) {
 		voices
 	};
 }
-function PulsarInspector({ row, rowIndex, allRows, activeSlot, grain, scale, ceiling, loadedRowCount, isPinned, docked = false, observer, onSelectSlot, onUnpin }) {
+function PulsarInspector({ row, rowIndex, allRows, activeSlot, grain, scale, ceiling, loadedRowCount, isPinned, docked = false, redact = false, observer, onSelectSlot, onUnpin }) {
 	const svgRef = React.useRef(null);
 	const draggingRef = React.useRef(false);
+	const redactionRef = React.useRef({
+		ch: /* @__PURE__ */ new Map(),
+		human: /* @__PURE__ */ new Map(),
+		agent: /* @__PURE__ */ new Map()
+	});
+	const redactChannel = (id) => {
+		const m = redactionRef.current.ch;
+		let label = m.get(id);
+		if (!label) {
+			label = `ch-${String(m.size + 1).padStart(2, "0")}`;
+			m.set(id, label);
+		}
+		return label;
+	};
+	const redactVoice = (pubkey, isAgent) => {
+		const m = isAgent ? redactionRef.current.agent : redactionRef.current.human;
+		let label = m.get(pubkey);
+		if (!label) {
+			label = `${isAgent ? "Agent" : "Human"} ${String(m.size + 1).padStart(2, "0")}`;
+			m.set(pubkey, label);
+		}
+		return label;
+	};
 	const [spikeData, setSpikeData] = React.useState(null);
 	const [spikeLoading, setSpikeLoading] = React.useState(false);
 	const [spikeErr, setSpikeErr] = React.useState(null);
@@ -20788,13 +20827,13 @@ function PulsarInspector({ row, rowIndex, allRows, activeSlot, grain, scale, cei
 	};
 	const humanPct = row.total > 0 ? Math.round(row.humanTotal / row.total * 100) : 0;
 	const agentPct = row.total > 0 ? 100 - humanPct : 0;
-	const canNav = observer.canNavigate();
+	const canNav = !redact && observer.canNavigate();
 	const prevActiveSlot = isPinned && !row.isPending ? findAdjacentActiveSlot(row.counts, clampedSlot, -1) : null;
 	const nextActiveSlot = isPinned && !row.isPending ? findAdjacentActiveSlot(row.counts, clampedSlot, 1) : null;
 	return /* @__PURE__ */ React.createElement("aside", {
 		className: `bv-pul-inspector${docked ? " docked" : ""}${isPinned ? " pinned" : ""}`,
 		"aria-label": grain === "week" ? "Selected week details" : "Selected day details"
-	}, /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-top" }, /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-title-group" }, /* @__PURE__ */ React.createElement("strong", { className: "bv-pul-insp-date" }, row.labelFull), !row.isPending && row.rank > 0 && loadedRowCount > 1 && /* @__PURE__ */ React.createElement("span", { className: "bv-pul-insp-rank" }, "#", row.rank, " of ", loadedRowCount, row.vsAvgPct !== null && /* @__PURE__ */ React.createElement("span", { className: `bv-pul-insp-delta${row.vsAvgPct >= 0 ? " up" : " dn"}` }, " ", row.vsAvgPct >= 0 ? `+${row.vsAvgPct}%` : `${row.vsAvgPct}%`, " avg"))), isPinned && /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-actions" }, /* @__PURE__ */ React.createElement("span", { className: "bv-pul-insp-pin" }, "PINNED"), /* @__PURE__ */ React.createElement("button", {
+	}, /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-top" }, /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-title-group" }, /* @__PURE__ */ React.createElement("strong", { className: "bv-pul-insp-date" }, row.labelFull), !row.isPending && row.rank > 0 && loadedRowCount > 1 && /* @__PURE__ */ React.createElement("span", { className: "bv-pul-insp-rank" }, "#", row.rank, " of ", loadedRowCount, row.vsAvgPct !== null && /* @__PURE__ */ React.createElement("span", { className: `bv-pul-insp-delta${row.vsAvgPct >= 0 ? " up" : " dn"}` }, " ", row.vsAvgPct >= 0 ? `+${row.vsAvgPct}%` : `${row.vsAvgPct}%`, " avg"))), isPinned && /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-actions" }, redact && /* @__PURE__ */ React.createElement("span", { className: "bv-pul-insp-public" }, "PUBLIC"), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-insp-pin" }, "PINNED"), /* @__PURE__ */ React.createElement("button", {
 		type: "button",
 		className: "bv-pul-insp-close",
 		"aria-label": "Unpin ridge",
@@ -21041,10 +21080,19 @@ function PulsarInspector({ row, rowIndex, allRows, activeSlot, grain, scale, cei
 		className: "bv-pul-hbar-sec",
 		"aria-label": "Channels in this 5-minute window"
 	}, /* @__PURE__ */ React.createElement("div", { className: "bv-pul-drill-head" }, /* @__PURE__ */ React.createElement("span", null, "CHANNELS"), /* @__PURE__ */ React.createElement("span", null, spikeData.channels.length, " active")), /* @__PURE__ */ React.createElement("div", { className: "bv-pul-hbars" }, spikeData.channels.map((ch) => {
-		const name = observer.getChannelName(ch.id) || ch.id.slice(0, 8);
+		const name = redact ? redactChannel(ch.id) : observer.getChannelName(ch.id) || ch.id.slice(0, 8);
 		const maxCh = Math.max(1, spikeData.channels[0]?.count ?? 1);
 		const wPct = Math.max(8, Math.round(ch.count / maxCh * 100));
 		const sharePct = spikeData.total > 0 ? Math.round(ch.count / spikeData.total * 100) : 0;
+		if (redact) return /* @__PURE__ */ React.createElement("div", {
+			key: ch.id,
+			className: "bv-pul-hbar-row",
+			title: `#${name}`
+		}, /* @__PURE__ */ React.createElement("span", {
+			className: "bv-pul-hbar-fill",
+			style: { width: `${wPct}%` },
+			"aria-hidden": "true"
+		}), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-hbar-lbl" }, "#", name), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-hbar-val" }, ch.count, " ", /* @__PURE__ */ React.createElement("small", null, sharePct, "%")));
 		return /* @__PURE__ */ React.createElement("button", {
 			key: ch.id,
 			type: "button",
@@ -21063,7 +21111,7 @@ function PulsarInspector({ row, rowIndex, allRows, activeSlot, grain, scale, cei
 		className: "bv-pul-hbar-sec",
 		"aria-label": "Voices in this 5-minute window"
 	}, /* @__PURE__ */ React.createElement("div", { className: "bv-pul-drill-head" }, /* @__PURE__ */ React.createElement("span", null, "VOICES"), /* @__PURE__ */ React.createElement("span", null, "top ", spikeData.voices.length)), /* @__PURE__ */ React.createElement("div", { className: "bv-pul-hbars" }, spikeData.voices.map((v) => {
-		const prof = observer.getProfileSummary(v.pubkey);
+		const voiceName = redact ? redactVoice(v.pubkey, v.isAgent) : observer.getProfileSummary(v.pubkey).name;
 		const maxV = Math.max(1, spikeData.voices[0]?.count ?? 1);
 		const wPct = Math.max(8, Math.round(v.count / maxV * 100));
 		return /* @__PURE__ */ React.createElement("div", {
@@ -21073,7 +21121,7 @@ function PulsarInspector({ row, rowIndex, allRows, activeSlot, grain, scale, cei
 			className: `bv-pul-hbar-fill${v.isAgent ? " agent" : " human"}`,
 			style: { width: `${wPct}%` },
 			"aria-hidden": "true"
-		}), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-hbar-lbl" }, prof.name, v.isAgent && /* @__PURE__ */ React.createElement("span", { className: "bv-pul-voice-tag" }, "AI")), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-hbar-val" }, v.count));
+		}), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-hbar-lbl" }, voiceName, v.isAgent && /* @__PURE__ */ React.createElement("span", { className: "bv-pul-voice-tag" }, "AI")), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-hbar-val" }, v.count));
 	})))) : null), !isPinned && !row.isPending && /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-foot" }, "Click ridge to pin & inspect"));
 }
 // src/art-pulsar-renderer.ts
@@ -21714,6 +21762,14 @@ function PulsarVignette({ observer, compact = false, onControls }) {
 	const [scale, setScale] = React.useState("linear");
 	const [relief, setRelief] = React.useState(4.6);
 	const [order, setOrder] = React.useState("newest-front");
+	const [redact, setRedact] = React.useState(() => artPref.get("pulse-redact", "0") === "1");
+	const toggleRedact = React.useCallback(() => {
+		setRedact((cur) => {
+			const next = !cur;
+			artPref.set("pulse-redact", next ? "1" : "0");
+			return next;
+		});
+	}, []);
 	const [hoverIdx, setHoverIdx] = React.useState(null);
 	const [hoverSlot, setHoverSlot] = React.useState(null);
 	const [pinnedIdx, setPinnedIdx] = React.useState(null);
@@ -22236,7 +22292,16 @@ function PulsarVignette({ observer, compact = false, onControls }) {
 			className: "bv-btn",
 			title: "Flip chronological stack order",
 			onClick: () => setOrder((cur) => cur === "newest-front" ? "oldest-front" : "newest-front")
-		}, order === "newest-front" ? "Newest ↓" : "Oldest ↓")));
+		}, order === "newest-front" ? "Newest ↓" : "Oldest ↓"), /* @__PURE__ */ React.createElement("span", {
+			className: "bv-sub-sep",
+			"aria-hidden": true
+		}), /* @__PURE__ */ React.createElement("button", {
+			type: "button",
+			className: `bv-btn${redact ? " on" : ""}`,
+			"aria-pressed": redact,
+			onClick: toggleRedact,
+			title: "Public mode: pseudonymize channel names and voices for safe sharing and screenshots"
+		}, "Public")));
 		return () => onControls(null);
 	}, [
 		onControls,
@@ -22245,7 +22310,9 @@ function PulsarVignette({ observer, compact = false, onControls }) {
 		windowCount,
 		scale,
 		relief,
-		order
+		order,
+		redact,
+		toggleRedact
 	]);
 	const handlePointerMove = (e) => {
 		const cv = canvasRef.current;
@@ -22317,14 +22384,14 @@ function PulsarVignette({ observer, compact = false, onControls }) {
 		ref: canvasRef,
 		className: "art-canvas bv-pul-canvas",
 		role: "img",
-		"aria-label": `Pulsar ${grain === "week" ? "weekly" : "daily"} ridgeline across ${series.summary.rowCount} ${unitLabel}`,
+		"aria-label": `Pulse ${grain === "week" ? "weekly" : "daily"} ridgeline across ${series.summary.rowCount} ${unitLabel}`,
 		onPointerMove: handlePointerMove,
 		onClick: handlePointerClick,
 		onPointerLeave: handlePointerLeave
 	}), /* @__PURE__ */ React.createElement("div", {
 		className: "bv-pul-header",
 		"aria-live": "off"
-	}, /* @__PURE__ */ React.createElement("div", { className: "bv-pul-title-row" }, /* @__PURE__ */ React.createElement("span", { className: "bv-pul-kicker" }, "PULSAR"), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-meta" }, series.summary.dateRangeLabel), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-meta" }, /* @__PURE__ */ React.createElement("strong", null, series.summary.rowCount), " ", unitLabel), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-meta" }, /* @__PURE__ */ React.createElement("strong", null, series.summary.totalMessages.toLocaleString()), " msgs"), isLoadingHistory && /* @__PURE__ */ React.createElement("span", { className: "bv-pul-status" }, progress.probing ? "probing history…" : (() => {
+	}, /* @__PURE__ */ React.createElement("div", { className: "bv-pul-title-row" }, /* @__PURE__ */ React.createElement("span", { className: "bv-pul-kicker" }, "PULSE"), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-meta" }, series.summary.dateRangeLabel), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-meta" }, /* @__PURE__ */ React.createElement("strong", null, series.summary.rowCount), " ", unitLabel), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-meta" }, /* @__PURE__ */ React.createElement("strong", null, series.summary.totalMessages.toLocaleString()), " msgs"), redact && /* @__PURE__ */ React.createElement("span", { className: "bv-pul-redact-badge" }, "Public mode · redacted"), isLoadingHistory && /* @__PURE__ */ React.createElement("span", { className: "bv-pul-status" }, progress.probing ? "probing history…" : (() => {
 		const frontierLabel = progress.frontierSec != null ? (/* @__PURE__ */ new Date(progress.frontierSec * 1e3)).toLocaleDateString("en-US", {
 			month: "short",
 			day: "numeric"
@@ -22351,6 +22418,7 @@ function PulsarVignette({ observer, compact = false, onControls }) {
 		ceiling: series.summary.ceiling,
 		loadedRowCount,
 		isPinned: true,
+		redact,
 		observer,
 		onSelectSlot: (slot) => {
 			setPinnedSlot(slot);
@@ -22391,6 +22459,7 @@ function PulsarVignette({ observer, compact = false, onControls }) {
 		ceiling: series.summary.ceiling,
 		loadedRowCount,
 		isPinned: true,
+		redact,
 		observer,
 		onSelectSlot: (slot) => {
 			setPinnedSlot(slot);
@@ -23687,7 +23756,7 @@ function PulsarThumbnail({ active, motion }) {
 		viewBox: "0 0 120 120",
 		"data-active": active ? "true" : "false",
 		role: "img",
-		"aria-label": "Pulsar miniature: stacked daily ridgelines with hidden-line occlusion"
+		"aria-label": "Pulse miniature: stacked weekly ridgelines with hidden-line occlusion"
 	}, /* @__PURE__ */ React.createElement("line", {
 		x1: "60",
 		y1: "16",
@@ -23845,8 +23914,8 @@ var VIZ_REGISTRY = [
 		showLogo: false
 	}),
 	defineViz({
-		id: "pulsar",
-		title: "Pulsar",
+		id: "pulse",
+		title: "Pulse",
 		subtitle: "Weekly stacked ridgeline of relay pulses",
 		cadence: "Live + 24h",
 		requires: ["live", "dayHistory"],

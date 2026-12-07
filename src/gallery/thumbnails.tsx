@@ -696,7 +696,7 @@ export function PulsarThumbnail({ active, motion }: VizThumbnailProps) {
       viewBox="0 0 120 120"
       data-active={active ? "true" : "false"}
       role="img"
-      aria-label="Pulsar miniature: stacked daily ridgelines with hidden-line occlusion"
+      aria-label="Pulse miniature: stacked weekly ridgelines with hidden-line occlusion"
     >
       {/* Subtle noon centerline */}
       <line
