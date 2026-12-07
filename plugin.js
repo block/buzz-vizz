@@ -24637,7 +24637,7 @@ function hashAuthor(pubkey) {
 	for (let i = 0; i < pubkey.length; i++) h = Math.imul(h ^ pubkey.charCodeAt(i), 16777619);
 	return h >>> 0;
 }
-function PulsarVignette({ observer, compact = false, onControls }) {
+function PulsarVignette({ observer, compact = false, publicMode, onControls }) {
 	const wrapRef = React.useRef(null);
 	const mainRef = React.useRef(null);
 	const canvasRef = React.useRef(null);
@@ -24651,9 +24651,10 @@ function PulsarVignette({ observer, compact = false, onControls }) {
 	const [scale, setScale] = React.useState("linear");
 	const [relief, setRelief] = React.useState(7);
 	const [order, setOrder] = React.useState("newest-front");
-	const [redact, setRedact] = React.useState(() => artPref.get("pulse-redact", "0") === "1");
+	const [localRedact, setLocalRedact] = React.useState(() => artPref.get("pulse-redact", "0") === "1");
+	const redact = publicMode ?? localRedact;
 	const toggleRedact = React.useCallback(() => {
-		setRedact((cur) => {
+		setLocalRedact((cur) => {
 			const next = !cur;
 			artPref.set("pulse-redact", next ? "1" : "0");
 			return next;
@@ -25323,7 +25324,7 @@ function PulsarVignette({ observer, compact = false, onControls }) {
 		}, order === "newest-front" ? "Newest ↓" : "Oldest ↓"), /* @__PURE__ */ React.createElement("span", {
 			className: "bv-sub-sep",
 			"aria-hidden": true
-		}), /* @__PURE__ */ React.createElement("button", {
+		}), publicMode === void 0 && /* @__PURE__ */ React.createElement("button", {
 			type: "button",
 			className: `bv-btn${redact ? " on" : ""}`,
 			"aria-pressed": redact,
@@ -25345,6 +25346,7 @@ function PulsarVignette({ observer, compact = false, onControls }) {
 		scale,
 		relief,
 		order,
+		publicMode,
 		redact,
 		toggleRedact,
 		exportState,

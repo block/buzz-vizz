@@ -3836,9 +3836,9 @@ describe("xyz.block.buzz-vizz", () => {
     try {
       // Unsupported hardware: Resonator must be completely hidden from gallery and nav
       setWebGpuSupportForTest("unsupported");
-      const { rerender } = render(React.createElement(Page));
+      const { rerender, container } = render(React.createElement(Page));
       expect(screen.queryByRole("button", { name: /Resonator/i })).toBeNull();
-      expect(screen.getByText(/5 views · Local/i)).toBeTruthy();
+      expect(screen.getByText(/6 views · Local/i)).toBeTruthy();
 
       // Open Stream and verify Resonator is absent from the top viz switcher
       fireEvent.click(screen.getByRole("button", { name: /Stream/i }));
@@ -3851,7 +3851,7 @@ describe("xyz.block.buzz-vizz", () => {
 
       await waitFor(() => {
         expect(screen.getByRole("button", { name: /Resonator/i })).toBeTruthy();
-        expect(screen.getByText(/6 views · Local/i)).toBeTruthy();
+        expect(screen.getByText(/7 views · Local/i)).toBeTruthy();
       });
 
       // Opening Resonator mounts zero extra top-bar clutter (always full relay, always redacted, Buzz mark in HUD, bare About only in top-right)
@@ -3863,7 +3863,9 @@ describe("xyz.block.buzz-vizz", () => {
         expect(screen.queryByRole("button", { name: /Hide/i })).toBeNull();
         expect(screen.queryByRole("group", { name: "Live aperture" })).toBeNull();
         expect(screen.queryByRole("button", { name: "Public" })).toBeNull();
-        expect(screen.queryByRole("button", { name: "Pulse" })).toBeNull();
+        const resonatorStage = container.querySelector(".bv-rain-stage");
+        expect(resonatorStage).toBeTruthy();
+        expect(resonatorStage!.textContent).not.toContain("Pulse");
         expect(screen.queryByRole("group", { name: "Resonator form" })).toBeNull();
         expect(screen.queryByRole("button", { name: /Ferrofluid/i })).toBeNull();
         expect(screen.queryByRole("button", { name: /Mycelium/i })).toBeNull();

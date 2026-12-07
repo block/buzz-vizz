@@ -73,7 +73,7 @@ function hashAuthor(pubkey: string): number {
   return h >>> 0;
 }
 
-export function PulsarVignette({ observer, compact = false, onControls }: VizComponentProps) {
+export function PulsarVignette({ observer, compact = false, publicMode, onControls }: VizComponentProps) {
   const wrapRef = React.useRef<HTMLDivElement>(null);
   const mainRef = React.useRef<HTMLDivElement>(null);
   const canvasRef = React.useRef<HTMLCanvasElement>(null);
@@ -89,9 +89,10 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
   const [scale, setScale] = React.useState<PulsarScale>("linear");
   const [relief, setRelief] = React.useState<number>(7.0);
   const [order, setOrder] = React.useState<PulsarOrder>("newest-front");
-  const [redact, setRedact] = React.useState<boolean>(() => artPref.get("pulse-redact", "0") === "1");
+  const [localRedact, setLocalRedact] = React.useState<boolean>(() => artPref.get("pulse-redact", "0") === "1");
+  const redact = publicMode ?? localRedact;
   const toggleRedact = React.useCallback(() => {
-    setRedact((cur) => {
+    setLocalRedact((cur) => {
       const next = !cur;
       artPref.set("pulse-redact", next ? "1" : "0");
       return next;
@@ -895,15 +896,17 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
 
         <span className="bv-sub-sep" aria-hidden />
 
-        <button
-          type="button"
-          className={`bv-btn${redact ? " on" : ""}`}
-          aria-pressed={redact}
-          onClick={toggleRedact}
-          title="Public mode: pseudonymize channel names and voices for safe sharing and screenshots"
-        >
-          Public
-        </button>
+        {publicMode === undefined && (
+          <button
+            type="button"
+            className={`bv-btn${redact ? " on" : ""}`}
+            aria-pressed={redact}
+            onClick={toggleRedact}
+            title="Public mode: pseudonymize channel names and voices for safe sharing and screenshots"
+          >
+            Public
+          </button>
+        )}
 
         <button
           type="button"
@@ -931,6 +934,7 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
     scale,
     relief,
     order,
+    publicMode,
     redact,
     toggleRedact,
     exportState,
