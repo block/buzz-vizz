@@ -374,8 +374,13 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
           st.latestDirty = true;
         }
       }
-      if (st.timestamps.length > 500) {
-        st.timestamps.splice(0, st.timestamps.length - 500);
+      // Prune timestamps older than the 10s rate window (no artificial 50/s cap)
+      const trimCutoff = now - 10_000;
+      let drop = 0;
+      while (drop < st.timestamps.length && st.timestamps[drop] < trimCutoff) drop++;
+      if (drop > 0) st.timestamps.splice(0, drop);
+      if (st.timestamps.length > 50_000) {
+        st.timestamps.splice(0, st.timestamps.length - 50_000);
       }
     });
     return unsubscribe;

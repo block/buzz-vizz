@@ -504,7 +504,8 @@ export class ResonatorAudioEngine {
    * live relay event rate (called ~8 Hz from the HUD flush loop).
    */
   setActivity(ratePerSec: number): void {
-    const norm = clamp(ratePerSec / 14, 0, 1);
+    // Logarithmic response so the room hum breathes smoothly across 0..150+ ev/s
+    const norm = clamp(Math.log1p(Math.max(0, ratePerSec)) / Math.log1p(90), 0, 1);
     this.activityEnergy = this.activityEnergy * 0.78 + norm * 0.22;
     if (!this.ready || !this.ctx || !this.bed) return;
     const now = this.ctx.currentTime;
