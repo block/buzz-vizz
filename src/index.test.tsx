@@ -151,7 +151,7 @@ describe("xyz.block.buzz-vizz", () => {
     expect(inject).toEqual(["react", "pages", "panels", "relay", "host", "conversation", "navigation"]);
   });
 
-  it("registers Buzz Vizz side panel as default launcher with non-primary full page, uses snapshotRead, and switches between Presence, Typing, and Coronagraph", () => {
+  it("registers Buzz Vizz on the left app dock (no top-right launcher) and side panel, uses snapshotRead, and switches between Presence, Typing, and Coronagraph", () => {
     setupDomMocks();
     const pages: {
       id: string;
@@ -196,19 +196,16 @@ describe("xyz.block.buzz-vizz", () => {
     expect(pages[0]).toMatchObject({
       id: "main",
       title: "Buzz Vizz",
-      primary: false,
+      primary: true,
+      placement: "topbar",
     });
-    expect(pages[0].placement).toBeUndefined();
     expect(panels).toHaveLength(1);
     expect(panels[0]).toMatchObject({
       id: "vizz",
       title: "Buzz Vizz",
       channelPlacement: "side",
     });
-    expect(panels[0].launcher).toMatchObject({
-      target: "buzz-vizz:panel",
-    });
-    expect(panels[0].launcher?.icon).toContain("data:image/svg+xml,");
+    expect(panels[0].launcher).toBeUndefined();
     expect(panels[0].channelLauncher).toBeUndefined();
     expect(panels[0].channelMenu).toBeUndefined();
     expect(panels[0].matches("buzz-vizz:panel")).toBe(true);
@@ -278,7 +275,7 @@ describe("xyz.block.buzz-vizz", () => {
     expect(document.querySelector("style[data-buzz-vizz]")).toBeNull();
   });
 
-  it("expands side panel into full page view preserving active viz and closes back to previous Buzz visit", () => {
+  it("opens in side panel by default from the left dock, expands into full page preserving active viz, and closes back to previous Buzz visit", async () => {
     setupDomMocks();
     const pages: {
       id: string;
@@ -312,6 +309,7 @@ describe("xyz.block.buzz-vizz", () => {
     });
     const dismiss = vi.fn();
     const back = vi.fn();
+    const requestOpen = vi.fn(() => true);
 
     apply({
       react: React,
@@ -340,13 +338,28 @@ describe("xyz.block.buzz-vizz", () => {
         register: (p: (typeof panels)[number]) => {
           panels.push(p);
         },
+        requestOpen,
       },
     } as never);
 
     const Panel = panels[0].component;
     const Page = pages[0].component;
 
-    // 1. Shell companion side panel shows "Full page" on Gallery home and inside active views
+    // 0. Clicking the left-dock icon from a conversation redirects back to the conversation and opens the side panel
+    const { unmount: unmountRedirect } = render(
+      React.createElement(Page, { navigation: { entryId: "visit-dock-click" } }),
+    );
+    await waitFor(() => {
+      expect(open).toHaveBeenCalledWith(previousTarget, { replace: true });
+      expect(requestOpen).toHaveBeenCalledWith({
+        target: "buzz-vizz:panel",
+        channelId: "ch-general",
+      });
+    });
+    unmountRedirect();
+    open.mockClear();
+
+    // 1. Side panel shows "Full page" on Gallery home and inside active views
     const closeCompanion = vi.fn();
     const { unmount: unmountPanel } = render(
       React.createElement(Panel, { target: "buzz-vizz:panel", close: closeCompanion }),

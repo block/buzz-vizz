@@ -11,6 +11,8 @@ const DEFAULT_PLUGIN_ID = "xyz.block.buzz-vizz";
 const PAGE_ID = "main";
 const PANEL_TARGET = "buzz-vizz:panel";
 
+type ConversationTarget = Extract<OpenTarget, { kind: "conversation" }>;
+
 const VIZZ_ICON =
   "data:image/svg+xml," +
   encodeURIComponent(
@@ -69,8 +71,16 @@ function TraceMessageAction({
 export function apply(ctx: Context) {
   bindReact(ctx.react);
 
+  let disposed = false;
   let lastReturnTarget: OpenTarget | null = null;
   let pendingFullPageView: BuzzVizzViewSnapshot | null = null;
+  let explicitFullPagePending = false;
+  let explicitFullPageEntryId: string | null = null;
+  let redirectToken = 0;
+
+  const cancelPendingRedirect = () => {
+    redirectToken++;
+  };
 
   const resolvePluginId = (): string => {
     const pages = typeof ctx.pages?.snapshot === "function" ? ctx.pages.snapshot() : undefined;
@@ -84,13 +94,53 @@ export function apply(ctx: Context) {
     lastReturnTarget = target;
   };
 
+  const redirectToConversationSidePanel = (convTarget: ConversationTarget) => {
+    const nav = ctx.navigation;
+    const panels = ctx.panels;
+    if (!nav || typeof nav.open !== "function" || !panels || typeof panels.requestOpen !== "function") {
+      return;
+    }
+    const token = ++redirectToken;
+    const { detail: _detail, ...cleanTarget } = convTarget;
+    void (async () => {
+      const result = await nav.open(cleanTarget, { replace: true });
+      if (disposed || token !== redirectToken) return;
+      if (result?.status === "cancelled" || result?.status === "superseded") return;
+      const tryOpenPanel = (attemptsLeft: number) => {
+        if (disposed || token !== redirectToken) return;
+        const opened = panels.requestOpen({
+          target: PANEL_TARGET,
+          channelId: convTarget.channelId,
+        });
+        if (opened) return;
+        if (attemptsLeft > 0) {
+          const schedule =
+            typeof requestAnimationFrame === "function"
+              ? requestAnimationFrame
+              : (cb: () => void) => setTimeout(cb, 16);
+          schedule(() => tryOpenPanel(attemptsLeft - 1));
+          return;
+        }
+        // Fallback when the destination page cannot host a side panel: open full page.
+        explicitFullPagePending = true;
+        void nav.open(
+          { version: 1, kind: "page", pluginId: resolvePluginId(), pageId: PAGE_ID },
+          { replace: true },
+        );
+      };
+      tryOpenPanel(10);
+    })();
+  };
+
   const openFullPage = (
     snapshot: BuzzVizzViewSnapshot,
     closeCompanion?: () => void,
   ) => {
     const nav = ctx.navigation;
     if (!nav || typeof nav.open !== "function") return;
+    cancelPendingRedirect();
     rememberReturnTarget(typeof nav.snapshot === "function" ? nav.snapshot()?.entry?.target : undefined);
+    explicitFullPagePending = true;
     pendingFullPageView = snapshot;
     closeCompanion?.();
     void nav.open({
@@ -104,6 +154,9 @@ export function apply(ctx: Context) {
   const closeFullPage = (entryId?: string) => {
     const nav = ctx.navigation;
     if (!nav) return;
+    cancelPendingRedirect();
+    explicitFullPagePending = false;
+    explicitFullPageEntryId = null;
     const snap = typeof nav.snapshot === "function" ? nav.snapshot() : undefined;
     const pluginId = resolvePluginId();
     const fallback: OpenTarget = lastReturnTarget ?? { version: 1, kind: "home" };
@@ -129,21 +182,54 @@ export function apply(ctx: Context) {
   }: {
     navigation?: { entryId?: string };
   }) {
-    const [handoff] = React.useState<BuzzVizzViewSnapshot | null>(() => pendingFullPageView);
+    const entryId = navigation?.entryId;
+    const [mountMode] = React.useState<{
+      handoff: BuzzVizzViewSnapshot | null;
+      redirectTarget: ConversationTarget | null;
+    }>(() => {
+      const isExplicit =
+        explicitFullPagePending ||
+        (entryId !== undefined && entryId === explicitFullPageEntryId);
+      if (isExplicit) {
+        return { handoff: pendingFullPageView, redirectTarget: null };
+      }
+      const prev = lastReturnTarget;
+      const redirectTarget =
+        prev?.kind === "conversation" &&
+        typeof ctx.navigation?.open === "function" &&
+        typeof ctx.panels?.requestOpen === "function"
+          ? prev
+          : null;
+      return {
+        handoff: null,
+        redirectTarget,
+      };
+    });
+
     React.useEffect(() => {
-      if (handoff && pendingFullPageView === handoff) {
+      if (mountMode.redirectTarget) {
+        redirectToConversationSidePanel(mountMode.redirectTarget);
+        return;
+      }
+      if (entryId) explicitFullPageEntryId = entryId;
+      explicitFullPagePending = false;
+      if (mountMode.handoff && pendingFullPageView === mountMode.handoff) {
         pendingFullPageView = null;
       }
-    }, [handoff]);
+    }, [entryId, mountMode]);
 
-    const handleClose = ctx.navigation ? () => closeFullPage(navigation?.entryId) : undefined;
+    if (mountMode.redirectTarget) {
+      return null;
+    }
+
+    const handleClose = ctx.navigation ? () => closeFullPage(entryId) : undefined;
 
     return (
       <BuzzVizzPage
-        initialVizId={handoff?.activeVizId ?? null}
-        channelId={handoff?.channelId}
-        channelName={handoff?.channelName}
-        focusEventId={handoff?.focusEventId}
+        initialVizId={mountMode.handoff?.activeVizId ?? null}
+        channelId={mountMode.handoff?.channelId}
+        channelName={mountMode.handoff?.channelName}
+        focusEventId={mountMode.handoff?.focusEventId}
         onCloseFullPage={handleClose}
       />
     );
@@ -190,21 +276,27 @@ export function apply(ctx: Context) {
     const stopStyles = mountStyles();
     const stopObserver = configureObserver(ctx.relay, ctx.host, ctx.navigation);
     return () => {
+      disposed = true;
+      cancelPendingRedirect();
       stopObserver();
       stopStyles();
       pendingFullPageView = null;
       lastReturnTarget = null;
+      explicitFullPagePending = false;
+      explicitFullPageEntryId = null;
     };
   });
 
-  // Full-page workspace view: hidden from primary navigation so Buzz Vizz opens in
-  // the side panel by default, and opened on demand via the side panel's Full page button.
+  // Left Apps dock button: opens Buzz Vizz in a side panel beside the current conversation by
+  // default, and hosts the full-page workspace when expanded from the side panel (or when opened
+  // from a non-conversation page).
   ctx.pages.register({
     id: PAGE_ID,
     title: "Buzz Vizz",
     icon: VIZZ_ICON,
     layout: "workspace",
-    primary: false,
+    primary: true,
+    placement: "topbar",
     component: BuzzVizzWorkspacePage,
   });
 
@@ -223,15 +315,11 @@ export function apply(ctx: Context) {
     };
   });
 
-  // Default entry point: top-right shell launcher opens Buzz Vizz in a side panel,
-  // and "Trace in Buzz Vizz" message actions open directly beside the conversation.
+  // Side panel opened by default from the left Apps dock (via panels.requestOpen beside the active
+  // conversation) as well as from the "Trace in Buzz Vizz" message action. No top-right launcher.
   ctx.panels.register({
     id: "vizz",
     title: "Buzz Vizz",
-    launcher: {
-      icon: VIZZ_ICON,
-      target: PANEL_TARGET,
-    },
     matches: (target) => target === PANEL_TARGET || target.startsWith("buzz-vizz:"),
     channelPlacement: "side",
     keepOpen: true,

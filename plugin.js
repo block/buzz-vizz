@@ -19874,8 +19874,15 @@ function TraceMessageAction({ message, open, close }) {
 }
 function apply(ctx) {
 	bindReact(ctx.react);
+	let disposed = false;
 	let lastReturnTarget = null;
 	let pendingFullPageView = null;
+	let explicitFullPagePending = false;
+	let explicitFullPageEntryId = null;
+	let redirectToken = 0;
+	const cancelPendingRedirect = () => {
+		redirectToken++;
+	};
 	const resolvePluginId = () => {
 		return ((typeof ctx.pages?.snapshot === "function" ? ctx.pages.snapshot() : void 0)?.find((p) => p.component === BuzzVizzWorkspacePage))?.pluginId ?? DEFAULT_PLUGIN_ID;
 	};
@@ -19884,10 +19891,43 @@ function apply(ctx) {
 		if (isOwnPageTarget(target, resolvePluginId())) return;
 		lastReturnTarget = target;
 	};
+	const redirectToConversationSidePanel = (convTarget) => {
+		const nav = ctx.navigation;
+		const panels = ctx.panels;
+		if (!nav || typeof nav.open !== "function" || !panels || typeof panels.requestOpen !== "function") return;
+		const token = ++redirectToken;
+		const { detail: _detail, ...cleanTarget } = convTarget;
+		(async () => {
+			const result = await nav.open(cleanTarget, { replace: true });
+			if (disposed || token !== redirectToken) return;
+			if (result?.status === "cancelled" || result?.status === "superseded") return;
+			const tryOpenPanel = (attemptsLeft) => {
+				if (disposed || token !== redirectToken) return;
+				if (panels.requestOpen({
+					target: PANEL_TARGET,
+					channelId: convTarget.channelId
+				})) return;
+				if (attemptsLeft > 0) {
+					(typeof requestAnimationFrame === "function" ? requestAnimationFrame : (cb) => setTimeout(cb, 16))(() => tryOpenPanel(attemptsLeft - 1));
+					return;
+				}
+				explicitFullPagePending = true;
+				nav.open({
+					version: 1,
+					kind: "page",
+					pluginId: resolvePluginId(),
+					pageId: PAGE_ID
+				}, { replace: true });
+			};
+			tryOpenPanel(10);
+		})();
+	};
 	const openFullPage = (snapshot, closeCompanion) => {
 		const nav = ctx.navigation;
 		if (!nav || typeof nav.open !== "function") return;
+		cancelPendingRedirect();
 		rememberReturnTarget(typeof nav.snapshot === "function" ? nav.snapshot()?.entry?.target : void 0);
+		explicitFullPagePending = true;
 		pendingFullPageView = snapshot;
 		closeCompanion?.();
 		nav.open({
@@ -19900,6 +19940,9 @@ function apply(ctx) {
 	const closeFullPage = (entryId) => {
 		const nav = ctx.navigation;
 		if (!nav) return;
+		cancelPendingRedirect();
+		explicitFullPagePending = false;
+		explicitFullPageEntryId = null;
 		const snap = typeof nav.snapshot === "function" ? nav.snapshot() : void 0;
 		const pluginId = resolvePluginId();
 		const fallback = lastReturnTarget ?? {
@@ -19918,16 +19961,34 @@ function apply(ctx) {
 		if (typeof nav.open === "function") nav.open(fallback);
 	};
 	function BuzzVizzWorkspacePage({ navigation }) {
-		const [handoff] = React.useState(() => pendingFullPageView);
+		const entryId = navigation?.entryId;
+		const [mountMode] = React.useState(() => {
+			if (explicitFullPagePending || entryId !== void 0 && entryId === explicitFullPageEntryId) return {
+				handoff: pendingFullPageView,
+				redirectTarget: null
+			};
+			const prev = lastReturnTarget;
+			return {
+				handoff: null,
+				redirectTarget: prev?.kind === "conversation" && typeof ctx.navigation?.open === "function" && typeof ctx.panels?.requestOpen === "function" ? prev : null
+			};
+		});
 		React.useEffect(() => {
-			if (handoff && pendingFullPageView === handoff) pendingFullPageView = null;
-		}, [handoff]);
-		const handleClose = ctx.navigation ? () => closeFullPage(navigation?.entryId) : void 0;
+			if (mountMode.redirectTarget) {
+				redirectToConversationSidePanel(mountMode.redirectTarget);
+				return;
+			}
+			if (entryId) explicitFullPageEntryId = entryId;
+			explicitFullPagePending = false;
+			if (mountMode.handoff && pendingFullPageView === mountMode.handoff) pendingFullPageView = null;
+		}, [entryId, mountMode]);
+		if (mountMode.redirectTarget) return null;
+		const handleClose = ctx.navigation ? () => closeFullPage(entryId) : void 0;
 		return /* @__PURE__ */ React.createElement(BuzzVizzPage, {
-			initialVizId: handoff?.activeVizId ?? null,
-			channelId: handoff?.channelId,
-			channelName: handoff?.channelName,
-			focusEventId: handoff?.focusEventId,
+			initialVizId: mountMode.handoff?.activeVizId ?? null,
+			channelId: mountMode.handoff?.channelId,
+			channelName: mountMode.handoff?.channelName,
+			focusEventId: mountMode.handoff?.focusEventId,
 			onCloseFullPage: handleClose
 		});
 	}
@@ -19950,10 +20011,14 @@ function apply(ctx) {
 		const stopStyles = mountStyles();
 		const stopObserver = configureObserver(ctx.relay, ctx.host, ctx.navigation);
 		return () => {
+			disposed = true;
+			cancelPendingRedirect();
 			stopObserver();
 			stopStyles();
 			pendingFullPageView = null;
 			lastReturnTarget = null;
+			explicitFullPagePending = false;
+			explicitFullPageEntryId = null;
 		};
 	});
 	ctx.pages.register({
@@ -19961,7 +20026,8 @@ function apply(ctx) {
 		title: "Buzz Vizz",
 		icon: VIZZ_ICON,
 		layout: "workspace",
-		primary: false,
+		primary: true,
+		placement: "topbar",
 		component: BuzzVizzWorkspacePage
 	});
 	ctx.effect(() => {
@@ -19978,10 +20044,6 @@ function apply(ctx) {
 	ctx.panels.register({
 		id: "vizz",
 		title: "Buzz Vizz",
-		launcher: {
-			icon: VIZZ_ICON,
-			target: PANEL_TARGET
-		},
 		matches: (target) => target === PANEL_TARGET || target.startsWith("buzz-vizz:"),
 		channelPlacement: "side",
 		keepOpen: true,
