@@ -8,9 +8,9 @@
 
 # Buzz Vizz
 
-Read-only live and historical relay visualizations for [Buzz](https://github.com/block/buzz-app).
+A [Buzz](https://github.com/block/buzz-app) plugin for read-only live and historical relay visualizations.
 
-Visualizations live in a single gallery registry (`src/gallery/registry.tsx`) backed by a shared demand-driven relay observer. To add a new view, see [docs/ADDING_A_VIZ.md](./docs/ADDING_A_VIZ.md).
+Buzz Vizz runs inside the Buzz app rather than as a standalone web app. Visualizations live in a single gallery registry (`src/gallery/registry.tsx`) backed by a shared demand-driven relay observer — see [docs/ADDING_A_VIZ.md](./docs/ADDING_A_VIZ.md) to add a new view.
 
 ## Install in Buzz
 
