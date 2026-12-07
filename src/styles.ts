@@ -4503,8 +4503,9 @@ const GALLERY_CSS = `
 .buzz-vizz .bv-res-tempo {
   display: inline-flex;
   align-items: baseline;
-  gap: 4px;
+  gap: 6px;
   pointer-events: none;
+  white-space: nowrap;
 }
 .buzz-vizz .bv-res-rate-num {
   font-family: "SF Pro Display", -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;

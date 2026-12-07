@@ -7099,8 +7099,9 @@ var GALLERY_CSS = `
 .buzz-vizz .bv-res-tempo {
   display: inline-flex;
   align-items: baseline;
-  gap: 4px;
+  gap: 6px;
   pointer-events: none;
+  white-space: nowrap;
 }
 .buzz-vizz .bv-res-rate-num {
   font-family: "SF Pro Display", -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
@@ -30451,7 +30452,7 @@ function ResonatorVignette({ observer, compact, onControls }) {
 			const ratePerSec = st.timestamps.length / 10;
 			audioRef.current?.setActivity(ratePerSec);
 			if (rateNumRef.current) rateNumRef.current.textContent = ratePerSec >= 10 ? ratePerSec.toFixed(0) : ratePerSec > 0 ? ratePerSec.toFixed(1) : "";
-			if (rateUnitRef.current) rateUnitRef.current.textContent = ratePerSec > 0 ? "/s" : "quiet";
+			if (rateUnitRef.current) rateUnitRef.current.textContent = ratePerSec > 0 ? "Nostr events/s" : "quiet";
 			if (hoverRef.current.active) paintHoverUi();
 		};
 		flush();
