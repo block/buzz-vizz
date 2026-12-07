@@ -34,8 +34,7 @@ interface VisualLaneMeta {
   short: string;
   name: string;
   color: string;
-  plainDesc: string;
-  waveHint: string;
+  brief: string;
 }
 
 const VISIBLE_LANES: ReadonlyArray<VisualLaneMeta> = [
@@ -44,48 +43,42 @@ const VISIBLE_LANES: ReadonlyArray<VisualLaneMeta> = [
     short: "Msg",
     name: "Messages",
     color: "#f0f4ff",
-    plainDesc: "Messages and replies send bright white waves rippling along nearby threads.",
-    waveHint: "White wave rippling along nearby threads",
+    brief: "Posts & replies",
   },
   {
     lane: "artifact",
     short: "Art",
-    name: "Artifacts & Canvas",
+    name: "Artifacts",
     color: "#5cc2ff",
-    plainDesc: "Shared files, docs, and canvas updates send wide ice-blue pulses across the field.",
-    waveHint: "Ice-blue pulse opening fresh filaments",
+    brief: "Files, docs & canvas",
   },
   {
     lane: "reaction",
     short: "React",
     name: "Reactions",
     color: "#ff9a44",
-    plainDesc: "Emoji reactions spark quick warm amber shimmers through local junctions.",
-    waveHint: "Warm amber shimmer racing through junctions",
+    brief: "Emoji sparks",
   },
   {
     lane: "status",
     short: "Status",
-    name: "Status & Members",
+    name: "Status",
     color: "#ffd678",
-    plainDesc: "Status updates and channel joins send soft champagne ripples through the weave.",
-    waveHint: "Champagne ripple braiding nearby loops",
+    brief: "Status & joins",
   },
   {
     lane: "private",
     short: "Priv",
     name: "Private & DMs",
     color: "#b47cff",
-    plainDesc: "Private channels and encrypted DMs glow violet — always strictly anonymous.",
-    waveHint: "Private & anonymous · violet ripple fading",
+    brief: "Always anonymous",
   },
   {
     lane: "agent",
     short: "Agent",
-    name: "Agent Activity",
+    name: "Agents",
     color: "#f5be4f",
-    plainDesc: "Agent turns send warm gold currents that gently weave neighboring strands together.",
-    waveHint: "Warm gold current weaving nearby threads",
+    brief: "Agent turns",
   },
 ];
 
@@ -98,17 +91,6 @@ const LANE_COLOR_MAP: Record<SignalLane, string> = {
   agent: "#f5be4f",
   typing: "#5cd8ff",
   pulse: "#78aaff",
-};
-
-const LANE_HINT_MAP: Record<SignalLane, string> = {
-  message: "White wave rippling along nearby threads",
-  artifact: "Ice-blue pulse opening fresh filaments",
-  reaction: "Warm amber shimmer racing through junctions",
-  status: "Champagne ripple braiding nearby loops",
-  private: "Private & anonymous · violet glow",
-  agent: "Warm gold current weaving nearby threads",
-  typing: "Soft breath of live typing",
-  pulse: "Gentle background presence",
 };
 
 const SCOPE_SAMPLES = 40;
@@ -138,19 +120,18 @@ function buildPolylinePoints(
   return out;
 }
 
-function formatAgo(msAgo: number): string {
+function formatAgoHud(msAgo: number): string {
   const sec = Math.max(0, Math.round(msAgo / 1000));
-  if (sec <= 1) return "just now";
-  return `${sec}s ago`;
+  if (sec <= 1) return "NOW";
+  return `${sec}S AGO`;
 }
 
-function describeHotspotDetail(h: ResonatorHotspot, nowMs: number): string {
-  const hint = LANE_HINT_MAP[h.lane] ?? "Threads resonating softly";
-  const age = formatAgo(nowMs - h.updatedAt);
-  if (h.hits > 1) {
-    return `${hint} · ${h.hits} pulses · ${age}`;
-  }
-  return `${hint} · ${age}`;
+function describeHotspotMeta(h: ResonatorHotspot, nowMs: number): string {
+  const parts: string[] = [];
+  if (h.isPrivate) parts.push("ANONYMOUS");
+  if (h.hits > 1) parts.push(`${h.hits}×`);
+  parts.push(formatAgoHud(nowMs - h.updatedAt));
+  return parts.join(" · ");
 }
 
 export function ResonatorVignette({ observer, compact, onControls }: VizComponentProps) {
@@ -239,7 +220,6 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
   const rateUnitRef = React.useRef<HTMLSpanElement>(null);
 
   const tooltipRef = React.useRef<HTMLDivElement>(null);
-  const tooltipDotRef = React.useRef<HTMLSpanElement>(null);
   const tooltipTitleRef = React.useRef<HTMLSpanElement>(null);
   const tooltipDetailRef = React.useRef<HTMLDivElement>(null);
   const reticleRef = React.useRef<HTMLDivElement>(null);
@@ -265,7 +245,7 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
 
   const hideHoverUi = React.useCallback(() => {
     if (tooltipRef.current) {
-      tooltipRef.current.classList.remove("is-visible", "is-quiet");
+      tooltipRef.current.classList.remove("is-visible", "is-flip");
     }
     if (reticleRef.current) {
       reticleRef.current.classList.remove("is-visible");
@@ -279,7 +259,7 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
     if (!tip || !ret) return;
 
     if (!h.active || uiHiddenRef.current || showAboutRef.current || compact) {
-      tip.classList.remove("is-visible", "is-quiet");
+      tip.classList.remove("is-visible", "is-flip");
       ret.classList.remove("is-visible");
       return;
     }
@@ -289,52 +269,31 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
     const nowWall = Date.now();
     const spot = eng ? eng.getHotspotAt(h.u, h.v, nowWall) : null;
 
-    // Position tooltip gently offset from cursor and safely inside stage bounds
-    const tipW = 304;
-    const tipH = 56;
-    const pad = 16;
-    let tx = h.px + 18;
-    let ty = h.py - 16;
-    if (tx + tipW > rect.width - pad) {
-      tx = h.px - tipW - 18;
-    }
-    if (tx < pad) tx = pad;
-    if (ty + tipH > rect.height - pad) {
-      ty = rect.height - tipH - pad;
-    }
-    if (ty < pad) ty = pad;
-    tip.style.transform = `translate3d(${Math.round(tx)}px, ${Math.round(ty)}px, 0)`;
-
-    if (spot) {
-      tip.classList.add("is-visible");
-      tip.classList.remove("is-quiet");
-      if (tooltipDotRef.current) {
-        tooltipDotRef.current.style.setProperty("--tip-col", spot.color);
-      }
-      if (tooltipTitleRef.current) {
-        tooltipTitleRef.current.textContent = redactRef.current ? spot.publicLabel : spot.label;
-      }
-      if (tooltipDetailRef.current) {
-        tooltipDetailRef.current.textContent = describeHotspotDetail(spot, nowWall);
-      }
-      const rx = spot.x * rect.width;
-      const ry = spot.y * rect.height;
-      ret.style.setProperty("--tip-col", spot.color);
-      ret.style.transform = `translate3d(${Math.round(rx)}px, ${Math.round(ry)}px, 0)`;
-      ret.classList.add("is-visible");
-    } else {
-      tip.classList.add("is-visible", "is-quiet");
+    if (!spot) {
+      tip.classList.remove("is-visible", "is-flip");
       ret.classList.remove("is-visible");
-      if (tooltipDotRef.current) {
-        tooltipDotRef.current.style.setProperty("--tip-col", "rgba(220, 232, 250, 0.55)");
-      }
-      if (tooltipTitleRef.current) {
-        tooltipTitleRef.current.textContent = "Calm currents";
-      }
-      if (tooltipDetailRef.current) {
-        tooltipDetailRef.current.textContent =
-          "Quiet threads drifting · hover a glowing wave to see what sparked it";
-      }
+      return;
+    }
+
+    // Anchor optical reticle & HUD callout cleanly to the hotspot itself
+    const rx = Math.round(spot.x * rect.width);
+    const ry = Math.round(spot.y * rect.height);
+    ret.style.setProperty("--tip-col", spot.color);
+    ret.style.transform = `translate3d(${rx}px, ${ry}px, 0)`;
+    ret.classList.add("is-visible");
+
+    const flipLeft = rx > rect.width - 260;
+    const clampedY = Math.max(48, Math.min(rect.height - 56, ry));
+    tip.style.setProperty("--tip-col", spot.color);
+    tip.style.transform = `translate3d(${rx}px, ${clampedY}px, 0)`;
+    tip.classList.toggle("is-flip", flipLeft);
+    tip.classList.add("is-visible");
+
+    if (tooltipTitleRef.current) {
+      tooltipTitleRef.current.textContent = redactRef.current ? spot.publicLabel : spot.label;
+    }
+    if (tooltipDetailRef.current) {
+      tooltipDetailRef.current.textContent = describeHotspotMeta(spot, nowWall);
     }
   }, [compact]);
 
@@ -676,17 +635,16 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
             <span className="bv-res-corner br" />
           </div>
 
-          {/* Soft Spatial Hover Reticle + Floating Tooltip (zero React re-renders) */}
+          {/* Optical HUD Hover Reticle + Bare Leader Callout (matches HUD language, zero box clutter) */}
           <div ref={reticleRef} className="bv-res-reticle" aria-hidden="true" />
-          <div ref={tooltipRef} className="bv-res-tooltip" role="status" aria-live="off">
-            <div className="bv-res-tooltip-head">
-              <span ref={tooltipDotRef} className="bv-res-tooltip-dot" />
-              <span ref={tooltipTitleRef} className="bv-res-tooltip-title">
-                Calm currents
-              </span>
-            </div>
-            <div ref={tooltipDetailRef} className="bv-res-tooltip-detail">
-              Quiet threads drifting · hover a glowing wave to see what sparked it
+          <div ref={tooltipRef} className="bv-res-callout" role="status" aria-live="off">
+            <span className="bv-res-callout-leader" aria-hidden="true" />
+            <div className="bv-res-callout-body">
+              <div className="bv-res-callout-row">
+                <span className="bv-res-callout-pip" />
+                <span ref={tooltipTitleRef} className="bv-res-callout-title" />
+              </div>
+              <div ref={tooltipDetailRef} className="bv-res-callout-meta" />
             </div>
           </div>
 
@@ -746,7 +704,7 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
                     key={spec.lane}
                     className="bv-res-eq-col"
                     style={{ ["--lane-col" as string]: spec.color }}
-                    title={`${spec.name} — ${spec.plainDesc}`}
+                    title={`${spec.name} — ${spec.brief}`}
                     onClick={() => setShowAbout(true)}
                     ref={(el) => {
                       vuColRefs.current[spec.lane] = el;
@@ -802,7 +760,7 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
         )}
       </div>
 
-      {/* Plain-English About Overlay */}
+      {/* Editorial Plain-English About Overlay (zero boxed callouts) */}
       {showAbout && (
         <div
           className="bv-about-backdrop"
@@ -817,7 +775,7 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
             <div className="bv-about-head">
               <div>
                 <div className="bv-about-kicker">RESONATOR</div>
-                <h2 className="bv-about-title">A living artwork shaped by your community</h2>
+                <h2 className="bv-about-title">Live community activity, rendered as light</h2>
               </div>
               <button
                 type="button"
@@ -832,30 +790,31 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
             <div className="bv-about-body">
               <div className="bv-about-story">
                 <p>
-                  Resonator turns real-time Buzz activity into a quiet, constantly shifting web of
-                  luminous threads. Rather than reading like a dashboard, it is designed as an
-                  abstract portrait of how your community is breathing right now.
+                  Each region of the field maps to a channel or conversation. When something happens,
+                  a wave of color travels outward along nearby threads and gently draws new filaments
+                  together, while background presence keeps the field softly breathing.
                 </p>
-                <p>
-                  Different areas of the canvas belong to different channels and conversations. When
-                  something meaningful happens, a wave of colored light travels outward along nearby
-                  threads and gently weaves fresh filaments together. Background typing and presence
-                  only add a faint breath so busy moments never crowd the picture.
-                </p>
-                <div className="bv-about-tip">
-                  <strong>Hover to explore:</strong> Move your cursor over any glowing ripple to
-                  softly see what sparked that spot.
-                </div>
-                <div className="bv-about-privacy">
-                  <strong>Private stays private:</strong> Private channels and encrypted DMs still
-                  shape the violet waves, but their names, authors, and contents are never read or
-                  shown. Turn on <strong>Public</strong> in the top bar to redact all channel names
-                  on hover too.
+
+                <div className="bv-about-rule" aria-hidden="true" />
+
+                <div className="bv-about-notes">
+                  <div className="bv-about-note">
+                    <span className="bv-about-note-label">Explore</span>
+                    <p>Hover any glowing ripple to reveal what sparked that region.</p>
+                  </div>
+                  <div className="bv-about-note">
+                    <span className="bv-about-note-label">Privacy</span>
+                    <p>
+                      Private channels and encrypted DMs shape the violet waves, but their names and
+                      contents are never shown. Toggle <strong>Public</strong> in the toolbar to
+                      redact open channel names too.
+                    </p>
+                  </div>
                 </div>
               </div>
 
               <div className="bv-about-legend">
-                <div className="bv-about-sec">What the colors mean</div>
+                <div className="bv-about-sec">Signal Colors</div>
                 {VISIBLE_LANES.map((spec) => (
                   <div
                     key={spec.lane}
@@ -863,10 +822,8 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
                     style={{ ["--lane-col" as string]: spec.color }}
                   >
                     <span className="bv-about-swatch" />
-                    <div>
-                      <div className="bv-about-lane-name">{spec.name}</div>
-                      <div className="bv-about-lane-desc">{spec.plainDesc}</div>
-                    </div>
+                    <span className="bv-about-lane-name">{spec.name}</span>
+                    <span className="bv-about-lane-desc">{spec.brief}</span>
                   </div>
                 ))}
               </div>
@@ -877,7 +834,7 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
                 <span className="bv-res-kbd">Space</span> Send a wave
               </span>
               <span className="bv-about-key">
-                <span className="bv-res-kbd">H</span> Hide UI for sharing
+                <span className="bv-res-kbd">H</span> Hide UI
               </span>
               <span className="bv-about-key">
                 <span className="bv-res-kbd">?</span> About
