@@ -3828,6 +3828,39 @@ const PULSAR_CSS = `
   stroke-width: 1.15;
   stroke-linejoin: miter;
 }
+.buzz-vizz .bv-pul-osc-human {
+  fill: none;
+  stroke: var(--pul-ink);
+  stroke-width: 1.1;
+  stroke-linejoin: miter;
+  opacity: 0.9;
+}
+.buzz-vizz .bv-pul-osc-agent {
+  fill: none;
+  stroke: var(--pul-accent);
+  stroke-width: 1.15;
+  stroke-linejoin: miter;
+  opacity: 0.92;
+}
+.buzz-vizz .bv-pul-pos-spark {
+  margin-top: -3px;
+}
+.buzz-vizz .bv-pul-pos-svg {
+  width: 100%;
+  height: 22px;
+  display: block;
+}
+.buzz-vizz .bv-pul-spark-avg {
+  stroke: var(--pul-border);
+  stroke-width: 0.9;
+  stroke-dasharray: 2 3;
+}
+.buzz-vizz .bv-pul-spark-line {
+  fill: none;
+  stroke: var(--pul-muted);
+  stroke-width: 1.1;
+  stroke-linejoin: miter;
+}
 .buzz-vizz .bv-pul-osc-peak {
   fill: var(--pul-ink);
   opacity: 0.72;
@@ -4286,6 +4319,304 @@ const PULSAR_CSS = `
   color: var(--pul-muted);
   font-size: 10px;
   font-variant-numeric: tabular-nums;
+  min-width: 34px;
+  text-align: right;
+}
+.buzz-vizz .bv-pul-top-spark {
+  position: relative;
+  z-index: 1;
+  width: 64px;
+  height: 16px;
+  flex-shrink: 0;
+  display: block;
+}
+
+/* Zoomed ±1h local 5-minute burst micro-bars */
+.buzz-vizz .bv-pul-local-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.buzz-vizz .bv-pul-local-bars {
+  display: grid;
+  grid-template-columns: repeat(25, minmax(0, 1fr));
+  gap: 2px;
+  height: 30px;
+  align-items: end;
+  padding: 3px 4px;
+  border-radius: 5px;
+  background: var(--pul-surface-2);
+  border: 1px solid var(--pul-border);
+}
+.buzz-vizz .bv-pul-local-col {
+  border: none;
+  background: transparent;
+  padding: 0;
+  height: 100%;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  cursor: default;
+  border-radius: 2px;
+}
+.buzz-vizz .bv-pul-local-col.clickable {
+  cursor: pointer;
+}
+.buzz-vizz .bv-pul-local-col.clickable:hover {
+  background: var(--pul-accent-soft);
+}
+.buzz-vizz .bv-pul-local-col.on {
+  background: var(--pul-accent-soft);
+  box-shadow: inset 0 0 0 1px var(--pul-accent-line);
+}
+.buzz-vizz .bv-pul-local-stack {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  border-radius: 1px 1px 0 0;
+  overflow: hidden;
+}
+.buzz-vizz .bv-pul-local-h {
+  display: block;
+  width: 100%;
+  background: var(--pul-ink);
+  opacity: 0.78;
+}
+.buzz-vizz .bv-pul-local-a {
+  display: block;
+  width: 100%;
+  background: var(--pul-accent);
+  opacity: 0.92;
+}
+.buzz-vizz .bv-pul-local-zero {
+  display: block;
+  width: 100%;
+  height: 1px;
+  background: var(--pul-border);
+}
+
+/* Tufte Small Multiples: 7-day or 4×6h aligned sparklines on a shared Y-scale */
+.buzz-vizz .bv-pul-sm-sec {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.buzz-vizz .bv-pul-sm-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.buzz-vizz .bv-pul-sm-row {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr) 34px;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  border: 1px solid transparent;
+  background: var(--pul-surface-2);
+  border-radius: 5px;
+  padding: 3px 6px;
+  font-family: var(--mono);
+  color: var(--pul-muted);
+  text-align: left;
+  cursor: default;
+}
+.buzz-vizz .bv-pul-sm-row.clickable {
+  cursor: pointer;
+}
+.buzz-vizz .bv-pul-sm-row.clickable:hover {
+  border-color: var(--pul-border);
+  color: var(--pul-ink);
+}
+.buzz-vizz .bv-pul-sm-row.on {
+  border-color: var(--pul-accent-line);
+  background: var(--pul-accent-soft);
+  color: var(--pul-ink);
+}
+.buzz-vizz .bv-pul-sm-lbl {
+  font-size: 9.5px;
+  font-weight: 600;
+  color: var(--pul-muted);
+}
+.buzz-vizz .bv-pul-sm-row.on .bv-pul-sm-lbl {
+  color: var(--pul-accent);
+}
+.buzz-vizz .bv-pul-sm-svg {
+  width: 100%;
+  height: 18px;
+  display: block;
+}
+.buzz-vizz .bv-pul-sm-guide {
+  stroke: var(--pul-border);
+  stroke-width: 0.7;
+  stroke-dasharray: 1.5 2;
+  opacity: 0.55;
+}
+.buzz-vizz .bv-pul-sm-val {
+  font-size: 9.5px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  color: var(--pul-muted);
+}
+
+/* 30 × 10-second burst cadence histogram (pinned 5-minute window) */
+.buzz-vizz .bv-pul-cadence {
+  display: grid;
+  grid-template-columns: repeat(30, minmax(0, 1fr));
+  gap: 1.5px;
+  height: 28px;
+  align-items: end;
+  padding: 3px 4px;
+  border-radius: 5px;
+  background: var(--pul-surface-2);
+  border: 1px solid var(--pul-border);
+}
+.buzz-vizz .bv-pul-cad-col {
+  height: 100%;
+  display: flex;
+  align-items: flex-end;
+}
+.buzz-vizz .bv-pul-cad-stack {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  border-radius: 1px 1px 0 0;
+  overflow: hidden;
+}
+.buzz-vizz .bv-pul-cad-axis {
+  display: flex;
+  justify-content: space-between;
+  font-size: 9px;
+  color: var(--pul-muted);
+  opacity: 0.85;
+}
+
+/* Horizontal proportional share bars (Channels & Voices) */
+.buzz-vizz .bv-pul-hbar-sec {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 3px;
+}
+.buzz-vizz .bv-pul-hbars {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.buzz-vizz .bv-pul-hbar-row {
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  border: 1px solid var(--pul-border);
+  background: var(--pul-surface-2);
+  border-radius: 5px;
+  padding: 4px 7px;
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--pul-ink);
+  text-align: left;
+  cursor: default;
+}
+.buzz-vizz .bv-pul-hbar-row.clickable {
+  cursor: pointer;
+}
+.buzz-vizz .bv-pul-hbar-row.clickable:hover {
+  border-color: var(--pul-accent-line);
+}
+.buzz-vizz .bv-pul-hbar-fill {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  background: var(--pul-accent-soft);
+  pointer-events: none;
+  z-index: 0;
+}
+.buzz-vizz .bv-pul-hbar-fill.human {
+  background: rgba(242, 242, 245, 0.12);
+}
+.buzz-vizz[data-bv-theme="light"] .bv-pul-hbar-fill.human {
+  background: rgba(20, 20, 22, 0.1);
+}
+.buzz-vizz .bv-pul-hbar-fill.agent {
+  background: var(--pul-accent-soft);
+}
+.buzz-vizz .bv-pul-hbar-lbl {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.buzz-vizz .bv-pul-hbar-val {
+  position: relative;
+  z-index: 1;
+  flex-shrink: 0;
+  color: var(--pul-muted);
+  font-variant-numeric: tabular-nums;
+}
+.buzz-vizz .bv-pul-hbar-val small {
+  font-size: 9px;
+  opacity: 0.78;
+}
+
+/* 7×24 Circadian Heatmap Matrix (Overview) */
+.buzz-vizz .bv-pul-heat-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 7px 5px;
+  border-radius: 6px;
+  background: var(--pul-surface-2);
+  border: 1px solid var(--pul-border);
+}
+.buzz-vizz .bv-pul-heat-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 2.5px;
+}
+.buzz-vizz .bv-pul-heat-row {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr);
+  align-items: center;
+  gap: 5px;
+}
+.buzz-vizz .bv-pul-heat-lbl {
+  font-size: 8.5px;
+  color: var(--pul-muted);
+  text-transform: uppercase;
+}
+.buzz-vizz .bv-pul-heat-cells {
+  display: grid;
+  grid-template-columns: repeat(24, minmax(0, 1fr));
+  gap: 1.5px;
+}
+.buzz-vizz .bv-pul-heat-cell {
+  display: block;
+  height: 9px;
+  border-radius: 1.5px;
+  background: var(--pul-ink);
+}
+.buzz-vizz .bv-pul-heat-cell.hot {
+  background: var(--pul-accent);
+}
+.buzz-vizz .bv-pul-heat-axis {
+  display: flex;
+  justify-content: space-between;
+  padding-left: 23px;
+  font-size: 8.5px;
+  color: var(--pul-muted);
+  opacity: 0.78;
 }
 
 .buzz-vizz .bv-pul-insp-foot {

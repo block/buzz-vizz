@@ -1,8 +1,12 @@
-// Rich editorial detail panel for Pulsar:
-// - Instant hover glance: rank vs average, 5-minute spike readout + rate, mini SVG oscilloscope,
-//   weekday/period distribution bars, and human/agent voice composition.
-// - Interactive pinned mode: scrubbable oscilloscope, clickable weekday/peak jumps, and live
-//   on-demand 5-minute spike drill-down (top channels, top voices, and clickable message previews).
+// Tufte-inspired sparkline & small-multiple data-viz inspector for Pulsar:
+// - PulsarOverview (default docked rail): macro People vs. Agents trajectory sparkline,
+//   all-time peak 5m burst, 7×24 circadian heatmap matrix (or 24h dual cadence in Day mode),
+//   overall voice composition, and Top 5 busiest rows with inline waveform sparklines.
+// - PulsarInspector (hover & pinned rail): timeline position sparkline, active 5m hero readout,
+//   dual-trace People/Agents oscilloscope (scrubbable when pinned), zoomed ±1h (25×5m) stacked
+//   burst-shape micro-bars, 7-day (or 4×6h) small-multiple aligned sparklines on a shared Y-scale,
+//   and (when pinned) pure visual 5-minute burst anatomy: 30×10s arrival cadence histogram,
+//   channel share horizontal bars, and voice concentration bars (no raw message prose).
 import { React } from "./react";
 import {
   DAY_SLOTS,
@@ -18,7 +22,6 @@ import {
 import type { RelayObserver } from "./observer";
 import { channelOf, isAgentEvent, type NostrEvent } from "./relay-bridge";
 
-const WEEKDAY_TINY = ["S", "M", "T", "W", "T", "F", "S"] as const;
 const WEEKDAY_SHORT = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
 const DAY_PERIODS = [
   { label: "00–06", title: "Night (00:00–06:00)", startSlot: 0, endSlot: 72 },
@@ -26,6 +29,8 @@ const DAY_PERIODS = [
   { label: "12–18", title: "Afternoon (12:00–18:00)", startSlot: 144, endSlot: 216 },
   { label: "18–24", title: "Evening (18:00–24:00)", startSlot: 216, endSlot: DAY_SLOTS },
 ] as const;
+
+const CADENCE_BINS = 30; // 30 × 10-second bins across a 5-minute (300s) bucket
 
 type SpikeChannelStat = {
   id: string;
@@ -38,29 +43,24 @@ type SpikeVoiceStat = {
   isAgent: boolean;
 };
 
-type SpikeMessagePreview = {
-  id: string;
-  pubkey: string;
-  channelId: string | undefined;
-  createdAt: number;
-  isAgent: boolean;
-  snippet: string;
-};
-
-type SpikeSnapshot = {
+type SpikeAnatomy = {
   total: number;
+  humanCount: number;
+  agentCount: number;
+  humanBins: number[];
+  agentBins: number[];
+  maxBin: number;
   channels: SpikeChannelStat[];
   voices: SpikeVoiceStat[];
-  messages: SpikeMessagePreview[];
 };
 
 const SPIKE_CACHE_CAP = 64;
-const spikeCacheByObserver = new WeakMap<RelayObserver, Map<string, SpikeSnapshot>>();
+const spikeCacheByObserver = new WeakMap<RelayObserver, Map<string, SpikeAnatomy>>();
 
-function getSpikeCache(observer: RelayObserver): Map<string, SpikeSnapshot> {
+function getSpikeCache(observer: RelayObserver): Map<string, SpikeAnatomy> {
   let cache = spikeCacheByObserver.get(observer);
   if (!cache) {
-    cache = new Map<string, SpikeSnapshot>();
+    cache = new Map<string, SpikeAnatomy>();
     spikeCacheByObserver.set(observer, cache);
   }
   return cache;
@@ -68,42 +68,83 @@ function getSpikeCache(observer: RelayObserver): Map<string, SpikeSnapshot> {
 
 function formatCompactCount(n: number): string {
   if (n >= 100_000) return `${Math.round(n / 1000)}k`;
-  if (n >= 10_000) return `${(n / 1000).toFixed(1)}k`;
   if (n >= 1_000) return `${(n / 1000).toFixed(1)}k`;
   return String(n);
 }
 
-function formatHms(sec: number): string {
-  const d = new Date(sec * 1000);
-  const hh = String(d.getHours()).padStart(2, "0");
-  const mm = String(d.getMinutes()).padStart(2, "0");
-  const ss = String(d.getSeconds()).padStart(2, "0");
-  return `${hh}:${mm}:${ss}`;
+/** Max-pool a Uint32Array slice `[startSlot, endSlot)` into `bins` SVG polyline points. */
+function buildSparklinePath(
+  arr: Uint32Array,
+  startSlot: number,
+  endSlot: number,
+  bins: number,
+  w: number,
+  h: number,
+  refMax: number,
+  scale: PulsarScale,
+  padX = 1,
+  padTop = 2,
+  padBottom = 2,
+): { line: string; area: string } {
+  const span = Math.max(1, endSlot - startSlot);
+  const count = Math.max(2, Math.min(bins, span));
+  const usableW = Math.max(1, w - padX * 2);
+  const baseY = h - padBottom;
+  const usableH = Math.max(1, baseY - padTop);
+  const safeMax = Math.max(1, refMax);
+
+  const pts: string[] = [];
+  for (let b = 0; b < count; b++) {
+    const s0 = startSlot + Math.floor((b * span) / count);
+    const s1 = startSlot + Math.max(Math.floor((b * span) / count) + 1, Math.floor(((b + 1) * span) / count));
+    let peak = 0;
+    for (let s = s0; s < s1 && s < endSlot; s++) {
+      const v = arr[s] ?? 0;
+      if (v > peak) peak = v;
+    }
+    const amp = normalizeAmplitude(peak, safeMax, scale);
+    const x = padX + ((b + 0.5) / count) * usableW;
+    const y = baseY - amp * usableH;
+    pts.push(`${x.toFixed(1)},${y.toFixed(1)}`);
+  }
+
+  const line = `M ${pts.join(" L ")}`;
+  const area = `${line} L ${(w - padX).toFixed(1)},${baseY.toFixed(1)} L ${padX.toFixed(1)},${baseY.toFixed(1)} Z`;
+  return { line, area };
 }
 
-function summarizeSnippet(raw: string): string {
-  const cleaned = raw.replace(/\s+/g, " ").trim();
-  if (!cleaned) return "[attachment / empty]";
-  return cleaned.length > 96 ? `${cleaned.slice(0, 95)}…` : cleaned;
-}
-
-function buildSpikeSnapshot(events: readonly NostrEvent[], observer: RelayObserver): SpikeSnapshot {
+function buildSpikeAnatomy(
+  events: readonly NostrEvent[],
+  startSec: number,
+  endSec: number,
+  observer: RelayObserver,
+): SpikeAnatomy {
   const seen = new Set<string>();
   const chCounts = new Map<string, number>();
   const voiceMap = new Map<string, { count: number; isAgent: boolean }>();
-  const messages: SpikeMessagePreview[] = [];
+  const humanBins = new Array<number>(CADENCE_BINS).fill(0);
+  const agentBins = new Array<number>(CADENCE_BINS).fill(0);
+  const duration = Math.max(1, endSec - startSec);
+  let humanCount = 0;
+  let agentCount = 0;
 
-  const sorted = [...events]
-    .filter((e) => e.kind === 9)
-    .sort((a, b) => b.created_at - a.created_at);
-
-  for (const e of sorted) {
+  for (const e of events) {
+    if (e.kind !== 9) continue;
     if (seen.has(e.id)) continue;
     seen.add(e.id);
+
     const ch = channelOf(e);
     if (ch) chCounts.set(ch, (chCounts.get(ch) ?? 0) + 1);
+
     const prof = observer.getProfileSummary(e.pubkey);
     const agent = isAgentEvent(e) || prof.isAgent;
+    if (agent) agentCount++;
+    else humanCount++;
+
+    const bin = Math.max(0, Math.min(CADENCE_BINS - 1, Math.floor(((e.created_at - startSec) / duration) * CADENCE_BINS)));
+    if (agent) agentBins[bin]++;
+    else humanBins[bin]++;
+
     const prev = voiceMap.get(e.pubkey);
     if (prev) {
       prev.count++;
@@ -111,38 +152,40 @@ function buildSpikeSnapshot(events: readonly NostrEvent[], observer: RelayObserv
     } else {
       voiceMap.set(e.pubkey, { count: 1, isAgent: agent });
     }
-    if (messages.length < 5) {
-      messages.push({
-        id: e.id,
-        pubkey: e.pubkey,
-        channelId: ch,
-        createdAt: e.created_at,
-        isAgent: agent,
-        snippet: summarizeSnippet(e.content ?? ""),
-      });
-    }
+  }
+
+  let maxBin = 1;
+  for (let i = 0; i < CADENCE_BINS; i++) {
+    const sum = humanBins[i] + agentBins[i];
+    if (sum > maxBin) maxBin = sum;
   }
 
   const channels: SpikeChannelStat[] = [...chCounts.entries()]
     .sort((a, b) => b[1] - a[1])
-    .slice(0, 3)
+    .slice(0, 5)
     .map(([id, count]) => ({ id, count }));
 
   const voices: SpikeVoiceStat[] = [...voiceMap.entries()]
     .sort((a, b) => b[1].count - a[1].count)
-    .slice(0, 4)
+    .slice(0, 5)
     .map(([pubkey, v]) => ({ pubkey, count: v.count, isAgent: v.isAgent }));
 
   return {
     total: seen.size,
+    humanCount,
+    agentCount,
+    humanBins,
+    agentBins,
+    maxBin,
     channels,
     voices,
-    messages,
   };
 }
 
 export type PulsarInspectorProps = {
   row: PulsarRow;
+  rowIndex: number;
+  allRows: readonly PulsarRow[];
   activeSlot: number;
   grain: PulsarGrain;
   scale: PulsarScale;
@@ -157,6 +200,8 @@ export type PulsarInspectorProps = {
 
 export function PulsarInspector({
   row,
+  rowIndex,
+  allRows,
   activeSlot,
   grain,
   scale,
@@ -171,7 +216,7 @@ export function PulsarInspector({
   const svgRef = React.useRef<SVGSVGElement>(null);
   const draggingRef = React.useRef(false);
 
-  const [spikeData, setSpikeData] = React.useState<SpikeSnapshot | null>(null);
+  const [spikeData, setSpikeData] = React.useState<SpikeAnatomy | null>(null);
   const [spikeLoading, setSpikeLoading] = React.useState(false);
   const [spikeErr, setSpikeErr] = React.useState<string | null>(null);
   const [, setMetaRev] = React.useState(0);
@@ -195,7 +240,7 @@ export function PulsarInspector({
   const isAtPeak = row.peakCount > 0 && clampedSlot === row.peakSlot;
   const peakPct = row.peakCount > 0 ? Math.min(100, Math.round((slotTotal / row.peakCount) * 100)) : 0;
 
-  // On-demand 5-minute spike drill-down when pinned on a non-empty bucket.
+  // On-demand 5-minute burst anatomy when pinned on a non-empty bucket.
   React.useEffect(() => {
     if (!isPinned || row.isPending || slotTotal <= 0) {
       setSpikeData(null);
@@ -212,7 +257,7 @@ export function PulsarInspector({
       setSpikeData(cached);
       setSpikeLoading(false);
       setSpikeErr(null);
-      const keys = [...new Set([...cached.voices.map((v) => v.pubkey), ...cached.messages.map((m) => m.pubkey)])];
+      const keys = cached.voices.map((v) => v.pubkey);
       if (keys.length) observer.ensureProfiles(keys);
       return;
     }
@@ -230,13 +275,13 @@ export function PulsarInspector({
         )
         .then((events) => {
           if (!active || controller.signal.aborted) return;
-          const snap = buildSpikeSnapshot(events, observer);
+          const snap = buildSpikeAnatomy(events, startSec, endSec, observer);
           if (cache.size >= SPIKE_CACHE_CAP) {
             const firstKey = cache.keys().next().value;
             if (firstKey) cache.delete(firstKey);
           }
           cache.set(cacheKey, snap);
-          const keys = [...new Set([...snap.voices.map((v) => v.pubkey), ...snap.messages.map((m) => m.pubkey)])];
+          const keys = snap.voices.map((v) => v.pubkey);
           if (keys.length) observer.ensureProfiles(keys);
           setSpikeData(snap);
         })
@@ -256,62 +301,149 @@ export function PulsarInspector({
     };
   }, [isPinned, row, clampedSlot, slotTotal, observer]);
 
-  // Build crisp max-pooled mini oscilloscope path (160 samples across row).
+  // 1. Timeline position sparkline: where this row sits across all visible rows.
+  const timelineSpark = React.useMemo(() => {
+    if (allRows.length < 2) return null;
+    const W = 290;
+    const H = 22;
+    const padX = 3;
+    const padY = 3;
+    const usableW = W - padX * 2;
+    const baseY = H - padY;
+    const usableH = baseY - padY;
+
+    let maxTot = 1;
+    let sumTot = 0;
+    let nonEmpty = 0;
+    for (const r of allRows) {
+      if (!r.isPending && r.total > maxTot) maxTot = r.total;
+      if (!r.isPending && r.total > 0) {
+        sumTot += r.total;
+        nonEmpty++;
+      }
+    }
+    const avgTot = nonEmpty > 0 ? sumTot / nonEmpty : 0;
+    const pts: string[] = [];
+    let focusX = padX;
+    let focusY = baseY;
+
+    for (let i = 0; i < allRows.length; i++) {
+      const r = allRows[i];
+      const frac = allRows.length > 1 ? i / (allRows.length - 1) : 0.5;
+      const x = padX + frac * usableW;
+      const y = baseY - (r.isPending ? 0 : (r.total / maxTot) * usableH);
+      pts.push(`${x.toFixed(1)},${y.toFixed(1)}`);
+      if (i === rowIndex) {
+        focusX = x;
+        focusY = y;
+      }
+    }
+
+    const avgY = baseY - (avgTot / maxTot) * usableH;
+    return { W, H, baseY, padX, avgY, line: `M ${pts.join(" L ")}`, focusX, focusY };
+  }, [allRows, rowIndex]);
+
+  // 2. Dual-trace zoomed oscilloscope (total silhouette + People ink + Agents accent).
   const osc = React.useMemo(() => {
-    const W = 280;
-    const H = 48;
+    const W = 290;
+    const H = 52;
     const padX = 2;
     const padTop = 5;
     const baseY = H - 4;
     const usableW = W - padX * 2;
     const usableH = baseY - padTop;
-    const bins = Math.min(160, row.slotCount);
-    const localTop = Math.max(1, row.peakCount);
-    // Blend global ceiling and row peak so quiet rows still show legible waveform shape.
-    const refCeiling = Math.max(localTop, ceiling * 0.45);
+    const bins = Math.min(168, row.slotCount);
+    const refCeiling = Math.max(1, row.peakCount, ceiling * 0.4);
 
-    const pts: string[] = [];
-    for (let b = 0; b < bins; b++) {
-      const s0 = Math.floor((b * row.slotCount) / bins);
-      const s1 = Math.max(s0 + 1, Math.floor(((b + 1) * row.slotCount) / bins));
-      let maxVal = 0;
-      for (let s = s0; s < s1; s++) {
-        const v = row.profile[s] ?? 0;
-        if (v > maxVal) maxVal = v;
-      }
-      const amp = normalizeAmplitude(maxVal, refCeiling, scale);
-      const x = padX + ((b + 0.5) / bins) * usableW;
-      const y = baseY - amp * usableH;
-      pts.push(`${x.toFixed(1)},${y.toFixed(1)}`);
-    }
-
-    const linePath = pts.length > 0 ? `M ${pts.join(" L ")}` : `M ${padX},${baseY} L ${W - padX},${baseY}`;
-    const areaPath = `${linePath} L ${(W - padX).toFixed(1)},${baseY} L ${padX},${baseY} Z`;
+    const totalPath = buildSparklinePath(row.counts, 0, row.slotCount, bins, W, H, refCeiling, scale, padX, padTop, 4);
+    const humanPath = buildSparklinePath(row.humanCounts, 0, row.slotCount, bins, W, H, refCeiling, scale, padX, padTop, 4);
+    const agentPath = buildSparklinePath(row.agentCounts, 0, row.slotCount, bins, W, H, refCeiling, scale, padX, padTop, 4);
 
     const slotX = padX + ((clampedSlot + 0.5) / row.slotCount) * usableW;
-    const slotAmp = normalizeAmplitude(row.profile[clampedSlot] ?? 0, refCeiling, scale);
+    const slotAmp = normalizeAmplitude(row.counts[clampedSlot] ?? 0, refCeiling, scale);
     const slotY = baseY - slotAmp * usableH;
 
     const peakX = padX + ((row.peakSlot + 0.5) / row.slotCount) * usableW;
-    const peakAmp = normalizeAmplitude(row.profile[row.peakSlot] ?? 0, refCeiling, scale);
+    const peakAmp = normalizeAmplitude(row.counts[row.peakSlot] ?? 0, refCeiling, scale);
     const peakY = baseY - peakAmp * usableH;
 
-    return { W, H, padX, baseY, usableW, linePath, areaPath, slotX, slotY, peakX, peakY };
+    return {
+      W,
+      H,
+      padX,
+      baseY,
+      totalLine: totalPath.line,
+      totalArea: totalPath.area,
+      humanLine: humanPath.line,
+      agentLine: agentPath.line,
+      slotX,
+      slotY,
+      peakX,
+      peakY,
+    };
   }, [row, clampedSlot, ceiling, scale]);
 
-  const scrubFromClientX = (clientX: number) => {
-    const svg = svgRef.current;
-    if (!svg) return;
-    const rect = svg.getBoundingClientRect();
-    if (rect.width <= 0) return;
-    const frac = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
-    const slot = Math.max(0, Math.min(row.slotCount - 1, Math.floor(frac * row.slotCount)));
-    onSelectSlot(slot);
-  };
+  // 3. Zoomed ±60m (25 × 5-minute buckets) stacked micro-bars around clampedSlot.
+  const localWindow = React.useMemo(() => {
+    const radius = 12; // 12 before + active + 12 after = 25 buckets (2h 05m span)
+    const start = Math.max(0, Math.min(row.slotCount - 25, clampedSlot - radius));
+    const end = Math.min(row.slotCount, start + 25);
+    let maxVal = 1;
+    const bars: { slot: number; total: number; human: number; agent: number }[] = [];
+    for (let s = start; s < end; s++) {
+      const total = row.counts[s] ?? 0;
+      const human = row.humanCounts[s] ?? 0;
+      const agent = row.agentCounts[s] ?? 0;
+      if (total > maxVal) maxVal = total;
+      bars.push({ slot: s, total, human, agent });
+    }
+    return {
+      bars,
+      maxVal,
+      startLabel: formatSlotTime(start, grain),
+      endLabel: formatSlotTime(Math.max(start, end - 1), grain),
+    };
+  }, [row, clampedSlot, grain]);
 
-  // Compute day-period totals for Day grain.
-  const dayPeriods = React.useMemo(() => {
-    if (grain !== "day") return null;
+  // 4. Small Multiples: 7 aligned daily sparklines (Week) or 4 aligned 6-hour sparklines (Day),
+  // all sharing a single honest Y-scale (`sharedMax`).
+  const smallMultiples = React.useMemo(() => {
+    const W = 196;
+    const H = 18;
+    const sharedMax = Math.max(1, row.peakCount);
+
+    if (grain === "week") {
+      return WEEKDAY_SHORT.map((lbl, dIdx) => {
+        const startSlot = dIdx * DAY_SLOTS;
+        const endSlot = Math.min(row.slotCount, startSlot + DAY_SLOTS);
+        const total = row.dayTotals[dIdx] ?? 0;
+        const peak = row.dayPeaks[dIdx] ?? { slot: startSlot, count: 0 };
+        const humanPath = buildSparklinePath(row.humanCounts, startSlot, endSlot, 72, W, H, sharedMax, scale, 1, 2, 2);
+        const agentPath = buildSparklinePath(row.agentCounts, startSlot, endSlot, 72, W, H, sharedMax, scale, 1, 2, 2);
+        const totalPath = buildSparklinePath(row.counts, startSlot, endSlot, 72, W, H, sharedMax, scale, 1, 2, 2);
+        const isActive = clampedSlot >= startSlot && clampedSlot < endSlot;
+        const cursorX = isActive
+          ? 1 + ((clampedSlot - startSlot + 0.5) / Math.max(1, endSlot - startSlot)) * (W - 2)
+          : null;
+        return {
+          key: `${lbl}-${dIdx}`,
+          label: lbl,
+          startSlot,
+          endSlot,
+          total,
+          peakSlot: peak.slot,
+          peakCount: peak.count,
+          isActive,
+          cursorX,
+          totalArea: totalPath.area,
+          humanLine: humanPath.line,
+          agentLine: agentPath.line,
+          W,
+          H,
+        };
+      });
+    }
+
     return DAY_PERIODS.map((p) => {
       let total = 0;
       let peakSlot = p.startSlot;
@@ -324,13 +456,41 @@ export function PulsarInspector({
           peakSlot = s;
         }
       }
-      return { ...p, total, peakSlot, peakCount };
+      const humanPath = buildSparklinePath(row.humanCounts, p.startSlot, p.endSlot, 72, W, H, sharedMax, scale, 1, 2, 2);
+      const agentPath = buildSparklinePath(row.agentCounts, p.startSlot, p.endSlot, 72, W, H, sharedMax, scale, 1, 2, 2);
+      const totalPath = buildSparklinePath(row.counts, p.startSlot, p.endSlot, 72, W, H, sharedMax, scale, 1, 2, 2);
+      const isActive = clampedSlot >= p.startSlot && clampedSlot < p.endSlot;
+      const cursorX = isActive
+        ? 1 + ((clampedSlot - p.startSlot + 0.5) / Math.max(1, p.endSlot - p.startSlot)) * (W - 2)
+        : null;
+      return {
+        key: p.label,
+        label: p.label,
+        startSlot: p.startSlot,
+        endSlot: p.endSlot,
+        total,
+        peakSlot,
+        peakCount,
+        isActive,
+        cursorX,
+        totalArea: totalPath.area,
+        humanLine: humanPath.line,
+        agentLine: agentPath.line,
+        W,
+        H,
+      };
     });
-  }, [grain, row]);
+  }, [row, grain, scale, clampedSlot]);
 
-  const activeDayIdx = grain === "week" ? Math.min(6, Math.floor(clampedSlot / DAY_SLOTS)) : 0;
-  const maxDayTotal = Math.max(1, ...row.dayTotals);
-  const maxPeriodTotal = dayPeriods ? Math.max(1, ...dayPeriods.map((p) => p.total)) : 1;
+  const scrubFromClientX = (clientX: number) => {
+    const svg = svgRef.current;
+    if (!svg) return;
+    const rect = svg.getBoundingClientRect();
+    if (rect.width <= 0) return;
+    const frac = Math.max(0, Math.min(1, (clientX - rect.left) / rect.width));
+    const slot = Math.max(0, Math.min(row.slotCount - 1, Math.floor(frac * row.slotCount)));
+    onSelectSlot(slot);
+  };
 
   const humanPct = row.total > 0 ? Math.round((row.humanTotal / row.total) * 100) : 0;
   const agentPct = row.total > 0 ? 100 - humanPct : 0;
@@ -343,7 +503,7 @@ export function PulsarInspector({
       className={`bv-pul-inspector${docked ? " docked" : ""}${isPinned ? " pinned" : ""}`}
       aria-label={grain === "week" ? "Selected week details" : "Selected day details"}
     >
-      {/* 1. Header: date + rank & vs-average delta + unpin action */}
+      {/* 1. Header + inline history trajectory sparkline */}
       <div className="bv-pul-insp-top">
         <div className="bv-pul-insp-title-group">
           <strong className="bv-pul-insp-date">{row.labelFull}</strong>
@@ -375,6 +535,33 @@ export function PulsarInspector({
         )}
       </div>
 
+      {timelineSpark && (
+        <div className="bv-pul-pos-spark" aria-label="Position in timeline">
+          <svg
+            viewBox={`0 0 ${timelineSpark.W} ${timelineSpark.H}`}
+            preserveAspectRatio="none"
+            className="bv-pul-pos-svg"
+          >
+            <line
+              x1={timelineSpark.padX}
+              y1={timelineSpark.avgY}
+              x2={timelineSpark.W - timelineSpark.padX}
+              y2={timelineSpark.avgY}
+              className="bv-pul-spark-avg"
+            />
+            <path d={timelineSpark.line} className="bv-pul-spark-line" />
+            <line
+              x1={timelineSpark.focusX}
+              y1={timelineSpark.focusY}
+              x2={timelineSpark.focusX}
+              y2={timelineSpark.baseY}
+              className="bv-pul-osc-cursor"
+            />
+            <circle cx={timelineSpark.focusX} cy={timelineSpark.focusY} r="2.6" className="bv-pul-osc-dot" />
+          </svg>
+        </div>
+      )}
+
       {/* 2. Hero 5-minute bucket readout */}
       <div className="bv-pul-insp-hero">
         <div className="bv-pul-insp-hero-left">
@@ -388,13 +575,9 @@ export function PulsarInspector({
             <div className="bv-pul-insp-sub">
               {slotRatePerMin >= 1 ? `${slotRatePerMin.toFixed(1)}/min` : `${slotRatePerMin.toFixed(2)}/min`}
               <span className="bv-pul-sep">·</span>
-              {peakPct}% of {grain} peak
-              {(slotHuman > 0 || slotAgent > 0) && (
-                <>
-                  <span className="bv-pul-sep">·</span>
-                  {slotHuman}p / {slotAgent}a
-                </>
-              )}
+              {peakPct}% peak
+              <span className="bv-pul-sep">·</span>
+              {slotHuman}p / {slotAgent}a
             </div>
           ) : (
             <div className="bv-pul-insp-sub">Quiet 5-minute window</div>
@@ -408,7 +591,7 @@ export function PulsarInspector({
         )}
       </div>
 
-      {/* 3. Mini zoomed oscilloscope (scrubbable when pinned) */}
+      {/* 3. Dual-trace zoomed oscilloscope (People ink + Agents accent) */}
       {!row.isPending && (
         <div className="bv-pul-insp-osc-wrap">
           <svg
@@ -445,10 +628,11 @@ export function PulsarInspector({
               y2={osc.baseY}
               className="bv-pul-osc-base"
             />
-            <path d={osc.areaPath} className="bv-pul-osc-area" />
-            <path d={osc.linePath} className="bv-pul-osc-line" />
+            <path d={osc.totalArea} className="bv-pul-osc-area" />
+            <path d={osc.humanLine} className="bv-pul-osc-human" />
+            <path d={osc.agentLine} className="bv-pul-osc-agent" />
             {row.peakCount > 0 && (
-              <circle cx={osc.peakX} cy={osc.peakY} r="2.1" className="bv-pul-osc-peak" />
+              <circle cx={osc.peakX} cy={osc.peakY} r="2.0" className="bv-pul-osc-peak" />
             )}
             <line x1={osc.slotX} y1={2} x2={osc.slotX} y2={osc.baseY} className="bv-pul-osc-cursor" />
             <circle cx={osc.slotX} cy={osc.slotY} r="2.8" className="bv-pul-osc-dot" />
@@ -456,7 +640,7 @@ export function PulsarInspector({
 
           <div className="bv-pul-insp-osc-foot">
             <span className="bv-pul-insp-osc-hint">
-              {isPinned ? "Scrub · ←/→" : grain === "week" ? "Sun → Sat" : "00:00 → 24:00"}
+              {isPinned ? "Scrub · ←/→" : grain === "week" ? "Sun → Sat · white people · gold agents" : "00:00 → 24:00"}
             </span>
             {isPinned && (
               <div className="bv-pul-insp-osc-btns">
@@ -499,66 +683,109 @@ export function PulsarInspector({
         </div>
       )}
 
-      {/* 4. Weekday breakdown (Week mode) or 6-hour period breakdown (Day mode) */}
-      {!row.isPending && grain === "week" && (
-        <div className="bv-pul-insp-bars" aria-label="Daily distribution">
-          {WEEKDAY_TINY.map((lbl, dIdx) => {
-            const val = row.dayTotals[dIdx] ?? 0;
-            const pct = Math.max(val > 0 ? 10 : 3, Math.round((val / maxDayTotal) * 100));
-            const isActiveDay = dIdx === activeDayIdx;
-            const peak = row.dayPeaks[dIdx];
-            const clickable = isPinned && val > 0;
-            return (
-              <button
-                key={lbl + dIdx}
-                type="button"
-                disabled={!clickable}
-                className={`bv-pul-bar-col${isActiveDay ? " on" : ""}${clickable ? " clickable" : ""}`}
-                title={`${WEEKDAY_SHORT[dIdx]}: ${val.toLocaleString()} msgs${clickable ? " (click to jump to peak)" : ""}`}
-                onClick={() => {
-                  if (clickable && peak) onSelectSlot(peak.slot);
-                }}
-              >
-                <span className="bv-pul-bar-val">{val > 0 ? formatCompactCount(val) : "·"}</span>
-                <span className="bv-pul-bar-track">
-                  <span className="bv-pul-bar-fill" style={{ height: `${pct}%` }} />
-                </span>
-                <span className="bv-pul-bar-lbl">{lbl}</span>
-              </button>
-            );
-          })}
+      {/* 4. Zoomed ±1h local burst shape (25 × 5m stacked People/Agents micro-bars) */}
+      {!row.isPending && (
+        <div className="bv-pul-local-wrap" aria-label="Local 2-hour 5-minute burst shape">
+          <div className="bv-pul-drill-head">
+            <span>±1H BURST SHAPE (5M BINS)</span>
+            <span>
+              {localWindow.startLabel} – {localWindow.endLabel}
+            </span>
+          </div>
+          <div className="bv-pul-local-bars">
+            {localWindow.bars.map((b) => {
+              const totalPct = b.total > 0 ? Math.max(8, Math.round((b.total / localWindow.maxVal) * 100)) : 3;
+              const humanShare = b.total > 0 ? (b.human / b.total) * 100 : 0;
+              const agentShare = b.total > 0 ? 100 - humanShare : 0;
+              const active = b.slot === clampedSlot;
+              return (
+                <button
+                  key={b.slot}
+                  type="button"
+                  disabled={!isPinned}
+                  className={`bv-pul-local-col${active ? " on" : ""}${isPinned ? " clickable" : ""}`}
+                  title={`${formatSlotTime(b.slot, grain)}: ${b.total} msgs (${b.human}p / ${b.agent}a)`}
+                  onClick={() => {
+                    if (isPinned) onSelectSlot(b.slot);
+                  }}
+                >
+                  <span className="bv-pul-local-stack" style={{ height: `${totalPct}%` }}>
+                    {b.total > 0 ? (
+                      <>
+                        <span className="bv-pul-local-a" style={{ height: `${agentShare}%` }} />
+                        <span className="bv-pul-local-h" style={{ height: `${humanShare}%` }} />
+                      </>
+                    ) : (
+                      <span className="bv-pul-local-zero" />
+                    )}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
         </div>
       )}
 
-      {!row.isPending && grain === "day" && dayPeriods && (
-        <div className="bv-pul-insp-bars periods" aria-label="Time-of-day distribution">
-          {dayPeriods.map((p) => {
-            const pct = Math.max(p.total > 0 ? 10 : 3, Math.round((p.total / maxPeriodTotal) * 100));
-            const isActivePeriod = clampedSlot >= p.startSlot && clampedSlot < p.endSlot;
-            const clickable = isPinned && p.total > 0;
-            return (
+      {/* 5. Tufte Small Multiples: 7 aligned daily sparklines (Week) or 4×6h sparklines (Day) */}
+      {!row.isPending && (
+        <div className="bv-pul-sm-sec" aria-label={grain === "week" ? "Daily small multiples" : "Time-of-day small multiples"}>
+          <div className="bv-pul-drill-head">
+            <span>{grain === "week" ? "DAILY SMALL MULTIPLES (00–24H)" : "6-HOUR SMALL MULTIPLES"}</span>
+            <span>shared y-scale</span>
+          </div>
+          <div className="bv-pul-sm-grid">
+            {smallMultiples.map((m) => (
               <button
-                key={p.label}
+                key={m.key}
                 type="button"
-                disabled={!clickable}
-                className={`bv-pul-bar-col${isActivePeriod ? " on" : ""}${clickable ? " clickable" : ""}`}
-                title={`${p.title}: ${p.total.toLocaleString()} msgs${clickable ? " (click to jump to peak)" : ""}`}
-                onClick={() => {
-                  if (clickable) onSelectSlot(p.peakSlot);
+                disabled={!isPinned || m.total <= 0}
+                className={`bv-pul-sm-row${m.isActive ? " on" : ""}${isPinned && m.total > 0 ? " clickable" : ""}`}
+                title={`${m.label}: ${m.total.toLocaleString()} msgs (peak ${m.peakCount})${isPinned && m.total > 0 ? " · click anywhere on trace to jump" : ""}`}
+                onClick={(e) => {
+                  if (!isPinned || m.total <= 0) return;
+                  const svg = e.currentTarget.querySelector("svg");
+                  if (svg) {
+                    const rect = svg.getBoundingClientRect();
+                    if (rect.width > 0 && e.clientX >= rect.left && e.clientX <= rect.right) {
+                      const frac = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+                      const span = Math.max(1, m.endSlot - m.startSlot);
+                      onSelectSlot(Math.min(m.endSlot - 1, m.startSlot + Math.floor(frac * span)));
+                      return;
+                    }
+                  }
+                  onSelectSlot(m.peakSlot);
                 }}
               >
-                <span className="bv-pul-bar-val">{p.total > 0 ? formatCompactCount(p.total) : "·"}</span>
-                <span className="bv-pul-bar-track">
-                  <span className="bv-pul-bar-fill" style={{ height: `${pct}%` }} />
-                </span>
-                <span className="bv-pul-bar-lbl">{p.label}</span>
+                <span className="bv-pul-sm-lbl">{m.label}</span>
+                <svg
+                  className="bv-pul-sm-svg"
+                  viewBox={`0 0 ${m.W} ${m.H}`}
+                  preserveAspectRatio="none"
+                  aria-hidden="true"
+                >
+                  <line x1={m.W * 0.25} y1={1} x2={m.W * 0.25} y2={m.H - 2} className="bv-pul-sm-guide" />
+                  <line x1={m.W * 0.5} y1={1} x2={m.W * 0.5} y2={m.H - 2} className="bv-pul-sm-guide" />
+                  <line x1={m.W * 0.75} y1={1} x2={m.W * 0.75} y2={m.H - 2} className="bv-pul-sm-guide" />
+                  <line x1={1} y1={m.H - 2} x2={m.W - 1} y2={m.H - 2} className="bv-pul-osc-base" />
+                  {m.total > 0 && (
+                    <>
+                      <path d={m.totalArea} className="bv-pul-osc-area" />
+                      <path d={m.humanLine} className="bv-pul-osc-human" />
+                      <path d={m.agentLine} className="bv-pul-osc-agent" />
+                    </>
+                  )}
+                  {m.cursorX !== null && (
+                    <line x1={m.cursorX} y1={0} x2={m.cursorX} y2={m.H} className="bv-pul-osc-cursor" />
+                  )}
+                </svg>
+                <span className="bv-pul-sm-val">{m.total > 0 ? formatCompactCount(m.total) : "·"}</span>
               </button>
-            );
-          })}
+            ))}
+          </div>
         </div>
       )}
 
-      {/* 5. Row totals + human/agent ratio bar */}
+      {/* 6. Compact KPI strip + People/Agents hairline ratio */}
       {!row.isPending && (
         <div className="bv-pul-insp-stats">
           <div className="bv-pul-stat-grid">
@@ -598,24 +825,24 @@ export function PulsarInspector({
         </div>
       )}
 
-      {/* 6. Live on-demand 5-minute spike drill-down when pinned */}
+      {/* 7. Pure Data-Viz 5-Minute Burst Anatomy when pinned (NO raw message text) */}
       {isPinned && !row.isPending && (
         <div className="bv-pul-insp-drill">
           <div className="bv-pul-drill-head">
-            <span>INSIDE THIS 5M WINDOW</span>
-            {spikeLoading && <span className="bv-pul-drill-loading">reading relay…</span>}
+            <span>5M BURST ANATOMY (10S CADENCE)</span>
+            {spikeLoading && <span className="bv-pul-drill-loading">sampling…</span>}
           </div>
 
           {slotTotal <= 0 ? (
             <div className="bv-pul-drill-empty">
-              <span>No messages in this 5-minute slot.</span>
+              <span>Quiet 5-minute window.</span>
               {row.peakCount > 0 && (
                 <button
                   type="button"
                   className="bv-pul-insp-jump"
                   onClick={() => onSelectSlot(row.peakSlot)}
                 >
-                  Inspect peak ({row.peakCount} msgs)
+                  Jump to peak ({row.peakCount})
                 </button>
               )}
             </div>
@@ -623,72 +850,105 @@ export function PulsarInspector({
             <div className="bv-pul-drill-empty">{spikeErr}</div>
           ) : spikeData ? (
             <>
-              {spikeData.channels.length > 0 && (
-                <div className="bv-pul-drill-pills" aria-label="Active channels in this burst">
-                  {spikeData.channels.map((ch) => {
-                    const name = observer.getChannelName(ch.id) || ch.id.slice(0, 8);
-                    return (
-                      <button
-                        key={ch.id}
-                        type="button"
-                        disabled={!canNav}
-                        className={`bv-pul-pill${canNav ? " clickable" : ""}`}
-                        title={canNav ? `Open #${name} in Buzz` : `#${name}`}
-                        onClick={() => {
-                          if (canNav) void observer.navigateToConversation(ch.id);
-                        }}
-                      >
-                        <span className="bv-pul-pill-name">#{name}</span>
-                        <span className="bv-pul-pill-n">{ch.count}</span>
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-
-              {spikeData.voices.length > 0 && (
-                <div className="bv-pul-drill-voices" aria-label="Top voices in this burst">
-                  {spikeData.voices.map((v) => {
-                    const prof = observer.getProfileSummary(v.pubkey);
-                    return (
-                      <span key={v.pubkey} className="bv-pul-voice">
-                        <span className="bv-pul-voice-name">{prof.name}</span>
-                        {v.isAgent && <span className="bv-pul-voice-tag">AI</span>}
-                        <span className="bv-pul-voice-n">{v.count}</span>
+              {/* 30 × 10-second arrival cadence micro-histogram */}
+              <div className="bv-pul-cadence" aria-label="10-second arrival cadence across 5 minutes">
+                {spikeData.humanBins.map((hCount, idx) => {
+                  const aCount = spikeData.agentBins[idx] ?? 0;
+                  const sum = hCount + aCount;
+                  const pct = sum > 0 ? Math.max(10, Math.round((sum / spikeData.maxBin) * 100)) : 4;
+                  const hPct = sum > 0 ? (hCount / sum) * 100 : 0;
+                  const aPct = sum > 0 ? 100 - hPct : 0;
+                  const secLabel = `${Math.floor((idx * 10) / 60)}:${String((idx * 10) % 60).padStart(2, "0")}`;
+                  return (
+                    <span
+                      key={idx}
+                      className="bv-pul-cad-col"
+                      title={`+${secLabel}: ${sum} msgs (${hCount}p / ${aCount}a)`}
+                    >
+                      <span className="bv-pul-cad-stack" style={{ height: `${pct}%` }}>
+                        {sum > 0 ? (
+                          <>
+                            <span className="bv-pul-local-a" style={{ height: `${aPct}%` }} />
+                            <span className="bv-pul-local-h" style={{ height: `${hPct}%` }} />
+                          </>
+                        ) : (
+                          <span className="bv-pul-local-zero" />
+                        )}
                       </span>
-                    );
-                  })}
+                    </span>
+                  );
+                })}
+              </div>
+              <div className="bv-pul-cad-axis">
+                <span>+0:00</span>
+                <span>{spikeData.total} sampled · {spikeData.humanCount}p / {spikeData.agentCount}a</span>
+                <span>+5:00</span>
+              </div>
+
+              {/* Channel share horizontal bars (clickable to open in Buzz) */}
+              {spikeData.channels.length > 0 && (
+                <div className="bv-pul-hbar-sec" aria-label="Channel share in this 5-minute burst">
+                  <div className="bv-pul-drill-head">
+                    <span>CHANNEL SHARE</span>
+                    <span>{spikeData.channels.length} top</span>
+                  </div>
+                  <div className="bv-pul-hbars">
+                    {spikeData.channels.map((ch) => {
+                      const name = observer.getChannelName(ch.id) || ch.id.slice(0, 8);
+                      const maxCh = Math.max(1, spikeData.channels[0]?.count ?? 1);
+                      const wPct = Math.max(8, Math.round((ch.count / maxCh) * 100));
+                      const sharePct = spikeData.total > 0 ? Math.round((ch.count / spikeData.total) * 100) : 0;
+                      return (
+                        <button
+                          key={ch.id}
+                          type="button"
+                          disabled={!canNav}
+                          className={`bv-pul-hbar-row${canNav ? " clickable" : ""}`}
+                          title={canNav ? `Open #${name} in Buzz` : `#${name}`}
+                          onClick={() => {
+                            if (canNav) void observer.navigateToConversation(ch.id);
+                          }}
+                        >
+                          <span className="bv-pul-hbar-fill" style={{ width: `${wPct}%` }} aria-hidden="true" />
+                          <span className="bv-pul-hbar-lbl">#{name}</span>
+                          <span className="bv-pul-hbar-val">
+                            {ch.count} <small>{sharePct}%</small>
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
               )}
 
-              {spikeData.messages.length > 0 && (
-                <div className="bv-pul-drill-msgs" aria-label="Sample messages in this burst">
-                  {spikeData.messages.map((m) => {
-                    const prof = observer.getProfileSummary(m.pubkey);
-                    const chName = m.channelId ? observer.getChannelName(m.channelId) || m.channelId.slice(0, 8) : null;
-                    const clickable = canNav && Boolean(m.channelId);
-                    return (
-                      <button
-                        key={m.id}
-                        type="button"
-                        disabled={!clickable}
-                        className={`bv-pul-msg${clickable ? " clickable" : ""}`}
-                        title={clickable ? "Open message in Buzz" : undefined}
-                        onClick={() => {
-                          if (clickable && m.channelId) {
-                            void observer.navigateToConversation(m.channelId, { messageId: m.id });
-                          }
-                        }}
-                      >
-                        <div className="bv-pul-msg-meta">
-                          <strong>{prof.name}</strong>
-                          {chName && <span className="bv-pul-msg-ch">#{chName}</span>}
-                          <span className="bv-pul-msg-t">{formatHms(m.createdAt)}</span>
+              {/* Voice concentration horizontal bars */}
+              {spikeData.voices.length > 0 && (
+                <div className="bv-pul-hbar-sec" aria-label="Voice concentration in this 5-minute burst">
+                  <div className="bv-pul-drill-head">
+                    <span>VOICE CONCENTRATION</span>
+                    <span>{spikeData.voices.length} top</span>
+                  </div>
+                  <div className="bv-pul-hbars">
+                    {spikeData.voices.map((v) => {
+                      const prof = observer.getProfileSummary(v.pubkey);
+                      const maxV = Math.max(1, spikeData.voices[0]?.count ?? 1);
+                      const wPct = Math.max(8, Math.round((v.count / maxV) * 100));
+                      return (
+                        <div key={v.pubkey} className="bv-pul-hbar-row">
+                          <span
+                            className={`bv-pul-hbar-fill${v.isAgent ? " agent" : " human"}`}
+                            style={{ width: `${wPct}%` }}
+                            aria-hidden="true"
+                          />
+                          <span className="bv-pul-hbar-lbl">
+                            {prof.name}
+                            {v.isAgent && <span className="bv-pul-voice-tag">AI</span>}
+                          </span>
+                          <span className="bv-pul-hbar-val">{v.count}</span>
                         </div>
-                        <div className="bv-pul-msg-body">{m.snippet}</div>
-                      </button>
-                    );
-                  })}
+                      );
+                    })}
+                  </div>
                 </div>
               )}
             </>
@@ -697,7 +957,7 @@ export function PulsarInspector({
       )}
 
       {!isPinned && !row.isPending && (
-        <div className="bv-pul-insp-foot">Click ridge to pin, scrub waveform &amp; inspect messages</div>
+        <div className="bv-pul-insp-foot">Click ridge to pin, scrub waveforms &amp; inspect 10s cadence</div>
       )}
     </aside>
   );
@@ -706,6 +966,7 @@ export function PulsarInspector({
 export type PulsarOverviewProps = {
   days: readonly PulsarRow[];
   grain: PulsarGrain;
+  scale: PulsarScale;
   dateRangeLabel: string;
   totalMessages: number;
   avgPerRow: number;
@@ -714,12 +975,14 @@ export type PulsarOverviewProps = {
 };
 
 /**
- * Balanced default docked rail view when no ridge is hovered or pinned:
- * aggregate cadence, all-time peak 5-minute burst, People/Agents mix, and clickable Top 5 rows.
+ * Tufte sparkline & small-multiple overview when no ridge is hovered/pinned:
+ * macro People vs. Agents trajectory sparkline, 7×24 circadian heatmap matrix (or 24h dual cadence),
+ * all-time peak 5m burst, overall voice ratio, and Top 5 busiest rows with miniature inline waveforms.
  */
 export function PulsarOverview({
   days,
   grain,
+  scale,
   dateRangeLabel,
   totalMessages,
   avgPerRow,
@@ -733,8 +996,12 @@ export function PulsarOverview({
     let peakRowIdx = -1;
     let peakSlot = 0;
     let peakCount = 0;
-    const weekdayTotals = [0, 0, 0, 0, 0, 0, 0];
-    const periodTotals = [0, 0, 0, 0];
+    let maxRowTotal = 1;
+
+    // 7 days × 24 hours matrix (168 cells) for Week grain; 24 hours People/Agents arrays for Day grain.
+    const heatmap = Array.from({ length: 7 }, () => new Uint32Array(24));
+    const hourHuman = new Uint32Array(24);
+    const hourAgent = new Uint32Array(24);
     const ranked: { idx: number; row: PulsarRow }[] = [];
 
     for (let i = 0; i < days.length; i++) {
@@ -743,6 +1010,7 @@ export function PulsarOverview({
       if (r.total > 0) {
         loadedRows++;
         ranked.push({ idx: i, row: r });
+        if (r.total > maxRowTotal) maxRowTotal = r.total;
       }
       humanTotal += r.humanTotal;
       agentTotal += r.agentTotal;
@@ -751,25 +1019,101 @@ export function PulsarOverview({
         peakRowIdx = i;
         peakSlot = r.peakSlot;
       }
+
       if (grain === "week") {
         for (let d = 0; d < 7; d++) {
-          weekdayTotals[d] += r.dayTotals[d] ?? 0;
+          const dayOffset = d * DAY_SLOTS;
+          for (let h = 0; h < 24; h++) {
+            const hStart = dayOffset + h * 12;
+            let sum = 0;
+            for (let k = 0; k < 12; k++) sum += r.counts[hStart + k] ?? 0;
+            heatmap[d][h] += sum;
+          }
         }
       } else {
-        for (let p = 0; p < DAY_PERIODS.length; p++) {
-          const { startSlot, endSlot } = DAY_PERIODS[p];
-          let sum = 0;
-          for (let s = startSlot; s < endSlot; s++) sum += r.counts[s] ?? 0;
-          periodTotals[p] += sum;
+        for (let h = 0; h < 24; h++) {
+          const hStart = h * 12;
+          let hSum = 0;
+          let aSum = 0;
+          for (let k = 0; k < 12; k++) {
+            hSum += r.humanCounts[hStart + k] ?? 0;
+            aSum += r.agentCounts[hStart + k] ?? 0;
+          }
+          hourHuman[h] += hSum;
+          hourAgent[h] += aSum;
         }
       }
     }
 
+    let maxHeat = 1;
+    for (let d = 0; d < 7; d++) {
+      for (let h = 0; h < 24; h++) {
+        if (heatmap[d][h] > maxHeat) maxHeat = heatmap[d][h];
+      }
+    }
+
+    let maxHour = 1;
+    for (let h = 0; h < 24; h++) {
+      const s = hourHuman[h] + hourAgent[h];
+      if (s > maxHour) maxHour = s;
+    }
+
+    // Macro trajectory sparkline (People vs. Agents totals across all visible rows).
+    const macroW = 290;
+    const macroH = 44;
+    const padX = 2;
+    const baseY = macroH - 4;
+    const usableW = macroW - padX * 2;
+    const usableH = baseY - 4;
+    const totalPts: string[] = [];
+    const humanPts: string[] = [];
+    const agentPts: string[] = [];
+
+    for (let i = 0; i < days.length; i++) {
+      const r = days[i];
+      const frac = days.length > 1 ? i / (days.length - 1) : 0.5;
+      const x = padX + frac * usableW;
+      const yTot = baseY - (r.isPending ? 0 : (r.total / maxRowTotal) * usableH);
+      const yHum = baseY - (r.isPending ? 0 : (r.humanTotal / maxRowTotal) * usableH);
+      const yAgt = baseY - (r.isPending ? 0 : (r.agentTotal / maxRowTotal) * usableH);
+      totalPts.push(`${x.toFixed(1)},${yTot.toFixed(1)}`);
+      humanPts.push(`${x.toFixed(1)},${yHum.toFixed(1)}`);
+      agentPts.push(`${x.toFixed(1)},${yAgt.toFixed(1)}`);
+    }
+
+    const totalLine = totalPts.length > 0 ? `M ${totalPts.join(" L ")}` : "";
+    const totalArea =
+      totalPts.length > 0
+        ? `${totalLine} L ${(macroW - padX).toFixed(1)},${baseY} L ${padX},${baseY} Z`
+        : "";
+    const humanLine = humanPts.length > 0 ? `M ${humanPts.join(" L ")}` : "";
+    const agentLine = agentPts.length > 0 ? `M ${agentPts.join(" L ")}` : "";
+    const avgY = baseY - (avgPerRow / maxRowTotal) * usableH;
+
+    // 24h dual sparkline for Day grain.
+    const hourW = 290;
+    const hourH = 42;
+    const hourHumanPath = buildSparklinePath(hourHuman, 0, 24, 24, hourW, hourH, maxHour, "linear", 2, 4, 4);
+    const hourAgentPath = buildSparklinePath(hourAgent, 0, 24, 24, hourW, hourH, maxHour, "linear", 2, 4, 4);
+
     ranked.sort((a, b) => b.row.total - a.row.total);
-    const topRows = ranked.slice(0, 5);
-    const maxWeekday = Math.max(1, ...weekdayTotals);
-    const maxPeriod = Math.max(1, ...periodTotals);
-    const maxTop = Math.max(1, topRows[0]?.row.total ?? 1);
+    const topRows = ranked.slice(0, 5).map(({ idx, row }) => {
+      const mini = buildSparklinePath(
+        row.counts,
+        0,
+        row.slotCount,
+        48,
+        64,
+        16,
+        Math.max(1, row.peakCount),
+        scale,
+        1,
+        2,
+        2,
+      );
+      return { idx, row, sparkLine: mini.line, sparkArea: mini.area };
+    });
+
     const totalMix = humanTotal + agentTotal;
     const humanPct = totalMix > 0 ? Math.round((humanTotal / totalMix) * 100) : 0;
     const agentPct = totalMix > 0 ? 100 - humanPct : 0;
@@ -784,14 +1128,23 @@ export function PulsarOverview({
       peakRow: peakRowIdx >= 0 ? days[peakRowIdx] : null,
       peakSlot,
       peakCount,
-      weekdayTotals,
-      periodTotals,
-      maxWeekday,
-      maxPeriod,
+      heatmap,
+      maxHeat,
+      hourW,
+      hourH,
+      hourHumanLine: hourHumanPath.line,
+      hourAgentLine: hourAgentPath.line,
+      macroW,
+      macroH,
+      baseY,
+      padX,
+      totalArea,
+      humanLine,
+      agentLine,
+      avgY,
       topRows,
-      maxTop,
     };
-  }, [days, grain]);
+  }, [days, grain, scale, avgPerRow]);
 
   const unit = grain === "week" ? "week" : "day";
 
@@ -808,7 +1161,42 @@ export function PulsarOverview({
         <span className="bv-pul-ov-badge">{days.length} {days.length === 1 ? unit : `${unit}s`}</span>
       </div>
 
-      {/* All-time Peak 5m spike hero */}
+      {/* 1. Macro Trajectory Sparkline (People vs. Agents over time) */}
+      {days.length > 1 && (
+        <div className="bv-pul-ov-sec" aria-label="Volume trajectory sparkline">
+          <div className="bv-pul-drill-head">
+            <span>TRAJECTORY ({days.length}{grain === "week" ? "W" : "D"})</span>
+            <span>white people · gold agents</span>
+          </div>
+          <svg
+            className="bv-pul-insp-osc"
+            viewBox={`0 0 ${agg.macroW} ${agg.macroH}`}
+            preserveAspectRatio="none"
+            role="img"
+            aria-label="People and agents message trajectory across visible window"
+          >
+            <line
+              x1={agg.padX}
+              y1={agg.avgY}
+              x2={agg.macroW - agg.padX}
+              y2={agg.avgY}
+              className="bv-pul-spark-avg"
+            />
+            <line
+              x1={agg.padX}
+              y1={agg.baseY}
+              x2={agg.macroW - agg.padX}
+              y2={agg.baseY}
+              className="bv-pul-osc-base"
+            />
+            {agg.totalArea && <path d={agg.totalArea} className="bv-pul-osc-area" />}
+            {agg.humanLine && <path d={agg.humanLine} className="bv-pul-osc-human" />}
+            {agg.agentLine && <path d={agg.agentLine} className="bv-pul-osc-agent" />}
+          </svg>
+        </div>
+      )}
+
+      {/* 2. All-time Peak 5m spike hero */}
       {agg.peakRow && agg.peakCount > 0 && (
         <div className="bv-pul-insp-hero">
           <div className="bv-pul-insp-hero-left">
@@ -837,58 +1225,58 @@ export function PulsarOverview({
         </div>
       )}
 
-      {/* Aggregate weekday or 6h-period cadence */}
+      {/* 3. Small-Multiple Circadian Heatmap Matrix (7d × 24h in Week mode) or 24h Dual Sparkline (Day mode) */}
       <div className="bv-pul-ov-sec">
         <div className="bv-pul-drill-head">
-          <span>{grain === "week" ? "WEEKDAY RHYTHM" : "TIME-OF-DAY RHYTHM"}</span>
+          <span>{grain === "week" ? "CIRCADIAN MATRIX (7D × 24H)" : "24H CADENCE SPARKLINE"}</span>
           <span>{totalMessages.toLocaleString()} total</span>
         </div>
         {grain === "week" ? (
-          <div className="bv-pul-insp-bars" aria-label="Aggregate weekday rhythm">
-            {WEEKDAY_TINY.map((lbl, dIdx) => {
-              const val = agg.weekdayTotals[dIdx] ?? 0;
-              const pct = Math.max(val > 0 ? 10 : 3, Math.round((val / agg.maxWeekday) * 100));
-              const isMax = val > 0 && val === agg.maxWeekday;
-              return (
-                <div
-                  key={lbl + dIdx}
-                  className={`bv-pul-bar-col${isMax ? " on" : ""}`}
-                  title={`${WEEKDAY_SHORT[dIdx]}: ${val.toLocaleString()} msgs across visible weeks`}
-                >
-                  <span className="bv-pul-bar-val">{val > 0 ? formatCompactCount(val) : "·"}</span>
-                  <span className="bv-pul-bar-track">
-                    <span className="bv-pul-bar-fill" style={{ height: `${pct}%` }} />
-                  </span>
-                  <span className="bv-pul-bar-lbl">{lbl}</span>
+          <div className="bv-pul-heat-wrap" aria-label="7 by 24 hourly activity heatmap matrix">
+            <div className="bv-pul-heat-grid">
+              {WEEKDAY_SHORT.map((lbl, dIdx) => (
+                <div key={lbl} className="bv-pul-heat-row">
+                  <span className="bv-pul-heat-lbl">{lbl.slice(0, 2)}</span>
+                  <div className="bv-pul-heat-cells">
+                    {Array.from({ length: 24 }, (_, h) => {
+                      const val = agg.heatmap[dIdx][h] ?? 0;
+                      const intensity = val > 0 ? Math.pow(val / agg.maxHeat, 0.58) : 0;
+                      return (
+                        <span
+                          key={h}
+                          className={`bv-pul-heat-cell${intensity > 0.72 ? " hot" : ""}`}
+                          style={{ opacity: val > 0 ? Number((0.14 + intensity * 0.86).toFixed(2)) : 0.05 }}
+                          title={`${lbl} ${String(h).padStart(2, "0")}:00–${String((h + 1) % 24).padStart(2, "0")}:00 · ${val.toLocaleString()} msgs`}
+                        />
+                      );
+                    })}
+                  </div>
                 </div>
-              );
-            })}
+              ))}
+            </div>
+            <div className="bv-pul-heat-axis">
+              <span>00h</span>
+              <span>06h</span>
+              <span>12h</span>
+              <span>18h</span>
+              <span>24h</span>
+            </div>
           </div>
         ) : (
-          <div className="bv-pul-insp-bars periods" aria-label="Aggregate time-of-day rhythm">
-            {DAY_PERIODS.map((p, idx) => {
-              const val = agg.periodTotals[idx] ?? 0;
-              const pct = Math.max(val > 0 ? 10 : 3, Math.round((val / agg.maxPeriod) * 100));
-              const isMax = val > 0 && val === agg.maxPeriod;
-              return (
-                <div
-                  key={p.label}
-                  className={`bv-pul-bar-col${isMax ? " on" : ""}`}
-                  title={`${p.title}: ${val.toLocaleString()} msgs across visible days`}
-                >
-                  <span className="bv-pul-bar-val">{val > 0 ? formatCompactCount(val) : "·"}</span>
-                  <span className="bv-pul-bar-track">
-                    <span className="bv-pul-bar-fill" style={{ height: `${pct}%` }} />
-                  </span>
-                  <span className="bv-pul-bar-lbl">{p.label}</span>
-                </div>
-              );
-            })}
-          </div>
+          <svg
+            className="bv-pul-insp-osc"
+            viewBox={`0 0 ${agg.hourW} ${agg.hourH}`}
+            preserveAspectRatio="none"
+            aria-label="Aggregate 24-hour cadence sparkline"
+          >
+            <line x1={2} y1={agg.hourH - 4} x2={agg.hourW - 2} y2={agg.hourH - 4} className="bv-pul-osc-base" />
+            <path d={agg.hourHumanLine} className="bv-pul-osc-human" />
+            <path d={agg.hourAgentLine} className="bv-pul-osc-agent" />
+          </svg>
         )}
       </div>
 
-      {/* Overall People vs Agents ratio */}
+      {/* 4. Overall People vs. Agents ratio */}
       {totalMessages > 0 && (
         <div className="bv-pul-insp-stats">
           <div className="bv-pul-ratio">
@@ -908,7 +1296,7 @@ export function PulsarOverview({
         </div>
       )}
 
-      {/* Busiest rows leaderboard — hover highlights on canvas, click pins & drills in */}
+      {/* 5. Top 5 Busiest Rows — Small-Multiple Inline Sparkline Leaderboard */}
       {agg.topRows.length > 0 && (
         <div className="bv-pul-ov-sec bv-pul-ov-top">
           <div className="bv-pul-drill-head">
@@ -916,33 +1304,33 @@ export function PulsarOverview({
             <span>click to pin</span>
           </div>
           <div className="bv-pul-top-list" onPointerLeave={() => onPreviewRow(null)}>
-            {agg.topRows.map(({ idx, row }, rankIdx) => {
-              const barW = Math.max(8, Math.round((row.total / agg.maxTop) * 100));
-              return (
-                <button
-                  key={row.start}
-                  type="button"
-                  className="bv-pul-top-item"
-                  onPointerEnter={() => onPreviewRow(idx)}
-                  onFocus={() => onPreviewRow(idx)}
-                  onBlur={() => onPreviewRow(null)}
-                  onClick={() => {
-                    onPreviewRow(null);
-                    onPinRow(idx, row.peakSlot);
-                  }}
-                >
-                  <span className="bv-pul-top-bar" style={{ width: `${barW}%` }} aria-hidden="true" />
-                  <span className="bv-pul-top-rank">#{rankIdx + 1}</span>
-                  <span className="bv-pul-top-lbl">{row.labelShort}</span>
-                  <span className="bv-pul-top-val">{row.total.toLocaleString()}</span>
-                </button>
-              );
-            })}
+            {agg.topRows.map(({ idx, row, sparkLine, sparkArea }, rankIdx) => (
+              <button
+                key={row.start}
+                type="button"
+                className="bv-pul-top-item"
+                onPointerEnter={() => onPreviewRow(idx)}
+                onFocus={() => onPreviewRow(idx)}
+                onBlur={() => onPreviewRow(null)}
+                onClick={() => {
+                  onPreviewRow(null);
+                  onPinRow(idx, row.peakSlot);
+                }}
+              >
+                <span className="bv-pul-top-rank">#{rankIdx + 1}</span>
+                <span className="bv-pul-top-lbl">{row.labelShort}</span>
+                <svg className="bv-pul-top-spark" viewBox="0 0 64 16" preserveAspectRatio="none" aria-hidden="true">
+                  <path d={sparkArea} className="bv-pul-osc-area" />
+                  <path d={sparkLine} className="bv-pul-osc-line" />
+                </svg>
+                <span className="bv-pul-top-val">{formatCompactCount(row.total)}</span>
+              </button>
+            ))}
           </div>
         </div>
       )}
 
-      <div className="bv-pul-insp-foot">Hover any ridge to inspect · Click to pin &amp; read messages</div>
+      <div className="bv-pul-insp-foot">Hover any ridge to inspect · Click to pin &amp; analyze</div>
     </aside>
   );
 }

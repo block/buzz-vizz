@@ -907,9 +907,11 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
         </div>
 
         {/* Floating detail panel on compact viewports or when the right rail is collapsed */}
-        {!showDockedRail && focusedRow && activeSlot !== null ? (
+        {!showDockedRail && focusedRow && activeIndex !== null && activeSlot !== null ? (
           <PulsarInspector
             row={focusedRow}
+            rowIndex={activeIndex}
+            allRows={series.days}
             activeSlot={activeSlot}
             grain={grain}
             scale={scale}
@@ -975,10 +977,12 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
       {/* Docked right-hand editorial inspector rail on desktop viewports */}
       {showDockedRail && (
         <div className="bv-pul-rail">
-          {focusedRow && activeSlot !== null ? (
+          {focusedRow && activeIndex !== null && activeSlot !== null ? (
             <PulsarInspector
               docked
               row={focusedRow}
+              rowIndex={activeIndex}
+              allRows={series.days}
               activeSlot={activeSlot}
               grain={grain}
               scale={scale}
@@ -1002,6 +1006,7 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
             <PulsarOverview
               days={series.days}
               grain={grain}
+              scale={scale}
               dateRangeLabel={series.summary.dateRangeLabel}
               totalMessages={series.summary.totalMessages}
               avgPerRow={series.summary.avgPerRow}
