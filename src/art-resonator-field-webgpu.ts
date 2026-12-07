@@ -52,6 +52,7 @@ export interface ResonatorHotspot {
   y: number;
   lane: SignalLane;
   label: string;
+  publicLabel: string;
   color: string;
   isPrivate: boolean;
   createdAt: number;
@@ -394,6 +395,7 @@ interface InternalHotspot {
   y: number;
   lane: SignalLane;
   label: string;
+  publicLabel: string;
   color: string;
   isPrivate: boolean;
   createdAt: number;
@@ -677,6 +679,7 @@ export class ResonatorFieldEngine {
       y: sy,
       lane: sig.lane,
       label: sig.label,
+      publicLabel: sig.publicLabel,
       color,
       isPrivate: sig.isPrivate,
       createdAt: nowWall,
@@ -721,6 +724,7 @@ export class ResonatorFieldEngine {
           y: h.y,
           lane: h.lane,
           label: h.label,
+          publicLabel: h.publicLabel,
           color: h.color,
           isPrivate: h.isPrivate,
           createdAt: h.createdAt,

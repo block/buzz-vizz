@@ -46,8 +46,10 @@ export interface ClassifiedSignal {
   isPrivate: boolean;
   /** True when authored by an agent or carrying agent runtime telemetry. */
   isAgent: boolean;
-  /** Safe, privacy-preserving short label for the corner telemetry ticker. */
+  /** Safe, privacy-preserving short label for hover tooltips & ticker. */
   label: string;
+  /** Public-redacted label with all channel names stripped for safe sharing/recording. */
+  publicLabel: string;
 }
 
 const PRIVATE_ONLY_KINDS = new Set([
@@ -302,6 +304,7 @@ export function classifyLiveSignal(
 
   // Strictly privacy-preserving human-readable label for hover tooltips & ticker
   let label: string;
+  let publicLabel: string;
   if (priv) {
     if (e.kind === 1059) label = "Encrypted DM";
     else if (e.kind === 20002) label = "Private typing";
@@ -310,6 +313,7 @@ export function classifyLiveSignal(
     else if (MESSAGE_KINDS.has(e.kind)) label = "Private message";
     else if (ARTIFACT_KINDS.has(e.kind)) label = "Private artifact";
     else label = "Private activity";
+    publicLabel = label;
   } else {
     const chName = ch ? observer.getChannelName(ch) : null;
     const named = KIND_LABELS[e.kind];
@@ -336,6 +340,7 @@ export function classifyLiveSignal(
                   ? "Agent activity"
                   : "Live activity";
     label = chName ? `${kindWord} in #${chName}` : kindWord;
+    publicLabel = kindWord;
   }
 
   return {
@@ -354,6 +359,7 @@ export function classifyLiveSignal(
     isPrivate: priv,
     isAgent,
     label,
+    publicLabel,
   };
 }
 
@@ -386,7 +392,7 @@ export function makeSyntheticPulse(index: number): ClassifiedSignal {
       r: 1.24, g: 1.28, b: 1.40,
       energy: 0.98,
       seedX, seedY, ...dir,
-      isPrivate: false, isAgent: false, label: "Pulse · Message",
+      isPrivate: false, isAgent: false, label: "Message", publicLabel: "Message",
     };
   }
   if (lane === "artifact") {
@@ -397,7 +403,7 @@ export function makeSyntheticPulse(index: number): ClassifiedSignal {
       r: 0.24, g: 0.92, b: 1.72,
       energy: 0.95,
       seedX, seedY, ...dir,
-      isPrivate: false, isAgent: false, label: "Pulse · Artifact",
+      isPrivate: false, isAgent: false, label: "Artifact", publicLabel: "Artifact",
     };
   }
   if (lane === "reaction") {
@@ -408,7 +414,7 @@ export function makeSyntheticPulse(index: number): ClassifiedSignal {
       r: 1.65, g: 0.82, b: 0.18,
       energy: 0.88,
       seedX, seedY, ...dir,
-      isPrivate: false, isAgent: false, label: "Pulse · Reaction",
+      isPrivate: false, isAgent: false, label: "Reaction", publicLabel: "Reaction",
     };
   }
   if (lane === "status") {
@@ -419,7 +425,7 @@ export function makeSyntheticPulse(index: number): ClassifiedSignal {
       r: 1.48, g: 1.12, b: 0.42,
       energy: 0.90,
       seedX, seedY, ...dir,
-      isPrivate: false, isAgent: false, label: "Pulse · User status",
+      isPrivate: false, isAgent: false, label: "User status", publicLabel: "User status",
     };
   }
   if (lane === "agent") {
@@ -430,7 +436,7 @@ export function makeSyntheticPulse(index: number): ClassifiedSignal {
       r: 1.45, g: 0.96, b: 0.26,
       energy: 0.95,
       seedX, seedY, ...dir,
-      isPrivate: false, isAgent: true, label: "Pulse · Agent turn",
+      isPrivate: false, isAgent: true, label: "Agent turn", publicLabel: "Agent turn",
     };
   }
   return {
@@ -440,6 +446,6 @@ export function makeSyntheticPulse(index: number): ClassifiedSignal {
     r: 0.72, g: 0.48, b: 1.62,
     energy: 0.94,
     seedX, seedY, ...dir,
-    isPrivate: true, isAgent: false, label: "Pulse · Encrypted DM",
+    isPrivate: true, isAgent: false, label: "Encrypted DM", publicLabel: "Encrypted DM",
   };
 }

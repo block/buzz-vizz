@@ -157,8 +157,11 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
   const [aperture, setAperture] = React.useState<MetalAperture>(() =>
     normalizeAperture(artPref.get("metal_aperture", "all")),
   );
+  const [redact, setRedact] = React.useState<boolean>(() =>
+    artPref.get("resonator-redact", "0") === "1",
+  );
   const [showAbout, setShowAbout] = React.useState<boolean>(false);
-  const [cleanMode, setCleanMode] = React.useState<boolean>(false);
+  const [uiHidden, setUiHidden] = React.useState<boolean>(false);
   const [gpuError, setGpuError] = React.useState<string | null>(null);
 
   const stageRef = React.useRef<HTMLDivElement>(null);
@@ -172,10 +175,12 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
   });
 
   const apertureRef = React.useRef(aperture);
-  const cleanModeRef = React.useRef(cleanMode);
+  const redactRef = React.useRef(redact);
+  const uiHiddenRef = React.useRef(uiHidden);
   const showAboutRef = React.useRef(showAbout);
   apertureRef.current = aperture;
-  cleanModeRef.current = cleanMode;
+  redactRef.current = redact;
+  uiHiddenRef.current = uiHidden;
   showAboutRef.current = showAbout;
 
   // Hover state kept strictly in refs so pointermove causes zero React re-renders
@@ -219,6 +224,7 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
     lastHeroAt: 0,
     timestamps: [] as number[],
     latestLabel: "Listening to the live stream…",
+    latestPublicLabel: "Listening to the live stream…",
     latestColor: "#f0f4ff",
     latestDirty: false,
   });
@@ -247,6 +253,16 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
     artPref.set("metal_aperture", next);
   }, []);
 
+  const toggleRedact = React.useCallback(() => {
+    setRedact((cur) => {
+      const next = !cur;
+      redactRef.current = next;
+      artPref.set("resonator-redact", next ? "1" : "0");
+      statsRef.current.latestDirty = true;
+      return next;
+    });
+  }, []);
+
   const hideHoverUi = React.useCallback(() => {
     if (tooltipRef.current) {
       tooltipRef.current.classList.remove("is-visible", "is-quiet");
@@ -262,7 +278,7 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
     const ret = reticleRef.current;
     if (!tip || !ret) return;
 
-    if (!h.active || cleanModeRef.current || showAboutRef.current || compact) {
+    if (!h.active || uiHiddenRef.current || showAboutRef.current || compact) {
       tip.classList.remove("is-visible", "is-quiet");
       ret.classList.remove("is-visible");
       return;
@@ -296,7 +312,7 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
         tooltipDotRef.current.style.setProperty("--tip-col", spot.color);
       }
       if (tooltipTitleRef.current) {
-        tooltipTitleRef.current.textContent = spot.label;
+        tooltipTitleRef.current.textContent = redactRef.current ? spot.publicLabel : spot.label;
       }
       if (tooltipDetailRef.current) {
         tooltipDetailRef.current.textContent = describeHotspotDetail(spot, nowWall);
@@ -323,8 +339,16 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
   }, [compact]);
 
   React.useEffect(() => {
-    if (cleanMode || showAbout) hideHoverUi();
-  }, [cleanMode, showAbout, hideHoverUi]);
+    if (uiHidden || showAbout) hideHoverUi();
+  }, [uiHidden, showAbout, hideHoverUi]);
+
+  React.useEffect(() => {
+    if (latestTextRef.current) {
+      const st = statsRef.current;
+      latestTextRef.current.textContent = redact ? st.latestPublicLabel : st.latestLabel;
+    }
+    if (hoverRef.current.active) paintHoverUi();
+  }, [redact, paintHoverUi]);
 
   const triggerPulse = React.useCallback(() => {
     for (const id of pulseTimersRef.current) clearTimeout(id);
@@ -338,7 +362,8 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
         st.heroBucket = Math.min(3.6, st.heroBucket + 0.85);
         st.vuLevel[sig.lane] = Math.min(1, Math.max(st.vuLevel[sig.lane], 0.86));
         st.lastHitAt[sig.lane] = Date.now();
-        st.latestLabel = sig.label.replace(/^Pulse · /, "Test wave · ");
+        st.latestLabel = `Test wave · ${sig.label}`;
+        st.latestPublicLabel = `Test wave · ${sig.publicLabel}`;
         st.latestColor = LANE_COLOR_MAP[sig.lane];
         st.latestDirty = true;
       }, i * 105);
@@ -433,10 +458,12 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
           st.heroBucket = Math.min(4.5, st.heroBucket + 0.68 + sig.energy * 0.3);
           st.lastHeroAt = now;
           st.latestLabel = sig.label;
+          st.latestPublicLabel = sig.publicLabel;
           st.latestColor = LANE_COLOR_MAP[sig.lane];
           st.latestDirty = true;
         } else if (now - st.lastHeroAt > 6000) {
           st.latestLabel = sig.label;
+          st.latestPublicLabel = sig.publicLabel;
           st.latestColor = LANE_COLOR_MAP[sig.lane];
           st.latestDirty = true;
         }
@@ -487,7 +514,9 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
           latestPipRef.current.style.setProperty("--lane-col", st.latestColor);
         }
         if (latestTextRef.current) {
-          latestTextRef.current.textContent = st.latestLabel;
+          latestTextRef.current.textContent = redactRef.current
+            ? st.latestPublicLabel
+            : st.latestLabel;
         }
         st.latestDirty = false;
       }
@@ -531,7 +560,7 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
         setShowAbout((prev) => !prev);
       } else if (ev.key === "h" || ev.key === "H") {
         ev.preventDefault();
-        setCleanMode((prev) => !prev);
+        setUiHidden((prev) => !prev);
       } else if (ev.key === " " || ev.code === "Space") {
         ev.preventDefault();
         triggerPulse();
@@ -541,7 +570,7 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
     return () => window.removeEventListener("keydown", onKey);
   }, [triggerPulse, showAbout]);
 
-  // Minimal top-bar controls: Aperture filter + gentle Pulse button
+  // Minimal top-bar controls: Aperture filter + Public redaction toggle + Pulse
   React.useEffect(() => {
     if (!onControls) return;
     onControls(
@@ -568,6 +597,16 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
 
         <button
           type="button"
+          className={`bv-btn${redact ? " on" : ""}`}
+          aria-pressed={redact}
+          onClick={toggleRedact}
+          title="Public mode: hide channel names on hover and in the HUD for safe sharing and screenshots"
+        >
+          Public
+        </button>
+
+        <button
+          type="button"
           className="bv-btn"
           onClick={triggerPulse}
           title="Send a gentle test wave across the threads (Space)"
@@ -577,7 +616,7 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
       </div>,
     );
     return () => onControls(null);
-  }, [onControls, aperture, changeAperture, triggerPulse]);
+  }, [onControls, aperture, redact, changeAperture, toggleRedact, triggerPulse]);
 
   const onPointerMove = React.useCallback(
     (ev: React.PointerEvent<HTMLCanvasElement>) => {
@@ -630,7 +669,7 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
       ) : (
         <>
           {/* Whisper-subtle corner framing hairlines */}
-          <div className={`bv-res-frame${cleanMode ? " is-hidden" : ""}`} aria-hidden="true">
+          <div className={`bv-res-frame${uiHidden ? " is-hidden" : ""}`} aria-hidden="true">
             <span className="bv-res-corner tl" />
             <span className="bv-res-corner tr" />
             <span className="bv-res-corner bl" />
@@ -652,10 +691,11 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
           </div>
 
           {/* Top-Left: Quiet Title + Micro Pulse Wave + Latest Plain-English Spark */}
-          <div className={`bv-res-tl${cleanMode ? " is-hidden" : ""}`} aria-live="off">
+          <div className={`bv-res-tl${uiHidden ? " is-hidden" : ""}`} aria-live="off">
             <div className="bv-res-idbar">
               <span className="bv-res-beacon" />
               <strong>RESONATOR</strong>
+              {redact && <span className="bv-res-public-tag">PUBLIC</span>}
               <svg
                 className="bv-res-wave"
                 viewBox="0 0 112 22"
@@ -680,16 +720,16 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
             )}
           </div>
 
-          {cleanMode && (
+          {uiHidden && (
             <div className="bv-res-clean-restore">
               <button
                 type="button"
                 className="bv-res-pillbtn"
-                onClick={() => setCleanMode(false)}
+                onClick={() => setUiHidden(false)}
                 title="Show interface (H)"
               >
                 <span className="bv-res-kbd">H</span>
-                <span>Show UI</span>
+                <span>Show</span>
               </button>
             </div>
           )}
@@ -697,7 +737,7 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
           {/* Bottom-Left: Minimal 6-Band Whisper Equalizer */}
           {!compact && (
             <div
-              className={`bv-res-bl${cleanMode ? " is-hidden" : ""}`}
+              className={`bv-res-bl${uiHidden ? " is-hidden" : ""}`}
               aria-label="Live activity colors"
             >
               <div className="bv-res-eq">
@@ -728,7 +768,7 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
           )}
 
           {/* Bottom-Right: Quiet Tempo Breath */}
-          <div className={`bv-res-br${cleanMode ? " is-hidden" : ""}`} aria-live="off">
+          <div className={`bv-res-br${uiHidden ? " is-hidden" : ""}`} aria-live="off">
             <span ref={rateNumRef} className="bv-res-rate-num" />
             <span ref={rateUnitRef} className="bv-res-rate-unit">
               quiet
@@ -737,8 +777,8 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
         </>
       )}
 
-      {/* Top-Right: Plain-English About & Clean Art Mode */}
-      <div className={`bv-res-tr${cleanMode && !gpuError ? " is-hidden" : ""}`}>
+      {/* Top-Right: Plain-English About & Hide UI */}
+      <div className={`bv-res-tr${uiHidden && !gpuError ? " is-hidden" : ""}`}>
         <button
           type="button"
           className={`bv-res-pillbtn${showAbout ? " is-active" : ""}`}
@@ -753,11 +793,11 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
           <button
             type="button"
             className="bv-res-pillbtn"
-            onClick={() => setCleanMode(true)}
+            onClick={() => setUiHidden(true)}
             title="Hide UI for clean abstract-art viewing & recording (H)"
           >
             <span className="bv-res-kbd">H</span>
-            <span>Clean</span>
+            <span>Hide</span>
           </button>
         )}
       </div>
@@ -809,7 +849,8 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
                 <div className="bv-about-privacy">
                   <strong>Private stays private:</strong> Private channels and encrypted DMs still
                   shape the violet waves, but their names, authors, and contents are never read or
-                  shown anywhere — including on hover.
+                  shown. Turn on <strong>Public</strong> in the top bar to redact all channel names
+                  on hover too.
                 </div>
               </div>
 

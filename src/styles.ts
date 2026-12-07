@@ -4269,6 +4269,15 @@ const GALLERY_CSS = `
   font-weight: 500;
   color: rgba(244, 248, 255, 0.92);
 }
+.buzz-vizz .bv-res-public-tag {
+  padding: 1px 6px;
+  border-radius: 3px;
+  border: 1px solid rgba(180, 124, 255, 0.36);
+  background: rgba(180, 124, 255, 0.14);
+  font-size: 8.5px;
+  letter-spacing: 0.14em;
+  color: #e4d4ff;
+}
 .buzz-vizz .bv-res-wave {
   width: 112px;
   height: 22px;
@@ -4566,7 +4575,7 @@ const GALLERY_CSS = `
 .buzz-vizz .bv-about-privacy {
   padding: 10px 12px;
   border-radius: 7px;
-  border-left: 2px solid #b47cff;
+  border: 1px solid rgba(180, 124, 255, 0.24);
   background: rgba(180, 124, 255, 0.08);
   font-size: 12px;
   line-height: 1.48;

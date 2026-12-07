@@ -3860,14 +3860,27 @@ describe("xyz.block.buzz-vizz", () => {
         expect(screen.getByRole("group", { name: "Galaxy trace arcs" })).toBeTruthy();
       });
 
-      // Switching to Resonator mounts single clean Resonator controls (no Ferrofluid/Mycelium/palette pickers)
+      // Switching to Resonator mounts single clean Resonator controls (Public redaction + Aperture + Pulse)
       fireEvent.click(screen.getByRole("button", { name: "Resonator" }));
       await waitFor(() => {
         expect(screen.getByRole("group", { name: "Live aperture" })).toBeTruthy();
+        expect(screen.getByRole("button", { name: "Public" })).toBeTruthy();
         expect(screen.getByRole("button", { name: "Pulse" })).toBeTruthy();
         expect(screen.queryByRole("group", { name: "Resonator form" })).toBeNull();
         expect(screen.queryByRole("button", { name: /Ferrofluid/i })).toBeNull();
         expect(screen.queryByRole("button", { name: /Mycelium/i })).toBeNull();
+      });
+
+      // Public redaction button toggles aria-pressed cleanly
+      const pubBtn = screen.getByRole("button", { name: "Public" });
+      expect(pubBtn.getAttribute("aria-pressed")).toBe("false");
+      fireEvent.click(pubBtn);
+      await waitFor(() => {
+        expect(screen.getByRole("button", { name: "Public" }).getAttribute("aria-pressed")).toBe("true");
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Public" }));
+      await waitFor(() => {
+        expect(screen.getByRole("button", { name: "Public" }).getAttribute("aria-pressed")).toBe("false");
       });
 
       // Plain-English About overlay opens and closes cleanly
@@ -4078,6 +4091,9 @@ describe("xyz.block.buzz-vizz", () => {
     );
     expect(msg.lane).toBe("message");
     expect(msg.priority).toBe("hero");
+    expect(msg.label).toContain("#general");
+    expect(msg.publicLabel).toBe("Message");
+    expect(msg.publicLabel).not.toContain("#general");
 
     const artifact = classifyLiveSignal(
       { id: "art1", kind: 45010, pubkey: "b".repeat(64), created_at: 1700000005, tags: [["h", "ch-open"]], content: "" },
