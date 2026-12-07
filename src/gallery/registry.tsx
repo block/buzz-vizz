@@ -147,14 +147,14 @@ export const VIZ_REGISTRY = [
   defineViz({
     id: "resonator",
     title: "Resonator",
-    subtitle: "WebGPU Ferrofluid & OLED glass Mycelium driven by all live events",
+    subtitle: "Living luminous filament field shaped by live activity",
     cadence: "Live stream",
     requires: ["live"],
     requiresHardware: "webgpu",
     thumbnailSpec: {
       motion: "subtle",
       aspectRatio: "1/1",
-      caption: "Unified Apple Metal Resonator toggling live between 3D obsidian ferrofluid and sculpted OLED liquid-black glass Mycelium relief",
+      caption: "Abstract WebGPU field of luminous silver-white threads rippling in real time with community activity",
     },
     Thumbnail: ResonatorThumbnail,
     Component: (props) => <ResonatorVignette {...props} />,

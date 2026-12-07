@@ -880,25 +880,12 @@ export function GalaxyThumbnail({ active, motion }: VizThumbnailProps) {
 
 /**
  * 07 · Resonator — Watch-sized gesture
- * Mimics the unified Resonator viz: 3D obsidian ferrofluid crown & sculpted
- * OLED liquid-glass relief with studio specular rim highlights.
+ * Mimics the Resonator viz: delicate organic luminous filaments and soft
+ * expanding energy ripples on a quiet dark field.
  */
 export function ResonatorThumbnail({ active, motion }: VizThumbnailProps) {
   const pulseA = animClass(motion, "bv-gal-pin-a");
   const pulseB = animClass(motion, "bv-gal-pin-b");
-
-  // 11 sculpted magnetic spikes radiating around the obsidian core
-  const pts: string[] = [];
-  const spikes = 11;
-  for (let i = 0; i < spikes * 2; i++) {
-    const ang = (i / (spikes * 2)) * Math.PI * 2 - Math.PI / 2;
-    const isPeak = i % 2 === 0;
-    const mod = isPeak ? 42 + ((i * 7) % 10) - 4 : 23 + ((i * 3) % 4);
-    const x = (60 + Math.cos(ang) * mod).toFixed(1);
-    const y = (58 + Math.sin(ang) * mod).toFixed(1);
-    pts.push(`${i === 0 ? "M" : "L"}${x},${y}`);
-  }
-  const crownPath = `${pts.join(" ")} Z`;
 
   return (
     <svg
@@ -906,39 +893,40 @@ export function ResonatorThumbnail({ active, motion }: VizThumbnailProps) {
       viewBox="0 0 120 120"
       data-active={active ? "true" : "false"}
       role="img"
-      aria-label="Resonator miniature: sculpted ferrofluid crown and obsidian glass relief"
+      aria-label="Resonator miniature: luminous organic threads and ripples"
     >
-      {/* Subtle studio shadow ellipse */}
-      <ellipse cx="60" cy="105" rx="28" ry="4.5" fill="var(--gal-ink)" fillOpacity="0.14" />
-      {/* Outer Rosensweig magnetic crown */}
-      <path
-        d={crownPath}
-        fill="var(--gal-ink)"
-        fillOpacity="0.88"
-        stroke="var(--gal-ink)"
-        strokeWidth="0.9"
-        strokeLinejoin="round"
-        className={pulseA}
-      />
-      {/* Sculpted specular rim arcs (studio softbox reflections) */}
-      <path
-        d="M42,36 Q60,26 78,38"
-        fill="none"
-        stroke="#ffffff"
-        strokeWidth="1.6"
-        strokeOpacity="0.62"
-        strokeLinecap="round"
-      />
-      <path
-        d="M36,68 Q45,82 62,84"
+      {/* Delicate organic branching filaments */}
+      <g fill="none" stroke="var(--gal-ink)" strokeLinecap="round">
+        <path d="M16,86 C34,68 46,56 62,52 C78,48 92,38 106,24" strokeWidth="1.35" strokeOpacity="0.88" />
+        <path d="M20,38 C38,44 48,54 62,52 C72,50 84,64 102,76" strokeWidth="1.15" strokeOpacity="0.72" />
+        <path d="M36,102 C44,82 54,68 62,52 C68,38 74,24 72,14" strokeWidth="1.0" strokeOpacity="0.62" />
+        <path d="M46,58 C38,68 32,74 18,74" strokeWidth="0.85" strokeOpacity="0.48" />
+        <path d="M76,46 C86,44 96,48 106,56" strokeWidth="0.85" strokeOpacity="0.48" />
+        <path d="M52,32 C58,38 60,44 62,52" strokeWidth="0.8" strokeOpacity="0.44" />
+        <path d="M62,52 C66,68 62,84 74,100" strokeWidth="0.95" strokeOpacity="0.56" />
+      </g>
+      {/* Soft expanding wave ripple */}
+      <circle
+        cx="62"
+        cy="52"
+        r="20"
         fill="none"
         stroke="var(--gal-agent)"
-        strokeWidth="1.4"
-        strokeOpacity="0.72"
-        strokeLinecap="round"
+        strokeWidth="1.15"
+        strokeOpacity="0.55"
+        strokeDasharray="4 4"
         className={pulseB}
       />
-      <circle cx="60" cy="58" r="14" fill="#000000" fillOpacity="0.34" />
+      <circle
+        cx="62"
+        cy="52"
+        r="5.2"
+        fill="var(--gal-ink)"
+        fillOpacity="0.92"
+        className={pulseA}
+      />
+      <circle cx="38" cy="45" r="2.2" fill="var(--gal-ink)" fillOpacity="0.65" />
+      <circle cx="86" cy="64" r="2.2" fill="var(--gal-agent)" fillOpacity="0.75" />
     </svg>
   );
 }

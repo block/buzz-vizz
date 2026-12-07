@@ -1,42 +1,67 @@
-// Apple Metal / WebGPU Living Mycelium engine for Buzz Vizz.
-// 220,000-agent GPU compute Physarum vascular labyrinth rendered in the iconic
-// razor-slender luminous silver-white capillary filigree on pure pitch-black void.
+// Apple Metal / WebGPU Resonator engine for Buzz Vizz.
+// 120,000-agent GPU compute filament field rendered in a single signature
+// luminous silver-white aesthetic on pure pitch-black void, with vein-masked
+// spectral waves driven by live relay activity.
 //
-// Key design invariants:
-//   - Restores the exact silky, razor-slender luminous white/silver organic
-//     labyrinth look with generous pitch-black negative space and smoky capillary
-//     halos.
-//   - Gentle soft-ceiling chemotaxis (raw / (1 + 0.055 * raw * raw)) + subtle
-//     interior explorer renewal keeps the labyrinth in a rich, graceful,
-//     self-sustaining equilibrium indefinitely when calm — never thickening into
-//     foam and never collapsing into two strings.
-//   - Priority-partitioned live relay ingestion: 14 Hero hub/pulse slots dedicated
-//     to Messages (9), Artifacts (45010), Canvas (40100), Reactions (7), User
-//     Status (30315), Add member (9000), System/Profile/Edit, Private/DMs (1059),
-//     and Agent turns (44200 / 30177); Presence (20001) and Typing (20002) are
-//     heavily rate-limited into 2 whisper-subtle ambient slots.
-//   - Hero events travel as vein-masked nerve impulses along the slender filaments
-//     (zero cloudy blobs in the black negative space) while gently steering nearby
-//     agents to sprout and bridge fresh organic capillaries.
+// Performance & visual invariants:
+//   - 60+ FPS silky motion on Retina macOS WKWebView:
+//       * 800x500 simulation grid + 120k compute agents
+//       * Backing canvas capped at 1280x820 aspect-preserving
+//       * dt-scaled agent velocity & decay (consistent across 60Hz & 120Hz)
+//       * Zero GPU readbacks; spatial hover hotspots tracked in O(1) JS
+//   - Zero gravity-knot hairball clumping:
+//       * Tangential orbital currents (+1.38 rad, dist2 floor +0.045, capped
+//         strength <= 1.15) gently braid nearby filaments instead of collapsing
+//         them into tangled white knots.
+//       * Goldilocks peak-preferred trail sensor keeps slender luminous
+//         filaments and dark negative-space chambers in calm equilibrium forever.
+//   - Vein-masked spectral pulses:
+//       * Live events send colored light waves strictly along existing threads
+//         so pitch-black negative space stays completely crisp.
 
-import type { ClassifiedSignal } from "./art-metal-events";
+import type { ClassifiedSignal, SignalLane } from "./art-metal-events";
 
 const GPU_BUF_COPY_DST = 0x08;
 const GPU_BUF_UNIFORM = 0x40;
 const GPU_BUF_STORAGE = 0x80;
 
-export type MyceliumFinish = "silver" | "gilded" | "biolume";
+const MW = 800;
+const MH = 500;
+const MAX_CANVAS_W = 1280;
+const MAX_CANVAS_H = 820;
+const AGENT_COUNT = 120_000;
+const ATTRACTOR_SLOTS = 14; // 0..11 Hero hubs, 12..13 heavily damped ambient breath
+const PULSE_SLOTS = 8;      // Vein-masked spectral ripples traveling along filaments
+const HOTSPOT_SLOTS = 18;   // CPU-side spatial hotspots for soft hover tooltips
+const HOTSPOT_TTL_MS = 28_000;
+const WARMUP_STEPS = 105;   // Opens straight into the mature luminous web
 
-export interface MyceliumOptions {
-  finish?: MyceliumFinish;
+const LANE_HEX: Record<SignalLane, string> = {
+  message: "#f0f4ff",
+  artifact: "#5cc2ff",
+  reaction: "#ff9a44",
+  status: "#ffd678",
+  private: "#b47cff",
+  agent: "#f5be4f",
+  typing: "#5cd8ff",
+  pulse: "#78aaff",
+};
+
+export interface ResonatorHotspot {
+  x: number;
+  y: number;
+  lane: SignalLane;
+  label: string;
+  color: string;
+  isPrivate: boolean;
+  createdAt: number;
+  updatedAt: number;
+  hits: number;
+  /** Remaining visual freshness in (0, 1]. */
+  freshness: number;
+  /** Distance from pointer in aspect-corrected UV units. */
+  distance: number;
 }
-
-const MW = 960;
-const MH = 600;
-const AGENT_COUNT = 220_000;
-const ATTRACTOR_SLOTS = 16; // 0..13 Hero, 14..15 rate-limited Ambient (Presence / Typing)
-const PULSE_SLOTS = 12;     // Vein-masked neural impulses traveling along Hero filaments
-const WARMUP_STEPS = 110;   // Opens straight into the mature luminous labyrinth
 
 const FULLSCREEN_VS = /* wgsl */ `
 struct VSOut {
@@ -56,7 +81,7 @@ struct VSOut {
 }
 `;
 
-const MYC_AGENT_WGSL = /* wgsl */ `
+const FIELD_AGENT_WGSL = /* wgsl */ `
 struct Agent {
   x: f32,
   y: f32,
@@ -64,12 +89,12 @@ struct Agent {
   kind: f32,
 };
 
-struct MParams {
+struct FParams {
   w: f32,
   h: f32,
   time: f32,
   count: f32,
-  finish: f32,
+  dtScale: f32,
   heroEnergy: f32,
   _p1: f32,
   _p2: f32,
@@ -84,7 +109,7 @@ struct Attractor {
 
 @group(0) @binding(0) var<storage, read_write> agents: array<Agent>;
 @group(0) @binding(1) var<storage, read_write> trail: array<vec4<f32>>;
-@group(0) @binding(2) var<uniform> u: MParams;
+@group(0) @binding(2) var<uniform> u: FParams;
 @group(0) @binding(3) var<storage, read> attractors: array<Attractor>;
 
 fn hash(n: u32) -> f32 {
@@ -97,17 +122,15 @@ fn hash(n: u32) -> f32 {
   return f32(x) / 4294967295.0;
 }
 
-// Goldilocks peak-preferred capillary sensor:
-// Peaks cleanly at raw ~ 2.36 (inside the 3.5 trail cap) so razor-slender
-// luminous veins stay crisp while over-packed trunks softly deflect surplus
-// agents into open obsidian voids — holding ~35–45 rich chambers indefinitely
-// instead of coarsening into two strings when calm.
+// Goldilocks peak-preferred sensor: peaks cleanly at raw ~ 2.36 so slender
+// luminous filaments stay razor-crisp while over-packed trunks softly deflect
+// surplus agents into open dark chambers.
 fn sampleTrail(px: f32, py: f32, iw: i32, ih: i32) -> f32 {
   let ix = clamp(i32(px), 0, iw - 1);
   let iy = clamp(i32(py), 0, ih - 1);
   let t = trail[u32(iy * iw + ix)];
   let raw = t.r + t.g + t.b;
-  return raw / (1.0 + 0.18 * raw * raw);
+  return raw / (1.0 + 0.19 * raw * raw);
 }
 
 @compute @workgroup_size(128)
@@ -118,7 +141,7 @@ fn cs_main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let ih = i32(u.h);
   var a = agents[idx];
 
-  let sDist = 11.0;
+  let sDist = 10.0;
   let sAng = 0.48;
   let vF = sampleTrail(a.x + cos(a.ang) * sDist, a.y + sin(a.ang) * sDist, iw, ih);
   let vL = sampleTrail(a.x + cos(a.ang - sAng) * sDist, a.y + sin(a.ang - sAng) * sDist, iw, ih);
@@ -126,90 +149,89 @@ fn cs_main(@builtin(global_invocation_id) gid: vec3<u32>) {
 
   let tickSeed = idx * 1973u + u32(u.time * 1000.0);
   let rnd = hash(tickSeed);
-  let turn = 0.34;
+  let turn = 0.34 * u.dtScale;
   if (vF > vL && vF > vR) {
-    a.ang += (rnd - 0.5) * 0.06;
+    a.ang += (rnd - 0.5) * 0.055 * u.dtScale;
   } else if (vL > vR) {
     a.ang -= turn * (0.7 + 0.45 * rnd);
   } else if (vR > vL) {
     a.ang += turn * (0.7 + 0.45 * rnd);
   } else {
-    a.ang += (rnd - 0.5) * 0.55;
+    a.ang += (rnd - 0.5) * 0.52 * u.dtScale;
   }
 
-  // Gentle continuous interior explorer trickle (~4.5%/s) keeps open black chambers
-  // continuously sprouting slender new capillaries so calm equilibrium stays rich forever
-  if (rnd < 0.00075) {
+  // Gentle interior explorer renewal keeps open dark chambers sprouting fresh slender threads
+  if (rnd < 0.0018 * u.dtScale) {
     let rx = hash(tickSeed ^ 0x9e3779b9u);
     let ry = hash(tickSeed ^ 0x7f4a7c15u);
     let ra = hash(tickSeed ^ 0x517cc1b7u);
-    a.x = 42.0 + rx * (u.w - 84.0);
-    a.y = 32.0 + ry * (u.h - 64.0);
+    let angR = rx * 6.2831853;
+    let radR = sqrt(ry) * 0.88;
+    a.x = u.w * (0.5 + cos(angR) * radR * 0.47);
+    a.y = u.h * (0.5 + sin(angR) * radR * 0.45);
     a.ang = ra * 6.2831853;
   }
 
-  // Gentle orbital pull toward live Hero relay event hubs
+  // Soft tangential orbital current around recent live event hubs:
+  // +1.38 rad (~79 deg) braids filaments smoothly around activity without
+  // ever pulling them radially into dense tangled knots.
   let uv = vec2(a.x / u.w, a.y / u.h);
-  for (var k: u32 = 0u; k < 16u; k = k + 1u) {
+  for (var k: u32 = 0u; k < 14u; k = k + 1u) {
     let at = attractors[k];
     if (at.str <= 0.02) { continue; }
     let d = vec2(at.x - uv.x, at.y - uv.y);
-    let dist2 = dot(d, d) + 0.012;
-    if (dist2 < 0.11) {
-      let swirlAng = atan2(d.y, d.x) + 0.42;
+    let dist2 = dot(d, d) + 0.045;
+    if (dist2 < 0.14) {
+      let swirlAng = atan2(d.y, d.x) + 1.38;
       let diff = atan2(sin(swirlAng - a.ang), cos(swirlAng - a.ang));
-      a.ang += diff * (at.str * 0.014 / dist2) * 0.032;
+      a.ang += diff * min(0.09, (at.str * 0.0065 / dist2)) * u.dtScale;
     }
   }
 
-  let speed = 1.65;
+  let speed = 1.44 * u.dtScale;
   a.x += cos(a.ang) * speed;
   a.y += sin(a.ang) * speed;
 
-  // Smooth organic margin steering keeps the labyrinth gracefully framed on
-  // pitch black with zero straight wall-rail lines or corner spikes
-  let padX = 52.0;
-  let padY = 40.0;
-  var pushX = 0.0;
-  var pushY = 0.0;
-  if (a.x < padX) { pushX = (padX - a.x) / padX; }
-  else if (a.x > u.w - padX) { pushX = -((a.x - (u.w - padX)) / padX); }
-  if (a.y < padY) { pushY = (padY - a.y) / padY; }
-  else if (a.y > u.h - padY) { pushY = -((a.y - (u.h - padY)) / padY); }
-  let pushMag = length(vec2(pushX, pushY));
-  if (pushMag > 0.001) {
-    let inAng = atan2(pushY, pushX);
+  // Smooth super-elliptical organic containment keeps threads floating gracefully
+  // inside the pitch-black frame with zero rectangular wall rails or corner whiskers
+  let nx = (a.x / u.w - 0.5) * 1.92;
+  let ny = (a.y / u.h - 0.5) * 1.96;
+  let edgeMetric = pow(abs(nx), 3.6) + pow(abs(ny), 3.6);
+  if (edgeMetric > 0.68) {
+    let strength = min(0.55, (edgeMetric - 0.68) * 0.46) * u.dtScale;
+    let inAng = atan2(-ny, -nx) + (rnd - 0.5) * 0.42;
     let diff = atan2(sin(inAng - a.ang), cos(inAng - a.ang));
-    a.ang += diff * min(0.55, pushMag * 0.42);
+    a.ang += diff * strength;
   }
-  if (a.x < 18.0 || a.x >= u.w - 18.0 || a.y < 14.0 || a.y >= u.h - 14.0) {
+  if (a.x < 10.0 || a.x >= u.w - 10.0 || a.y < 10.0 || a.y >= u.h - 10.0) {
     let toIn = atan2(u.h * 0.5 - a.y, u.w * 0.5 - a.x);
-    a.ang = toIn + (rnd - 0.5) * 1.1;
-    a.x = clamp(a.x, 20.0, u.w - 20.0);
-    a.y = clamp(a.y, 16.0, u.h - 16.0);
+    a.ang = toIn + (rnd - 0.5) * 1.0;
+    a.x = clamp(a.x, 12.0, u.w - 12.0);
+    a.y = clamp(a.y, 12.0, u.h - 12.0);
   }
   agents[idx] = a;
 
   let ix = clamp(i32(a.x), 0, iw - 1);
   let iy = clamp(i32(a.y), 0, ih - 1);
   let cell = u32(iy * iw + ix);
-  var dep = vec4(0.052, 0.090, 0.128, 0.0); // crisp glacier-silver
+  let depScale = u.dtScale;
+  var dep = vec4(0.062, 0.105, 0.148, 0.0) * depScale; // crisp pearl-silver
   if (a.kind > 0.5 && a.kind < 1.5) {
-    dep = vec4(0.138, 0.090, 0.026, 0.0);   // warm gold-leaf
+    dep = vec4(0.158, 0.105, 0.032, 0.0) * depScale;   // subtle champagne warmth
   } else if (a.kind >= 1.5) {
-    dep = vec4(0.088, 0.046, 0.140, 0.0);   // moonlit amethyst
+    dep = vec4(0.104, 0.056, 0.158, 0.0) * depScale;   // subtle moonlit violet
   }
-  trail[cell] = min(vec4(3.5), trail[cell] + dep);
+  trail[cell] = min(vec4(3.4), trail[cell] + dep);
 }
 `;
 
-const MYC_DIFFUSE_WGSL = /* wgsl */ `
-struct MParams {
+const FIELD_DIFFUSE_WGSL = /* wgsl */ `
+struct FParams {
   w: f32,
   h: f32,
   time: f32,
   count: f32,
-  finish: f32,
+  dtScale: f32,
   heroEnergy: f32,
   _p1: f32,
   _p2: f32,
@@ -222,7 +244,7 @@ struct HeroPulse {
 
 @group(0) @binding(0) var<storage, read> trailIn: array<vec4<f32>>;
 @group(0) @binding(1) var<storage, read_write> trailOut: array<vec4<f32>>;
-@group(0) @binding(2) var<uniform> u: MParams;
+@group(0) @binding(2) var<uniform> u: FParams;
 @group(0) @binding(3) var<storage, read> pulses: array<HeroPulse>;
 
 @compute @workgroup_size(16, 16)
@@ -242,21 +264,20 @@ fn cs_main(@builtin(global_invocation_id) gid: vec3<u32>) {
       sum += trailIn[u32(sy * iw + sx)] * wt;
     }
   }
-  // Slightly crisp evaporation keeps filaments razor-slender with silky dark negative space
-  var val = (sum / 8.0) * 0.934;
+  let evap = pow(0.934, u.dtScale);
+  var val = (sum / 8.0) * evap;
 
-  // Whisper-thin pheromone scent seed at fresh Hero event birth (only 0..20% of its life)
-  // so nearby Physarum filaments naturally branch toward the event without ever creating a blob
+  // Whisper-thin scent seed at fresh event birth so nearby filaments organically bridge
   let uv = vec2((f32(x) + 0.5) / u.w, (f32(y) + 0.5) / u.h);
   let aspect = u.w / u.h;
-  for (var k: u32 = 0u; k < 12u; k = k + 1u) {
+  for (var k: u32 = 0u; k < 8u; k = k + 1u) {
     let p = pulses[k];
-    if (p.colAmp.w <= 0.02 || p.posRad.w > 0.25) { continue; }
+    if (p.colAmp.w <= 0.02 || p.posRad.w > 0.22) { continue; }
     let d = vec2((uv.x - p.posRad.x) * aspect, uv.y - p.posRad.y);
     let dist2 = dot(d, d);
-    if (dist2 < 0.00028) {
-      let seed = exp(-dist2 / 0.000045) * (1.0 - p.posRad.w * 4.0) * p.colAmp.w * 0.075;
-      val = min(vec4(3.5), val + vec4(p.colAmp.rgb * seed, 0.0));
+    if (dist2 < 0.00024) {
+      let seed = exp(-dist2 / 0.000042) * (1.0 - p.posRad.w * 4.5) * p.colAmp.w * 0.055 * u.dtScale;
+      val = min(vec4(3.4), val + vec4(p.colAmp.rgb * seed, 0.0));
     }
   }
 
@@ -264,13 +285,13 @@ fn cs_main(@builtin(global_invocation_id) gid: vec3<u32>) {
 }
 `;
 
-const MYC_RENDER_WGSL = FULLSCREEN_VS + /* wgsl */ `
-struct MParams {
+const FIELD_RENDER_WGSL = FULLSCREEN_VS + /* wgsl */ `
+struct FParams {
   w: f32,
   h: f32,
   time: f32,
   count: f32,
-  finish: f32,
+  dtScale: f32,
   heroEnergy: f32,
   _p1: f32,
   _p2: f32,
@@ -282,7 +303,7 @@ struct HeroPulse {
 };
 
 @group(0) @binding(0) var<storage, read> trail: array<vec4<f32>>;
-@group(0) @binding(1) var<uniform> u: MParams;
+@group(0) @binding(1) var<uniform> u: FParams;
 @group(0) @binding(2) var<storage, read> pulses: array<HeroPulse>;
 
 fn aces(x: vec3<f32>) -> vec3<f32> {
@@ -308,46 +329,30 @@ fn aces(x: vec3<f32>) -> vec3<f32> {
 
   let energy = raw.r + raw.g + raw.b;
   let naturalHue = raw / max(energy, 0.001);
-  var hue = naturalHue;
+  // Signature luminous pearl-silver-white threads with a hint of natural warmth
+  let hue = mix(vec3(0.955, 0.97, 1.0), naturalHue * 1.05, 0.20);
 
-  if (u.finish < 0.5) {
-    // Silver (default): iconic luminous pearl-silver-white capillaries on pure black
-    hue = mix(vec3(0.95, 0.965, 1.0), naturalHue * 1.06, 0.24);
-  } else if (u.finish < 1.5) {
-    // Gilded: delicate glacier-silver, 24k champagne-gold & moonlit amethyst
-    hue = naturalHue * 1.08;
-  } else {
-    // Biolume: deep ocean cyan, ice-silver & pearl capillary glow
-    hue = vec3(
-      naturalHue.g * 0.42 + naturalHue.b * 0.22,
-      naturalHue.b * 0.92 + naturalHue.r * 0.34,
-      naturalHue.r * 0.55 + naturalHue.b * 0.96
-    );
-  }
-
-  // Filmic HDR capillary curve: smoky delicate silver aura around razor-bright ivory cores
+  // Filmic HDR filament curve: smoky delicate silver halo around razor-bright ivory cores
   let mappedE = 1.0 - exp(-energy * 0.44);
   let aura = pow(mappedE, 1.95);
   let core = pow(mappedE, 5.0);
 
-  // Vein-masked Hero nerve impulses: ONLY illuminate existing luminous filaments as
-  // Hero events (Messages, Artifacts, Reactions, Status, Private, Agents) ripple
-  // outward — pitch-black voids stay 100% crisp and untouched (zero cloudy blobs!)
+  // Vein-masked spectral waves: ONLY illuminate existing threads so black space stays pure black
   let aspect = u.w / u.h;
   var pulseGlow = vec3(0.0);
   if (mappedE > 0.03) {
-    for (var k: u32 = 0u; k < 12u; k = k + 1u) {
+    for (var k: u32 = 0u; k < 8u; k = k + 1u) {
       let p = pulses[k];
       let amp = p.colAmp.w;
       if (amp <= 0.005) { continue; }
       let d = vec2((inp.uv.x - p.posRad.x) * aspect, inp.uv.y - p.posRad.y);
       let dist = length(d);
-      let band = exp(-pow((dist - p.posRad.z) / 0.055, 2.0));
-      let hub = exp(-dist * dist / 0.0065) * (1.0 - p.posRad.w * 0.7);
-      let wave = max(band, hub * 0.85);
+      let band = exp(-pow((dist - p.posRad.z) / 0.058, 2.0));
+      let hub = exp(-dist * dist / 0.0068) * (1.0 - p.posRad.w * 0.72);
+      let wave = max(band, hub * 0.80);
       if (wave > 0.01) {
-        let pCol = mix(vec3(1.0, 0.99, 0.96), p.colAmp.rgb * 1.45, 0.72);
-        pulseGlow += pCol * wave * amp * (aura * 1.65 + core * 2.1);
+        let pCol = mix(vec3(1.0, 0.99, 0.96), p.colAmp.rgb * 1.4, 0.68);
+        pulseGlow += pCol * wave * amp * (aura * 1.55 + core * 1.95);
       }
     }
   }
@@ -384,7 +389,19 @@ interface PulseSlot {
   b: number;
 }
 
-export class MyceliumWebGpuEngine {
+interface InternalHotspot {
+  x: number;
+  y: number;
+  lane: SignalLane;
+  label: string;
+  color: string;
+  isPrivate: boolean;
+  createdAt: number;
+  updatedAt: number;
+  hits: number;
+}
+
+export class ResonatorFieldEngine {
   private readonly canvas: HTMLCanvasElement;
   private readonly device: GPUDevice;
   private readonly ctx: GPUCanvasContext;
@@ -409,6 +426,7 @@ export class MyceliumWebGpuEngine {
 
   private readonly attractors: AttractorSlot[] = [];
   private readonly pulses: PulseSlot[] = [];
+  private readonly hotspots: InternalHotspot[] = [];
   private readonly attUpload = new Float32Array(ATTRACTOR_SLOTS * 4);
   private readonly pulseUpload = new Float32Array(PULSE_SLOTS * 8);
   private readonly uniUpload = new Float32Array(8);
@@ -419,7 +437,6 @@ export class MyceliumWebGpuEngine {
   private lastTypingMs = 0;
   private heroEnergy = 0;
   private stepParity = 0;
-  private finish: MyceliumFinish = "silver";
   private width = MW;
   private height = MH;
   private simTime = 0;
@@ -432,16 +449,14 @@ export class MyceliumWebGpuEngine {
     device: GPUDevice,
     ctx: GPUCanvasContext,
     format: GPUTextureFormat,
-    options: MyceliumOptions,
   ) {
     this.canvas = canvas;
     this.device = device;
     this.ctx = ctx;
-    this.finish = options.finish ?? "silver";
 
-    const agentMod = device.createShaderModule({ code: MYC_AGENT_WGSL });
-    const diffMod = device.createShaderModule({ code: MYC_DIFFUSE_WGSL });
-    const renMod = device.createShaderModule({ code: MYC_RENDER_WGSL });
+    const agentMod = device.createShaderModule({ code: FIELD_AGENT_WGSL });
+    const diffMod = device.createShaderModule({ code: FIELD_DIFFUSE_WGSL });
+    const renMod = device.createShaderModule({ code: FIELD_RENDER_WGSL });
 
     this.pAgent = device.createComputePipeline({
       layout: "auto",
@@ -528,26 +543,15 @@ export class MyceliumWebGpuEngine {
       ],
     });
 
-    // Balanced calm resting hubs spread cleanly across the frame
-    const basePts: Array<[number, number, number, number]> = [
-      [0.14, 0.24, 0.36, 0],
-      [0.46, 0.18, 0.38, 1],
-      [0.84, 0.26, 0.36, 0],
-      [0.18, 0.76, 0.36, 2],
-      [0.54, 0.80, 0.38, 1],
-      [0.84, 0.74, 0.36, 2],
-      [0.34, 0.50, 0.34, 0],
-      [0.68, 0.48, 0.34, 1],
-    ];
+    // Start attractors at rest (zero permanent eddies so calm fields hold natural equilibrium)
     for (let i = 0; i < ATTRACTOR_SLOTS; i++) {
-      const p = basePts[i];
       this.attractors.push({
-        x: p ? p[0] : 0.5,
-        y: p ? p[1] : 0.5,
-        str: p ? p[2] : 0,
-        kind: p ? p[3] : 0,
+        x: 0.5,
+        y: 0.5,
+        str: 0,
+        kind: 0,
         hold: 0,
-        isAmbient: i >= 14,
+        isAmbient: i >= 12,
       });
     }
     for (let i = 0; i < PULSE_SLOTS; i++) {
@@ -567,10 +571,7 @@ export class MyceliumWebGpuEngine {
     this.reseed(2026);
   }
 
-  static async create(
-    canvas: HTMLCanvasElement,
-    options: MyceliumOptions = {},
-  ): Promise<MyceliumWebGpuEngine> {
+  static async create(canvas: HTMLCanvasElement): Promise<ResonatorFieldEngine> {
     if (!navigator.gpu) throw new Error("WebGPU unavailable");
     const adapter = await navigator.gpu.requestAdapter({ powerPreference: "high-performance" });
     if (!adapter) throw new Error("No Metal GPU adapter");
@@ -579,18 +580,18 @@ export class MyceliumWebGpuEngine {
     if (!ctx) throw new Error("Could not acquire WebGPU context");
     const format = navigator.gpu.getPreferredCanvasFormat();
     ctx.configure({ device, format, alphaMode: "opaque" });
-    return new MyceliumWebGpuEngine(canvas, device, ctx, format, options);
-  }
-
-  setOptions(next: MyceliumOptions): void {
-    if (next.finish !== undefined) this.finish = next.finish;
+    return new ResonatorFieldEngine(canvas, device, ctx, format);
   }
 
   resize(cssW: number, cssH: number, dpr: number): void {
     if (this.destroyed) return;
     const scale = Math.min(Math.max(dpr || 1, 1), 2);
-    const w = Math.max(320, Math.round(cssW * scale));
-    const h = Math.max(200, Math.round(cssH * scale));
+    let w = Math.max(320, Math.round(cssW * scale));
+    let h = Math.max(200, Math.round(cssH * scale));
+    // Cap backing store at 1280x820 aspect-preserving for locked 60 FPS on Retina displays
+    const clampRatio = Math.min(1, MAX_CANVAS_W / w, MAX_CANVAS_H / h);
+    w = Math.max(320, Math.round(w * clampRatio));
+    h = Math.max(200, Math.round(h * clampRatio));
     if (w !== this.width || h !== this.height || this.canvas.width !== w || this.canvas.height !== h) {
       this.width = w;
       this.height = h;
@@ -609,8 +610,10 @@ export class MyceliumWebGpuEngine {
     const agentsInit = new Float32Array(AGENT_COUNT * 4);
     for (let i = 0; i < AGENT_COUNT; i++) {
       const o = i * 4;
-      agentsInit[o] = (0.045 + rand() * 0.91) * MW;
-      agentsInit[o + 1] = (0.05 + rand() * 0.90) * MH;
+      const angR = rand() * Math.PI * 2;
+      const radR = Math.sqrt(rand()) * 0.86;
+      agentsInit[o] = MW * (0.5 + Math.cos(angR) * radR * 0.48);
+      agentsInit[o + 1] = MH * (0.5 + Math.sin(angR) * radR * 0.46);
       agentsInit[o + 2] = rand() * Math.PI * 2;
       agentsInit[o + 3] = i % 10 < 5 ? 0 : i % 10 < 8 ? 1 : 2;
     }
@@ -623,12 +626,12 @@ export class MyceliumWebGpuEngine {
 
     this.uploadBuffers(0);
     for (let s = 0; s < WARMUP_STEPS; s++) {
-      this.simTime += 0.016;
+      this.simTime += 0.01667;
       this.uniUpload[0] = MW;
       this.uniUpload[1] = MH;
       this.uniUpload[2] = this.simTime;
       this.uniUpload[3] = AGENT_COUNT;
-      this.uniUpload[4] = this.finishCode();
+      this.uniUpload[4] = 1.0;
       this.uniUpload[5] = 0;
       this.uniUpload[6] = 0;
       this.uniUpload[7] = 0;
@@ -654,68 +657,147 @@ export class MyceliumWebGpuEngine {
     }
   }
 
+  private recordHotspot(sig: ClassifiedSignal, sx: number, sy: number, nowWall: number): void {
+    const color = LANE_HEX[sig.lane] ?? "#f0f4ff";
+    // Merge into an existing nearby hotspot of the same label so repeat bursts enrich cleanly
+    for (let i = 0; i < this.hotspots.length; i++) {
+      const h = this.hotspots[i];
+      const dx = h.x - sx;
+      const dy = h.y - sy;
+      if (dx * dx + dy * dy < 0.0085 && h.label === sig.label) {
+        h.x = h.x * 0.7 + sx * 0.3;
+        h.y = h.y * 0.7 + sy * 0.3;
+        h.updatedAt = nowWall;
+        h.hits += 1;
+        return;
+      }
+    }
+    const entry: InternalHotspot = {
+      x: sx,
+      y: sy,
+      lane: sig.lane,
+      label: sig.label,
+      color,
+      isPrivate: sig.isPrivate,
+      createdAt: nowWall,
+      updatedAt: nowWall,
+      hits: 1,
+    };
+    if (this.hotspots.length < HOTSPOT_SLOTS) {
+      this.hotspots.push(entry);
+    } else {
+      // Replace oldest entry
+      let oldestIdx = 0;
+      for (let i = 1; i < this.hotspots.length; i++) {
+        if (this.hotspots[i].updatedAt < this.hotspots[oldestIdx].updatedAt) {
+          oldestIdx = i;
+        }
+      }
+      this.hotspots[oldestIdx] = entry;
+    }
+  }
+
+  /** Pure-JS O(1) lookup for soft spatial hover tooltips (zero GPU readbacks). */
+  getHotspotAt(u: number, v: number, nowWall = Date.now(), maxRadius = 0.135): ResonatorHotspot | null {
+    const aspect = MW / MH;
+    let best: ResonatorHotspot | null = null;
+    let bestScore = Infinity;
+
+    for (let i = 0; i < this.hotspots.length; i++) {
+      const h = this.hotspots[i];
+      const age = nowWall - h.updatedAt;
+      if (age > HOTSPOT_TTL_MS || age < 0) continue;
+      const dx = (u - h.x) * aspect;
+      const dy = v - h.y;
+      const dist = Math.hypot(dx, dy);
+      if (dist > maxRadius) continue;
+      const freshness = Math.max(0.05, 1 - age / HOTSPOT_TTL_MS);
+      // Prefer closer and slightly fresher sparks
+      const score = dist - freshness * 0.018;
+      if (score < bestScore) {
+        bestScore = score;
+        best = {
+          x: h.x,
+          y: h.y,
+          lane: h.lane,
+          label: h.label,
+          color: h.color,
+          isPrivate: h.isPrivate,
+          createdAt: h.createdAt,
+          updatedAt: h.updatedAt,
+          hits: h.hits,
+          freshness,
+          distance: dist,
+        };
+      }
+    }
+    return best;
+  }
+
   injectSignal(sig: ClassifiedSignal): void {
     if (this.destroyed) return;
-    const now = performance.now();
+    const nowPerf = performance.now();
+    const nowWall = Date.now();
     const sx = Math.max(0.11, Math.min(0.89, sig.seedX));
     const sy = Math.max(0.11, Math.min(0.89, sig.seedY));
 
-    // Heavily rate-limit Ambient Presence (20001) & Typing (20002) into dedicated
-    // whisper-quiet slots 14 & 15 so they NEVER dominate Hero activity
+    // Ambient Presence & Typing (open or private): heavily rate-limited into gentle
+    // background breath slots 12 & 13 so they NEVER cause hairball knots
     if (sig.priority === "ambient") {
-      if (sig.lane === "pulse") {
-        if (now - this.lastPresenceMs < 950) return;
-        this.lastPresenceMs = now;
-        const slot = this.attractors[14];
+      if (sig.lane === "pulse" || sig.kind === 20001 || sig.kind === 20003) {
+        if (nowPerf - this.lastPresenceMs < 950) return;
+        this.lastPresenceMs = nowPerf;
+        const slot = this.attractors[12];
         slot.x = sx;
         slot.y = sy;
-        slot.str = Math.min(0.42, Math.max(slot.str, 0.22));
+        slot.str = Math.min(0.32, Math.max(slot.str, 0.18));
         slot.kind = 0;
-        slot.hold = 0.6;
+        slot.hold = 0.5;
       } else {
-        if (now - this.lastTypingMs < 380) return;
-        this.lastTypingMs = now;
-        const slot = this.attractors[15];
+        if (nowPerf - this.lastTypingMs < 420) return;
+        this.lastTypingMs = nowPerf;
+        const slot = this.attractors[13];
         slot.x = sx;
         slot.y = sy;
-        slot.str = Math.min(0.58, Math.max(slot.str, 0.34));
-        slot.kind = 0;
-        slot.hold = 0.8;
+        slot.str = Math.min(0.42, Math.max(slot.str, 0.24));
+        slot.kind = sig.isPrivate ? 2 : 0;
+        slot.hold = 0.65;
+        // Record whisper-soft typing hotspot only when room exists or nearby match
+        this.recordHotspot(sig, sx, sy, nowWall);
       }
       return;
     }
 
-    // HERO EVENTS: Messages (9), Artifacts (45010), Canvas (40100), Reactions (7),
-    // User Status (30315), Add member (9000), System/Profile/Edit, Private/DMs (1059),
-    // Agent turns (44200 / 30177) — drive both sustained organic hub attraction AND
-    // vein-masked bioluminescent nerve impulses traveling cleanly along the filaments!
-    this.heroEnergy = Math.min(1.0, this.heroEnergy + 0.32);
+    // HERO EVENTS: Messages, Artifacts/Canvas, Reactions, Status, Private/DMs, Agent turns
+    this.heroEnergy = Math.min(1.0, this.heroEnergy + 0.28);
+    this.recordHotspot(sig, sx, sy, nowWall);
 
     let chosen: AttractorSlot | null = null;
-    for (let i = 0; i < 14; i++) {
+    for (let i = 0; i < 12; i++) {
       const a = this.attractors[i];
       const dx = a.x - sx;
       const dy = a.y - sy;
-      if (dx * dx + dy * dy < 0.0045) {
+      if (dx * dx + dy * dy < 0.006) {
         chosen = a;
         break;
       }
     }
     if (!chosen) {
       chosen = this.attractors[this.nextHeroAttractor];
-      this.nextHeroAttractor = (this.nextHeroAttractor + 1) % 14;
+      this.nextHeroAttractor = (this.nextHeroAttractor + 1) % 12;
       chosen.x = sx;
       chosen.y = sy;
     }
+    // Gentle capped orbital pull (<= 1.15) braids nearby filaments without clumping
     const boost =
       sig.lane === "artifact" || sig.lane === "agent"
-        ? 2.1
+        ? 0.92
         : sig.lane === "private" || sig.lane === "message"
-          ? 1.9
-          : 1.55;
-    chosen.str = Math.min(2.6, Math.max(chosen.str, 1.05) + boost * 0.52);
+          ? 0.86
+          : 0.74;
+    chosen.str = Math.min(1.15, Math.max(chosen.str, 0.58) + boost * 0.24);
     chosen.kind = sig.lane === "agent" ? 1 : sig.lane === "private" ? 2 : 0;
-    chosen.hold = 2.6;
+    chosen.hold = 1.65;
 
     const p = this.pulses[this.nextPulse];
     this.nextPulse = (this.nextPulse + 1) % PULSE_SLOTS;
@@ -730,15 +812,11 @@ export class MyceliumWebGpuEngine {
             ? 0.34
             : 0.28;
     p.age = 0;
-    p.life = sig.lane === "artifact" || sig.lane === "agent" ? 3.2 : 2.5;
-    p.amp = sig.lane === "reaction" || sig.lane === "status" ? 0.95 : 1.25;
+    p.life = sig.lane === "artifact" || sig.lane === "agent" ? 3.2 : 2.6;
+    p.amp = sig.lane === "reaction" || sig.lane === "status" ? 0.92 : 1.18;
     p.r = sig.r;
     p.g = sig.g;
     p.b = sig.b;
-  }
-
-  private finishCode(): number {
-    return this.finish === "gilded" ? 1 : this.finish === "biolume" ? 2 : 0;
   }
 
   private uploadBuffers(dt: number): void {
@@ -748,8 +826,8 @@ export class MyceliumWebGpuEngine {
         if (a.hold > 0) {
           a.hold = Math.max(0, a.hold - dt);
         } else {
-          const floor = !a.isAmbient && i < 8 ? 0.32 : 0;
-          a.str = floor + (a.str - floor) * Math.exp(-dt * 0.32);
+          a.str *= Math.exp(-dt * 0.55);
+          if (a.str < 0.01) a.str = 0;
         }
       }
       const o = i * 4;
@@ -790,8 +868,9 @@ export class MyceliumWebGpuEngine {
   renderFrame(nowMs: number): void {
     if (this.destroyed) return;
     const t0 = performance.now();
-    const dt = this.lastNow > 0 ? Math.min(0.05, Math.max(0.004, (nowMs - this.lastNow) / 1000)) : 0.016;
+    const dt = this.lastNow > 0 ? Math.min(0.045, Math.max(0.004, (nowMs - this.lastNow) / 1000)) : 0.01667;
     this.lastNow = nowMs;
+    const dtScale = Math.min(1.35, Math.max(0.5, dt / 0.01667));
     this.simTime += dt;
     this.heroEnergy *= Math.exp(-dt * 1.1);
 
@@ -801,7 +880,7 @@ export class MyceliumWebGpuEngine {
     this.uniUpload[1] = MH;
     this.uniUpload[2] = this.simTime;
     this.uniUpload[3] = AGENT_COUNT;
-    this.uniUpload[4] = this.finishCode();
+    this.uniUpload[4] = dtScale;
     this.uniUpload[5] = this.heroEnergy;
     this.uniUpload[6] = 0;
     this.uniUpload[7] = 0;

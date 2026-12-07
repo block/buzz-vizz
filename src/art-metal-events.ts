@@ -197,7 +197,7 @@ export function classifyLiveSignal(
 
   if (priv) {
     lane = "private";
-    priority = e.kind === 20001 || e.kind === 20003 ? "ambient" : "hero";
+    priority = e.kind === 20001 || e.kind === 20002 || e.kind === 20003 ? "ambient" : "hero";
   } else if (ARTIFACT_KINDS.has(e.kind)) {
     lane = "artifact";
     priority = "hero";
@@ -300,15 +300,16 @@ export function classifyLiveSignal(
     energy = 0.20;
   }
 
-  // Strictly privacy-preserving label for corner telemetry
+  // Strictly privacy-preserving human-readable label for hover tooltips & ticker
   let label: string;
   if (priv) {
     if (e.kind === 1059) label = "Encrypted DM";
-    else if (isAgent) label = "Private · Agent";
-    else if (MESSAGE_KINDS.has(e.kind)) label = "Private · Message";
-    else if (ARTIFACT_KINDS.has(e.kind)) label = "Private · Artifact";
-    else if (e.kind === 20002) label = "Private · Typing";
-    else label = "Private signal";
+    else if (e.kind === 20002) label = "Private typing";
+    else if (e.kind === 20001 || e.kind === 20003) label = "Private presence";
+    else if (isAgent) label = "Private agent activity";
+    else if (MESSAGE_KINDS.has(e.kind)) label = "Private message";
+    else if (ARTIFACT_KINDS.has(e.kind)) label = "Private artifact";
+    else label = "Private activity";
   } else {
     const chName = ch ? observer.getChannelName(ch) : null;
     const named = KIND_LABELS[e.kind];
@@ -330,11 +331,11 @@ export function classifyLiveSignal(
             : lane === "reaction"
               ? "Reaction"
               : lane === "status"
-                ? "Status / Membership"
+                ? "Status update"
                 : lane === "agent"
-                  ? "Agent signal"
-                  : `Kind ${e.kind}`;
-    label = chName ? `${kindWord} · #${chName}` : kindWord;
+                  ? "Agent activity"
+                  : "Live activity";
+    label = chName ? `${kindWord} in #${chName}` : kindWord;
   }
 
   return {

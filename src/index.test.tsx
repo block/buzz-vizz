@@ -3860,30 +3860,24 @@ describe("xyz.block.buzz-vizz", () => {
         expect(screen.getByRole("group", { name: "Galaxy trace arcs" })).toBeTruthy();
       });
 
-      // Switching to Resonator mounts the unified Ferrofluid | Mycelium controls cleanly
+      // Switching to Resonator mounts single clean Resonator controls (no Ferrofluid/Mycelium/palette pickers)
       fireEvent.click(screen.getByRole("button", { name: "Resonator" }));
       await waitFor(() => {
-        expect(screen.getByRole("group", { name: "Resonator form" })).toBeTruthy();
-        expect(screen.getByRole("group", { name: "Ferrofluid finish" })).toBeTruthy();
         expect(screen.getByRole("group", { name: "Live aperture" })).toBeTruthy();
         expect(screen.getByRole("button", { name: "Pulse" })).toBeTruthy();
+        expect(screen.queryByRole("group", { name: "Resonator form" })).toBeNull();
+        expect(screen.queryByRole("button", { name: /Ferrofluid/i })).toBeNull();
+        expect(screen.queryByRole("button", { name: /Mycelium/i })).toBeNull();
       });
 
-      // Live toggling inside Resonator switches cleanly to luminous Mycelium labyrinth
-      fireEvent.click(screen.getByRole("button", { name: "Mycelium" }));
+      // Plain-English About overlay opens and closes cleanly
+      fireEvent.click(screen.getByRole("button", { name: /About/i }));
       await waitFor(() => {
-        expect(screen.getByRole("group", { name: "Mycelium palette" })).toBeTruthy();
-        expect(screen.queryByRole("button", { name: "Reseed" })).toBeNull();
-      });
-
-      // Architectural Field Guide overlay opens and closes cleanly
-      fireEvent.click(screen.getByRole("button", { name: /Field Guide/i }));
-      await waitFor(() => {
-        expect(screen.getByRole("dialog", { name: "Resonator Field Guide" })).toBeTruthy();
+        expect(screen.getByRole("dialog", { name: "About Resonator" })).toBeTruthy();
       });
       fireEvent.click(screen.getByRole("button", { name: /Close/i }));
       await waitFor(() => {
-        expect(screen.queryByRole("dialog", { name: "Resonator Field Guide" })).toBeNull();
+        expect(screen.queryByRole("dialog", { name: "About Resonator" })).toBeNull();
       });
     } finally {
       setWebGpuSupportForTest("unknown");
@@ -4145,5 +4139,17 @@ describe("xyz.block.buzz-vizz", () => {
     expect(managedAgent.lane).toBe("agent");
     expect(managedAgent.priority).toBe("hero");
     expect(managedAgent.label).toBe("Managed agent");
+
+    // Private channel typing (kind:20002) must stay ambient (never hero) & strictly anonymous
+    const privTyping = classifyLiveSignal(
+      { id: "pt1", kind: 20002, pubkey: "a".repeat(64), created_at: 1700000012, tags: [["h", "ch-secret"]], content: "" },
+      mockObserver,
+      () => 0.5,
+    );
+    expect(privTyping.lane).toBe("private");
+    expect(privTyping.isPrivate).toBe(true);
+    expect(privTyping.priority).toBe("ambient");
+    expect(privTyping.label).toBe("Private typing");
+    expect(privTyping.label).not.toContain("Secret");
   });
 });
