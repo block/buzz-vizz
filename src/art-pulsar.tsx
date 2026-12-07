@@ -89,15 +89,7 @@ export function PulsarVignette({ observer, compact = false, publicMode, onContro
   const [scale, setScale] = React.useState<PulsarScale>("linear");
   const [relief, setRelief] = React.useState<number>(7.0);
   const [order, setOrder] = React.useState<PulsarOrder>("newest-front");
-  const [localRedact, setLocalRedact] = React.useState<boolean>(() => artPref.get("pulse-redact", "0") === "1");
-  const redact = publicMode ?? localRedact;
-  const toggleRedact = React.useCallback(() => {
-    setLocalRedact((cur) => {
-      const next = !cur;
-      artPref.set("pulse-redact", next ? "1" : "0");
-      return next;
-    });
-  }, []);
+  const redact = publicMode ?? (artPref.get("public-mode", artPref.get("pulse-redact", "0")) === "1");
 
   const [hoverIdx, setHoverIdx] = React.useState<number | null>(null);
   const [hoverSlot, setHoverSlot] = React.useState<number | null>(null);
@@ -896,18 +888,6 @@ export function PulsarVignette({ observer, compact = false, publicMode, onContro
 
         <span className="bv-sub-sep" aria-hidden />
 
-        {publicMode === undefined && (
-          <button
-            type="button"
-            className={`bv-btn${redact ? " on" : ""}`}
-            aria-pressed={redact}
-            onClick={toggleRedact}
-            title="Public mode: pseudonymize channel names and voices for safe sharing and screenshots"
-          >
-            Public
-          </button>
-        )}
-
         <button
           type="button"
           className={`bv-btn${exportState.status === "saved" ? " on" : ""}`}
@@ -934,9 +914,6 @@ export function PulsarVignette({ observer, compact = false, publicMode, onContro
     scale,
     relief,
     order,
-    publicMode,
-    redact,
-    toggleRedact,
     exportState,
     series.days.length,
     handleExportPoster,

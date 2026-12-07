@@ -3067,7 +3067,10 @@ describe("xyz.block.buzz-vizz", () => {
 
     const view = render(React.createElement(Harness));
     await waitFor(() => expect(view.container.textContent).toContain("PULSE"));
-    expect(view.container.textContent).toContain("Public");
+    // Public data toggle lives globally in the Observing dropdown, not in Pulse's subbar
+    expect(
+      Array.from(view.container.querySelectorAll("button")).find((b) => b.textContent?.trim() === "Public"),
+    ).toBeUndefined();
     expect(view.container.textContent).toContain("Week");
     expect(view.container.textContent).toContain("Day");
     expect(view.container.textContent).toContain("Linear");
@@ -3249,7 +3252,7 @@ describe("xyz.block.buzz-vizz", () => {
       navigateToConversation: navigateSpy,
     };
 
-    function Harness() {
+    function Harness({ publicMode = false }: { publicMode?: boolean }) {
       const [controls, setControls] = React.useState<React.ReactNode>(null);
       return React.createElement(
         "div",
@@ -3257,12 +3260,13 @@ describe("xyz.block.buzz-vizz", () => {
         React.createElement("div", { className: "bv-subbar" }, controls),
         React.createElement(PulsarVignette, {
           observer: mockObserver as unknown as import("./observer").RelayObserver,
+          publicMode,
           onControls: setControls,
         }),
       );
     }
 
-    const view = render(React.createElement(Harness));
+    const view = render(React.createElement(Harness, { publicMode: false }));
     try {
       await waitFor(() => expect(view.container.textContent).toContain("3 msgs"));
 
@@ -3326,15 +3330,12 @@ describe("xyz.block.buzz-vizz", () => {
       fireEvent.click(chBar);
       expect(navigateSpy).toHaveBeenCalledWith("ch-design");
 
-      // Public mode pseudonymizes channels and voices, stamps PUBLIC, and disables Buzz navigation
-      const publicBtn = Array.from(view.container.querySelectorAll("button")).find(
-        (b) => b.textContent?.trim() === "Public",
-      ) as HTMLButtonElement;
-      expect(publicBtn).toBeTruthy();
-      expect(publicBtn.getAttribute("aria-pressed")).toBe("false");
-      fireEvent.click(publicBtn);
-      await waitFor(() => expect(publicBtn.getAttribute("aria-pressed")).toBe("true"));
-      expect(view.container.textContent).toContain("Public mode · redacted");
+      // Public mode (driven by Observing dropdown's Public data toggle) pseudonymizes channels & voices, stamps PUBLIC, and disables Buzz navigation
+      expect(
+        Array.from(view.container.querySelectorAll("button")).find((b) => b.textContent?.trim() === "Public"),
+      ).toBeUndefined();
+      view.rerender(React.createElement(Harness, { publicMode: true }));
+      await waitFor(() => expect(view.container.textContent).toContain("Public mode · redacted"));
       expect(view.container.textContent).toContain("PUBLIC");
       expect(view.container.textContent).toContain("#ch-01");
       expect(view.container.textContent).toContain("Agent 01");
@@ -3345,9 +3346,8 @@ describe("xyz.block.buzz-vizz", () => {
       expect(view.container.querySelector("button.bv-pul-hbar-row")).toBeNull();
 
       // Turning Public mode back off restores real names and clickable navigation
-      fireEvent.click(publicBtn);
-      await waitFor(() => expect(publicBtn.getAttribute("aria-pressed")).toBe("false"));
-      expect(view.container.textContent).toContain("#design-lab");
+      view.rerender(React.createElement(Harness, { publicMode: false }));
+      await waitFor(() => expect(view.container.textContent).toContain("#design-lab"));
       expect(view.container.textContent).toContain("Gemini n4h");
       expect(view.container.querySelector("button.bv-pul-hbar-row")).not.toBeNull();
 

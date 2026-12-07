@@ -102,14 +102,16 @@ export function BuzzVizzPage({
     const saved = artPref.get("public-mode", "");
     if (saved === "1") return true;
     if (saved === "0") return false;
-    return artPref.get("trace-redact", "0") === "1";
+    return artPref.get("trace-redact", "0") === "1" || artPref.get("pulse-redact", "0") === "1";
   });
 
   const onTogglePublicMode = React.useCallback(() => {
     setPublicMode((cur) => {
       const next = !cur;
-      artPref.set("public-mode", next ? "1" : "0");
-      artPref.set("trace-redact", next ? "1" : "0");
+      const v = next ? "1" : "0";
+      artPref.set("public-mode", v);
+      artPref.set("trace-redact", v);
+      artPref.set("pulse-redact", v);
       return next;
     });
   }, []);
@@ -712,6 +714,7 @@ export function BuzzVizzPage({
           <GalleryHome
             observerState={observerState}
             compact={compact}
+            publicMode={publicMode}
             cacheState={cacheState}
             vizzes={availableVizzes}
             onOpenViz={openViz}

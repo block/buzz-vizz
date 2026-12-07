@@ -7,6 +7,7 @@ import { useWebGpuSupport } from "../webgpu-support";
 export type GalleryHomeProps = {
   observerState: ObserverState;
   compact?: boolean;
+  publicMode?: boolean;
   cacheState: "idle" | "clearing" | "cleared";
   /** Optional pre-filtered list of supported visualizations. */
   vizzes?: readonly VizDefinition<VizId>[];
@@ -123,6 +124,7 @@ function describeObservation(state: ObserverState): {
 export function GalleryHome({
   observerState,
   compact = false,
+  publicMode = false,
   cacheState,
   vizzes,
   onOpenViz,
@@ -137,7 +139,7 @@ export function GalleryHome({
   const webgpuState = useWebGpuSupport();
   const visibleVizzes = vizzes ?? getSupportedVizzes(webgpuState);
   const obs = describeObservation(observerState);
-  const relayHost = formatRelayHost(observerState.relayUrl);
+  const relayHost = publicMode ? null : formatRelayHost(observerState.relayUrl);
   const canPair =
     observerState.active &&
     (observerState.firehose.status === "unpaired" ||

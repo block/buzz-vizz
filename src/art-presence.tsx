@@ -22,7 +22,13 @@ const PRESENCE_EMPTY: PresenceStats = { online: 0, away: 0, active: 0, humans: 0
 const PRESENCE_POLL_MS = 45_000;
 const perf = () => location.hash.includes("perf");
 
-export function PresenceVignette({ onControls }: { onControls?: (node: ReactNode) => void }) {
+export function PresenceVignette({
+  onControls,
+  publicMode = false,
+}: {
+  onControls?: (node: ReactNode) => void;
+  publicMode?: boolean;
+}) {
   const stage = React.useRef<HTMLDivElement>(null);
   const body = React.useRef<HTMLDivElement>(null);
   const canvas = React.useRef<HTMLCanvasElement>(null);
@@ -33,9 +39,10 @@ export function PresenceVignette({ onControls }: { onControls?: (node: ReactNode
   const relayState = useRelayState();
   const myKey = /pme=([0-9a-f]{64})/.exec(location.hash)?.[1] ?? relayState.pubkey ?? null;
   const [findMe, setFindMe] = React.useState(() => artPref.get("presence-me", "0") === "1");
+  const effectiveFindMe = findMe && !publicMode;
   React.useEffect(() => {
-    sceneRef.current?.setMe(findMe && myKey ? [myKey] : []);
-  }, [findMe, myKey]);
+    sceneRef.current?.setMe(effectiveFindMe && myKey ? [myKey] : []);
+  }, [effectiveFindMe, myKey]);
 
   const [hover, setHover] = React.useState<HoverInfo | null>(null);
   const [grouped, setGrouped] = React.useState(false);
@@ -89,11 +96,12 @@ export function PresenceVignette({ onControls }: { onControls?: (node: ReactNode
   }, []);
 
   const flipMe = React.useCallback(() => {
+    if (publicMode) return;
     setFindMe((v) => {
       artPref.set("presence-me", v ? "0" : "1");
       return !v;
     });
-  }, []);
+  }, [publicMode]);
 
   // Push contextual controls up to the Buzz Vizz top bar.
   React.useEffect(() => {
@@ -123,11 +131,11 @@ export function PresenceVignette({ onControls }: { onControls?: (node: ReactNode
         <span className="bv-bar-sep" aria-hidden />
         <button
           type="button"
-          className={`bv-btn${findMe ? " on" : ""}`}
-          aria-pressed={findMe}
-          disabled={!myKey}
+          className={`bv-btn${effectiveFindMe ? " on" : ""}`}
+          aria-pressed={effectiveFindMe}
+          disabled={!myKey || publicMode}
           onClick={flipMe}
-          title="Mark your own dot in blue (M)"
+          title={publicMode ? "Hidden in Public data mode" : "Mark your own dot in blue (M)"}
         >
           Find me
         </button>
@@ -142,7 +150,7 @@ export function PresenceVignette({ onControls }: { onControls?: (node: ReactNode
         </button>
       </>,
     );
-  }, [onControls, grouped, applyGrouping, findMe, myKey, seq, flipMe, playSeq]);
+  }, [onControls, grouped, applyGrouping, effectiveFindMe, myKey, publicMode, seq, flipMe, playSeq]);
 
   React.useEffect(() => {
     return () => onControls?.(null);
@@ -168,7 +176,7 @@ export function PresenceVignette({ onControls }: { onControls?: (node: ReactNode
     const cv = canvas.current!;
     const scene = new PresenceScene(cv);
     sceneRef.current = scene;
-    if (artPref.get("presence-me", "0") === "1" && myKey) scene.setMe([myKey]);
+    if (!publicMode && artPref.get("presence-me", "0") === "1" && myKey) scene.setMe([myKey]);
 
     const motion = window.matchMedia?.("(prefers-reduced-motion: reduce)");
     const onMotion = () => scene.setReducedMotion(Boolean(motion?.matches));

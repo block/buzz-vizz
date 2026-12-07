@@ -85,7 +85,7 @@ export const VIZ_REGISTRY = [
       caption: "Tilted 3D disc of people with agents floating above on vertical tethers",
     },
     Thumbnail: PresenceThumbnail,
-    Component: ({ onControls }) => <PresenceVignette onControls={onControls} />,
+    Component: ({ onControls, publicMode }) => <PresenceVignette onControls={onControls} publicMode={publicMode} />,
     showLogo: true,
   }),
   defineViz({

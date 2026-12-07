@@ -16757,7 +16757,7 @@ var PRESENCE_EMPTY = {
 };
 var PRESENCE_POLL_MS = 45e3;
 var perf = () => location.hash.includes("perf");
-function PresenceVignette({ onControls }) {
+function PresenceVignette({ onControls, publicMode = false }) {
 	const stage = React.useRef(null);
 	const body = React.useRef(null);
 	const canvas = React.useRef(null);
@@ -16767,9 +16767,10 @@ function PresenceVignette({ onControls }) {
 	const relayState = useRelayState();
 	const myKey = /pme=([0-9a-f]{64})/.exec(location.hash)?.[1] ?? relayState.pubkey ?? null;
 	const [findMe, setFindMe] = React.useState(() => artPref.get("presence-me", "0") === "1");
+	const effectiveFindMe = findMe && !publicMode;
 	React.useEffect(() => {
-		sceneRef.current?.setMe(findMe && myKey ? [myKey] : []);
-	}, [findMe, myKey]);
+		sceneRef.current?.setMe(effectiveFindMe && myKey ? [myKey] : []);
+	}, [effectiveFindMe, myKey]);
 	const [hover, setHover] = React.useState(null);
 	const [grouped, setGrouped] = React.useState(false);
 	const [seq, setSeq] = React.useState(false);
@@ -16817,11 +16818,12 @@ function PresenceVignette({ onControls }) {
 		setGrouped(sc.isGrouped);
 	}, []);
 	const flipMe = React.useCallback(() => {
+		if (publicMode) return;
 		setFindMe((v) => {
 			artPref.set("presence-me", v ? "0" : "1");
 			return !v;
 		});
-	}, []);
+	}, [publicMode]);
 	React.useEffect(() => {
 		if (!onControls) return;
 		onControls(/* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", {
@@ -16845,11 +16847,11 @@ function PresenceVignette({ onControls }) {
 			"aria-hidden": true
 		}), /* @__PURE__ */ React.createElement("button", {
 			type: "button",
-			className: `bv-btn${findMe ? " on" : ""}`,
-			"aria-pressed": findMe,
-			disabled: !myKey,
+			className: `bv-btn${effectiveFindMe ? " on" : ""}`,
+			"aria-pressed": effectiveFindMe,
+			disabled: !myKey || publicMode,
 			onClick: flipMe,
-			title: "Mark your own dot in blue (M)"
+			title: publicMode ? "Hidden in Public data mode" : "Mark your own dot in blue (M)"
 		}, "Find me"), /* @__PURE__ */ React.createElement("button", {
 			type: "button",
 			className: `bv-btn${seq ? " on" : ""}`,
@@ -16861,8 +16863,9 @@ function PresenceVignette({ onControls }) {
 		onControls,
 		grouped,
 		applyGrouping,
-		findMe,
+		effectiveFindMe,
 		myKey,
+		publicMode,
 		seq,
 		flipMe,
 		playSeq
@@ -16892,7 +16895,7 @@ function PresenceVignette({ onControls }) {
 		const el = body.current;
 		const scene = new PresenceScene(canvas.current);
 		sceneRef.current = scene;
-		if (artPref.get("presence-me", "0") === "1" && myKey) scene.setMe([myKey]);
+		if (!publicMode && artPref.get("presence-me", "0") === "1" && myKey) scene.setMe([myKey]);
 		const motion = window.matchMedia?.("(prefers-reduced-motion: reduce)");
 		const onMotion = () => scene.setReducedMotion(Boolean(motion?.matches));
 		onMotion();
@@ -24651,15 +24654,7 @@ function PulsarVignette({ observer, compact = false, publicMode, onControls }) {
 	const [scale, setScale] = React.useState("linear");
 	const [relief, setRelief] = React.useState(7);
 	const [order, setOrder] = React.useState("newest-front");
-	const [localRedact, setLocalRedact] = React.useState(() => artPref.get("pulse-redact", "0") === "1");
-	const redact = publicMode ?? localRedact;
-	const toggleRedact = React.useCallback(() => {
-		setLocalRedact((cur) => {
-			const next = !cur;
-			artPref.set("pulse-redact", next ? "1" : "0");
-			return next;
-		});
-	}, []);
+	const redact = publicMode ?? artPref.get("public-mode", artPref.get("pulse-redact", "0")) === "1";
 	const [hoverIdx, setHoverIdx] = React.useState(null);
 	const [hoverSlot, setHoverSlot] = React.useState(null);
 	const [pinnedIdx, setPinnedIdx] = React.useState(null);
@@ -25324,13 +25319,7 @@ function PulsarVignette({ observer, compact = false, publicMode, onControls }) {
 		}, order === "newest-front" ? "Newest ↓" : "Oldest ↓"), /* @__PURE__ */ React.createElement("span", {
 			className: "bv-sub-sep",
 			"aria-hidden": true
-		}), publicMode === void 0 && /* @__PURE__ */ React.createElement("button", {
-			type: "button",
-			className: `bv-btn${redact ? " on" : ""}`,
-			"aria-pressed": redact,
-			onClick: toggleRedact,
-			title: "Public mode: pseudonymize channel names and voices for safe sharing and screenshots"
-		}, "Public"), /* @__PURE__ */ React.createElement("button", {
+		}), /* @__PURE__ */ React.createElement("button", {
 			type: "button",
 			className: `bv-btn${exportState.status === "saved" ? " on" : ""}`,
 			disabled: exportState.status === "busy" || series.days.length === 0,
@@ -25346,9 +25335,6 @@ function PulsarVignette({ observer, compact = false, publicMode, onControls }) {
 		scale,
 		relief,
 		order,
-		publicMode,
-		redact,
-		toggleRedact,
 		exportState,
 		series.days.length,
 		handleExportPoster
@@ -31206,7 +31192,10 @@ var VIZ_REGISTRY = [
 			caption: "Tilted 3D disc of people with agents floating above on vertical tethers"
 		},
 		Thumbnail: PresenceThumbnail,
-		Component: ({ onControls }) => /* @__PURE__ */ React.createElement(PresenceVignette, { onControls }),
+		Component: ({ onControls, publicMode }) => /* @__PURE__ */ React.createElement(PresenceVignette, {
+			onControls,
+			publicMode
+		}),
 		showLogo: true
 	}),
 	defineViz({
@@ -31338,11 +31327,11 @@ function describeObservation(state) {
 		detail: "Observing active channels via Buzz"
 	};
 }
-function GalleryHome({ observerState, compact = false, cacheState, vizzes, onOpenViz, onStartObserving, onPauseObserving, onPairDirectStream, onUnpairDirectStream, onClearCache, onOpenFullPage, onCloseFullPage }) {
+function GalleryHome({ observerState, compact = false, publicMode = false, cacheState, vizzes, onOpenViz, onStartObserving, onPauseObserving, onPairDirectStream, onUnpairDirectStream, onClearCache, onOpenFullPage, onCloseFullPage }) {
 	const webgpuState = useWebGpuSupport();
 	const visibleVizzes = vizzes ?? getSupportedVizzes(webgpuState);
 	const obs = describeObservation(observerState);
-	const relayHost = formatRelayHost(observerState.relayUrl);
+	const relayHost = publicMode ? null : formatRelayHost(observerState.relayUrl);
 	const canPair = observerState.active && (observerState.firehose.status === "unpaired" || observerState.firehose.status === "offline" || observerState.firehose.status === "error");
 	return /* @__PURE__ */ React.createElement("div", { className: `bv-gal${compact ? " compact" : ""}` }, /* @__PURE__ */ React.createElement("div", { className: "bv-gal-inner" }, /* @__PURE__ */ React.createElement("header", {
 		className: "bv-gal-masthead",
@@ -31459,13 +31448,15 @@ function BuzzVizzPage({ compact = false, initialVizId = null, channelId, channel
 		const saved = artPref.get("public-mode", "");
 		if (saved === "1") return true;
 		if (saved === "0") return false;
-		return artPref.get("trace-redact", "0") === "1";
+		return artPref.get("trace-redact", "0") === "1" || artPref.get("pulse-redact", "0") === "1";
 	});
 	const onTogglePublicMode = React.useCallback(() => {
 		setPublicMode((cur) => {
 			const next = !cur;
-			artPref.set("public-mode", next ? "1" : "0");
-			artPref.set("trace-redact", next ? "1" : "0");
+			const v = next ? "1" : "0";
+			artPref.set("public-mode", v);
+			artPref.set("trace-redact", v);
+			artPref.set("pulse-redact", v);
 			return next;
 		});
 	}, []);
@@ -31836,6 +31827,7 @@ function BuzzVizzPage({ compact = false, initialVizId = null, channelId, channel
 	}, "×"))), /* @__PURE__ */ React.createElement("div", { className: "bv-stage" }, !activeViz ? /* @__PURE__ */ React.createElement(GalleryHome, {
 		observerState,
 		compact,
+		publicMode,
 		cacheState,
 		vizzes: availableVizzes,
 		onOpenViz: openViz,
