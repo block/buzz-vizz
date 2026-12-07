@@ -16,6 +16,7 @@ import type { VizComponentProps } from "./gallery";
 import { BuzzLogo } from "./art-logo";
 import { RelationalTracker, type SignalLane } from "./art-metal-events";
 import { followNeighborhoods, knownNeighborhoodPeople } from "./art-neighborhoods";
+import { ResonatorAudioEngine } from "./art-resonator-audio";
 import {
   ResonatorFieldEngine,
   type ResonatorHotspot,
@@ -123,11 +124,14 @@ function describeHotspotMeta(h: ResonatorHotspot, nowMs: number): string {
 
 export function ResonatorVignette({ observer, compact, onControls }: VizComponentProps) {
   const [showAbout, setShowAbout] = React.useState<boolean>(false);
+  const [soundOn, setSoundOn] = React.useState<boolean>(false);
   const [gpuError, setGpuError] = React.useState<string | null>(null);
 
   const stageRef = React.useRef<HTMLDivElement>(null);
   const canvasRef = React.useRef<HTMLCanvasElement>(null);
   const engineRef = React.useRef<ResonatorFieldEngine | null>(null);
+  const audioRef = React.useRef<ResonatorAudioEngine | null>(null);
+  if (!audioRef.current) audioRef.current = new ResonatorAudioEngine();
   const trackerRef = React.useRef<RelationalTracker | null>(null);
   if (!trackerRef.current) trackerRef.current = new RelationalTracker();
   const rectRef = React.useRef<{ left: number; top: number; width: number; height: number }>({
@@ -317,6 +321,19 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
     };
   }, []);
 
+  // Keep Sound toggle synced with the spatial foley engine and dispose cleanly on unmount
+  React.useEffect(() => {
+    const audio = audioRef.current;
+    if (!audio) return;
+    setSoundOn(audio.enabled);
+    const unsub = audio.subscribe(() => setSoundOn(audio.enabled));
+    return () => {
+      unsub();
+      audio.dispose();
+      audioRef.current = null;
+    };
+  }, []);
+
   // Load community working neighborhoods once per session so regions mirror real clusters
   React.useEffect(() => {
     return followNeighborhoods(() => knownNeighborhoodPeople(), () => {});
@@ -327,6 +344,7 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
     if (!observer) return;
     const unsubscribe = observer.subscribeLive((batch) => {
       const eng = engineRef.current;
+      const audio = audioRef.current;
       const tracker = trackerRef.current;
       const st = statsRef.current;
       const now = Date.now();
@@ -336,6 +354,7 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
         if (!sig) continue;
 
         eng?.injectSignal(sig);
+        audio?.triggerSignal(sig);
 
         st.lastHitAt[sig.lane] = now;
         st.timestamps.push(now);
@@ -407,6 +426,7 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
       }
 
       const ratePerSec = st.timestamps.length / 10;
+      audioRef.current?.setActivity(ratePerSec);
       if (rateNumRef.current) {
         rateNumRef.current.textContent =
           ratePerSec >= 10
@@ -429,7 +449,7 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
     return () => window.clearInterval(timer);
   }, [paintHoverUi]);
 
-  // Scoped keyboard shortcuts: Esc = Close About, ? / I = Toggle About
+  // Scoped keyboard shortcuts: Esc = Close About, ? / I = Toggle About, M = Toggle Sound
   React.useEffect(() => {
     const onKey = (ev: KeyboardEvent) => {
       if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
@@ -443,6 +463,9 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
       if (ev.key === "?" || ev.key === "i" || ev.key === "I") {
         ev.preventDefault();
         setShowAbout((prev) => !prev);
+      } else if (ev.key === "m" || ev.key === "M") {
+        ev.preventDefault();
+        audioRef.current?.toggle();
       }
     };
     window.addEventListener("keydown", onKey);
@@ -593,12 +616,37 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
             </div>
           )}
 
-          {/* Bottom-Right: Quiet Tempo Breath */}
-          <div className="bv-res-br" aria-live="off">
-            <span ref={rateNumRef} className="bv-res-rate-num" />
-            <span ref={rateUnitRef} className="bv-res-rate-unit">
-              quiet
-            </span>
+          {/* Bottom-Right: Minimal Sound Toggle + Quiet Tempo Breath */}
+          <div className="bv-res-br">
+            {audioRef.current?.supported && (
+              <>
+                <button
+                  type="button"
+                  className={`bv-res-sound-btn${soundOn ? " is-on" : ""}`}
+                  onClick={() => audioRef.current?.toggle()}
+                  aria-pressed={soundOn}
+                  title={
+                    soundOn
+                      ? "Mute spatial soundscape (M)"
+                      : "Enable spatial foley soundscape (M)"
+                  }
+                >
+                  <span className="bv-res-sound-bars" aria-hidden="true">
+                    <span className="bv-res-sound-bar" />
+                    <span className="bv-res-sound-bar" />
+                    <span className="bv-res-sound-bar" />
+                  </span>
+                  <span>Sound</span>
+                </button>
+                <span className="bv-res-br-rule" aria-hidden="true" />
+              </>
+            )}
+            <div className="bv-res-tempo" aria-live="off">
+              <span ref={rateNumRef} className="bv-res-rate-num" />
+              <span ref={rateUnitRef} className="bv-res-rate-unit">
+                quiet
+              </span>
+            </div>
           </div>
         </>
       )}
@@ -655,7 +703,10 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
                 <div className="bv-about-notes">
                   <div className="bv-about-note">
                     <span className="bv-about-note-label">Explore</span>
-                    <p>Hover any glowing ripple to reveal what sparked that region.</p>
+                    <p>
+                      Hover any glowing ripple to reveal what sparked that region, or toggle Sound
+                      for a spatial foley soundscape shaped by live events.
+                    </p>
                   </div>
                 </div>
               </div>

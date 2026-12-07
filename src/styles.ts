@@ -4476,17 +4476,97 @@ const GALLERY_CSS = `
   color: #f4f8ff;
 }
 
-/* Bottom-Right: Quiet Tempo Breath */
+/* Bottom-Right: Minimal Sound Toggle + Quiet Tempo Breath */
+@keyframes bvSoundBar {
+  0%, 100% { transform: scaleY(0.32); }
+  50% { transform: scaleY(1); }
+}
 .buzz-vizz .bv-res-br {
   position: absolute;
   right: 24px;
   bottom: 20px;
-  z-index: 4;
+  z-index: 5;
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  pointer-events: none;
+}
+.buzz-vizz .bv-res-sound-btn {
+  pointer-events: auto;
+  appearance: none;
+  border: 0;
+  background: transparent;
+  padding: 6px 2px;
+  margin: -6px -2px;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-family: "SF Mono", ui-monospace, Menlo, monospace;
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: rgba(212, 228, 250, 0.54);
+  text-shadow: 0 1px 10px rgba(0, 0, 0, 0.9);
+  cursor: pointer;
+  transition: color 180ms ease;
+}
+.buzz-vizz .bv-res-sound-btn:hover,
+.buzz-vizz .bv-res-sound-btn:focus-visible {
+  color: rgba(246, 250, 255, 0.94);
+  outline: none;
+}
+.buzz-vizz .bv-res-sound-btn.is-on {
+  color: rgba(242, 248, 255, 0.92);
+}
+.buzz-vizz .bv-res-sound-bars {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 10px;
+}
+.buzz-vizz .bv-res-sound-bar {
+  width: 1.5px;
+  height: 10px;
+  border-radius: 1px;
+  background: currentColor;
+  transform-origin: bottom center;
+  transform: scaleY(0.28);
+  opacity: 0.55;
+  transition: opacity 180ms ease, transform 180ms ease;
+}
+.buzz-vizz .bv-res-sound-bar:nth-child(2) {
+  transform: scaleY(0.42);
+}
+.buzz-vizz .bv-res-sound-btn.is-on .bv-res-sound-bar {
+  opacity: 0.95;
+  box-shadow: 0 0 6px rgba(210, 232, 255, 0.55);
+  animation: bvSoundBar 1.45s ease-in-out infinite;
+}
+.buzz-vizz .bv-res-sound-btn.is-on .bv-res-sound-bar:nth-child(2) {
+  animation-duration: 1.12s;
+  animation-delay: -0.45s;
+}
+.buzz-vizz .bv-res-sound-btn.is-on .bv-res-sound-bar:nth-child(3) {
+  animation-duration: 1.68s;
+  animation-delay: -0.82s;
+}
+.buzz-vizz .bv-res-br-rule {
+  width: 1px;
+  height: 18px;
+  flex: none;
+  background: linear-gradient(
+    180deg,
+    rgba(215, 232, 255, 0.05) 0%,
+    rgba(215, 232, 255, 0.28) 50%,
+    rgba(215, 232, 255, 0.05) 100%
+  );
+}
+.buzz-vizz .bv-res-tempo {
   display: inline-flex;
   align-items: baseline;
   gap: 4px;
   pointer-events: none;
-  transition: opacity 260ms ease, transform 260ms ease;
 }
 .buzz-vizz .bv-res-rate-num {
   font-family: "SF Pro Display", -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;

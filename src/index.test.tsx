@@ -4230,4 +4230,188 @@ describe("xyz.block.buzz-vizz", () => {
     expect(agentSig.lane).toBe("agent");
     expect(agentSig.label).toBe("Agent turn");
   });
+
+  it("synthesizes spatial foley textures, panning bridge sweeps, and breathing room hum in ResonatorAudioEngine", async () => {
+    const { ResonatorAudioEngine, mapFieldToSpace } = await import("./art-resonator-audio");
+
+    // Spatial mapping: left -> negative pan, right -> positive pan, rim -> deeper reverb & air rolloff
+    const center = mapFieldToSpace(0.5, 0.5);
+    const leftRim = mapFieldToSpace(0.1, 0.5);
+    const rightRim = mapFieldToSpace(0.9, 0.5);
+    expect(center.pan).toBeCloseTo(0, 5);
+    expect(leftRim.pan).toBeLessThan(-0.5);
+    expect(rightRim.pan).toBeGreaterThan(0.5);
+    expect(leftRim.wetSend).toBeGreaterThan(center.wetSend);
+    expect(leftRim.airCutoffMul).toBeLessThan(center.airCutoffMul);
+
+    // Mock Web Audio API to exercise the full audio graph lifecycle
+    let oscStarts = 0;
+    let bufStarts = 0;
+    let panRamps = 0;
+    let closed = false;
+
+    const makeParam = (init = 0) => ({
+      value: init,
+      setValueAtTime: vi.fn(),
+      linearRampToValueAtTime: vi.fn(),
+      exponentialRampToValueAtTime: vi.fn(),
+      setTargetAtTime: vi.fn(),
+      cancelScheduledValues: vi.fn(),
+    });
+    const makeNode = () => ({
+      connect: vi.fn(),
+      disconnect: vi.fn(),
+    });
+
+    class MockAudioContext {
+      sampleRate = 48000;
+      currentTime = 1.0;
+      state: AudioContextState = "running";
+      destination = makeNode();
+      onstatechange: (() => void) | null = null;
+      createGain = () => ({ ...makeNode(), gain: makeParam(1) });
+      createBiquadFilter = () => ({
+        ...makeNode(),
+        type: "lowpass",
+        frequency: makeParam(440),
+        Q: makeParam(1),
+        gain: makeParam(0),
+      });
+      createDynamicsCompressor = () => ({
+        ...makeNode(),
+        threshold: makeParam(-18),
+        knee: makeParam(18),
+        ratio: makeParam(3.5),
+        attack: makeParam(0.008),
+        release: makeParam(0.22),
+      });
+      createConvolver = () => ({ ...makeNode(), buffer: null });
+      createStereoPanner = () => {
+        const pan = makeParam(0);
+        pan.linearRampToValueAtTime = vi.fn(() => {
+          panRamps++;
+        });
+        return { ...makeNode(), pan };
+      };
+      createBuffer = (channels: number, length: number, sr: number) => {
+        const data = Array.from({ length: channels }, () => new Float32Array(length));
+        return {
+          duration: length / sr,
+          numberOfChannels: channels,
+          length,
+          sampleRate: sr,
+          getChannelData: (c: number) => data[c],
+        };
+      };
+      createBufferSource = () => ({
+        ...makeNode(),
+        buffer: null,
+        loop: false,
+        start: vi.fn(() => {
+          bufStarts++;
+        }),
+        stop: vi.fn(),
+      });
+      createOscillator = () => ({
+        ...makeNode(),
+        type: "sine",
+        frequency: makeParam(55),
+        start: vi.fn(() => {
+          oscStarts++;
+        }),
+        stop: vi.fn(),
+      });
+      resume = vi.fn(() => {
+        this.state = "running";
+        return Promise.resolve();
+      });
+      suspend = vi.fn(() => {
+        this.state = "suspended";
+        return Promise.resolve();
+      });
+      close = vi.fn(() => {
+        this.state = "closed";
+        closed = true;
+        return Promise.resolve();
+      });
+    }
+
+    const prevAC = window.AudioContext;
+    (window as unknown as { AudioContext: unknown }).AudioContext = MockAudioContext;
+    try {
+      const engine = new ResonatorAudioEngine();
+      expect(engine.supported).toBe(true);
+      expect(engine.enabled).toBe(false);
+
+      engine.enable();
+      expect(engine.enabled).toBe(true);
+      expect(engine.ready).toBe(true);
+      // Room hum bed starts continuous oscillators + stereo air/rumble noise loops
+      expect(oscStarts).toBeGreaterThanOrEqual(5);
+      expect(bufStarts).toBeGreaterThanOrEqual(3);
+
+      const baseOsc = oscStarts;
+      const baseBuf = bufStarts;
+
+      engine.setActivity(6.5);
+      engine.triggerSignal({
+        lane: "message",
+        priority: "hero",
+        kind: 9,
+        r: 0.9,
+        g: 0.94,
+        b: 1,
+        energy: 0.85,
+        seedX: 0.2,
+        seedY: 0.4,
+        dirX: 0,
+        dirY: 0,
+        dirZ: 1,
+        isPrivate: false,
+        isAgent: false,
+        label: "Message",
+        bridges: [
+          {
+            fromX: 0.2,
+            fromY: 0.4,
+            toX: 0.82,
+            toY: 0.62,
+            kind: "reply",
+            r: 0.9,
+            g: 0.94,
+            b: 1,
+            strength: 0.9,
+          },
+        ],
+      });
+      engine.triggerSignal({
+        lane: "agent",
+        priority: "hero",
+        kind: 44200,
+        r: 1,
+        g: 0.8,
+        b: 0.4,
+        energy: 0.8,
+        seedX: 0.78,
+        seedY: 0.35,
+        dirX: 0,
+        dirY: 0,
+        dirZ: 1,
+        isPrivate: false,
+        isAgent: true,
+        label: "Agent turn",
+      });
+
+      expect(oscStarts).toBeGreaterThan(baseOsc);
+      expect(bufStarts).toBeGreaterThan(baseBuf);
+      expect(panRamps).toBeGreaterThanOrEqual(1);
+
+      engine.disable();
+      expect(engine.enabled).toBe(false);
+      engine.dispose();
+      expect(closed).toBe(true);
+    } finally {
+      (window as unknown as { AudioContext: unknown }).AudioContext = prevAC;
+    }
+  });
 });

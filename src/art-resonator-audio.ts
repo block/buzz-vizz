@@ -1,0 +1,1015 @@
+// Spatial, texture-based foley soundscape engine for Resonator.
+// Pure Web Audio API synthesis — zero external samples, zero network, zero
+// musical melodies. Combines:
+//   1. A living, breathing sub-harmonic room hum & stereo silk-air bed that
+//      subtly opens and settles with live relay tempo.
+//   2. True 2D spatialization mapped from each event's community neighborhood
+//      coordinates (x -> stereo pan, radial depth -> air absorption + dark
+//      chamber reverb send).
+//   3. Tactile, non-melodic foley materials distinct to each activity lane
+//      (parchment/felt tap, muffled interior knock, close-mic silk brush,
+//      micro-electrostatic filament crackle, weighted glass-air settling,
+//      tiny water-bead micro-tick).
+//   4. Stereo-panning filament air sweeps synced to causal SignalBridges so
+//      replies, mentions, citations, and agent handoffs glide across the room.
+
+import { RateGate } from "./art-audio";
+import type { BridgeKind, ClassifiedSignal, SignalBridge, SignalLane } from "./art-metal-events";
+
+export interface SpatialCoords {
+  pan: number;
+  depth: number; // 0 = foreground center, 1 = outer rim
+  dryGain: number;
+  wetSend: number;
+  airCutoffMul: number;
+}
+
+/** Map normalized Resonator field coordinates [0, 1]^2 into stereo pan + acoustic depth cues. */
+export function mapFieldToSpace(x: number, y: number): SpatialCoords {
+  const cx = Number.isFinite(x) ? Math.max(0, Math.min(1, x)) : 0.5;
+  const cy = Number.isFinite(y) ? Math.max(0, Math.min(1, y)) : 0.5;
+  const pan = Math.max(-0.88, Math.min(0.88, (cx - 0.5) * 1.65));
+  const radial = Math.hypot(cx - 0.5, cy - 0.5) * 2.0;
+  const depth = Math.max(0, Math.min(1, radial));
+  return {
+    pan,
+    depth,
+    dryGain: 1.0 - depth * 0.28,
+    wetSend: 0.26 + depth * 0.48,
+    airCutoffMul: 1.0 - depth * 0.42,
+  };
+}
+
+function clamp(v: number, lo: number, hi: number): number {
+  return v < lo ? lo : v > hi ? hi : v;
+}
+
+/** Generate a 7-pole Paul Kellet pink noise buffer normalized to [-1, 1]. */
+function createPinkNoiseBuffer(ctx: AudioContext, seconds: number): AudioBuffer {
+  const len = Math.max(1, Math.floor(ctx.sampleRate * seconds));
+  const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+  const out = buf.getChannelData(0);
+  let b0 = 0,
+    b1 = 0,
+    b2 = 0,
+    b3 = 0,
+    b4 = 0,
+    b5 = 0,
+    b6 = 0;
+  let peak = 0.001;
+  for (let i = 0; i < len; i++) {
+    const w = Math.random() * 2 - 1;
+    b0 = 0.99886 * b0 + w * 0.0555179;
+    b1 = 0.99332 * b1 + w * 0.0750759;
+    b2 = 0.96900 * b2 + w * 0.1538520;
+    b3 = 0.86650 * b3 + w * 0.3104856;
+    b4 = 0.55000 * b4 + w * 0.5329522;
+    b5 = -0.7616 * b5 - w * 0.0168980;
+    const sample = b0 + b1 + b2 + b3 + b4 + b5 + b6 + w * 0.5362;
+    b6 = w * 0.115926;
+    out[i] = sample;
+    const a = Math.abs(sample);
+    if (a > peak) peak = a;
+  }
+  const norm = 0.85 / peak;
+  for (let i = 0; i < len; i++) out[i] *= norm;
+  return buf;
+}
+
+/** Generate a warm leaky-integrated brown noise buffer normalized to [-1, 1]. */
+function createBrownNoiseBuffer(ctx: AudioContext, seconds: number): AudioBuffer {
+  const len = Math.max(1, Math.floor(ctx.sampleRate * seconds));
+  const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+  const out = buf.getChannelData(0);
+  let last = 0;
+  let peak = 0.001;
+  for (let i = 0; i < len; i++) {
+    const w = Math.random() * 2 - 1;
+    last = (last + 0.024 * w) * 0.992;
+    out[i] = last;
+    const a = Math.abs(last);
+    if (a > peak) peak = a;
+  }
+  const norm = 0.85 / peak;
+  for (let i = 0; i < len; i++) out[i] *= norm;
+  return buf;
+}
+
+/** Generate a white noise buffer for sharp microscopic transients. */
+function createWhiteNoiseBuffer(ctx: AudioContext, seconds: number): AudioBuffer {
+  const len = Math.max(1, Math.floor(ctx.sampleRate * seconds));
+  const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+  const out = buf.getChannelData(0);
+  for (let i = 0; i < len; i++) out[i] = Math.random() * 2 - 1;
+  return buf;
+}
+
+/**
+ * Synthesize a dark, velvety 2.5-second acoustic chamber impulse response:
+ * - 24 ms pre-delay so dry foley taps stay tactile and crisp
+ * - Asymmetric early reflections for subtle spatial room boundaries
+ * - Warm one-pole damped stereo diffuse tail (zero metallic harshness)
+ */
+function createDarkChamberIR(ctx: AudioContext, seconds = 2.5): AudioBuffer {
+  const sr = ctx.sampleRate;
+  const len = Math.max(1, Math.floor(sr * seconds));
+  const ir = ctx.createBuffer(2, len, sr);
+  const preDelay = Math.floor(sr * 0.024);
+
+  const earlyTapsL = [0.027, 0.039, 0.053, 0.071, 0.089];
+  const earlyTapsR = [0.031, 0.044, 0.061, 0.078, 0.097];
+
+  for (let ch = 0; ch < 2; ch++) {
+    const d = ir.getChannelData(ch);
+    const taps = ch === 0 ? earlyTapsL : earlyTapsR;
+    for (let tIdx = 0; tIdx < taps.length; tIdx++) {
+      const idx = Math.floor(taps[tIdx] * sr);
+      if (idx < len) {
+        const amp = 0.24 * Math.pow(0.74, tIdx) * (tIdx % 2 === 0 ? 1 : -1);
+        d[idx] += amp;
+      }
+    }
+
+    // Damped velvet diffuse tail
+    let lp = 0;
+    const lpAlpha = 0.16; // warm ~1.1-1.3 kHz dark-room rolloff
+    const tailLen = Math.max(1, len - preDelay);
+    for (let i = preDelay; i < len; i++) {
+      const progress = (i - preDelay) / tailLen;
+      const env = Math.pow(1 - progress, 3.1) * Math.min(1, (i - preDelay) / (sr * 0.035));
+      const raw = (Math.random() * 2 - 1) * env;
+      lp += lpAlpha * (raw - lp);
+      d[i] += lp * 0.72;
+    }
+  }
+  return ir;
+}
+
+interface BedNodes {
+  stop: () => void;
+  bedLp: BiquadFilterNode;
+  bedGain: GainNode;
+  airGain: GainNode;
+  airLpL: BiquadFilterNode;
+  airLpR: BiquadFilterNode;
+}
+
+export class ResonatorAudioEngine {
+  private ctx: AudioContext | null = null;
+  private masterGain: GainNode | null = null;
+  private dryBus: GainNode | null = null;
+  private wetBus: GainNode | null = null;
+  private bedBus: GainNode | null = null;
+  private bed: BedNodes | null = null;
+
+  private whiteBuf: AudioBuffer | null = null;
+  private pinkBuf: AudioBuffer | null = null;
+  private brownBuf: AudioBuffer | null = null;
+
+  private eventGate = new RateGate(14, 5, 2, 14);
+  private bridgeGate = new RateGate(2.4, 2, 0, 4);
+
+  private _enabled = false;
+  private _disposed = false;
+  private suspendTimer: ReturnType<typeof setTimeout> | null = null;
+  private subs = new Set<() => void>();
+
+  // Smoothly tracked activity level for HUD meter & room-tone modulation
+  private activityEnergy = 0;
+
+  constructor() {
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", this.onVisibility);
+    }
+  }
+
+  get supported(): boolean {
+    return typeof window !== "undefined" && typeof window.AudioContext === "function";
+  }
+
+  get enabled(): boolean {
+    return this._enabled;
+  }
+
+  get ready(): boolean {
+    return (
+      !this._disposed &&
+      this._enabled &&
+      !!this.ctx &&
+      this.ctx.state === "running" &&
+      (typeof document === "undefined" || !document.hidden)
+    );
+  }
+
+  subscribe(cb: () => void): () => void {
+    this.subs.add(cb);
+    return () => {
+      this.subs.delete(cb);
+    };
+  }
+
+  private emit(): void {
+    this.subs.forEach((cb) => cb());
+  }
+
+  private buildGraph(): void {
+    if (!this.supported) return;
+    const ctx = new AudioContext({ latencyHint: "interactive" });
+    this.ctx = ctx;
+    ctx.onstatechange = () => this.emit();
+
+    this.whiteBuf = createWhiteNoiseBuffer(ctx, 2.0);
+    this.pinkBuf = createPinkNoiseBuffer(ctx, 4.0);
+    this.brownBuf = createBrownNoiseBuffer(ctx, 4.0);
+
+    const dryBus = ctx.createGain();
+    dryBus.gain.value = 0.88;
+
+    const wetBus = ctx.createGain();
+    wetBus.gain.value = 1.0;
+
+    const bedBus = ctx.createGain();
+    bedBus.gain.value = 1.0;
+
+    const convolver = ctx.createConvolver();
+    convolver.buffer = createDarkChamberIR(ctx, 2.5);
+
+    const wetReturn = ctx.createGain();
+    wetReturn.gain.value = 0.46;
+
+    const bedToWet = ctx.createGain();
+    bedToWet.gain.value = 0.14;
+
+    const comp = ctx.createDynamicsCompressor();
+    comp.threshold.value = -18;
+    comp.knee.value = 18;
+    comp.ratio.value = 3.5;
+    comp.attack.value = 0.008;
+    comp.release.value = 0.22;
+
+    // Gentle high-shelf warmth so long ambient listening never fatigues
+    const warmth = ctx.createBiquadFilter();
+    warmth.type = "highshelf";
+    warmth.frequency.value = 6200;
+    warmth.gain.value = -3.0;
+
+    const masterGain = ctx.createGain();
+    masterGain.gain.value = 0;
+
+    dryBus.connect(comp);
+    wetBus.connect(convolver);
+    convolver.connect(wetReturn);
+    wetReturn.connect(comp);
+    bedBus.connect(comp);
+    bedBus.connect(bedToWet);
+    bedToWet.connect(convolver);
+
+    comp.connect(warmth);
+    warmth.connect(masterGain);
+    masterGain.connect(ctx.destination);
+
+    this.dryBus = dryBus;
+    this.wetBus = wetBus;
+    this.bedBus = bedBus;
+    this.masterGain = masterGain;
+
+    this.bed = this.startBed(ctx, bedBus);
+  }
+
+  private startBed(ctx: AudioContext, dest: GainNode): BedNodes {
+    const now = ctx.currentTime;
+    const stoppables: AudioScheduledSourceNode[] = [];
+
+    // 1. Sub-harmonic beating chamber hum (55 Hz foundation + 110 Hz warm laptop-audible
+    //    body + faint 82.4 Hz resonant fifth, beating slowly so it never sounds looped)
+    const bedLp = ctx.createBiquadFilter();
+    bedLp.type = "lowpass";
+    bedLp.frequency.setValueAtTime(165, now);
+    bedLp.Q.setValueAtTime(0.65, now);
+
+    const bedGain = ctx.createGain();
+    bedGain.gain.setValueAtTime(0.56, now);
+
+    const subA = ctx.createOscillator();
+    subA.type = "sine";
+    subA.frequency.setValueAtTime(55.0, now);
+    const subAGain = ctx.createGain();
+    subAGain.gain.setValueAtTime(0.072, now);
+
+    const subB = ctx.createOscillator();
+    subB.type = "sine";
+    subB.frequency.setValueAtTime(55.37, now);
+    const subBGain = ctx.createGain();
+    subBGain.gain.setValueAtTime(0.054, now);
+
+    const bodyA = ctx.createOscillator();
+    bodyA.type = "sine";
+    bodyA.frequency.setValueAtTime(110.0, now);
+    const bodyAGain = ctx.createGain();
+    bodyAGain.gain.setValueAtTime(0.036, now);
+
+    const bodyB = ctx.createOscillator();
+    bodyB.type = "sine";
+    bodyB.frequency.setValueAtTime(110.23, now);
+    const bodyBGain = ctx.createGain();
+    bodyBGain.gain.setValueAtTime(0.028, now);
+
+    const subFifth = ctx.createOscillator();
+    subFifth.type = "triangle";
+    subFifth.frequency.setValueAtTime(82.41, now);
+    const subFifthGain = ctx.createGain();
+    subFifthGain.gain.setValueAtTime(0.022, now);
+
+    // Organic room-floor rumble from filtered brown noise (gives physical analog weight)
+    const rumbleSrc = ctx.createBufferSource();
+    rumbleSrc.buffer = this.brownBuf;
+    rumbleSrc.loop = true;
+    const rumbleLp = ctx.createBiquadFilter();
+    rumbleLp.type = "lowpass";
+    rumbleLp.frequency.setValueAtTime(125, now);
+    rumbleLp.Q.setValueAtTime(0.7, now);
+    const rumbleGain = ctx.createGain();
+    rumbleGain.gain.setValueAtTime(0.085, now);
+
+    // Slow breath LFO on sub-hum amplitude (period ~27 seconds)
+    const breathLfo = ctx.createOscillator();
+    breathLfo.type = "sine";
+    breathLfo.frequency.setValueAtTime(0.037, now);
+    const breathDepth = ctx.createGain();
+    breathDepth.gain.setValueAtTime(0.075, now);
+    breathLfo.connect(breathDepth);
+    breathDepth.connect(bedGain.gain);
+
+    subA.connect(subAGain);
+    subB.connect(subBGain);
+    bodyA.connect(bodyAGain);
+    bodyB.connect(bodyBGain);
+    subFifth.connect(subFifthGain);
+    subAGain.connect(bedLp);
+    subBGain.connect(bedLp);
+    bodyAGain.connect(bedLp);
+    bodyBGain.connect(bedLp);
+    subFifthGain.connect(bedLp);
+    rumbleSrc.connect(rumbleLp);
+    rumbleLp.connect(rumbleGain);
+    rumbleGain.connect(bedLp);
+
+    bedLp.connect(bedGain);
+    bedGain.connect(dest);
+
+    // 2. Wide stereo silk-air bed (uncorrelated pink noise loops drifting slowly in space)
+    const airGain = ctx.createGain();
+    airGain.gain.setValueAtTime(0.028, now);
+    airGain.connect(dest);
+
+    const airSrcL = ctx.createBufferSource();
+    airSrcL.buffer = this.pinkBuf;
+    airSrcL.loop = true;
+    const airLpL = ctx.createBiquadFilter();
+    airLpL.type = "bandpass";
+    airLpL.frequency.setValueAtTime(340, now);
+    airLpL.Q.setValueAtTime(2.1, now);
+    const airPanL = this.createPanner(ctx, -0.74);
+
+    const airSrcR = ctx.createBufferSource();
+    airSrcR.buffer = this.pinkBuf;
+    airSrcR.loop = true;
+    const airLpR = ctx.createBiquadFilter();
+    airLpR.type = "bandpass";
+    airLpR.frequency.setValueAtTime(490, now);
+    airLpR.Q.setValueAtTime(2.1, now);
+    const airPanR = this.createPanner(ctx, 0.74);
+
+    // Mutually prime LFOs gently drifting left/right room air resonances
+    const driftL = ctx.createOscillator();
+    driftL.type = "sine";
+    driftL.frequency.setValueAtTime(0.047, now);
+    const driftLDepth = ctx.createGain();
+    driftLDepth.gain.setValueAtTime(65, now);
+    driftL.connect(driftLDepth);
+    driftLDepth.connect(airLpL.frequency);
+
+    const driftR = ctx.createOscillator();
+    driftR.type = "sine";
+    driftR.frequency.setValueAtTime(0.069, now);
+    const driftRDepth = ctx.createGain();
+    driftRDepth.gain.setValueAtTime(85, now);
+    driftR.connect(driftRDepth);
+    driftRDepth.connect(airLpR.frequency);
+
+    airSrcL.connect(airLpL);
+    airLpL.connect(airPanL);
+    airPanL.connect(airGain);
+
+    airSrcR.connect(airLpR);
+    airLpR.connect(airPanR);
+    airPanR.connect(airGain);
+
+    subA.start(now);
+    subB.start(now);
+    bodyA.start(now);
+    bodyB.start(now);
+    subFifth.start(now);
+    rumbleSrc.start(now, 0.25);
+    breathLfo.start(now);
+    airSrcL.start(now, 0.0);
+    airSrcR.start(now, 1.85);
+    driftL.start(now);
+    driftR.start(now);
+
+    stoppables.push(
+      subA,
+      subB,
+      bodyA,
+      bodyB,
+      subFifth,
+      rumbleSrc,
+      breathLfo,
+      airSrcL,
+      airSrcR,
+      driftL,
+      driftR,
+    );
+
+    return {
+      bedLp,
+      bedGain,
+      airGain,
+      airLpL,
+      airLpR,
+      stop: () => {
+        for (const s of stoppables) {
+          try {
+            s.stop();
+          } catch {
+            // already stopped
+          }
+        }
+      },
+    };
+  }
+
+  private createPanner(ctx: AudioContext, pan: number): AudioNode {
+    if (typeof ctx.createStereoPanner === "function") {
+      const p = ctx.createStereoPanner();
+      p.pan.setValueAtTime(clamp(pan, -1, 1), ctx.currentTime);
+      return p;
+    }
+    return ctx.createGain();
+  }
+
+  enable(): void {
+    if (this._disposed || !this.supported) return;
+    if (!this.ctx || this.ctx.state === "closed") {
+      this.buildGraph();
+    }
+    const ctx = this.ctx;
+    if (!ctx || !this.masterGain) return;
+    if (this.suspendTimer) {
+      clearTimeout(this.suspendTimer);
+      this.suspendTimer = null;
+    }
+    this._enabled = true;
+    const resumed = ctx.resume();
+    const now = ctx.currentTime;
+    this.masterGain.gain.cancelScheduledValues(now);
+    this.masterGain.gain.setTargetAtTime(0.86, now, 0.14);
+    this.emit();
+    void resumed.then(() => this.emit());
+  }
+
+  disable(): void {
+    this._enabled = false;
+    const ctx = this.ctx;
+    if (ctx && this.masterGain) {
+      const now = ctx.currentTime;
+      this.masterGain.gain.cancelScheduledValues(now);
+      this.masterGain.gain.setTargetAtTime(0, now, 0.08);
+      this.suspendTimer = setTimeout(() => {
+        if (!this._enabled && ctx.state === "running") {
+          void ctx.suspend();
+        }
+      }, 360);
+    }
+    this.emit();
+  }
+
+  toggle(): void {
+    if (this._enabled) this.disable();
+    else this.enable();
+  }
+
+  /**
+   * Smoothly modulate the continuous room hum and stereo air bed based on
+   * live relay event rate (called ~8 Hz from the HUD flush loop).
+   */
+  setActivity(ratePerSec: number): void {
+    const norm = clamp(ratePerSec / 14, 0, 1);
+    this.activityEnergy = this.activityEnergy * 0.78 + norm * 0.22;
+    if (!this.ready || !this.ctx || !this.bed) return;
+    const now = this.ctx.currentTime;
+    const e = this.activityEnergy;
+    // Quiet room: 165 Hz warm dark hum; busy stream: opens softly up to ~310 Hz
+    this.bed.bedLp.frequency.setTargetAtTime(165 + e * 145, now, 0.45);
+    this.bed.bedGain.gain.setTargetAtTime(0.56 + e * 0.28, now, 0.45);
+    // Air shimmer inhales subtly when community activity rises
+    this.bed.airGain.gain.setTargetAtTime(0.028 + e * 0.034, now, 0.55);
+    this.bed.airLpL.frequency.setTargetAtTime(340 + e * 180, now, 0.6);
+    this.bed.airLpR.frequency.setTargetAtTime(490 + e * 240, now, 0.6);
+  }
+
+  /**
+   * Trigger a tactile, spatially placed foley texture for a live Resonator event,
+   * plus stereo-panning filament air sweeps for any causal bridges it carries.
+   */
+  triggerSignal(sig: ClassifiedSignal): void {
+    if (!this.ready || !this.ctx || !this.dryBus || !this.wetBus) return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime + 0.004;
+
+    // Presence heartbeats ("pulse") breathe through the continuous room hum rather
+    // than firing discrete foley clicks.
+    if (sig.lane !== "pulse") {
+      const priority = sig.priority === "hero" ? "high" : "low";
+      const dur = this.laneDuration(sig.lane, sig.kind);
+      if (this.eventGate.allow(now, priority, dur)) {
+        const rate = this.eventGate.rate(now);
+        const densityScale = 1 / Math.sqrt(1 + rate * 0.34);
+        const space = mapFieldToSpace(sig.seedX, sig.seedY);
+        const intensity = clamp(0.45 + sig.energy * 0.85, 0.35, 1.3) * densityScale;
+
+        this.playLaneFoley(ctx, now, sig.lane, sig.kind, space, intensity);
+      }
+    }
+
+    if (sig.bridges && sig.bridges.length > 0) {
+      // Trigger at most one spatial panning bridge sweep per event so stereo motion stays legible
+      this.triggerBridge(sig.bridges[0]);
+    }
+  }
+
+  private laneDuration(lane: SignalLane, kind: number): number {
+    switch (lane) {
+      case "artifact":
+        return 0.48;
+      case "status":
+        return 0.32;
+      case "private":
+        return kind === 1059 ? 0.24 : 0.18;
+      case "agent":
+        return 0.16;
+      case "reaction":
+        return 0.07;
+      case "typing":
+        return 0.04;
+      case "message":
+      default:
+        return 0.16;
+    }
+  }
+
+  private routeSpatial(
+    ctx: AudioContext,
+    sourceOut: AudioNode,
+    space: SpatialCoords,
+    wetBoost = 1.0,
+  ): void {
+    if (!this.dryBus || !this.wetBus) return;
+    const panner = this.createPanner(ctx, space.pan);
+    const dry = ctx.createGain();
+    dry.gain.setValueAtTime(space.dryGain, ctx.currentTime);
+    const wet = ctx.createGain();
+    wet.gain.setValueAtTime(clamp(space.wetSend * wetBoost, 0.08, 0.95), ctx.currentTime);
+
+    sourceOut.connect(panner);
+    panner.connect(dry);
+    panner.connect(wet);
+    dry.connect(this.dryBus);
+    wet.connect(this.wetBus);
+  }
+
+  private randomNoiseOffset(buf: AudioBuffer | null, padSec: number): number {
+    if (!buf) return 0;
+    const maxStart = Math.max(0, buf.duration - padSec - 0.05);
+    return Math.random() * maxStart;
+  }
+
+  private playLaneFoley(
+    ctx: AudioContext,
+    t: number,
+    lane: SignalLane,
+    kind: number,
+    space: SpatialCoords,
+    intensity: number,
+  ): void {
+    const jitter = () => 0.88 + Math.random() * 0.24;
+
+    switch (lane) {
+      case "message": {
+        // Soft parchment/felt fingertip tap + damped hollow wood-glass body resonance
+        const out = ctx.createGain();
+        out.gain.setValueAtTime(1, t);
+        this.routeSpatial(ctx, out, space, 1.0);
+
+        // 1) Felt/parchment transient brush
+        if (this.brownBuf) {
+          const src = ctx.createBufferSource();
+          src.buffer = this.brownBuf;
+          const bp = ctx.createBiquadFilter();
+          bp.type = "bandpass";
+          bp.frequency.setValueAtTime(860 * jitter() * space.airCutoffMul, t);
+          bp.Q.setValueAtTime(1.8, t);
+          const env = ctx.createGain();
+          const peak = 0.22 * intensity;
+          env.gain.setValueAtTime(0.0001, t);
+          env.gain.linearRampToValueAtTime(peak, t + 0.004);
+          env.gain.exponentialRampToValueAtTime(0.0001, t + 0.048);
+          src.connect(bp);
+          bp.connect(env);
+          env.connect(out);
+          src.start(t, this.randomNoiseOffset(this.brownBuf, 0.08), 0.065);
+        }
+
+        // 2) Heavily damped low hollow thump (non-melodic pitch drop)
+        const osc = ctx.createOscillator();
+        osc.type = "sine";
+        const baseF = 165 * jitter();
+        osc.frequency.setValueAtTime(baseF, t);
+        osc.frequency.exponentialRampToValueAtTime(baseF * 0.62, t + 0.085);
+        const bodyEnv = ctx.createGain();
+        const bodyPeak = 0.14 * intensity;
+        bodyEnv.gain.setValueAtTime(0.0001, t);
+        bodyEnv.gain.linearRampToValueAtTime(bodyPeak, t + 0.003);
+        bodyEnv.gain.exponentialRampToValueAtTime(0.0001, t + 0.115);
+        osc.connect(bodyEnv);
+        bodyEnv.connect(out);
+        osc.start(t);
+        osc.stop(t + 0.13);
+        break;
+      }
+
+      case "private": {
+        if (kind === 1059) {
+          // Encrypted DM: intimate close-mic silk friction / soft breath whisper
+          if (!this.pinkBuf) break;
+          const out = ctx.createGain();
+          out.gain.setValueAtTime(1, t);
+          const intimateSpace: SpatialCoords = {
+            ...space,
+            pan: space.pan * 0.72,
+            dryGain: Math.min(1, space.dryGain * 1.08),
+            wetSend: space.wetSend * 0.82,
+          };
+          this.routeSpatial(ctx, out, intimateSpace, 1.0);
+
+          const src = ctx.createBufferSource();
+          src.buffer = this.pinkBuf;
+          const bp = ctx.createBiquadFilter();
+          bp.type = "bandpass";
+          const f0 = 1850 * jitter() * space.airCutoffMul;
+          bp.frequency.setValueAtTime(f0 * 0.84, t);
+          bp.frequency.exponentialRampToValueAtTime(f0 * 1.16, t + 0.085);
+          bp.frequency.exponentialRampToValueAtTime(f0 * 0.78, t + 0.22);
+          bp.Q.setValueAtTime(3.2, t);
+
+          const env = ctx.createGain();
+          env.gain.setValueAtTime(0.0001, t);
+          env.gain.linearRampToValueAtTime(0.11 * intensity, t + 0.042);
+          env.gain.exponentialRampToValueAtTime(0.0001, t + 0.22);
+
+          src.connect(bp);
+          bp.connect(env);
+          env.connect(out);
+          src.start(t, this.randomNoiseOffset(this.pinkBuf, 0.25), 0.24);
+          break;
+        }
+
+        // Private channel: distant muffled sub-surface knock (interior, behind frosted glass)
+        const out = ctx.createGain();
+        out.gain.setValueAtTime(1, t);
+        this.routeSpatial(ctx, out, space, 1.38);
+
+        const lp = ctx.createBiquadFilter();
+        lp.type = "lowpass";
+        lp.frequency.setValueAtTime(240 * jitter(), t);
+        lp.Q.setValueAtTime(0.9, t);
+        lp.connect(out);
+
+        const osc = ctx.createOscillator();
+        osc.type = "sine";
+        const f0 = 112 * jitter();
+        osc.frequency.setValueAtTime(f0, t);
+        osc.frequency.exponentialRampToValueAtTime(62, t + 0.075);
+        const env = ctx.createGain();
+        env.gain.setValueAtTime(0.0001, t);
+        env.gain.linearRampToValueAtTime(0.18 * intensity, t + 0.009);
+        env.gain.exponentialRampToValueAtTime(0.0001, t + 0.15);
+        osc.connect(env);
+        env.connect(lp);
+        osc.start(t);
+        osc.stop(t + 0.17);
+
+        if (this.brownBuf) {
+          const n = ctx.createBufferSource();
+          n.buffer = this.brownBuf;
+          const nEnv = ctx.createGain();
+          nEnv.gain.setValueAtTime(0.0001, t);
+          nEnv.gain.linearRampToValueAtTime(0.09 * intensity, t + 0.012);
+          nEnv.gain.exponentialRampToValueAtTime(0.0001, t + 0.095);
+          n.connect(nEnv);
+          nEnv.connect(lp);
+          n.start(t, this.randomNoiseOffset(this.brownBuf, 0.12), 0.11);
+        }
+        break;
+      }
+
+      case "status": {
+        // Soft resonant air exhalation (presence / mood shift)
+        if (!this.pinkBuf) break;
+        const out = ctx.createGain();
+        out.gain.setValueAtTime(1, t);
+        this.routeSpatial(ctx, out, space, 1.28);
+
+        const src = ctx.createBufferSource();
+        src.buffer = this.pinkBuf;
+        const bp = ctx.createBiquadFilter();
+        bp.type = "bandpass";
+        const f0 = 620 * jitter() * space.airCutoffMul;
+        bp.frequency.setValueAtTime(f0 * 0.78, t);
+        bp.frequency.exponentialRampToValueAtTime(f0 * 1.24, t + 0.14);
+        bp.frequency.exponentialRampToValueAtTime(f0 * 0.72, t + 0.32);
+        bp.Q.setValueAtTime(3.8, t);
+
+        const env = ctx.createGain();
+        env.gain.setValueAtTime(0.0001, t);
+        env.gain.linearRampToValueAtTime(0.075 * intensity, t + 0.08);
+        env.gain.exponentialRampToValueAtTime(0.0001, t + 0.32);
+
+        src.connect(bp);
+        bp.connect(env);
+        env.connect(out);
+        src.start(t, this.randomNoiseOffset(this.pinkBuf, 0.36), 0.34);
+        break;
+      }
+
+      case "typing": {
+        // Whisper-quiet distant graphite-on-paper micro-grain
+        if (!this.pinkBuf) break;
+        const out = ctx.createGain();
+        out.gain.setValueAtTime(1, t);
+        this.routeSpatial(ctx, out, space, 0.75);
+
+        const src = ctx.createBufferSource();
+        src.buffer = this.pinkBuf;
+        const bp = ctx.createBiquadFilter();
+        bp.type = "bandpass";
+        bp.frequency.setValueAtTime((1400 + Math.random() * 900) * space.airCutoffMul, t);
+        bp.Q.setValueAtTime(2.6, t);
+
+        const env = ctx.createGain();
+        env.gain.setValueAtTime(0.0001, t);
+        env.gain.linearRampToValueAtTime(0.032 * intensity, t + 0.004);
+        env.gain.exponentialRampToValueAtTime(0.0001, t + 0.032);
+
+        src.connect(bp);
+        bp.connect(env);
+        env.connect(out);
+        src.start(t, this.randomNoiseOffset(this.pinkBuf, 0.05), 0.04);
+        break;
+      }
+
+      case "agent": {
+        // Micro-electrostatic filament crackle / analog relay ticks (2-3 tiny grains)
+        if (!this.whiteBuf) break;
+        const out = ctx.createGain();
+        out.gain.setValueAtTime(1, t);
+        this.routeSpatial(ctx, out, space, 0.92);
+
+        const grains = Math.random() < 0.55 ? 2 : 3;
+        let offset = 0;
+        for (let i = 0; i < grains; i++) {
+          const gt = t + offset;
+          const src = ctx.createBufferSource();
+          src.buffer = this.whiteBuf;
+          const bp = ctx.createBiquadFilter();
+          bp.type = "bandpass";
+          bp.frequency.setValueAtTime((2400 + Math.random() * 2100) * space.airCutoffMul, gt);
+          bp.Q.setValueAtTime(4.8, gt);
+
+          const env = ctx.createGain();
+          const grainPeak = (0.095 - i * 0.016) * intensity;
+          const decay = 0.006 + Math.random() * 0.007;
+          env.gain.setValueAtTime(0.0001, gt);
+          env.gain.linearRampToValueAtTime(Math.max(0.01, grainPeak), gt + 0.0012);
+          env.gain.exponentialRampToValueAtTime(0.0001, gt + decay);
+
+          src.connect(bp);
+          bp.connect(env);
+          env.connect(out);
+          src.start(gt, this.randomNoiseOffset(this.whiteBuf, 0.03), decay + 0.01);
+          offset += 0.019 + Math.random() * 0.028;
+        }
+
+        // Ultra-short damped wire/glass spark resonance (non-pitched micro-ping)
+        const wire = ctx.createOscillator();
+        wire.type = "triangle";
+        const wf = (1280 + Math.random() * 820) * space.airCutoffMul;
+        wire.frequency.setValueAtTime(wf, t);
+        wire.frequency.exponentialRampToValueAtTime(wf * 0.85, t + 0.024);
+        const wEnv = ctx.createGain();
+        wEnv.gain.setValueAtTime(0.0001, t);
+        wEnv.gain.linearRampToValueAtTime(0.022 * intensity, t + 0.0015);
+        wEnv.gain.exponentialRampToValueAtTime(0.0001, t + 0.028);
+        wire.connect(wEnv);
+        wEnv.connect(out);
+        wire.start(t);
+        wire.stop(t + 0.035);
+        break;
+      }
+
+      case "artifact": {
+        // Weighted glass/stone settling + slow blooming resonant air wash
+        const out = ctx.createGain();
+        out.gain.setValueAtTime(1, t);
+        this.routeSpatial(ctx, out, space, 1.3);
+
+        // Low physical settling thump
+        const osc = ctx.createOscillator();
+        osc.type = "sine";
+        osc.frequency.setValueAtTime(104 * jitter(), t);
+        osc.frequency.exponentialRampToValueAtTime(66, t + 0.19);
+        const bEnv = ctx.createGain();
+        bEnv.gain.setValueAtTime(0.0001, t);
+        bEnv.gain.linearRampToValueAtTime(0.16 * intensity, t + 0.014);
+        bEnv.gain.exponentialRampToValueAtTime(0.0001, t + 0.24);
+        osc.connect(bEnv);
+        bEnv.connect(out);
+        osc.start(t);
+        osc.stop(t + 0.26);
+
+        // Blooming filtered air wash
+        if (this.pinkBuf) {
+          const src = ctx.createBufferSource();
+          src.buffer = this.pinkBuf;
+          const bp = ctx.createBiquadFilter();
+          bp.type = "bandpass";
+          const fStart = 480 * jitter() * space.airCutoffMul;
+          bp.frequency.setValueAtTime(fStart, t);
+          bp.frequency.exponentialRampToValueAtTime(fStart * 2.1, t + 0.16);
+          bp.frequency.exponentialRampToValueAtTime(fStart * 1.25, t + 0.45);
+          bp.Q.setValueAtTime(2.8, t);
+
+          const env = ctx.createGain();
+          env.gain.setValueAtTime(0.0001, t);
+          env.gain.linearRampToValueAtTime(0.11 * intensity, t + 0.085);
+          env.gain.exponentialRampToValueAtTime(0.0001, t + 0.46);
+
+          src.connect(bp);
+          bp.connect(env);
+          env.connect(out);
+          src.start(t, this.randomNoiseOffset(this.pinkBuf, 0.5), 0.48);
+        }
+        break;
+      }
+
+      case "reaction": {
+        // Tiny water-bead / ice-crystal micro-tick
+        if (!this.whiteBuf) break;
+        const out = ctx.createGain();
+        out.gain.setValueAtTime(1, t);
+        this.routeSpatial(ctx, out, space, 1.15);
+
+        const src = ctx.createBufferSource();
+        src.buffer = this.whiteBuf;
+        const bp = ctx.createBiquadFilter();
+        bp.type = "bandpass";
+        bp.frequency.setValueAtTime((3100 + Math.random() * 2100) * space.airCutoffMul, t);
+        bp.Q.setValueAtTime(3.6, t);
+
+        const env = ctx.createGain();
+        env.gain.setValueAtTime(0.0001, t);
+        env.gain.linearRampToValueAtTime(0.075 * intensity, t + 0.0015);
+        env.gain.exponentialRampToValueAtTime(0.0001, t + 0.018);
+
+        src.connect(bp);
+        bp.connect(env);
+        env.connect(out);
+        src.start(t, this.randomNoiseOffset(this.whiteBuf, 0.04), 0.025);
+        break;
+      }
+    }
+  }
+
+  /**
+   * Synthesize a spatial panning filament air-sweep synced to a causal bridge
+   * traveling between two community neighborhoods.
+   */
+  triggerBridge(br: SignalBridge): void {
+    if (!this.ready || !this.ctx || !this.dryBus || !this.wetBus || !this.pinkBuf) return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime + 0.01;
+
+    const dist = Math.hypot(br.toX - br.fromX, br.toY - br.fromY);
+    if (dist < 0.06) return;
+
+    const dur = clamp(0.42 + dist * 0.48, 0.45, 0.88);
+    if (!this.bridgeGate.allow(now, "high", dur)) return;
+
+    const pan0 = mapFieldToSpace(br.fromX, br.fromY).pan;
+    const pan1 = mapFieldToSpace(br.toX, br.toY).pan;
+
+    const src = ctx.createBufferSource();
+    src.buffer = this.pinkBuf;
+
+    const bp = ctx.createBiquadFilter();
+    bp.type = "bandpass";
+    const [f0, fPeak, fEnd, q] = this.bridgeFilterProfile(br.kind);
+    bp.frequency.setValueAtTime(f0, now);
+    bp.frequency.exponentialRampToValueAtTime(fPeak, now + dur * 0.45);
+    bp.frequency.exponentialRampToValueAtTime(fEnd, now + dur);
+    bp.Q.setValueAtTime(q, now);
+
+    const env = ctx.createGain();
+    const peak = 0.084 * clamp(br.strength, 0.5, 1.2);
+    env.gain.setValueAtTime(0.0001, now);
+    env.gain.linearRampToValueAtTime(peak, now + Math.min(0.11, dur * 0.25));
+    env.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+
+    const panNode = this.createPanner(ctx, pan0);
+    if ("pan" in panNode) {
+      const sp = panNode as StereoPannerNode;
+      sp.pan.setValueAtTime(pan0, now);
+      sp.pan.linearRampToValueAtTime(pan1, now + dur);
+    }
+
+    const dry = ctx.createGain();
+    dry.gain.setValueAtTime(0.45, now);
+    const wet = ctx.createGain();
+    wet.gain.setValueAtTime(0.72, now);
+
+    src.connect(bp);
+    bp.connect(env);
+    env.connect(panNode);
+    panNode.connect(dry);
+    panNode.connect(wet);
+    dry.connect(this.dryBus);
+    wet.connect(this.wetBus);
+
+    src.start(now, this.randomNoiseOffset(this.pinkBuf, dur + 0.05), dur + 0.04);
+  }
+
+  private bridgeFilterProfile(kind: BridgeKind): [number, number, number, number] {
+    switch (kind) {
+      case "citation":
+        return [520, 1180, 620, 6.2];
+      case "agent-owner":
+        return [680, 1620, 880, 6.8];
+      case "actor":
+        return [240, 480, 290, 4.8];
+      case "mention":
+        return [420, 920, 520, 5.6];
+      case "reply":
+      default:
+        return [360, 780, 460, 5.4];
+    }
+  }
+
+  private onVisibility = (): void => {
+    const ctx = this.ctx;
+    if (!ctx || this._disposed) return;
+    if (document.hidden) {
+      void ctx.suspend();
+    } else if (this._enabled) {
+      void ctx.resume();
+    }
+  };
+
+  dispose(): void {
+    this._disposed = true;
+    this._enabled = false;
+    if (typeof document !== "undefined") {
+      document.removeEventListener("visibilitychange", this.onVisibility);
+    }
+    if (this.suspendTimer) {
+      clearTimeout(this.suspendTimer);
+      this.suspendTimer = null;
+    }
+    if (this.bed) {
+      this.bed.stop();
+      this.bed = null;
+    }
+    const ctx = this.ctx;
+    this.ctx = null;
+    this.masterGain = null;
+    this.dryBus = null;
+    this.wetBus = null;
+    this.bedBus = null;
+    this.whiteBuf = null;
+    this.pinkBuf = null;
+    this.brownBuf = null;
+    if (ctx && ctx.state !== "closed") {
+      void ctx.close();
+    }
+    this.subs.clear();
+  }
+}
