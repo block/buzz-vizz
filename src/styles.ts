@@ -3530,8 +3530,8 @@ const PULSAR_CSS = `
     border-color 220ms ease;
 }
 .buzz-vizz .bv-pul-rail.open {
-  flex: 0 0 336px;
-  width: 336px;
+  flex: 0 0 var(--pul-rail-w, 336px);
+  width: var(--pul-rail-w, 336px);
   border-left-color: var(--pul-border);
   overflow-y: auto;
   overflow-x: hidden;
@@ -3539,10 +3539,13 @@ const PULSAR_CSS = `
   pointer-events: auto;
 }
 .buzz-vizz .bv-pul-rail-inner {
-  width: 336px;
+  width: var(--pul-rail-w, 336px);
   padding: 14px 15px 56px;
   box-sizing: border-box;
   animation: bv-pul-rail-in 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.buzz-vizz .bv-pul-stage.rail-mid .bv-pul-rail-inner {
+  padding: 12px 12px 56px;
 }
 @keyframes bv-pul-rail-in {
   from { opacity: 0; transform: translateX(18px); }

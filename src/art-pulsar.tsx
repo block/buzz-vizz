@@ -375,7 +375,8 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
         ? hoverSlot
         : series.days[hoverIdx].peakSlot
       : null;
-  const canDockRail = !compact && stageWidth >= 880;
+  const canDockRail = stageWidth >= 640;
+  const railWidth = stageWidth >= 900 ? 336 : 304;
   const loadedRowCount = React.useMemo(
     () => series.days.filter((d) => !d.isPending && d.total > 0).length,
     [series.days],
@@ -823,7 +824,11 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
         : "days";
 
   return (
-    <div className={`art-stage bv-pul-stage${canDockRail && isPinned ? " has-rail" : ""}`} ref={wrapRef}>
+    <div
+      className={`art-stage bv-pul-stage${canDockRail && isPinned ? " has-rail" : ""}${stageWidth < 900 ? " rail-mid" : ""}`}
+      style={{ ["--pul-rail-w" as string]: `${railWidth}px` }}
+      ref={wrapRef}
+    >
       <div className="bv-pul-main" ref={mainRef}>
         <canvas
           ref={canvasRef}
@@ -880,7 +885,7 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
           </div>
         </div>
 
-        {/* Floating detail panel on narrow/compact viewports only (shown on click) */}
+        {/* Floating detail panel only on very narrow viewports (< 640px, shown on click) */}
         {!canDockRail && isPinned && pinnedRow && pinnedIdx !== null && pinnedActiveSlot !== null && (
           <PulsarInspector
             row={pinnedRow}
@@ -940,7 +945,7 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
         />
       </div>
 
-      {/* Animated right detail rail on desktop: completely hidden on load/hover, slides in on click */}
+      {/* Animated right detail rail when stage is >= 640px: completely hidden on load/hover, slides in on click */}
       {canDockRail && (
         <div className={`bv-pul-rail${isPinned ? " open" : ""}`} aria-hidden={!isPinned}>
           {isPinned && pinnedRow && pinnedIdx !== null && pinnedActiveSlot !== null && (

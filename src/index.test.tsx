@@ -3296,4 +3296,116 @@ describe("xyz.block.buzz-vizz", () => {
       view.unmount();
     }
   });
+
+  it("docks Pulsar detail panel as a right-hand column in wide side panels (compact=true, stageWidth >= 640)", async () => {
+    const { PulsarVignette } = await import("./art-pulsar");
+    const nowSec = Math.floor(Date.now() / 1000);
+    const todayStart = (() => {
+      const d = new Date(nowSec * 1000);
+      d.setHours(0, 0, 0, 0);
+      return Math.floor(d.getTime() / 1000);
+    })();
+    const mockEvents = [
+      {
+        id: "m1",
+        kind: 9,
+        pubkey: "human-1",
+        created_at: todayStart + 10 * 3600,
+        content: "hi",
+        tags: [["h", "ch-1"]],
+      },
+    ];
+    const mockObserver = {
+      getState: () => ({
+        active: true,
+        relay: { status: "live" as const, channels: 1, events: 1 },
+        firehose: { status: "live" as const, channels: 1, error: null },
+        relayUrl: "wss://relay.example.org",
+      }),
+      subscribeState: () => () => {},
+      start: vi.fn(),
+      pause: vi.fn(),
+      pairDirectStream: vi.fn().mockResolvedValue(undefined),
+      unpairDirectStream: vi.fn().mockResolvedValue(undefined),
+      clearAllCaches: vi.fn().mockResolvedValue(undefined),
+      subscribeLive: () => () => {},
+      queryEvents: vi.fn().mockResolvedValue(mockEvents),
+      queryEventsPaged: vi.fn().mockResolvedValue(mockEvents),
+      pollPresenceForAuthors: vi.fn().mockResolvedValue(0),
+      getProfileSummary: (pk: string) => ({ pubkey: pk, name: "Alice", isAgent: false }),
+      ensureProfiles: vi.fn(),
+      subscribeProfiles: () => () => {},
+      listChannels: () => [],
+      getChannelName: () => "general",
+      getChannelMeta: () => undefined,
+      subscribeChannels: () => () => {},
+      getTypingSnapshot: () => [],
+      subscribeTyping: () => () => {},
+      canNavigate: () => true,
+      navigateToConversation: vi.fn(),
+    };
+
+    const rectSpy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      if (this.classList?.contains("bv-pul-stage")) {
+        return {
+          left: 0,
+          top: 0,
+          right: 720,
+          bottom: 700,
+          width: 720,
+          height: 700,
+          x: 0,
+          y: 0,
+          toJSON: () => ({}),
+        };
+      }
+      return {
+        left: 0,
+        top: 0,
+        right: 416,
+        bottom: 700,
+        width: 416,
+        height: 700,
+        x: 0,
+        y: 0,
+        toJSON: () => ({}),
+      };
+    });
+
+    const view = render(
+      React.createElement(
+        "div",
+        { className: "buzz-vizz bv-compact", tabIndex: -1 },
+        React.createElement(PulsarVignette, {
+          observer: mockObserver as unknown as import("./observer").RelayObserver,
+          compact: true,
+          onControls: () => {},
+        }),
+      ),
+    );
+
+    try {
+      await waitFor(() => expect(view.container.textContent).toContain("1 msgs"));
+      const stage = view.container.querySelector(".bv-pul-stage") as HTMLElement;
+      expect(stage.style.getPropertyValue("--pul-rail-w")).toBe("304px");
+      expect(stage.classList.contains("rail-mid")).toBe(true);
+
+      const rail = view.container.querySelector(".bv-pul-rail") as HTMLElement;
+      expect(rail).not.toBeNull();
+      expect(rail.classList.contains("open")).toBe(false);
+
+      const shell = view.container.firstElementChild as HTMLElement;
+      shell.focus();
+      fireEvent.keyDown(window, { key: "ArrowDown" });
+
+      await waitFor(() => expect(rail.classList.contains("open")).toBe(true));
+      const dockedInspector = rail.querySelector(".bv-pul-inspector.docked");
+      expect(dockedInspector).not.toBeNull();
+    } finally {
+      rectSpy.mockRestore();
+      view.unmount();
+    }
+  });
 });

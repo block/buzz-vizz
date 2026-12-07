@@ -6125,8 +6125,8 @@ var PULSAR_CSS = `
     border-color 220ms ease;
 }
 .buzz-vizz .bv-pul-rail.open {
-  flex: 0 0 336px;
-  width: 336px;
+  flex: 0 0 var(--pul-rail-w, 336px);
+  width: var(--pul-rail-w, 336px);
   border-left-color: var(--pul-border);
   overflow-y: auto;
   overflow-x: hidden;
@@ -6134,10 +6134,13 @@ var PULSAR_CSS = `
   pointer-events: auto;
 }
 .buzz-vizz .bv-pul-rail-inner {
-  width: 336px;
+  width: var(--pul-rail-w, 336px);
   padding: 14px 15px 56px;
   box-sizing: border-box;
   animation: bv-pul-rail-in 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.buzz-vizz .bv-pul-stage.rail-mid .bv-pul-rail-inner {
+  padding: 12px 12px 56px;
 }
 @keyframes bv-pul-rail-in {
   from { opacity: 0; transform: translateX(18px); }
@@ -21934,7 +21937,8 @@ function PulsarVignette({ observer, compact = false, onControls }) {
 	const pinnedActiveSlot = pinnedRow ? pinnedSlot !== null ? pinnedSlot : pinnedRow.peakSlot : null;
 	const canvasFocusIndex = isPinned ? pinnedIdx : hoverIdx;
 	const canvasFocusSlot = isPinned ? pinnedActiveSlot : hoverIdx !== null && series.days[hoverIdx] ? hoverSlot !== null ? hoverSlot : series.days[hoverIdx].peakSlot : null;
-	const canDockRail = !compact && stageWidth >= 880;
+	const canDockRail = stageWidth >= 640;
+	const railWidth = stageWidth >= 900 ? 336 : 304;
 	const loadedRowCount = React.useMemo(() => series.days.filter((d) => !d.isPending && d.total > 0).length, [series.days]);
 	const drawFrame = React.useCallback(() => {
 		const cv = canvasRef.current;
@@ -22303,7 +22307,8 @@ function PulsarVignette({ observer, compact = false, onControls }) {
 	const isEmpty = series.days.length === 0 || series.days.length === 1 && series.summary.totalMessages === 0 && (isLoadingHistory || todayLoading);
 	const unitLabel = grain === "week" ? series.summary.rowCount === 1 ? "week" : "weeks" : series.summary.rowCount === 1 ? "day" : "days";
 	return /* @__PURE__ */ React.createElement("div", {
-		className: `art-stage bv-pul-stage${canDockRail && isPinned ? " has-rail" : ""}`,
+		className: `art-stage bv-pul-stage${canDockRail && isPinned ? " has-rail" : ""}${stageWidth < 900 ? " rail-mid" : ""}`,
+		style: { ["--pul-rail-w"]: `${railWidth}px` },
 		ref: wrapRef
 	}, /* @__PURE__ */ React.createElement("div", {
 		className: "bv-pul-main",
