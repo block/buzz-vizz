@@ -4106,6 +4106,10 @@ describe("xyz.block.buzz-vizz", () => {
     let bufStarts = 0;
     let panRamps = 0;
     let closed = false;
+    let lastContextOpts: AudioContextOptions | undefined;
+    const createdFilters: Array<{ type: string }> = [];
+    const createdLoopBuffers: Float32Array[] = [];
+    let masterGainParam: ReturnType<typeof makeParam> | null = null;
 
     const makeParam = (init = 0) => ({
       value: init,
@@ -4126,14 +4130,33 @@ describe("xyz.block.buzz-vizz", () => {
       state: AudioContextState = "running";
       destination = makeNode();
       onstatechange: (() => void) | null = null;
-      createGain = () => ({ ...makeNode(), gain: makeParam(1) });
-      createBiquadFilter = () => ({
-        ...makeNode(),
-        type: "lowpass",
-        frequency: makeParam(440),
-        Q: makeParam(1),
-        gain: makeParam(0),
-      });
+      constructor(opts?: AudioContextOptions) {
+        lastContextOpts = opts;
+      }
+      createGain = () => {
+        const gain = makeParam(1);
+        const node = {
+          ...makeNode(),
+          gain,
+        };
+        node.connect = vi.fn((dest: unknown) => {
+          if (dest === this.destination) {
+            masterGainParam = gain;
+          }
+        });
+        return node;
+      };
+      createBiquadFilter = () => {
+        const filter = {
+          ...makeNode(),
+          type: "lowpass",
+          frequency: makeParam(440),
+          Q: makeParam(1),
+          gain: makeParam(0),
+        };
+        createdFilters.push(filter);
+        return filter;
+      };
       createDynamicsCompressor = () => ({
         ...makeNode(),
         threshold: makeParam(-18),
@@ -4152,6 +4175,9 @@ describe("xyz.block.buzz-vizz", () => {
       };
       createBuffer = (channels: number, length: number, sr: number) => {
         const data = Array.from({ length: channels }, () => new Float32Array(length));
+        if (channels === 1 && length >= sr * 3.5) {
+          createdLoopBuffers.push(data[0]);
+        }
         return {
           duration: length / sr,
           numberOfChannels: channels,
@@ -4206,6 +4232,20 @@ describe("xyz.block.buzz-vizz", () => {
       expect(engine.enabled).toBe(true);
       expect(engine.audible).toBe(true);
       expect(engine.ready).toBe(true);
+      // Pop-free startup: playback buffer hint, DC-blocking highpass, DC-free loops,
+      // and masterGain pinned at 0 until after resume() + hardware settle cushion.
+      expect(lastContextOpts?.latencyHint).toBe("playback");
+      expect(createdFilters.some((f) => f.type === "highpass")).toBe(true);
+      expect(createdLoopBuffers.length).toBeGreaterThanOrEqual(2);
+      for (const loopBuf of createdLoopBuffers) {
+        let sum = 0;
+        for (let i = 0; i < loopBuf.length; i++) sum += loopBuf[i];
+        expect(Math.abs(sum / loopBuf.length)).toBeLessThan(1e-4);
+      }
+      expect(masterGainParam).not.toBeNull();
+      expect(masterGainParam!.value).toBe(0);
+      expect(masterGainParam!.setTargetAtTime).not.toHaveBeenCalled();
+
       // Room hum bed starts continuous oscillators + stereo air/rumble noise loops
       expect(oscStarts).toBeGreaterThanOrEqual(5);
       expect(bufStarts).toBeGreaterThanOrEqual(3);

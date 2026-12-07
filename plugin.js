@@ -25400,14 +25400,40 @@ function mapFieldToSpace(x, y) {
 function clamp(v, lo, hi) {
 	return v < lo ? lo : v > hi ? hi : v;
 }
-/** Generate a 7-pole Paul Kellet pink noise buffer normalized to [-1, 1]. */
+/**
+* Convert a generated noise array of length `len + xfade` into a click-free,
+* DC-removed, equal-power crossfaded loop of length `len` normalized to [-0.85, 0.85].
+*/
+function finalizeSeamlessLoop(raw, len, xfade, out) {
+	const halfPi = Math.PI * .5;
+	for (let i = 0; i < xfade; i++) {
+		const w = (i + .5) / xfade;
+		out[i] = raw[i] * Math.sin(w * halfPi) + raw[len + i] * Math.cos(w * halfPi);
+	}
+	for (let i = xfade; i < len; i++) out[i] = raw[i];
+	let sum = 0;
+	for (let i = 0; i < len; i++) sum += out[i];
+	const mean = sum / len;
+	let peak = .001;
+	for (let i = 0; i < len; i++) {
+		const v = out[i] - mean;
+		out[i] = v;
+		const a = Math.abs(v);
+		if (a > peak) peak = a;
+	}
+	const norm = .85 / peak;
+	for (let i = 0; i < len; i++) out[i] *= norm;
+}
+/** Generate a seamless, DC-free 7-pole Paul Kellet pink noise loop normalized to [-0.85, 0.85]. */
 function createPinkNoiseBuffer(ctx, seconds) {
 	const len = Math.max(1, Math.floor(ctx.sampleRate * seconds));
+	const xfade = Math.min(Math.floor(ctx.sampleRate * .12), Math.floor(len / 4));
+	const total = len + xfade;
+	const raw = new Float32Array(total);
 	const buf = ctx.createBuffer(1, len, ctx.sampleRate);
 	const out = buf.getChannelData(0);
 	let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
-	let peak = .001;
-	for (let i = 0; i < len; i++) {
+	for (let i = 0; i < 1024; i++) {
 		const w = Math.random() * 2 - 1;
 		b0 = .99886 * b0 + w * .0555179;
 		b1 = .99332 * b1 + w * .0750759;
@@ -25415,32 +25441,38 @@ function createPinkNoiseBuffer(ctx, seconds) {
 		b3 = .8665 * b3 + w * .3104856;
 		b4 = .55 * b4 + w * .5329522;
 		b5 = -.7616 * b5 - w * .016898;
-		const sample = b0 + b1 + b2 + b3 + b4 + b5 + b6 + w * .5362;
 		b6 = w * .115926;
-		out[i] = sample;
-		const a = Math.abs(sample);
-		if (a > peak) peak = a;
 	}
-	const norm = .85 / peak;
-	for (let i = 0; i < len; i++) out[i] *= norm;
+	for (let i = 0; i < total; i++) {
+		const w = Math.random() * 2 - 1;
+		b0 = .99886 * b0 + w * .0555179;
+		b1 = .99332 * b1 + w * .0750759;
+		b2 = .969 * b2 + w * .153852;
+		b3 = .8665 * b3 + w * .3104856;
+		b4 = .55 * b4 + w * .5329522;
+		b5 = -.7616 * b5 - w * .016898;
+		raw[i] = b0 + b1 + b2 + b3 + b4 + b5 + b6 + w * .5362;
+		b6 = w * .115926;
+	}
+	finalizeSeamlessLoop(raw, len, xfade, out);
 	return buf;
 }
-/** Generate a warm leaky-integrated brown noise buffer normalized to [-1, 1]. */
+/** Generate a seamless, DC-free leaky-integrated brown noise loop normalized to [-0.85, 0.85]. */
 function createBrownNoiseBuffer(ctx, seconds) {
 	const len = Math.max(1, Math.floor(ctx.sampleRate * seconds));
+	const xfade = Math.min(Math.floor(ctx.sampleRate * .12), Math.floor(len / 4));
+	const total = len + xfade;
+	const raw = new Float32Array(total);
 	const buf = ctx.createBuffer(1, len, ctx.sampleRate);
 	const out = buf.getChannelData(0);
 	let last = 0;
-	let peak = .001;
-	for (let i = 0; i < len; i++) {
+	for (let i = 0; i < 1024; i++) last = (last + .024 * (Math.random() * 2 - 1)) * .992;
+	for (let i = 0; i < total; i++) {
 		const w = Math.random() * 2 - 1;
 		last = (last + .024 * w) * .992;
-		out[i] = last;
-		const a = Math.abs(last);
-		if (a > peak) peak = a;
+		raw[i] = last;
 	}
-	const norm = .85 / peak;
-	for (let i = 0; i < len; i++) out[i] *= norm;
+	finalizeSeamlessLoop(raw, len, xfade, out);
 	return buf;
 }
 /** Generate a white noise buffer for sharp microscopic transients. */
@@ -25496,6 +25528,10 @@ function createDarkChamberIR(ctx, seconds = 2.5) {
 			lp += lpAlpha * (raw - lp);
 			d[i] += lp * .72;
 		}
+		let sum = 0;
+		for (let i = preDelay; i < len; i++) sum += d[i];
+		const mean = sum / tailLen;
+		for (let i = preDelay; i < len; i++) d[i] -= mean;
 	}
 	return ir;
 }
@@ -25514,6 +25550,9 @@ var ResonatorAudioEngine = class {
 	_enabled = false;
 	_paused = false;
 	_disposed = false;
+	hasFadedIn = false;
+	bedOpened = false;
+	fadeTimer = null;
 	suspendTimer = null;
 	unlockCleanup = null;
 	subs = /* @__PURE__ */ new Set();
@@ -25549,8 +25588,10 @@ var ResonatorAudioEngine = class {
 	}
 	buildGraph() {
 		if (!this.supported) return;
-		const ctx = new AudioContext({ latencyHint: "interactive" });
+		const ctx = new AudioContext({ latencyHint: "playback" });
 		this.ctx = ctx;
+		this.hasFadedIn = false;
+		this.bedOpened = false;
 		ctx.onstatechange = () => this.emit();
 		this.whiteBuf = createWhiteNoiseBuffer(ctx, 2);
 		this.pinkBuf = createPinkNoiseBuffer(ctx, 4);
@@ -25560,7 +25601,8 @@ var ResonatorAudioEngine = class {
 		const wetBus = ctx.createGain();
 		wetBus.gain.value = 1;
 		const bedBus = ctx.createGain();
-		bedBus.gain.value = 1;
+		bedBus.gain.value = 0;
+		bedBus.gain.setValueAtTime(0, 0);
 		const convolver = ctx.createConvolver();
 		convolver.buffer = createDarkChamberIR(ctx, 2.5);
 		const wetReturn = ctx.createGain();
@@ -25577,8 +25619,13 @@ var ResonatorAudioEngine = class {
 		warmth.type = "highshelf";
 		warmth.frequency.value = 6200;
 		warmth.gain.value = -3;
+		const dcBlocker = ctx.createBiquadFilter();
+		dcBlocker.type = "highpass";
+		dcBlocker.frequency.setValueAtTime(22, 0);
+		dcBlocker.Q.setValueAtTime(.707, 0);
 		const masterGain = ctx.createGain();
 		masterGain.gain.value = 0;
+		masterGain.gain.setValueAtTime(0, 0);
 		dryBus.connect(comp);
 		wetBus.connect(convolver);
 		convolver.connect(wetReturn);
@@ -25587,7 +25634,8 @@ var ResonatorAudioEngine = class {
 		bedBus.connect(bedToWet);
 		bedToWet.connect(convolver);
 		comp.connect(warmth);
-		warmth.connect(masterGain);
+		warmth.connect(dcBlocker);
+		dcBlocker.connect(masterGain);
 		masterGain.connect(ctx.destination);
 		this.dryBus = dryBus;
 		this.wetBus = wetBus;
@@ -25732,6 +25780,77 @@ var ResonatorAudioEngine = class {
 		}
 		return ctx.createGain();
 	}
+	clearTimers() {
+		if (this.fadeTimer) {
+			clearTimeout(this.fadeTimer);
+			this.fadeTimer = null;
+		}
+		if (this.suspendTimer) {
+			clearTimeout(this.suspendTimer);
+			this.suspendTimer = null;
+		}
+	}
+	/**
+	* WebKit-safe AudioParam anchor: holds the true live automation value before
+	* scheduling a new ramp so cancelScheduledValues never snaps back to an old
+	* intrinsic `.value` and clicks.
+	*/
+	anchorParam(param, now, fallbackValue) {
+		const withHold = param;
+		if (typeof withHold.cancelAndHoldAtTime === "function") {
+			withHold.cancelAndHoldAtTime(now);
+			return;
+		}
+		const cur = Number.isFinite(param.value) ? param.value : fallbackValue;
+		param.cancelScheduledValues(now);
+		param.setValueAtTime(cur, now);
+	}
+	pinSilent(ctx) {
+		if (!this.masterGain) return;
+		const now = Math.max(0, ctx.currentTime);
+		this.masterGain.gain.cancelScheduledValues(0);
+		this.masterGain.gain.setValueAtTime(0, 0);
+		if (now > 0) this.masterGain.gain.setValueAtTime(0, now);
+		this.masterGain.gain.value = 0;
+	}
+	/**
+	* Fade output in from exact digital zero after `settleMs` so CoreAudio hardware
+	* wake-up, Convolver FFT init, and WebGPU shader compilation never starve or
+	* step-jump the first audible block.
+	*/
+	scheduleFadeIn(ctx, tau, settleMs) {
+		if (this.fadeTimer) {
+			clearTimeout(this.fadeTimer);
+			this.fadeTimer = null;
+		}
+		const startRamp = () => {
+			this.fadeTimer = null;
+			if (this._disposed || !this._enabled || this.ctx !== ctx || !this.masterGain) return;
+			if (ctx.state !== "running") {
+				this.armAutoplayUnlock();
+				return;
+			}
+			const target = this._paused ? .15 : .86;
+			const now = Math.max(0, ctx.currentTime);
+			const startAt = now + .035;
+			const linearSpan = .16;
+			if (this.bedBus && !this.bedOpened) {
+				this.bedOpened = true;
+				this.bedBus.gain.cancelScheduledValues(0);
+				this.bedBus.gain.setValueAtTime(0, now);
+				this.bedBus.gain.setValueAtTime(0, startAt);
+				this.bedBus.gain.linearRampToValueAtTime(1, startAt + .24);
+			}
+			this.masterGain.gain.cancelScheduledValues(0);
+			this.masterGain.gain.setValueAtTime(0, now);
+			this.masterGain.gain.setValueAtTime(0, startAt);
+			this.masterGain.gain.linearRampToValueAtTime(target * .14, startAt + linearSpan);
+			this.masterGain.gain.setTargetAtTime(target, startAt + linearSpan, tau);
+			this.hasFadedIn = true;
+		};
+		if (settleMs <= 0) startRamp();
+		else this.fadeTimer = setTimeout(startRamp, settleMs);
+	}
 	clearUnlockHook() {
 		if (this.unlockCleanup) {
 			this.unlockCleanup();
@@ -25745,13 +25864,12 @@ var ResonatorAudioEngine = class {
 			if (this._disposed || !this._enabled) return;
 			const ctx = this.ctx;
 			if (ctx && ctx.state === "suspended") {
-				const now = ctx.currentTime;
-				if (this.masterGain) {
-					this.masterGain.gain.cancelScheduledValues(now);
-					this.masterGain.gain.setValueAtTime(0, now);
-					this.masterGain.gain.setTargetAtTime(.86, now, .22);
-				}
-				ctx.resume().then(() => this.emit()).catch(() => {});
+				this.pinSilent(ctx);
+				ctx.resume().then(() => {
+					if (this._disposed || !this._enabled || this.ctx !== ctx) return;
+					this.emit();
+					this.scheduleFadeIn(ctx, .24, 40);
+				}).catch(() => {});
 			}
 		};
 		window.addEventListener("pointerdown", onGesture, {
@@ -25765,41 +25883,52 @@ var ResonatorAudioEngine = class {
 		};
 	}
 	/**
-	* Attempt to start the spatial soundscape on mount with a soft ~500 ms fade-in,
-	* unless the user previously muted it. If the browser/WebView blocks autoplay
-	* until a gesture, stays honestly muted in UI and unlocks on the next gesture.
+	* Attempt to start the spatial soundscape on mount with a pop-free silent
+	* hardware warmup + gentle fade-in, unless the user previously muted it.
+	* If the browser/WebView blocks autoplay until a gesture, stays honestly
+	* muted in UI and unlocks cleanly on the next gesture.
 	*/
 	autoStart() {
 		if (this._disposed || !this.supported || this.savedMuted) return;
 		this.enable({
-			fadeTau: .28,
-			persist: false
+			fadeTau: .32,
+			persist: false,
+			settleMs: 220
 		});
 	}
 	enable(opts) {
 		if (this._disposed || !this.supported) return;
-		if (!this.ctx || this.ctx.state === "closed") this.buildGraph();
+		const createdFresh = !this.ctx || this.ctx.state === "closed";
+		if (createdFresh) this.buildGraph();
 		const ctx = this.ctx;
 		if (!ctx || !this.masterGain) return;
-		if (this.suspendTimer) {
-			clearTimeout(this.suspendTimer);
-			this.suspendTimer = null;
-		}
+		this.clearTimers();
 		this._enabled = true;
 		if (opts?.persist !== false) artPref.set(RESONATOR_MUTE_PREF, "0");
 		const tau = opts?.fadeTau ?? .16;
-		const now = ctx.currentTime;
-		this.masterGain.gain.cancelScheduledValues(now);
-		this.masterGain.gain.setTargetAtTime(this._paused ? .15 : .86, now, tau);
+		const settleMs = opts?.settleMs ?? (createdFresh ? 90 : 35);
+		if (!createdFresh && this.hasFadedIn && ctx.state === "running") {
+			const now = ctx.currentTime;
+			this.anchorParam(this.masterGain.gain, now, 0);
+			this.masterGain.gain.setTargetAtTime(this._paused ? .15 : .86, now, tau);
+			this.emit();
+			return;
+		}
+		this.pinSilent(ctx);
 		const resumed = ctx.resume();
 		this.emit();
 		resumed.then(() => {
-			if (this._disposed || !this._enabled) return;
-			if (ctx.state === "suspended") this.armAutoplayUnlock();
-			else this.clearUnlockHook();
+			if (this._disposed || !this._enabled || this.ctx !== ctx) return;
+			if (ctx.state === "suspended") {
+				this.armAutoplayUnlock();
+				this.emit();
+				return;
+			}
+			this.clearUnlockHook();
 			this.emit();
+			this.scheduleFadeIn(ctx, tau, settleMs);
 		}).catch(() => {
-			if (!this._disposed && this._enabled) {
+			if (!this._disposed && this._enabled && this.ctx === ctx) {
 				this.armAutoplayUnlock();
 				this.emit();
 			}
@@ -25808,15 +25937,21 @@ var ResonatorAudioEngine = class {
 	disable() {
 		this._enabled = false;
 		this.clearUnlockHook();
+		this.clearTimers();
 		artPref.set(RESONATOR_MUTE_PREF, "1");
 		const ctx = this.ctx;
 		if (ctx && this.masterGain) {
 			const now = ctx.currentTime;
-			this.masterGain.gain.cancelScheduledValues(now);
-			this.masterGain.gain.setTargetAtTime(0, now, .08);
+			this.anchorParam(this.masterGain.gain, now, 0);
+			this.masterGain.gain.linearRampToValueAtTime(0, now + .16);
 			this.suspendTimer = setTimeout(() => {
-				if (!this._enabled && ctx.state === "running") ctx.suspend();
-			}, 360);
+				this.suspendTimer = null;
+				if (!this._enabled && !this._disposed && ctx.state === "running") {
+					this.hasFadedIn = false;
+					this.pinSilent(ctx);
+					ctx.suspend();
+				}
+			}, 220);
 		}
 		this.emit();
 	}
@@ -25832,9 +25967,9 @@ var ResonatorAudioEngine = class {
 		if (this._paused === paused) return;
 		this._paused = paused;
 		const ctx = this.ctx;
-		if (ctx && this.masterGain && this._enabled) {
+		if (ctx && this.masterGain && this._enabled && this.hasFadedIn && ctx.state === "running") {
 			const now = ctx.currentTime;
-			this.masterGain.gain.cancelScheduledValues(now);
+			this.anchorParam(this.masterGain.gain, now, paused ? .86 : .15);
 			this.masterGain.gain.setTargetAtTime(paused ? .15 : .86, now, paused ? .14 : .18);
 		}
 	}
@@ -26240,24 +26375,47 @@ var ResonatorAudioEngine = class {
 	onVisibility = () => {
 		const ctx = this.ctx;
 		if (!ctx || this._disposed) return;
-		if (document.hidden) ctx.suspend();
-		else if (this._enabled) ctx.resume();
+		if (document.hidden) {
+			this.clearTimers();
+			if (this.masterGain && ctx.state === "running") {
+				const now = ctx.currentTime;
+				this.anchorParam(this.masterGain.gain, now, 0);
+				this.masterGain.gain.linearRampToValueAtTime(0, now + .04);
+				this.suspendTimer = setTimeout(() => {
+					this.suspendTimer = null;
+					if (!this._disposed && document.hidden && ctx.state === "running") {
+						this.hasFadedIn = false;
+						this.pinSilent(ctx);
+						ctx.suspend();
+					}
+				}, 65);
+			} else {
+				this.hasFadedIn = false;
+				ctx.suspend();
+			}
+		} else if (this._enabled) {
+			this.clearTimers();
+			this.pinSilent(ctx);
+			ctx.resume().then(() => {
+				if (this._disposed || !this._enabled || this.ctx !== ctx || document.hidden) return;
+				this.scheduleFadeIn(ctx, .22, 60);
+			}).catch(() => {});
+		}
 	};
 	dispose() {
 		this._disposed = true;
+		const wasAudible = this._enabled && !!this.ctx && this.ctx.state === "running" && this.hasFadedIn;
 		this._enabled = false;
+		this.hasFadedIn = false;
+		this.bedOpened = false;
 		this.clearUnlockHook();
 		if (typeof document !== "undefined") document.removeEventListener("visibilitychange", this.onVisibility);
-		if (this.suspendTimer) {
-			clearTimeout(this.suspendTimer);
-			this.suspendTimer = null;
-		}
-		if (this.bed) {
-			this.bed.stop();
-			this.bed = null;
-		}
+		this.clearTimers();
 		const ctx = this.ctx;
+		const bed = this.bed;
+		const masterGain = this.masterGain;
 		this.ctx = null;
+		this.bed = null;
 		this.masterGain = null;
 		this.dryBus = null;
 		this.wetBus = null;
@@ -26265,8 +26423,17 @@ var ResonatorAudioEngine = class {
 		this.whiteBuf = null;
 		this.pinkBuf = null;
 		this.brownBuf = null;
-		if (ctx && ctx.state !== "closed") ctx.close();
 		this.subs.clear();
+		const finishClose = () => {
+			if (bed) bed.stop();
+			if (ctx && ctx.state !== "closed") ctx.close();
+		};
+		if (wasAudible && ctx && masterGain) {
+			const now = ctx.currentTime;
+			this.anchorParam(masterGain.gain, now, 0);
+			masterGain.gain.linearRampToValueAtTime(0, now + .03);
+			setTimeout(finishClose, 45);
+		} else finishClose();
 	}
 };
 // src/art-resonator-field-webgpu.ts

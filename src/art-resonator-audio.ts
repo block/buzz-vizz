@@ -46,9 +46,39 @@ function clamp(v: number, lo: number, hi: number): number {
   return v < lo ? lo : v > hi ? hi : v;
 }
 
-/** Generate a 7-pole Paul Kellet pink noise buffer normalized to [-1, 1]. */
+/**
+ * Convert a generated noise array of length `len + xfade` into a click-free,
+ * DC-removed, equal-power crossfaded loop of length `len` normalized to [-0.85, 0.85].
+ */
+function finalizeSeamlessLoop(raw: Float32Array, len: number, xfade: number, out: Float32Array): void {
+  const halfPi = Math.PI * 0.5;
+  for (let i = 0; i < xfade; i++) {
+    const w = (i + 0.5) / xfade;
+    out[i] = raw[i] * Math.sin(w * halfPi) + raw[len + i] * Math.cos(w * halfPi);
+  }
+  for (let i = xfade; i < len; i++) {
+    out[i] = raw[i];
+  }
+  let sum = 0;
+  for (let i = 0; i < len; i++) sum += out[i];
+  const mean = sum / len;
+  let peak = 0.001;
+  for (let i = 0; i < len; i++) {
+    const v = out[i] - mean;
+    out[i] = v;
+    const a = Math.abs(v);
+    if (a > peak) peak = a;
+  }
+  const norm = 0.85 / peak;
+  for (let i = 0; i < len; i++) out[i] *= norm;
+}
+
+/** Generate a seamless, DC-free 7-pole Paul Kellet pink noise loop normalized to [-0.85, 0.85]. */
 function createPinkNoiseBuffer(ctx: AudioContext, seconds: number): AudioBuffer {
   const len = Math.max(1, Math.floor(ctx.sampleRate * seconds));
+  const xfade = Math.min(Math.floor(ctx.sampleRate * 0.12), Math.floor(len / 4));
+  const total = len + xfade;
+  const raw = new Float32Array(total);
   const buf = ctx.createBuffer(1, len, ctx.sampleRate);
   const out = buf.getChannelData(0);
   let b0 = 0,
@@ -58,8 +88,8 @@ function createPinkNoiseBuffer(ctx: AudioContext, seconds: number): AudioBuffer 
     b4 = 0,
     b5 = 0,
     b6 = 0;
-  let peak = 0.001;
-  for (let i = 0; i < len; i++) {
+  // Warm up filter state so the start of the loop is already in steady state
+  for (let i = 0; i < 1024; i++) {
     const w = Math.random() * 2 - 1;
     b0 = 0.99886 * b0 + w * 0.0555179;
     b1 = 0.99332 * b1 + w * 0.0750759;
@@ -67,33 +97,41 @@ function createPinkNoiseBuffer(ctx: AudioContext, seconds: number): AudioBuffer 
     b3 = 0.86650 * b3 + w * 0.3104856;
     b4 = 0.55000 * b4 + w * 0.5329522;
     b5 = -0.7616 * b5 - w * 0.0168980;
-    const sample = b0 + b1 + b2 + b3 + b4 + b5 + b6 + w * 0.5362;
     b6 = w * 0.115926;
-    out[i] = sample;
-    const a = Math.abs(sample);
-    if (a > peak) peak = a;
   }
-  const norm = 0.85 / peak;
-  for (let i = 0; i < len; i++) out[i] *= norm;
+  for (let i = 0; i < total; i++) {
+    const w = Math.random() * 2 - 1;
+    b0 = 0.99886 * b0 + w * 0.0555179;
+    b1 = 0.99332 * b1 + w * 0.0750759;
+    b2 = 0.96900 * b2 + w * 0.1538520;
+    b3 = 0.86650 * b3 + w * 0.3104856;
+    b4 = 0.55000 * b4 + w * 0.5329522;
+    b5 = -0.7616 * b5 - w * 0.0168980;
+    raw[i] = b0 + b1 + b2 + b3 + b4 + b5 + b6 + w * 0.5362;
+    b6 = w * 0.115926;
+  }
+  finalizeSeamlessLoop(raw, len, xfade, out);
   return buf;
 }
 
-/** Generate a warm leaky-integrated brown noise buffer normalized to [-1, 1]. */
+/** Generate a seamless, DC-free leaky-integrated brown noise loop normalized to [-0.85, 0.85]. */
 function createBrownNoiseBuffer(ctx: AudioContext, seconds: number): AudioBuffer {
   const len = Math.max(1, Math.floor(ctx.sampleRate * seconds));
+  const xfade = Math.min(Math.floor(ctx.sampleRate * 0.12), Math.floor(len / 4));
+  const total = len + xfade;
+  const raw = new Float32Array(total);
   const buf = ctx.createBuffer(1, len, ctx.sampleRate);
   const out = buf.getChannelData(0);
   let last = 0;
-  let peak = 0.001;
-  for (let i = 0; i < len; i++) {
+  for (let i = 0; i < 1024; i++) {
+    last = (last + 0.024 * (Math.random() * 2 - 1)) * 0.992;
+  }
+  for (let i = 0; i < total; i++) {
     const w = Math.random() * 2 - 1;
     last = (last + 0.024 * w) * 0.992;
-    out[i] = last;
-    const a = Math.abs(last);
-    if (a > peak) peak = a;
+    raw[i] = last;
   }
-  const norm = 0.85 / peak;
-  for (let i = 0; i < len; i++) out[i] *= norm;
+  finalizeSeamlessLoop(raw, len, xfade, out);
   return buf;
 }
 
@@ -143,6 +181,12 @@ function createDarkChamberIR(ctx: AudioContext, seconds = 2.5): AudioBuffer {
       lp += lpAlpha * (raw - lp);
       d[i] += lp * 0.72;
     }
+
+    // Remove residual DC offset from the impulse response
+    let sum = 0;
+    for (let i = preDelay; i < len; i++) sum += d[i];
+    const mean = sum / tailLen;
+    for (let i = preDelay; i < len; i++) d[i] -= mean;
   }
   return ir;
 }
@@ -174,6 +218,9 @@ export class ResonatorAudioEngine {
   private _enabled = false;
   private _paused = false;
   private _disposed = false;
+  private hasFadedIn = false;
+  private bedOpened = false;
+  private fadeTimer: ReturnType<typeof setTimeout> | null = null;
   private suspendTimer: ReturnType<typeof setTimeout> | null = null;
   private unlockCleanup: (() => void) | null = null;
   private subs = new Set<() => void>();
@@ -228,8 +275,12 @@ export class ResonatorAudioEngine {
 
   private buildGraph(): void {
     if (!this.supported) return;
-    const ctx = new AudioContext({ latencyHint: "interactive" });
+    // Use "playback" latency hint so CoreAudio allocates a generous hardware
+    // buffer and never underruns/pops while WebGPU compiles shaders on mount.
+    const ctx = new AudioContext({ latencyHint: "playback" });
     this.ctx = ctx;
+    this.hasFadedIn = false;
+    this.bedOpened = false;
     ctx.onstatechange = () => this.emit();
 
     this.whiteBuf = createWhiteNoiseBuffer(ctx, 2.0);
@@ -242,8 +293,11 @@ export class ResonatorAudioEngine {
     const wetBus = ctx.createGain();
     wetBus.gain.value = 1.0;
 
+    // Start the continuous bed gated at exact 0.0 so DynamicsCompressor and
+    // Convolver never receive an initial step transient at AudioContext creation.
     const bedBus = ctx.createGain();
-    bedBus.gain.value = 1.0;
+    bedBus.gain.value = 0;
+    bedBus.gain.setValueAtTime(0, 0);
 
     const convolver = ctx.createConvolver();
     convolver.buffer = createDarkChamberIR(ctx, 2.5);
@@ -267,8 +321,16 @@ export class ResonatorAudioEngine {
     warmth.frequency.value = 6200;
     warmth.gain.value = -3.0;
 
+    // Sub-sonic 22 Hz highpass DC blocker prevents any sub-audible DC step from
+    // reaching the output DAC and clicking on start/stop.
+    const dcBlocker = ctx.createBiquadFilter();
+    dcBlocker.type = "highpass";
+    dcBlocker.frequency.setValueAtTime(22, 0);
+    dcBlocker.Q.setValueAtTime(0.707, 0);
+
     const masterGain = ctx.createGain();
     masterGain.gain.value = 0;
+    masterGain.gain.setValueAtTime(0, 0);
 
     dryBus.connect(comp);
     wetBus.connect(convolver);
@@ -279,7 +341,8 @@ export class ResonatorAudioEngine {
     bedToWet.connect(convolver);
 
     comp.connect(warmth);
-    warmth.connect(masterGain);
+    warmth.connect(dcBlocker);
+    dcBlocker.connect(masterGain);
     masterGain.connect(ctx.destination);
 
     this.dryBus = dryBus;
@@ -472,6 +535,91 @@ export class ResonatorAudioEngine {
     return ctx.createGain();
   }
 
+  private clearTimers(): void {
+    if (this.fadeTimer) {
+      clearTimeout(this.fadeTimer);
+      this.fadeTimer = null;
+    }
+    if (this.suspendTimer) {
+      clearTimeout(this.suspendTimer);
+      this.suspendTimer = null;
+    }
+  }
+
+  /**
+   * WebKit-safe AudioParam anchor: holds the true live automation value before
+   * scheduling a new ramp so cancelScheduledValues never snaps back to an old
+   * intrinsic `.value` and clicks.
+   */
+  private anchorParam(param: AudioParam, now: number, fallbackValue: number): void {
+    const withHold = param as AudioParam & { cancelAndHoldAtTime?: (t: number) => AudioParam };
+    if (typeof withHold.cancelAndHoldAtTime === "function") {
+      withHold.cancelAndHoldAtTime(now);
+      return;
+    }
+    const cur = Number.isFinite(param.value) ? param.value : fallbackValue;
+    param.cancelScheduledValues(now);
+    param.setValueAtTime(cur, now);
+  }
+
+  private pinSilent(ctx: AudioContext): void {
+    if (!this.masterGain) return;
+    const now = Math.max(0, ctx.currentTime);
+    this.masterGain.gain.cancelScheduledValues(0);
+    this.masterGain.gain.setValueAtTime(0, 0);
+    if (now > 0) {
+      this.masterGain.gain.setValueAtTime(0, now);
+    }
+    this.masterGain.gain.value = 0;
+  }
+
+  /**
+   * Fade output in from exact digital zero after `settleMs` so CoreAudio hardware
+   * wake-up, Convolver FFT init, and WebGPU shader compilation never starve or
+   * step-jump the first audible block.
+   */
+  private scheduleFadeIn(ctx: AudioContext, tau: number, settleMs: number): void {
+    if (this.fadeTimer) {
+      clearTimeout(this.fadeTimer);
+      this.fadeTimer = null;
+    }
+    const startRamp = () => {
+      this.fadeTimer = null;
+      if (this._disposed || !this._enabled || this.ctx !== ctx || !this.masterGain) return;
+      if (ctx.state !== "running") {
+        this.armAutoplayUnlock();
+        return;
+      }
+      const target = this._paused ? 0.15 : 0.86;
+      const now = Math.max(0, ctx.currentTime);
+      // Schedule slightly ahead of the live audio clock so the render thread
+      // always begins from exact 0.0 on a clean frame boundary.
+      const startAt = now + 0.035;
+      const linearSpan = 0.16;
+
+      if (this.bedBus && !this.bedOpened) {
+        this.bedOpened = true;
+        this.bedBus.gain.cancelScheduledValues(0);
+        this.bedBus.gain.setValueAtTime(0, now);
+        this.bedBus.gain.setValueAtTime(0, startAt);
+        this.bedBus.gain.linearRampToValueAtTime(1, startAt + 0.24);
+      }
+
+      this.masterGain.gain.cancelScheduledValues(0);
+      this.masterGain.gain.setValueAtTime(0, now);
+      this.masterGain.gain.setValueAtTime(0, startAt);
+      this.masterGain.gain.linearRampToValueAtTime(target * 0.14, startAt + linearSpan);
+      this.masterGain.gain.setTargetAtTime(target, startAt + linearSpan, tau);
+      this.hasFadedIn = true;
+    };
+
+    if (settleMs <= 0) {
+      startRamp();
+    } else {
+      this.fadeTimer = setTimeout(startRamp, settleMs);
+    }
+  }
+
   private clearUnlockHook(): void {
     if (this.unlockCleanup) {
       this.unlockCleanup();
@@ -486,13 +634,15 @@ export class ResonatorAudioEngine {
       if (this._disposed || !this._enabled) return;
       const ctx = this.ctx;
       if (ctx && ctx.state === "suspended") {
-        const now = ctx.currentTime;
-        if (this.masterGain) {
-          this.masterGain.gain.cancelScheduledValues(now);
-          this.masterGain.gain.setValueAtTime(0, now);
-          this.masterGain.gain.setTargetAtTime(0.86, now, 0.22);
-        }
-        void ctx.resume().then(() => this.emit()).catch(() => {});
+        this.pinSilent(ctx);
+        void ctx
+          .resume()
+          .then(() => {
+            if (this._disposed || !this._enabled || this.ctx !== ctx) return;
+            this.emit();
+            this.scheduleFadeIn(ctx, 0.24, 40);
+          })
+          .catch(() => {});
       }
     };
     window.addEventListener("pointerdown", onGesture, { capture: true, passive: true });
@@ -504,48 +654,63 @@ export class ResonatorAudioEngine {
   }
 
   /**
-   * Attempt to start the spatial soundscape on mount with a soft ~500 ms fade-in,
-   * unless the user previously muted it. If the browser/WebView blocks autoplay
-   * until a gesture, stays honestly muted in UI and unlocks on the next gesture.
+   * Attempt to start the spatial soundscape on mount with a pop-free silent
+   * hardware warmup + gentle fade-in, unless the user previously muted it.
+   * If the browser/WebView blocks autoplay until a gesture, stays honestly
+   * muted in UI and unlocks cleanly on the next gesture.
    */
   autoStart(): void {
     if (this._disposed || !this.supported || this.savedMuted) return;
-    this.enable({ fadeTau: 0.28, persist: false });
+    this.enable({ fadeTau: 0.32, persist: false, settleMs: 220 });
   }
 
-  enable(opts?: { fadeTau?: number; persist?: boolean }): void {
+  enable(opts?: { fadeTau?: number; persist?: boolean; settleMs?: number }): void {
     if (this._disposed || !this.supported) return;
-    if (!this.ctx || this.ctx.state === "closed") {
+    const createdFresh = !this.ctx || this.ctx.state === "closed";
+    if (createdFresh) {
       this.buildGraph();
     }
     const ctx = this.ctx;
     if (!ctx || !this.masterGain) return;
-    if (this.suspendTimer) {
-      clearTimeout(this.suspendTimer);
-      this.suspendTimer = null;
-    }
+    this.clearTimers();
+
     this._enabled = true;
     if (opts?.persist !== false) {
       artPref.set(RESONATOR_MUTE_PREF, "0");
     }
+
     const tau = opts?.fadeTau ?? 0.16;
-    const now = ctx.currentTime;
-    this.masterGain.gain.cancelScheduledValues(now);
-    this.masterGain.gain.setTargetAtTime(this._paused ? 0.15 : 0.86, now, tau);
+    const settleMs = opts?.settleMs ?? (createdFresh ? 90 : 35);
+
+    // If audio is already running and audible (e.g. unmuting mid-fade-out before
+    // suspend fired), smoothly reverse the fade from its current gain.
+    if (!createdFresh && this.hasFadedIn && ctx.state === "running") {
+      const now = ctx.currentTime;
+      this.anchorParam(this.masterGain.gain, now, 0);
+      this.masterGain.gain.setTargetAtTime(this._paused ? 0.15 : 0.86, now, tau);
+      this.emit();
+      return;
+    }
+
+    // Cold start or waking from suspend: stay at exact digital zero until
+    // ctx.resume() resolves and the hardware settle cushion clears.
+    this.pinSilent(ctx);
     const resumed = ctx.resume();
     this.emit();
     void resumed
       .then(() => {
-        if (this._disposed || !this._enabled) return;
+        if (this._disposed || !this._enabled || this.ctx !== ctx) return;
         if (ctx.state === "suspended") {
           this.armAutoplayUnlock();
-        } else {
-          this.clearUnlockHook();
+          this.emit();
+          return;
         }
+        this.clearUnlockHook();
         this.emit();
+        this.scheduleFadeIn(ctx, tau, settleMs);
       })
       .catch(() => {
-        if (!this._disposed && this._enabled) {
+        if (!this._disposed && this._enabled && this.ctx === ctx) {
           this.armAutoplayUnlock();
           this.emit();
         }
@@ -555,17 +720,21 @@ export class ResonatorAudioEngine {
   disable(): void {
     this._enabled = false;
     this.clearUnlockHook();
+    this.clearTimers();
     artPref.set(RESONATOR_MUTE_PREF, "1");
     const ctx = this.ctx;
     if (ctx && this.masterGain) {
       const now = ctx.currentTime;
-      this.masterGain.gain.cancelScheduledValues(now);
-      this.masterGain.gain.setTargetAtTime(0, now, 0.08);
+      this.anchorParam(this.masterGain.gain, now, 0);
+      this.masterGain.gain.linearRampToValueAtTime(0, now + 0.16);
       this.suspendTimer = setTimeout(() => {
-        if (!this._enabled && ctx.state === "running") {
+        this.suspendTimer = null;
+        if (!this._enabled && !this._disposed && ctx.state === "running") {
+          this.hasFadedIn = false;
+          this.pinSilent(ctx);
           void ctx.suspend();
         }
-      }, 360);
+      }, 220);
     }
     this.emit();
   }
@@ -583,9 +752,9 @@ export class ResonatorAudioEngine {
     if (this._paused === paused) return;
     this._paused = paused;
     const ctx = this.ctx;
-    if (ctx && this.masterGain && this._enabled) {
+    if (ctx && this.masterGain && this._enabled && this.hasFadedIn && ctx.state === "running") {
       const now = ctx.currentTime;
-      this.masterGain.gain.cancelScheduledValues(now);
+      this.anchorParam(this.masterGain.gain, now, paused ? 0.86 : 0.15);
       this.masterGain.gain.setTargetAtTime(paused ? 0.15 : 0.86, now, paused ? 0.14 : 0.18);
     }
   }
@@ -1070,29 +1239,53 @@ export class ResonatorAudioEngine {
     const ctx = this.ctx;
     if (!ctx || this._disposed) return;
     if (document.hidden) {
-      void ctx.suspend();
+      this.clearTimers();
+      if (this.masterGain && ctx.state === "running") {
+        const now = ctx.currentTime;
+        this.anchorParam(this.masterGain.gain, now, 0);
+        this.masterGain.gain.linearRampToValueAtTime(0, now + 0.04);
+        this.suspendTimer = setTimeout(() => {
+          this.suspendTimer = null;
+          if (!this._disposed && document.hidden && ctx.state === "running") {
+            this.hasFadedIn = false;
+            this.pinSilent(ctx);
+            void ctx.suspend();
+          }
+        }, 65);
+      } else {
+        this.hasFadedIn = false;
+        void ctx.suspend();
+      }
     } else if (this._enabled) {
-      void ctx.resume();
+      this.clearTimers();
+      this.pinSilent(ctx);
+      void ctx
+        .resume()
+        .then(() => {
+          if (this._disposed || !this._enabled || this.ctx !== ctx || document.hidden) return;
+          this.scheduleFadeIn(ctx, 0.22, 60);
+        })
+        .catch(() => {});
     }
   };
 
   dispose(): void {
     this._disposed = true;
+    const wasAudible = this._enabled && !!this.ctx && this.ctx.state === "running" && this.hasFadedIn;
     this._enabled = false;
+    this.hasFadedIn = false;
+    this.bedOpened = false;
     this.clearUnlockHook();
     if (typeof document !== "undefined") {
       document.removeEventListener("visibilitychange", this.onVisibility);
     }
-    if (this.suspendTimer) {
-      clearTimeout(this.suspendTimer);
-      this.suspendTimer = null;
-    }
-    if (this.bed) {
-      this.bed.stop();
-      this.bed = null;
-    }
+    this.clearTimers();
+
     const ctx = this.ctx;
+    const bed = this.bed;
+    const masterGain = this.masterGain;
     this.ctx = null;
+    this.bed = null;
     this.masterGain = null;
     this.dryBus = null;
     this.wetBus = null;
@@ -1100,9 +1293,22 @@ export class ResonatorAudioEngine {
     this.whiteBuf = null;
     this.pinkBuf = null;
     this.brownBuf = null;
-    if (ctx && ctx.state !== "closed") {
-      void ctx.close();
-    }
     this.subs.clear();
+
+    const finishClose = () => {
+      if (bed) bed.stop();
+      if (ctx && ctx.state !== "closed") {
+        void ctx.close();
+      }
+    };
+
+    if (wasAudible && ctx && masterGain) {
+      const now = ctx.currentTime;
+      this.anchorParam(masterGain.gain, now, 0);
+      masterGain.gain.linearRampToValueAtTime(0, now + 0.03);
+      setTimeout(finishClose, 45);
+    } else {
+      finishClose();
+    }
   }
 }
