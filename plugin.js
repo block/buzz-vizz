@@ -4649,12 +4649,49 @@ var GALLERY_CSS = `
   color: var(--text-standard, var(--text));
 }
 .buzz-vizz .bv-home-btn:focus-visible,
+.buzz-vizz .bv-view-btn:focus-visible,
 .buzz-vizz .bv-cta-primary:focus-visible,
 .buzz-vizz .bv-cta-secondary:focus-visible,
 .buzz-vizz .bv-cta-ghost:focus-visible,
 .buzz-vizz .bv-gal-tile:focus-visible {
   outline: 2px solid var(--border-focus, var(--accent));
   outline-offset: 2px;
+}
+.buzz-vizz .bv-view-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 11px;
+  border-radius: var(--radius-capsule, 999px);
+  border: 1px solid var(--border-standard, var(--border));
+  background: transparent;
+  color: var(--text-standard, var(--text));
+  font-family: var(--font-sans, var(--sans));
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+  flex: none;
+  transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+.buzz-vizz .bv-view-btn:hover {
+  background: var(--affordance-row-hover, var(--bg-hover));
+  border-color: var(--border-prominent, var(--border));
+}
+.buzz-vizz .bv-bar .bv-view-btn {
+  height: 26px;
+  padding: 0 9px;
+  gap: 5px;
+  font-size: 11px;
+}
+.buzz-vizz .bv-close-btn {
+  color: var(--text-subtle, var(--muted));
+}
+.buzz-vizz .bv-close-btn:hover {
+  color: var(--text-standard, var(--text));
 }
 .buzz-vizz .bv-cache-toast {
   display: inline-flex;
@@ -4721,7 +4758,7 @@ var GALLERY_CSS = `
   display: flex;
   align-items: flex-end;
   justify-content: space-between;
-  gap: 18px 28px;
+  gap: 14px 20px;
   flex-wrap: wrap;
   padding-bottom: 20px;
   border-bottom: 1px solid var(--border-standard, var(--border));
@@ -4730,6 +4767,7 @@ var GALLERY_CSS = `
   display: flex;
   flex-direction: column;
   gap: 4px;
+  margin-right: auto;
 }
 .buzz-vizz .bv-gal-title {
   margin: 0;
@@ -4984,6 +5022,19 @@ var GALLERY_CSS = `
     align-items: flex-start;
     padding-bottom: 14px;
     gap: 12px;
+  }
+  .buzz-vizz .bv-gal-brand {
+    order: 1;
+    flex: 1 1 auto;
+    margin-right: 0;
+  }
+  .buzz-vizz .bv-gal-masthead > .bv-view-btn {
+    order: 2;
+    align-self: flex-start;
+  }
+  .buzz-vizz .bv-gal-bar {
+    order: 3;
+    flex: 1 0 100%;
   }
   .buzz-vizz .bv-gal-title {
     font-size: 20px;
@@ -19322,6 +19373,31 @@ function getVizById(id) {
 }
 validateVizRegistry(VIZ_REGISTRY);
 // src/gallery/GalleryHome.tsx
+function ExpandIcon$1() {
+	return /* @__PURE__ */ React.createElement("svg", {
+		width: "13",
+		height: "13",
+		viewBox: "0 0 16 16",
+		fill: "none",
+		stroke: "currentColor",
+		strokeWidth: "1.5",
+		strokeLinecap: "round",
+		strokeLinejoin: "round",
+		"aria-hidden": "true"
+	}, /* @__PURE__ */ React.createElement("path", { d: "M9.5 2.5H13.5V6.5" }), /* @__PURE__ */ React.createElement("path", { d: "M13.5 2.5L8.75 7.25" }), /* @__PURE__ */ React.createElement("path", { d: "M6.5 13.5H2.5V9.5" }), /* @__PURE__ */ React.createElement("path", { d: "M2.5 13.5L7.25 8.75" }));
+}
+function CloseIcon$1() {
+	return /* @__PURE__ */ React.createElement("svg", {
+		width: "13",
+		height: "13",
+		viewBox: "0 0 16 16",
+		fill: "none",
+		stroke: "currentColor",
+		strokeWidth: "1.6",
+		strokeLinecap: "round",
+		"aria-hidden": "true"
+	}, /* @__PURE__ */ React.createElement("path", { d: "M4 4L12 12" }), /* @__PURE__ */ React.createElement("path", { d: "M12 4L4 12" }));
+}
 function formatRelayHost(url) {
 	if (!url) return null;
 	try {
@@ -19358,7 +19434,7 @@ function describeObservation(state) {
 		detail: "Observing active channels via Buzz"
 	};
 }
-function GalleryHome({ observerState, compact = false, cacheState, onOpenViz, onStartObserving, onPauseObserving, onPairDirectStream, onUnpairDirectStream, onClearCache }) {
+function GalleryHome({ observerState, compact = false, cacheState, onOpenViz, onStartObserving, onPauseObserving, onPairDirectStream, onUnpairDirectStream, onClearCache, onOpenFullPage, onCloseFullPage }) {
 	const obs = describeObservation(observerState);
 	const relayHost = formatRelayHost(observerState.relayUrl);
 	const canPair = observerState.active && (observerState.firehose.status === "unpaired" || observerState.firehose.status === "offline" || observerState.firehose.status === "error");
@@ -19401,7 +19477,19 @@ function GalleryHome({ observerState, compact = false, cacheState, onOpenViz, on
 		disabled: cacheState === "clearing",
 		onClick: onClearCache,
 		title: "Clear all local Buzz Vizz caches (IndexedDB days, localStorage, neighborhoods, and Firehose channel directory)"
-	}, cacheState === "clearing" ? "Clearing…" : cacheState === "cleared" ? "Cache cleared" : "Clear cache")))), /* @__PURE__ */ React.createElement("main", { className: "bv-gal-wall" }, /* @__PURE__ */ React.createElement("section", {
+	}, cacheState === "clearing" ? "Clearing…" : cacheState === "cleared" ? "Cache cleared" : "Clear cache"))), onOpenFullPage && /* @__PURE__ */ React.createElement("button", {
+		type: "button",
+		className: "bv-view-btn",
+		onClick: onOpenFullPage,
+		"aria-label": "Open full page view",
+		title: "Open full page view"
+	}, /* @__PURE__ */ React.createElement(ExpandIcon$1, null), /* @__PURE__ */ React.createElement("span", null, "Full page")), onCloseFullPage && /* @__PURE__ */ React.createElement("button", {
+		type: "button",
+		className: "bv-view-btn bv-close-btn",
+		onClick: onCloseFullPage,
+		"aria-label": "Close full page view",
+		title: "Close full page view"
+	}, /* @__PURE__ */ React.createElement(CloseIcon$1, null), /* @__PURE__ */ React.createElement("span", null, "Close"))), /* @__PURE__ */ React.createElement("main", { className: "bv-gal-wall" }, /* @__PURE__ */ React.createElement("section", {
 		className: "bv-gal-grid",
 		"aria-label": "Visualization gallery"
 	}, VIZ_REGISTRY.map((viz) => {
@@ -19428,8 +19516,33 @@ function GalleryHome({ observerState, compact = false, cacheState, onOpenViz, on
 	}, "·"), /* @__PURE__ */ React.createElement("span", { className: "bv-gal-colophon-host" }, relayHost))), /* @__PURE__ */ React.createElement("span", { className: "bv-gal-colophon-detail" }, obs.detail))));
 }
 // src/BuzzVizzPage.tsx
-function BuzzVizzPage({ compact = false, channelId, channelName, focusEventId }) {
-	const [activeVizId, setActiveVizId] = React.useState(() => focusEventId ? "trace" : null);
+function ExpandIcon() {
+	return /* @__PURE__ */ React.createElement("svg", {
+		width: "13",
+		height: "13",
+		viewBox: "0 0 16 16",
+		fill: "none",
+		stroke: "currentColor",
+		strokeWidth: "1.5",
+		strokeLinecap: "round",
+		strokeLinejoin: "round",
+		"aria-hidden": "true"
+	}, /* @__PURE__ */ React.createElement("path", { d: "M9.5 2.5H13.5V6.5" }), /* @__PURE__ */ React.createElement("path", { d: "M13.5 2.5L8.75 7.25" }), /* @__PURE__ */ React.createElement("path", { d: "M6.5 13.5H2.5V9.5" }), /* @__PURE__ */ React.createElement("path", { d: "M2.5 13.5L7.25 8.75" }));
+}
+function CloseIcon() {
+	return /* @__PURE__ */ React.createElement("svg", {
+		width: "13",
+		height: "13",
+		viewBox: "0 0 16 16",
+		fill: "none",
+		stroke: "currentColor",
+		strokeWidth: "1.6",
+		strokeLinecap: "round",
+		"aria-hidden": "true"
+	}, /* @__PURE__ */ React.createElement("path", { d: "M4 4L12 12" }), /* @__PURE__ */ React.createElement("path", { d: "M12 4L4 12" }));
+}
+function BuzzVizzPage({ compact = false, initialVizId = null, channelId, channelName, focusEventId, onOpenFullPage, onCloseFullPage }) {
+	const [activeVizId, setActiveVizId] = React.useState(() => initialVizId ?? (focusEventId ? "trace" : null));
 	const [controls, setControls] = React.useState(null);
 	const [bannerDismissed, setBannerDismissed] = React.useState(false);
 	const [observerMenuOpen, setObserverMenuOpen] = React.useState(false);
@@ -19442,6 +19555,9 @@ function BuzzVizzPage({ compact = false, channelId, channelName, focusEventId })
 	const observerState = useObserverState();
 	const firehose = observerState.firehose;
 	React.useEffect(() => mountObserverSurface(), []);
+	React.useEffect(() => {
+		if (initialVizId) startObserving();
+	}, [initialVizId]);
 	React.useEffect(() => {
 		return () => {
 			if (cacheTimerRef.current !== null) clearTimeout(cacheTimerRef.current);
@@ -19534,6 +19650,19 @@ function BuzzVizzPage({ compact = false, channelId, channelName, focusEventId })
 			}, 2400);
 		});
 	};
+	const handleOpenFullPage = onOpenFullPage ? () => {
+		setObserverMenuOpen(false);
+		onOpenFullPage({
+			activeVizId,
+			channelId,
+			channelName,
+			focusEventId
+		});
+	} : void 0;
+	const handleCloseFullPage = onCloseFullPage ? () => {
+		setObserverMenuOpen(false);
+		onCloseFullPage();
+	} : void 0;
 	const isBusy = observerState.active && (firehose.status === "starting" || firehose.status === "connecting" || firehose.status === "authenticating" || firehose.status === "pairing");
 	const canPair = observerState.active && (firehose.status === "unpaired" || firehose.status === "offline" || firehose.status === "error");
 	const showBanner = Boolean(activeViz) && observerState.active && !bannerDismissed && (firehose.status === "unpaired" || firehose.status === "pairing" || firehose.status === "error" || firehose.status === "unavailable");
@@ -19629,7 +19758,19 @@ function BuzzVizzPage({ compact = false, channelId, channelName, focusEventId })
 		role: "menuitem",
 		className: "bv-obs-item danger",
 		onClick: onUnpairDirectStream
-	}, "Disconnect direct stream")))))), controls && /* @__PURE__ */ React.createElement("div", {
+	}, "Disconnect direct stream")))), handleOpenFullPage && /* @__PURE__ */ React.createElement("button", {
+		type: "button",
+		className: "bv-view-btn",
+		onClick: handleOpenFullPage,
+		"aria-label": "Open full page view",
+		title: "Open full page view"
+	}, /* @__PURE__ */ React.createElement(ExpandIcon, null), /* @__PURE__ */ React.createElement("span", null, "Full page")), handleCloseFullPage && /* @__PURE__ */ React.createElement("button", {
+		type: "button",
+		className: "bv-view-btn bv-close-btn",
+		onClick: handleCloseFullPage,
+		"aria-label": "Close full page view",
+		title: "Close full page view"
+	}, /* @__PURE__ */ React.createElement(CloseIcon, null), /* @__PURE__ */ React.createElement("span", null, "Close")))), controls && /* @__PURE__ */ React.createElement("div", {
 		className: "bv-subbar",
 		role: "toolbar",
 		"aria-label": `${activeViz.title} controls`
@@ -19654,7 +19795,9 @@ function BuzzVizzPage({ compact = false, channelId, channelName, focusEventId })
 		onPauseObserving,
 		onPairDirectStream,
 		onUnpairDirectStream,
-		onClearCache
+		onClearCache,
+		onOpenFullPage: handleOpenFullPage,
+		onCloseFullPage: handleCloseFullPage
 	}) : /* @__PURE__ */ React.createElement("div", {
 		className: "art-present",
 		key: `${activeViz.id}:${cacheEpoch}`
@@ -19677,6 +19820,9 @@ var inject = [
 	"conversation",
 	"navigation"
 ];
+var DEFAULT_PLUGIN_ID = "xyz.block.buzz-vizz";
+var PAGE_ID = "main";
+var PANEL_TARGET = "buzz-vizz:panel";
 var VIZZ_ICON = "data:image/svg+xml," + encodeURIComponent("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\"><style>svg{color:#525252}@media (prefers-color-scheme:dark){svg{color:#c7c7c7}}</style><circle cx=\"12\" cy=\"12\" r=\"9\" opacity=\"0.45\"/><circle cx=\"12\" cy=\"12\" r=\"4.8\" opacity=\"0.85\"/><circle cx=\"12\" cy=\"12\" r=\"1.8\" fill=\"currentColor\" stroke=\"none\"/></svg>");
 function VizzIcon() {
 	return /* @__PURE__ */ React.createElement("svg", {
@@ -19706,20 +19852,12 @@ function VizzIcon() {
 		stroke: "none"
 	}));
 }
-function BuzzVizzWorkspacePage() {
-	return /* @__PURE__ */ React.createElement(BuzzVizzPage, null);
-}
-function BuzzVizzPanel({ target, channelContext, context }) {
-	const parsed = target ? parseTraceInput(target) : null;
-	const channelId = parsed?.channelId ?? channelContext?.channelId ?? context?.channelId;
-	const channelName = channelContext?.channelName;
-	const focusEventId = parsed?.eventId;
-	return /* @__PURE__ */ React.createElement(BuzzVizzPage, {
-		compact: true,
-		channelId,
-		channelName,
-		focusEventId
-	});
+function isOwnPageTarget(target, pluginId) {
+	if (!target) return false;
+	if (target.kind === "page") return target.pluginId === pluginId && target.pageId === PAGE_ID;
+	const legacyOrPlugin = target;
+	if (legacyOrPlugin.kind === "plugin") return legacyOrPlugin.pluginId === pluginId && (legacyOrPlugin.pageId === void 0 || legacyOrPlugin.pageId === PAGE_ID);
+	return false;
 }
 function TraceMessageAction({ message, open, close }) {
 	React.useEffect(() => {
@@ -19736,27 +19874,115 @@ function TraceMessageAction({ message, open, close }) {
 }
 function apply(ctx) {
 	bindReact(ctx.react);
+	let lastReturnTarget = null;
+	let pendingFullPageView = null;
+	const resolvePluginId = () => {
+		return ((typeof ctx.pages?.snapshot === "function" ? ctx.pages.snapshot() : void 0)?.find((p) => p.component === BuzzVizzWorkspacePage))?.pluginId ?? DEFAULT_PLUGIN_ID;
+	};
+	const rememberReturnTarget = (target) => {
+		if (!target || target.kind === "settings") return;
+		if (isOwnPageTarget(target, resolvePluginId())) return;
+		lastReturnTarget = target;
+	};
+	const openFullPage = (snapshot, closeCompanion) => {
+		const nav = ctx.navigation;
+		if (!nav || typeof nav.open !== "function") return;
+		rememberReturnTarget(typeof nav.snapshot === "function" ? nav.snapshot()?.entry?.target : void 0);
+		pendingFullPageView = snapshot;
+		closeCompanion?.();
+		nav.open({
+			version: 1,
+			kind: "page",
+			pluginId: resolvePluginId(),
+			pageId: PAGE_ID
+		});
+	};
+	const closeFullPage = (entryId) => {
+		const nav = ctx.navigation;
+		if (!nav) return;
+		const snap = typeof nav.snapshot === "function" ? nav.snapshot() : void 0;
+		const pluginId = resolvePluginId();
+		const fallback = lastReturnTarget ?? {
+			version: 1,
+			kind: "home"
+		};
+		const visitId = entryId ?? snap?.entry?.id;
+		if (typeof nav.dismiss === "function") {
+			nav.dismiss(visitId ? [visitId] : (target) => isOwnPageTarget(target, pluginId), fallback);
+			return;
+		}
+		if (snap?.canGoBack && typeof nav.back === "function") {
+			nav.back();
+			return;
+		}
+		if (typeof nav.open === "function") nav.open(fallback);
+	};
+	function BuzzVizzWorkspacePage({ navigation }) {
+		const [handoff] = React.useState(() => pendingFullPageView);
+		React.useEffect(() => {
+			if (handoff && pendingFullPageView === handoff) pendingFullPageView = null;
+		}, [handoff]);
+		const handleClose = ctx.navigation ? () => closeFullPage(navigation?.entryId) : void 0;
+		return /* @__PURE__ */ React.createElement(BuzzVizzPage, {
+			initialVizId: handoff?.activeVizId ?? null,
+			channelId: handoff?.channelId,
+			channelName: handoff?.channelName,
+			focusEventId: handoff?.focusEventId,
+			onCloseFullPage: handleClose
+		});
+	}
+	function BuzzVizzPanel({ target, channelContext, context, close }) {
+		const parsed = target ? parseTraceInput(target) : null;
+		const channelId = parsed?.channelId ?? channelContext?.channelId ?? context?.channelId;
+		const channelName = channelContext?.channelName;
+		const focusEventId = parsed?.eventId;
+		const isShellCompanion = !channelContext && !context;
+		const handleOpenFullPage = ctx.navigation && typeof ctx.navigation.open === "function" ? (snapshot) => openFullPage(snapshot, isShellCompanion ? close : void 0) : void 0;
+		return /* @__PURE__ */ React.createElement(BuzzVizzPage, {
+			compact: true,
+			channelId,
+			channelName,
+			focusEventId,
+			onOpenFullPage: handleOpenFullPage
+		});
+	}
 	ctx.effect(() => {
 		const stopStyles = mountStyles();
 		const stopObserver = configureObserver(ctx.relay, ctx.host, ctx.navigation);
 		return () => {
 			stopObserver();
 			stopStyles();
+			pendingFullPageView = null;
+			lastReturnTarget = null;
 		};
 	});
 	ctx.pages.register({
-		id: "main",
+		id: PAGE_ID,
 		title: "Buzz Vizz",
 		icon: VIZZ_ICON,
 		layout: "workspace",
-		primary: true,
-		placement: "topbar",
+		primary: false,
 		component: BuzzVizzWorkspacePage
+	});
+	ctx.effect(() => {
+		const nav = ctx.navigation;
+		const syncReturnTarget = () => {
+			if (nav && typeof nav.snapshot === "function") rememberReturnTarget(nav.snapshot()?.entry?.target);
+		};
+		syncReturnTarget();
+		const stopNav = nav && typeof nav.subscribe === "function" ? nav.subscribe(syncReturnTarget) : void 0;
+		return () => {
+			stopNav?.();
+		};
 	});
 	ctx.panels.register({
 		id: "vizz",
 		title: "Buzz Vizz",
-		matches: (target) => target.startsWith("buzz-vizz:"),
+		launcher: {
+			icon: VIZZ_ICON,
+			target: PANEL_TARGET
+		},
+		matches: (target) => target === PANEL_TARGET || target.startsWith("buzz-vizz:"),
 		channelPlacement: "side",
 		keepOpen: true,
 		component: BuzzVizzPanel

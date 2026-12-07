@@ -2381,12 +2381,49 @@ const GALLERY_CSS = `
   color: var(--text-standard, var(--text));
 }
 .buzz-vizz .bv-home-btn:focus-visible,
+.buzz-vizz .bv-view-btn:focus-visible,
 .buzz-vizz .bv-cta-primary:focus-visible,
 .buzz-vizz .bv-cta-secondary:focus-visible,
 .buzz-vizz .bv-cta-ghost:focus-visible,
 .buzz-vizz .bv-gal-tile:focus-visible {
   outline: 2px solid var(--border-focus, var(--accent));
   outline-offset: 2px;
+}
+.buzz-vizz .bv-view-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 11px;
+  border-radius: var(--radius-capsule, 999px);
+  border: 1px solid var(--border-standard, var(--border));
+  background: transparent;
+  color: var(--text-standard, var(--text));
+  font-family: var(--font-sans, var(--sans));
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+  flex: none;
+  transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+.buzz-vizz .bv-view-btn:hover {
+  background: var(--affordance-row-hover, var(--bg-hover));
+  border-color: var(--border-prominent, var(--border));
+}
+.buzz-vizz .bv-bar .bv-view-btn {
+  height: 26px;
+  padding: 0 9px;
+  gap: 5px;
+  font-size: 11px;
+}
+.buzz-vizz .bv-close-btn {
+  color: var(--text-subtle, var(--muted));
+}
+.buzz-vizz .bv-close-btn:hover {
+  color: var(--text-standard, var(--text));
 }
 .buzz-vizz .bv-cache-toast {
   display: inline-flex;
@@ -2453,7 +2490,7 @@ const GALLERY_CSS = `
   display: flex;
   align-items: flex-end;
   justify-content: space-between;
-  gap: 18px 28px;
+  gap: 14px 20px;
   flex-wrap: wrap;
   padding-bottom: 20px;
   border-bottom: 1px solid var(--border-standard, var(--border));
@@ -2462,6 +2499,7 @@ const GALLERY_CSS = `
   display: flex;
   flex-direction: column;
   gap: 4px;
+  margin-right: auto;
 }
 .buzz-vizz .bv-gal-title {
   margin: 0;
@@ -2716,6 +2754,19 @@ const GALLERY_CSS = `
     align-items: flex-start;
     padding-bottom: 14px;
     gap: 12px;
+  }
+  .buzz-vizz .bv-gal-brand {
+    order: 1;
+    flex: 1 1 auto;
+    margin-right: 0;
+  }
+  .buzz-vizz .bv-gal-masthead > .bv-view-btn {
+    order: 2;
+    align-self: flex-start;
+  }
+  .buzz-vizz .bv-gal-bar {
+    order: 3;
+    flex: 1 0 100%;
   }
   .buzz-vizz .bv-gal-title {
     font-size: 20px;

@@ -13,21 +13,73 @@ import {
   useObserverState,
 } from "./observer";
 
-export type BuzzVizzPageProps = {
-  compact?: boolean;
+export type BuzzVizzViewSnapshot = {
+  activeVizId: VizId | null;
   channelId?: string;
   channelName?: string;
   focusEventId?: string;
 };
 
+export type BuzzVizzPageProps = {
+  compact?: boolean;
+  initialVizId?: VizId | null;
+  channelId?: string;
+  channelName?: string;
+  focusEventId?: string;
+  onOpenFullPage?: (snapshot: BuzzVizzViewSnapshot) => void;
+  onCloseFullPage?: () => void;
+};
+
+function ExpandIcon() {
+  return (
+    <svg
+      width="13"
+      height="13"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M9.5 2.5H13.5V6.5" />
+      <path d="M13.5 2.5L8.75 7.25" />
+      <path d="M6.5 13.5H2.5V9.5" />
+      <path d="M2.5 13.5L7.25 8.75" />
+    </svg>
+  );
+}
+
+function CloseIcon() {
+  return (
+    <svg
+      width="13"
+      height="13"
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.6"
+      strokeLinecap="round"
+      aria-hidden="true"
+    >
+      <path d="M4 4L12 12" />
+      <path d="M12 4L4 12" />
+    </svg>
+  );
+}
+
 export function BuzzVizzPage({
   compact = false,
+  initialVizId = null,
   channelId,
   channelName,
   focusEventId,
+  onOpenFullPage,
+  onCloseFullPage,
 }: BuzzVizzPageProps) {
   const [activeVizId, setActiveVizId] = React.useState<VizId | null>(() =>
-    focusEventId ? "trace" : null,
+    initialVizId ?? (focusEventId ? "trace" : null),
   );
   const [controls, setControls] = React.useState<ReactNode>(null);
   const [bannerDismissed, setBannerDismissed] = React.useState(false);
@@ -45,6 +97,11 @@ export function BuzzVizzPage({
 
   // Track mounted surface so closing Buzz Vizz auto-suspends observation after idle grace.
   React.useEffect(() => mountObserverSurface(), []);
+
+  // Ensure observation is active when mounting directly into a visualization (e.g. expanded from side panel).
+  React.useEffect(() => {
+    if (initialVizId) startObserving();
+  }, [initialVizId]);
 
   // Clean up cache-cleared toast timer on unmount.
   React.useEffect(() => {
@@ -155,6 +212,25 @@ export function BuzzVizzPage({
       }, 2400);
     });
   };
+
+  const handleOpenFullPage = onOpenFullPage
+    ? () => {
+        setObserverMenuOpen(false);
+        onOpenFullPage({
+          activeVizId,
+          channelId,
+          channelName,
+          focusEventId,
+        });
+      }
+    : undefined;
+
+  const handleCloseFullPage = onCloseFullPage
+    ? () => {
+        setObserverMenuOpen(false);
+        onCloseFullPage();
+      }
+    : undefined;
 
   const isBusy =
     observerState.active &&
@@ -334,6 +410,30 @@ export function BuzzVizzPage({
                   </>
                 )}
               </div>
+              {handleOpenFullPage && (
+                <button
+                  type="button"
+                  className="bv-view-btn"
+                  onClick={handleOpenFullPage}
+                  aria-label="Open full page view"
+                  title="Open full page view"
+                >
+                  <ExpandIcon />
+                  <span>Full page</span>
+                </button>
+              )}
+              {handleCloseFullPage && (
+                <button
+                  type="button"
+                  className="bv-view-btn bv-close-btn"
+                  onClick={handleCloseFullPage}
+                  aria-label="Close full page view"
+                  title="Close full page view"
+                >
+                  <CloseIcon />
+                  <span>Close</span>
+                </button>
+              )}
             </div>
           </div>
           {controls && (
@@ -402,6 +502,8 @@ export function BuzzVizzPage({
             onPairDirectStream={onPairDirectStream}
             onUnpairDirectStream={onUnpairDirectStream}
             onClearCache={onClearCache}
+            onOpenFullPage={handleOpenFullPage}
+            onCloseFullPage={handleCloseFullPage}
           />
         ) : (
           <div className="art-present" key={`${activeViz.id}:${cacheEpoch}`}>
