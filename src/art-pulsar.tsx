@@ -21,6 +21,7 @@ import {
   renderPulsarCanvas,
   type PulsarLayout,
 } from "./art-pulsar-renderer";
+import { exportPulsePoster, formatExportBytes, triggerBlobDownload } from "./art-pulsar-poster";
 import type { VizComponentProps } from "./gallery";
 import { isHostLightTheme, subscribeHostTheme } from "./host-theme";
 import { isEditableTarget, isEventInPluginScope } from "./keyboard-scope";
@@ -752,6 +753,68 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [series.days, pinnedIdx, pinnedSlot, grain, selectGrain]);
 
+  const [exportState, setExportState] = React.useState<{
+    status: "idle" | "busy" | "saved" | "error";
+    detail?: string;
+  }>({ status: "idle" });
+  const exportResetTimerRef = React.useRef<number | null>(null);
+  const mountedRef = React.useRef(true);
+
+  React.useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (exportResetTimerRef.current !== null) {
+        window.clearTimeout(exportResetTimerRef.current);
+        exportResetTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  const handleExportPoster = React.useCallback(async () => {
+    if (exportState.status === "busy" || series.days.length === 0) return;
+    if (exportResetTimerRef.current !== null) {
+      window.clearTimeout(exportResetTimerRef.current);
+      exportResetTimerRef.current = null;
+    }
+    setExportState({ status: "busy" });
+
+    // Yield one frame so "Exporting…" renders cleanly before offscreen rasterization.
+    await new Promise<void>((resolve) => {
+      if (typeof requestAnimationFrame === "function") requestAnimationFrame(() => resolve());
+      else setTimeout(resolve, 0);
+    });
+
+    try {
+      const windowOptions = grain === "week" ? WEEK_WINDOW_OPTIONS : DAY_WINDOW_OPTIONS;
+      const windowLabel = windowOptions.find((o) => o.id === windowCount)?.label ?? "all";
+      const result = await exportPulsePoster({
+        days: series.days,
+        summary: series.summary,
+        grain,
+        windowLabel,
+        scale,
+        relief,
+        order,
+        light: isLight,
+        redact,
+        nowSlot,
+        relayUrl: observer.getState().relayUrl,
+      });
+      triggerBlobDownload(result.blob, result.filename);
+      if (!mountedRef.current) return;
+      setExportState({ status: "saved", detail: formatExportBytes(result.bytes) });
+    } catch {
+      if (!mountedRef.current) return;
+      setExportState({ status: "error" });
+    }
+
+    exportResetTimerRef.current = window.setTimeout(() => {
+      exportResetTimerRef.current = null;
+      if (mountedRef.current) setExportState({ status: "idle" });
+    }, 2600);
+  }, [exportState.status, series.days, series.summary, grain, windowCount, scale, relief, order, isLight, redact, nowSlot, observer]);
+
   // Register subbar controls with BuzzVizzPage.
   React.useEffect(() => {
     const windowOptions = grain === "week" ? WEEK_WINDOW_OPTIONS : DAY_WINDOW_OPTIONS;
@@ -841,10 +904,39 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
         >
           Public
         </button>
+
+        <button
+          type="button"
+          className={`bv-btn${exportState.status === "saved" ? " on" : ""}`}
+          disabled={exportState.status === "busy" || series.days.length === 0}
+          onClick={handleExportPoster}
+          title="Export current view as an optimized 3:4 poster PNG (1800×2400, 300 DPI)"
+        >
+          {exportState.status === "busy"
+            ? "Exporting…"
+            : exportState.status === "saved"
+              ? `Saved · ${exportState.detail}`
+              : exportState.status === "error"
+                ? "Export failed"
+                : "Export"}
+        </button>
       </div>,
     );
     return () => onControls(null);
-  }, [onControls, grain, selectGrain, windowCount, scale, relief, order, redact, toggleRedact]);
+  }, [
+    onControls,
+    grain,
+    selectGrain,
+    windowCount,
+    scale,
+    relief,
+    order,
+    redact,
+    toggleRedact,
+    exportState,
+    series.days.length,
+    handleExportPoster,
+  ]);
 
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const cv = canvasRef.current;

@@ -114,6 +114,15 @@ export type PulsarRenderParams = {
   cursorBreath?: number;
   /** Local midnight (Unix seconds) of Today so Today's live ridge stays revealed ahead of backfill. */
   todayStartSec?: number;
+  /** Optional logical X/Y translation offset (used when embedding inside an archival poster frame). */
+  offsetX?: number;
+  offsetY?: number;
+  /** When true, skip painting the solid background rectangle (caller already painted the poster paper). */
+  skipBackground?: boolean;
+  /** Draw the live accent beacon on the current row (default true; false for archival monochrome prints). */
+  showLiveBeacon?: boolean;
+  /** Optional precomputed plot layout (used by poster export to align flush with masthead/colophon rules). */
+  layoutOverride?: PulsarLayout;
 };
 
 export type PulsarHit = {
@@ -492,18 +501,24 @@ export function renderPulsarCanvas(params: PulsarRenderParams): PulsarLayout {
   const todayStartSec = params.todayStartSec ?? Number.POSITIVE_INFINITY;
 
   const palette = light ? LIGHT_PALETTE : DARK_PALETTE;
-  const layout = computePulsarLayout(width, height, days.length, relief, compact, {
-    days,
-    ceiling,
-    scale,
-  });
+  const layout =
+    params.layoutOverride ??
+    computePulsarLayout(width, height, days.length, relief, compact, {
+      days,
+      ceiling,
+      scale,
+    });
+  const offsetX = params.offsetX ?? 0;
+  const offsetY = params.offsetY ?? 0;
 
   ctx.save();
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.setTransform(dpr, 0, 0, dpr, offsetX * dpr, offsetY * dpr);
 
   // 1. Matte background.
-  ctx.fillStyle = palette.bg;
-  ctx.fillRect(0, 0, width, height);
+  if (!params.skipBackground) {
+    ctx.fillStyle = palette.bg;
+    ctx.fillRect(0, 0, width, height);
+  }
 
   if (days.length === 0) {
     ctx.restore();
@@ -780,7 +795,7 @@ export function renderPulsarCanvas(params: PulsarRenderParams): PulsarLayout {
   }
 
   // 6. Live pulse beacon on the current week/day row.
-  const currentIdx = days.findIndex((d) => d.isCurrent);
+  const currentIdx = params.showLiveBeacon === false ? -1 : days.findIndex((d) => d.isCurrent);
   if (currentIdx >= 0) {
     const currentRow = days[currentIdx];
     const clampedSlot = Math.max(0, Math.min(currentRow.slotCount - 1, nowSlot));

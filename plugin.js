@@ -8224,7 +8224,7 @@ function roundedRectPath(ctx, x, y, w, h, r) {
 	ctx.closePath();
 }
 /** Draw wide-tracked uppercase geometric typography reliably across all canvas engines. */
-function drawTrackedText(ctx, text, centerX, y, trackingPx, align = "center") {
+function drawTrackedText$1(ctx, text, centerX, y, trackingPx, align = "center") {
 	if (trackingPx <= 0 || text.length <= 1) {
 		ctx.textAlign = align;
 		ctx.fillText(text, centerX, y);
@@ -8322,7 +8322,7 @@ function drawCardBodyAndShadows(ctx, layout, pal, cardBottomY, hasLeadingEdge) {
 	ctx.stroke();
 	ctx.restore();
 }
-function appendRoundedRectSubpath(ctx, x, y, w, h, r) {
+function appendRoundedRectSubpath$1(ctx, x, y, w, h, r) {
 	const rr = Math.min(r, w * .5, h * .5);
 	ctx.moveTo(x + rr, y);
 	ctx.lineTo(x + w - rr, y);
@@ -8380,8 +8380,8 @@ function drawBuzzBeeWatermark(ctx, cx, cy, widthPx, fill) {
 	ctx.moveTo(303, 84.4);
 	ctx.arc(276, 84.4, 27, 0, Math.PI * 2);
 	ctx.closePath();
-	appendRoundedRectSubpath(ctx, 166.3, 157.2, 136.9, 38.3, 5);
-	appendRoundedRectSubpath(ctx, 166.9, 235.1, 136.2, 37.6, 5);
+	appendRoundedRectSubpath$1(ctx, 166.3, 157.2, 136.9, 38.3, 5);
+	appendRoundedRectSubpath$1(ctx, 166.9, 235.1, 136.2, 37.6, 5);
 	ctx.fill("evenodd");
 	ctx.restore();
 }
@@ -8738,7 +8738,7 @@ function drawPunchHead(ctx, layout, pal, colPulses, activeColIndex, hoveredHeade
 	ctx.textBaseline = "middle";
 	ctx.font = `500 7.5px ${GEOMETRIC_FONT}`;
 	ctx.fillStyle = pal.muted;
-	drawTrackedText(ctx, "TIME", cardX + railW + 5, 33, 1.4, "left");
+	drawTrackedText$1(ctx, "TIME", cardX + railW + 5, 33, 1.4, "left");
 	ctx.font = `600 8px ${GEOMETRIC_FONT}`;
 	for (let g = 0; g < groups.length; g++) {
 		const grp = groups[g];
@@ -8752,7 +8752,7 @@ function drawPunchHead(ctx, layout, pal, colPulses, activeColIndex, hoveredHeade
 		ctx.fillStyle = pal.ink;
 		const grpLabel = grp.w < 54 ? grp.id === "private" ? "PRIV" : grp.id === "channels" ? "CHAN" : grp.label : grp.label;
 		const tracking = grp.w > 110 ? 3.2 : grp.w > 70 ? 2 : grp.w > 48 ? 1.1 : .4;
-		drawTrackedText(ctx, grpLabel, grp.x + grp.w * .5, 11.5, tracking, "center");
+		drawTrackedText$1(ctx, grpLabel, grp.x + grp.w * .5, 11.5, tracking, "center");
 	}
 	for (let i = 0; i < columns.length; i++) {
 		const col = columns[i];
@@ -21406,15 +21406,19 @@ function renderPulsarCanvas(params) {
 	const cursorBreath = Math.max(0, Math.min(1, params.cursorBreath ?? 0));
 	const todayStartSec = params.todayStartSec ?? Number.POSITIVE_INFINITY;
 	const palette = light ? LIGHT_PALETTE : DARK_PALETTE;
-	const layout = computePulsarLayout(width, height, days.length, relief, compact, {
+	const layout = params.layoutOverride ?? computePulsarLayout(width, height, days.length, relief, compact, {
 		days,
 		ceiling,
 		scale
 	});
+	const offsetX = params.offsetX ?? 0;
+	const offsetY = params.offsetY ?? 0;
 	ctx.save();
-	ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-	ctx.fillStyle = palette.bg;
-	ctx.fillRect(0, 0, width, height);
+	ctx.setTransform(dpr, 0, 0, dpr, offsetX * dpr, offsetY * dpr);
+	if (!params.skipBackground) {
+		ctx.fillStyle = palette.bg;
+		ctx.fillRect(0, 0, width, height);
+	}
 	if (days.length === 0) {
 		ctx.restore();
 		return layout;
@@ -21619,7 +21623,7 @@ function renderPulsarCanvas(params) {
 		ctx.fill();
 		ctx.restore();
 	}
-	const currentIdx = days.findIndex((d) => d.isCurrent);
+	const currentIdx = params.showLiveBeacon === false ? -1 : days.findIndex((d) => d.isCurrent);
 	if (currentIdx >= 0) {
 		const currentRow = days[currentIdx];
 		const clampedSlot = Math.max(0, Math.min(currentRow.slotCount - 1, nowSlot));
@@ -21691,6 +21695,579 @@ function renderPulsarCanvas(params) {
 	ctx.restore();
 	ctx.restore();
 	return layout;
+}
+var POSTER_LOGICAL_HEIGHT = 1200;
+var POSTER_PIXEL_WIDTH = 1800;
+var POSTER_PIXEL_HEIGHT = POSTER_LOGICAL_HEIGHT * 2;
+/** 300 DPI expressed in pixels per meter for the PNG `pHYs` chunk. */
+var PNG_PPM_300_DPI = 11811;
+/** Compute flush Swiss-grid plot geometry inside the 900×1200 logical poster mat. */
+function computePosterPlotLayout(days, ceiling, scale, relief) {
+	const frameRight = 828;
+	const plotLeft = 136;
+	const plotRight = frameRight;
+	const dataLeft = 162;
+	const dataRight = 802;
+	const fieldTop = 142;
+	const usableH = 902;
+	const count = Math.max(1, days.length);
+	const maxPeakCap = Math.min(182, usableH * .25);
+	let topHeadroom = Math.min(maxPeakCap * .55, 84);
+	let rowStep = 32;
+	let peakHeight = 56;
+	const passes = days.length > 0 ? 2 : 1;
+	for (let p = 0; p < passes; p++) {
+		const rawStep = count > 1 ? (usableH - topHeadroom) / (count - 1) : 32;
+		rowStep = Math.max(3.6, Math.min(46, rawStep));
+		peakHeight = Math.min(maxPeakCap, Math.max(34, rowStep * relief));
+		if (days.length > 0) {
+			const checkRows = Math.min(10, days.length);
+			let maxProtrusion = 0;
+			for (let i = 0; i < checkRows; i++) {
+				const r = days[i];
+				if (r.isPending || r.peakCount <= 0) continue;
+				const aboveRow0 = normalizeAmplitude(r.peakCount, ceiling, scale) * peakHeight - i * rowStep;
+				if (aboveRow0 > maxProtrusion) maxProtrusion = aboveRow0;
+			}
+			topHeadroom = Math.min(peakHeight, Math.max(28, maxProtrusion + 14));
+		} else topHeadroom = Math.min(peakHeight, Math.max(28, topHeadroom));
+	}
+	const stackH = count > 1 ? (count - 1) * rowStep : 0;
+	const visualH = stackH + topHeadroom;
+	const slack = Math.max(0, usableH - visualH);
+	const topY = fieldTop + topHeadroom + slack * .48;
+	return {
+		width: 900,
+		height: POSTER_LOGICAL_HEIGHT,
+		compact: false,
+		plotLeft,
+		plotRight,
+		dataLeft,
+		dataRight,
+		topY,
+		bottomY: topY + stackH,
+		rowStep,
+		peakHeight,
+		labelRightX: 124,
+		dayCount: count
+	};
+}
+function appendRoundedRectSubpath(ctx, x, y, w, h, r) {
+	const rr = Math.min(r, w * .5, h * .5);
+	ctx.moveTo(x + rr, y);
+	ctx.lineTo(x + w - rr, y);
+	ctx.quadraticCurveTo(x + w, y, x + w, y + rr);
+	ctx.lineTo(x + w, y + h - rr);
+	ctx.quadraticCurveTo(x + w, y + h, x + w - rr, y + h);
+	ctx.lineTo(x + rr, y + h);
+	ctx.quadraticCurveTo(x, y + h, x, y + h - rr);
+	ctx.lineTo(x, y + rr);
+	ctx.quadraticCurveTo(x, y, x + rr, y);
+	ctx.closePath();
+}
+/** Single-pass evenodd silhouette of the Buzz bee (466×309 viewBox) for the poster colophon. */
+function drawPosterBuzzBee(ctx, x, centerY, widthPx, fill) {
+	const scale = widthPx / 466;
+	const wingJoinA = Math.acos(36.3 / 91.7);
+	ctx.save();
+	ctx.translate(x + widthPx / 2, centerY);
+	ctx.scale(scale, scale);
+	ctx.translate(-233, -154.5);
+	ctx.fillStyle = fill;
+	ctx.beginPath();
+	ctx.moveTo(162, 0);
+	ctx.lineTo(304, 0);
+	ctx.quadraticCurveTo(338, 0, 338, 34);
+	ctx.arc(374.3, 154.5, 91.7, Math.PI + wingJoinA, Math.PI - wingJoinA, false);
+	ctx.lineTo(338, 275);
+	ctx.quadraticCurveTo(338, 309, 304, 309);
+	ctx.lineTo(162, 309);
+	ctx.quadraticCurveTo(128, 309, 128, 275);
+	ctx.arc(91.7, 154.5, 91.7, wingJoinA, Math.PI * 2 - wingJoinA, false);
+	ctx.lineTo(128, 34);
+	ctx.quadraticCurveTo(128, 0, 162, 0);
+	ctx.closePath();
+	ctx.moveTo(220.3, 84.4);
+	ctx.arc(193.3, 84.4, 27, 0, Math.PI * 2);
+	ctx.closePath();
+	ctx.moveTo(303, 84.4);
+	ctx.arc(276, 84.4, 27, 0, Math.PI * 2);
+	ctx.closePath();
+	appendRoundedRectSubpath(ctx, 166.3, 157.2, 136.9, 38.3, 5);
+	appendRoundedRectSubpath(ctx, 166.9, 235.1, 136.2, 37.6, 5);
+	ctx.fill("evenodd");
+	ctx.restore();
+}
+/** Draw tracked uppercase text cleanly across all Canvas 2D runtimes (no letterSpacing dependency). */
+function drawTrackedText(ctx, text, x, y, trackingPx) {
+	let cursor = x;
+	for (let i = 0; i < text.length; i++) {
+		const ch = text[i];
+		ctx.fillText(ch, cursor, y);
+		const m = typeof ctx.measureText === "function" ? ctx.measureText(ch)?.width : 0;
+		cursor += (m && Number.isFinite(m) && m > 0 ? m : 12) + trackingPx;
+	}
+}
+function formatRelayHost$1(relayUrl) {
+	if (!relayUrl) return null;
+	try {
+		return new URL(relayUrl).host;
+	} catch {
+		return relayUrl.replace(/^wss?:\/\//i, "").split("/")[0]?.trim() || null;
+	}
+}
+function formatPosterDateRange(days, fallback) {
+	if (days.length === 0) return fallback.toUpperCase();
+	const minStart = days.reduce((m, d) => Math.min(m, d.start), days[0].start);
+	const maxEnd = days.reduce((m, d) => {
+		const lastDayStart = d.dayStarts[d.dayStarts.length - 1] ?? d.start;
+		return Math.max(m, lastDayStart);
+	}, days[0].start);
+	const d0 = /* @__PURE__ */ new Date(minStart * 1e3);
+	const d1 = /* @__PURE__ */ new Date(maxEnd * 1e3);
+	const fmt = (d, withYear) => d.toLocaleDateString(void 0, {
+		month: "short",
+		day: "numeric",
+		...withYear ? { year: "numeric" } : {}
+	}).toUpperCase();
+	if (minStart === maxEnd) return fmt(d1, true);
+	return `${fmt(d0, d0.getFullYear() !== d1.getFullYear())} – ${fmt(d1, true)}`;
+}
+/** Build a clean, descriptive download filename for the exported poster PNG. */
+function buildPosterFilename(params) {
+	const d = /* @__PURE__ */ new Date((params.nowSec ?? Math.floor(Date.now() / 1e3)) * 1e3);
+	const yyyy = d.getFullYear();
+	const mm = String(d.getMonth() + 1).padStart(2, "0");
+	const dd = String(d.getDate()).padStart(2, "0");
+	const win = params.windowLabel.toLowerCase().replace(/[^a-z0-9]+/g, "");
+	const parts = [
+		"buzz-pulse",
+		params.grain,
+		win || "all"
+	];
+	if (params.redact) parts.push("public");
+	if (params.light) parts.push("light");
+	parts.push(`${yyyy}-${mm}-${dd}`);
+	return `${parts.join("-")}.png`;
+}
+/** Render the full 3:4 archival Pulse poster onto `ctx` (physical size 1800×2400 at dpr=2). */
+function renderPulsePosterCanvas(ctx, params) {
+	const { days, summary, grain, scale, relief, order, light, redact, nowSlot, relayUrl } = params;
+	const palette = light ? LIGHT_PALETTE : DARK_PALETTE;
+	const ruleInk = light ? "rgba(20, 20, 22, 0.16)" : "rgba(244, 244, 248, 0.16)";
+	const sansFont = "-apple-system, BlinkMacSystemFont, \"Inter\", \"Helvetica Neue\", Arial, sans-serif";
+	const monoFont = "ui-monospace, \"SF Mono\", Menlo, monospace";
+	const frameLeft = 72;
+	const frameRight = 828;
+	ctx.save();
+	ctx.setTransform(2, 0, 0, 2, 0, 0);
+	ctx.fillStyle = palette.bg;
+	ctx.fillRect(0, 0, 900, POSTER_LOGICAL_HEIGHT);
+	ctx.textBaseline = "alphabetic";
+	ctx.textAlign = "left";
+	ctx.font = `700 22px ${sansFont}`;
+	ctx.fillStyle = palette.todayInk;
+	drawTrackedText(ctx, "PULSE", frameLeft, 76, 6);
+	const dateRange = formatPosterDateRange(days, summary.dateRangeLabel);
+	ctx.textAlign = "right";
+	ctx.font = `500 11px ${monoFont}`;
+	ctx.fillStyle = palette.inkMuted;
+	ctx.fillText(dateRange, frameRight, 75);
+	const unitWord = grain === "week" ? days.length === 1 ? "WEEK" : "WEEKS" : days.length === 1 ? "DAY" : "DAYS";
+	const grainLine = grain === "week" ? `WEEKLY RELAY PULSES · ${days.length} ${unitWord} · 5-MIN` : `DAILY RELAY PULSES · ${days.length} ${unitWord} · 5-MIN`;
+	const specLine = `${scale.toUpperCase()} · RELIEF ${relief.toFixed(1)}× · ${order === "newest-front" ? "NEWEST ↓" : "OLDEST ↓"}`;
+	ctx.font = `400 10px ${monoFont}`;
+	ctx.fillStyle = palette.inkFaint;
+	ctx.textAlign = "left";
+	ctx.fillText(grainLine, frameLeft, 98);
+	ctx.textAlign = "right";
+	ctx.fillText(specLine, frameRight, 98);
+	ctx.strokeStyle = ruleInk;
+	ctx.lineWidth = .75;
+	ctx.beginPath();
+	ctx.moveTo(frameLeft, 112.5);
+	ctx.lineTo(frameRight, 112.5);
+	ctx.stroke();
+	ctx.restore();
+	const posterLayout = computePosterPlotLayout(days, summary.ceiling, scale, relief);
+	renderPulsarCanvas({
+		ctx,
+		width: 900,
+		height: POSTER_LOGICAL_HEIGHT,
+		dpr: 2,
+		days,
+		ceiling: summary.ceiling,
+		grain,
+		scale,
+		relief,
+		light,
+		compact: false,
+		focusIndex: null,
+		focusSlot: null,
+		nowSlot,
+		livePulse: 0,
+		skipBackground: true,
+		showLiveBeacon: false,
+		layoutOverride: posterLayout
+	});
+	ctx.save();
+	ctx.setTransform(2, 0, 0, 2, 0, 0);
+	const footerRuleY = 1094.5;
+	ctx.strokeStyle = ruleInk;
+	ctx.lineWidth = .75;
+	ctx.beginPath();
+	ctx.moveTo(frameLeft, footerRuleY);
+	ctx.lineTo(frameRight, footerRuleY);
+	ctx.stroke();
+	drawPosterBuzzBee(ctx, frameLeft, 1124, 18, palette.inkMuted);
+	const relayHost = redact ? null : formatRelayHost$1(relayUrl);
+	const brandMeta = redact ? "BUZZ · PUBLIC EDITION" : relayHost ? `BUZZ · ${relayHost.toUpperCase()}` : "BUZZ · NOSTR KIND 9";
+	ctx.textBaseline = "middle";
+	ctx.textAlign = "left";
+	ctx.font = `500 10px ${monoFont}`;
+	ctx.fillStyle = palette.inkMuted;
+	ctx.fillText(brandMeta, 98, 1124.5);
+	const metricsParts = [];
+	if (summary.totalMessages > 0) metricsParts.push(`${summary.totalMessages.toLocaleString()} MESSAGES`);
+	if (summary.peakSlotValue > 0) metricsParts.push(`PEAK ${Math.round(summary.peakSlotValue).toLocaleString()} / 5M`);
+	const rightMeta = metricsParts.length > 0 ? metricsParts.join(" · ") : "NOSTR KIND 9";
+	ctx.textAlign = "right";
+	ctx.font = `400 10px ${monoFont}`;
+	ctx.fillStyle = palette.inkFaint;
+	ctx.fillText(rightMeta, frameRight, 1124.5);
+	ctx.restore();
+	return posterLayout;
+}
+var CRC32_TABLE = (() => {
+	const table = /* @__PURE__ */ new Uint32Array(256);
+	for (let n = 0; n < 256; n++) {
+		let c = n;
+		for (let k = 0; k < 8; k++) c = (c & 1) !== 0 ? 0xedb88320 ^ c >>> 1 : c >>> 1;
+		table[n] = c >>> 0;
+	}
+	return table;
+})();
+function crc32(bytes) {
+	let c = 0xffffffff;
+	for (let i = 0; i < bytes.length; i++) c = CRC32_TABLE[(c ^ bytes[i]) & 255] ^ c >>> 8;
+	return (c ^ 0xffffffff) >>> 0;
+}
+function makePngChunk(type, data) {
+	const out = new Uint8Array(12 + data.length);
+	const view = new DataView(out.buffer);
+	view.setUint32(0, data.length, false);
+	out[4] = type.charCodeAt(0);
+	out[5] = type.charCodeAt(1);
+	out[6] = type.charCodeAt(2);
+	out[7] = type.charCodeAt(3);
+	out.set(data, 8);
+	const crc = crc32(out.subarray(4, 8 + data.length));
+	view.setUint32(8 + data.length, crc, false);
+	return out;
+}
+async function zlibDeflate(input) {
+	if (typeof CompressionStream !== "function") return null;
+	try {
+		const cs = new CompressionStream("deflate");
+		const writer = cs.writable.getWriter();
+		const copy = new Uint8Array(input.byteLength);
+		copy.set(input);
+		const writePromise = writer.write(copy).then(() => writer.close());
+		const reader = cs.readable.getReader();
+		const chunks = [];
+		let total = 0;
+		while (true) {
+			const { value, done } = await reader.read();
+			if (done) break;
+			if (value) {
+				chunks.push(value);
+				total += value.byteLength;
+			}
+		}
+		await writePromise;
+		const out = new Uint8Array(total);
+		let offset = 0;
+		for (const chunk of chunks) {
+			out.set(chunk, offset);
+			offset += chunk.byteLength;
+		}
+		if (out.length < 6 || (out[0] & 15) !== 8) return null;
+		return out;
+	} catch {
+		return null;
+	}
+}
+/**
+* Encode an opaque RGBA pixel buffer into an optimized 8-bit indexed PNG (color type 3)
+* with 300 DPI `pHYs` metadata and adaptive per-scanline filtering (None / Sub / Up).
+* Monochrome anti-aliased posters typically have <= 256 distinct colors, yielding a
+* 100% lossless file at ~20–35% the size of a standard 32-bit RGBA canvas PNG.
+*/
+async function encodeOptimizedIndexedPng(rgba, width, height) {
+	const pixelCount = width * height;
+	if (pixelCount <= 0 || rgba.length < pixelCount * 4) return null;
+	const freq = /* @__PURE__ */ new Map();
+	for (let i = 0; i < pixelCount; i++) {
+		const off = i * 4;
+		const key = rgba[off] << 16 | rgba[off + 1] << 8 | rgba[off + 2];
+		freq.set(key, (freq.get(key) ?? 0) + 1);
+	}
+	const sorted = Array.from(freq.entries()).sort((a, b) => b[1] - a[1]);
+	const palette = [];
+	const colorToIndex = /* @__PURE__ */ new Map();
+	if (sorted.length <= 256) for (let i = 0; i < sorted.length; i++) {
+		palette.push(sorted[i][0]);
+		colorToIndex.set(sorted[i][0], i);
+	}
+	else {
+		const exactLimit = 192;
+		for (let i = 0; i < exactLimit; i++) {
+			palette.push(sorted[i][0]);
+			colorToIndex.set(sorted[i][0], i);
+		}
+		const buckets = /* @__PURE__ */ new Map();
+		for (let i = exactLimit; i < sorted.length; i++) {
+			const [rgb, weight] = sorted[i];
+			const r = rgb >>> 16 & 255;
+			const g = rgb >>> 8 & 255;
+			const b = rgb & 255;
+			const bKey = r >>> 3 << 10 | g >>> 3 << 5 | b >>> 3;
+			const acc = buckets.get(bKey);
+			if (acc) {
+				acc.rSum += r * weight;
+				acc.gSum += g * weight;
+				acc.bSum += b * weight;
+				acc.weight += weight;
+			} else buckets.set(bKey, {
+				rSum: r * weight,
+				gSum: g * weight,
+				bSum: b * weight,
+				weight
+			});
+		}
+		const bucketCentroids = Array.from(buckets.values()).sort((a, b) => b.weight - a.weight).slice(0, 256 - palette.length);
+		for (const c of bucketCentroids) {
+			const rgb = Math.round(c.rSum / c.weight) << 16 | Math.round(c.gSum / c.weight) << 8 | Math.round(c.bSum / c.weight);
+			if (!colorToIndex.has(rgb)) {
+				colorToIndex.set(rgb, palette.length);
+				palette.push(rgb);
+			}
+		}
+		const palR = new Int32Array(palette.length);
+		const palG = new Int32Array(palette.length);
+		const palB = new Int32Array(palette.length);
+		for (let i = 0; i < palette.length; i++) {
+			palR[i] = palette[i] >>> 16 & 255;
+			palG[i] = palette[i] >>> 8 & 255;
+			palB[i] = palette[i] & 255;
+		}
+		for (let i = exactLimit; i < sorted.length; i++) {
+			const rgb = sorted[i][0];
+			if (colorToIndex.has(rgb)) continue;
+			const r = rgb >>> 16 & 255;
+			const g = rgb >>> 8 & 255;
+			const b = rgb & 255;
+			let bestIdx = 0;
+			let bestDist = Number.MAX_SAFE_INTEGER;
+			for (let p = 0; p < palette.length; p++) {
+				const dr = r - palR[p];
+				const dg = g - palG[p];
+				const db = b - palB[p];
+				const d = dr * dr + dg * dg + db * db;
+				if (d < bestDist) {
+					bestDist = d;
+					bestIdx = p;
+				}
+			}
+			colorToIndex.set(rgb, bestIdx);
+		}
+	}
+	const stride = width + 1;
+	const filtered = new Uint8Array(height * stride);
+	const prevRow = new Uint8Array(width);
+	const currRow = new Uint8Array(width);
+	const subBuf = new Uint8Array(width);
+	const upBuf = new Uint8Array(width);
+	for (let y = 0; y < height; y++) {
+		const rowBase = y * width;
+		let costNone = 0;
+		let costSub = 0;
+		let costUp = 0;
+		for (let x = 0; x < width; x++) {
+			const off = (rowBase + x) * 4;
+			const key = rgba[off] << 16 | rgba[off + 1] << 8 | rgba[off + 2];
+			const v = colorToIndex.get(key) ?? 0;
+			currRow[x] = v;
+			const s = v - (x > 0 ? currRow[x - 1] : 0) & 255;
+			const u = v - prevRow[x] & 255;
+			subBuf[x] = s;
+			upBuf[x] = u;
+			costNone += v < 128 ? v : 256 - v;
+			costSub += s < 128 ? s : 256 - s;
+			costUp += u < 128 ? u : 256 - u;
+		}
+		const outOff = y * stride;
+		if (costUp <= costSub && costUp <= costNone) {
+			filtered[outOff] = 2;
+			filtered.set(upBuf, outOff + 1);
+		} else if (costSub <= costNone) {
+			filtered[outOff] = 1;
+			filtered.set(subBuf, outOff + 1);
+		} else {
+			filtered[outOff] = 0;
+			filtered.set(currRow, outOff + 1);
+		}
+		prevRow.set(currRow);
+	}
+	const idatPayload = await zlibDeflate(filtered);
+	if (!idatPayload) return null;
+	const sig = new Uint8Array([
+		137,
+		80,
+		78,
+		71,
+		13,
+		10,
+		26,
+		10
+	]);
+	const ihdr = /* @__PURE__ */ new Uint8Array(13);
+	const ihdrView = new DataView(ihdr.buffer);
+	ihdrView.setUint32(0, width, false);
+	ihdrView.setUint32(4, height, false);
+	ihdr[8] = 8;
+	ihdr[9] = 3;
+	ihdr[10] = 0;
+	ihdr[11] = 0;
+	ihdr[12] = 0;
+	const phys = /* @__PURE__ */ new Uint8Array(9);
+	const physView = new DataView(phys.buffer);
+	physView.setUint32(0, PNG_PPM_300_DPI, false);
+	physView.setUint32(4, PNG_PPM_300_DPI, false);
+	phys[8] = 1;
+	const plte = new Uint8Array(palette.length * 3);
+	for (let i = 0; i < palette.length; i++) {
+		const rgb = palette[i];
+		plte[i * 3] = rgb >>> 16 & 255;
+		plte[i * 3 + 1] = rgb >>> 8 & 255;
+		plte[i * 3 + 2] = rgb & 255;
+	}
+	const chunks = [
+		sig,
+		makePngChunk("IHDR", ihdr),
+		makePngChunk("pHYs", phys),
+		makePngChunk("PLTE", plte),
+		makePngChunk("IDAT", idatPayload),
+		makePngChunk("IEND", /* @__PURE__ */ new Uint8Array(0))
+	];
+	let totalLen = 0;
+	for (const c of chunks) totalLen += c.length;
+	const png = new Uint8Array(totalLen);
+	let pos = 0;
+	for (const c of chunks) {
+		png.set(c, pos);
+		pos += c.length;
+	}
+	return png;
+}
+function canvasToNativePngBlob(canvas) {
+	return new Promise((resolve) => {
+		if (typeof canvas.toBlob === "function") try {
+			canvas.toBlob((blob) => resolve(blob), "image/png");
+			return;
+		} catch {}
+		if (typeof canvas.toDataURL === "function") try {
+			const dataUrl = canvas.toDataURL("image/png");
+			const comma = dataUrl.indexOf(",");
+			if (comma > 0) {
+				const bin = atob(dataUrl.slice(comma + 1));
+				const bytes = new Uint8Array(bin.length);
+				for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+				resolve(new Blob([bytes], { type: "image/png" }));
+				return;
+			}
+		} catch {}
+		resolve(null);
+	});
+}
+/**
+* Render the current Pulse view into an offscreen 1800×2400 poster canvas and return
+* the smallest valid PNG blob (preferring our indexed 300-DPI PNG-8 encoder over 32-bit RGBA).
+*/
+async function exportPulsePoster(params) {
+	const canvas = document.createElement("canvas");
+	canvas.width = POSTER_PIXEL_WIDTH;
+	canvas.height = POSTER_PIXEL_HEIGHT;
+	const ctx = canvas.getContext("2d");
+	if (!ctx) throw new Error("Could not initialize 2D canvas for poster export.");
+	renderPulsePosterCanvas(ctx, params);
+	let indexedBlob = null;
+	if (typeof ctx.getImageData === "function") try {
+		const indexedBytes = await encodeOptimizedIndexedPng(ctx.getImageData(0, 0, POSTER_PIXEL_WIDTH, POSTER_PIXEL_HEIGHT).data, POSTER_PIXEL_WIDTH, POSTER_PIXEL_HEIGHT);
+		if (indexedBytes && indexedBytes.byteLength > 0) {
+			const exactBuf = indexedBytes.buffer.slice(indexedBytes.byteOffset, indexedBytes.byteOffset + indexedBytes.byteLength);
+			indexedBlob = new Blob([exactBuf], { type: "image/png" });
+		}
+	} catch {
+		indexedBlob = null;
+	}
+	const nativeBlob = await canvasToNativePngBlob(canvas);
+	let blob = null;
+	let optimized = false;
+	if (indexedBlob && nativeBlob) {
+		if (indexedBlob.size <= nativeBlob.size) {
+			blob = indexedBlob;
+			optimized = true;
+		} else {
+			blob = nativeBlob;
+			optimized = false;
+		}
+	} else if (indexedBlob) {
+		blob = indexedBlob;
+		optimized = true;
+	} else if (nativeBlob) {
+		blob = nativeBlob;
+		optimized = false;
+	}
+	if (!blob) throw new Error("Could not encode PNG poster.");
+	const filename = buildPosterFilename({
+		grain: params.grain,
+		windowLabel: params.windowLabel,
+		redact: params.redact,
+		light: params.light,
+		nowSec: params.nowSec
+	});
+	return {
+		blob,
+		filename,
+		width: POSTER_PIXEL_WIDTH,
+		height: POSTER_PIXEL_HEIGHT,
+		bytes: blob.size,
+		optimized
+	};
+}
+/** Trigger a local file download for a generated raster poster blob. */
+function triggerBlobDownload(blob, filename) {
+	const url = URL.createObjectURL(blob);
+	const a = document.createElement("a");
+	a.href = url;
+	a.download = filename;
+	a.rel = "noopener";
+	a.style.display = "none";
+	document.body.appendChild(a);
+	a.click();
+	a.remove();
+	window.setTimeout(() => {
+		try {
+			URL.revokeObjectURL(url);
+		} catch {}
+	}, 15e3);
+}
+/** Format byte size compactly for button confirmation feedback (e.g. "96 KB"). */
+function formatExportBytes(bytes) {
+	if (bytes < 1024) return `${bytes} B`;
+	if (bytes < 1048576) return `${Math.round(bytes / 1024)} KB`;
+	return `${(bytes / 1048576).toFixed(1)} MB`;
 }
 // src/art-pulsar.tsx
 var GRAIN_OPTIONS = [{
@@ -22338,6 +22915,73 @@ function PulsarVignette({ observer, compact = false, onControls }) {
 		grain,
 		selectGrain
 	]);
+	const [exportState, setExportState] = React.useState({ status: "idle" });
+	const exportResetTimerRef = React.useRef(null);
+	const mountedRef = React.useRef(true);
+	React.useEffect(() => {
+		mountedRef.current = true;
+		return () => {
+			mountedRef.current = false;
+			if (exportResetTimerRef.current !== null) {
+				window.clearTimeout(exportResetTimerRef.current);
+				exportResetTimerRef.current = null;
+			}
+		};
+	}, []);
+	const handleExportPoster = React.useCallback(async () => {
+		if (exportState.status === "busy" || series.days.length === 0) return;
+		if (exportResetTimerRef.current !== null) {
+			window.clearTimeout(exportResetTimerRef.current);
+			exportResetTimerRef.current = null;
+		}
+		setExportState({ status: "busy" });
+		await new Promise((resolve) => {
+			if (typeof requestAnimationFrame === "function") requestAnimationFrame(() => resolve());
+			else setTimeout(resolve, 0);
+		});
+		try {
+			const windowLabel = (grain === "week" ? WEEK_WINDOW_OPTIONS : DAY_WINDOW_OPTIONS).find((o) => o.id === windowCount)?.label ?? "all";
+			const result = await exportPulsePoster({
+				days: series.days,
+				summary: series.summary,
+				grain,
+				windowLabel,
+				scale,
+				relief,
+				order,
+				light: isLight,
+				redact,
+				nowSlot,
+				relayUrl: observer.getState().relayUrl
+			});
+			triggerBlobDownload(result.blob, result.filename);
+			if (!mountedRef.current) return;
+			setExportState({
+				status: "saved",
+				detail: formatExportBytes(result.bytes)
+			});
+		} catch {
+			if (!mountedRef.current) return;
+			setExportState({ status: "error" });
+		}
+		exportResetTimerRef.current = window.setTimeout(() => {
+			exportResetTimerRef.current = null;
+			if (mountedRef.current) setExportState({ status: "idle" });
+		}, 2600);
+	}, [
+		exportState.status,
+		series.days,
+		series.summary,
+		grain,
+		windowCount,
+		scale,
+		relief,
+		order,
+		isLight,
+		redact,
+		nowSlot,
+		observer
+	]);
 	React.useEffect(() => {
 		const windowOptions = grain === "week" ? WEEK_WINDOW_OPTIONS : DAY_WINDOW_OPTIONS;
 		onControls(/* @__PURE__ */ React.createElement("div", { className: "bv-pul-ctls" }, /* @__PURE__ */ React.createElement("div", {
@@ -22405,7 +23049,13 @@ function PulsarVignette({ observer, compact = false, onControls }) {
 			"aria-pressed": redact,
 			onClick: toggleRedact,
 			title: "Public mode: pseudonymize channel names and voices for safe sharing and screenshots"
-		}, "Public")));
+		}, "Public"), /* @__PURE__ */ React.createElement("button", {
+			type: "button",
+			className: `bv-btn${exportState.status === "saved" ? " on" : ""}`,
+			disabled: exportState.status === "busy" || series.days.length === 0,
+			onClick: handleExportPoster,
+			title: "Export current view as an optimized 3:4 poster PNG (1800×2400, 300 DPI)"
+		}, exportState.status === "busy" ? "Exporting…" : exportState.status === "saved" ? `Saved · ${exportState.detail}` : exportState.status === "error" ? "Export failed" : "Export")));
 		return () => onControls(null);
 	}, [
 		onControls,
@@ -22416,7 +23066,10 @@ function PulsarVignette({ observer, compact = false, onControls }) {
 		relief,
 		order,
 		redact,
-		toggleRedact
+		toggleRedact,
+		exportState,
+		series.days.length,
+		handleExportPoster
 	]);
 	const handlePointerMove = (e) => {
 		const cv = canvasRef.current;

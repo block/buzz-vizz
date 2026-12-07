@@ -3557,4 +3557,216 @@ describe("xyz.block.buzz-vizz", () => {
       view.unmount();
     }
   });
+
+  it("renders a 3:4 archival Pulse poster, encodes a valid 300-DPI indexed PNG-8, and downloads it from the Export button", async () => {
+    const {
+      POSTER_PIXEL_WIDTH,
+      POSTER_PIXEL_HEIGHT,
+      buildPosterFilename,
+      computePosterPlotLayout,
+      encodeOptimizedIndexedPng,
+      renderPulsePosterCanvas,
+    } = await import("./art-pulsar-poster");
+    const { buildPulsarSeries } = await import("./art-pulsar-model");
+    const { PulsarVignette } = await import("./art-pulsar");
+    const { midnight } = await import("./art-drafting-lib");
+
+    const nowSec = Math.floor(Date.now() / 1000);
+    const todayStart = midnight(nowSec);
+    const todayRow = {
+      start: todayStart,
+      total: 42,
+      humans: [1, 2],
+      agents: [3, 4],
+      human: new Uint16Array(96),
+      agent: new Uint16Array(96),
+      human5m: new Uint16Array(288),
+      agent5m: new Uint16Array(288),
+    };
+    todayRow.human5m[120] = 28;
+    todayRow.agent5m[121] = 14;
+    const series = buildPulsarSeries({
+      historyDays: [],
+      todayRow,
+      nowSec,
+      grain: "week",
+      windowDays: 16 * 7,
+      order: "newest-front",
+    });
+
+    // 1. Poster layout aligns flush with the 3:4 Swiss frame [72, 828] and renders cleanly without live beacon
+    const posterLayout = computePosterPlotLayout(series.days, series.summary.ceiling, "linear", 4.6);
+    expect(posterLayout.plotRight).toBe(828);
+    expect(posterLayout.plotLeft).toBe(136);
+    expect(posterLayout.bottomY).toBeLessThanOrEqual(1044);
+
+    const ctx = makeCanvasCtxMock() as unknown as CanvasRenderingContext2D;
+    renderPulsePosterCanvas(ctx, {
+      days: series.days,
+      summary: series.summary,
+      grain: "week",
+      windowLabel: "16w",
+      scale: "linear",
+      relief: 4.6,
+      order: "newest-front",
+      light: false,
+      redact: true,
+      nowSlot: 120,
+      relayUrl: "wss://secret-relay.example.org",
+      nowSec,
+    });
+    const texts = (ctx.fillText as ReturnType<typeof vi.fn>).mock.calls.map((c: unknown[]) => String(c[0]));
+    expect(texts.join("")).toContain("PULSE");
+    expect(texts.some((t) => t.includes("BUZZ · PUBLIC EDITION"))).toBe(true);
+    expect(texts.some((t) => t.includes("SECRET-RELAY"))).toBe(false);
+    expect(texts.some((t) => t.includes("42 MESSAGES"))).toBe(true);
+
+    // 2. Optimized PNG-8 encoder produces a valid 300-DPI indexed PNG (both <=256 exact & >256 quantized)
+    const w = 64;
+    const h = 48;
+    const monoRgba = new Uint8ClampedArray(w * h * 4);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const off = (y * w + x) * 4;
+        const isLine = y === 24 || x === 32;
+        monoRgba[off] = isLine ? 244 : 5;
+        monoRgba[off + 1] = isLine ? 244 : 5;
+        monoRgba[off + 2] = isLine ? 248 : 6;
+        monoRgba[off + 3] = 255;
+      }
+    }
+    const pngBytes = await encodeOptimizedIndexedPng(monoRgba, w, h);
+    expect(pngBytes).not.toBeNull();
+    // Verify PNG signature, IHDR (color type 3 = indexed), pHYs (11811 ppm = 300 DPI), PLTE, IDAT, IEND
+    expect(Array.from(pngBytes!.subarray(0, 8))).toEqual([137, 80, 78, 71, 13, 10, 26, 10]);
+    const dv = new DataView(pngBytes!.buffer, pngBytes!.byteOffset, pngBytes!.byteLength);
+    expect(dv.getUint32(16, false)).toBe(w);
+    expect(dv.getUint32(20, false)).toBe(h);
+    expect(pngBytes![24]).toBe(8); // bit depth
+    expect(pngBytes![25]).toBe(3); // indexed color (PLTE)
+    expect(pngBytes!.byteLength).toBeLessThan(w * h); // compressed smaller than 1 byte/px
+
+    // Also exercise the >256 unique color quantization path
+    const manyRgba = new Uint8ClampedArray(32 * 16 * 4);
+    for (let i = 0; i < 32 * 16; i++) {
+      manyRgba[i * 4] = i % 256;
+      manyRgba[i * 4 + 1] = Math.floor(i / 2) % 256;
+      manyRgba[i * 4 + 2] = (i * 3) % 256;
+      manyRgba[i * 4 + 3] = 255;
+    }
+    const quantPng = await encodeOptimizedIndexedPng(manyRgba, 32, 16);
+    expect(quantPng).not.toBeNull();
+    expect(quantPng![25]).toBe(3);
+
+    // 3. Filename helper reflects current view settings
+    expect(
+      buildPosterFilename({
+        grain: "day",
+        windowLabel: "60d",
+        redact: true,
+        light: false,
+        nowSec: Math.floor(new Date(2026, 11, 7, 12, 0, 0).getTime() / 1000),
+      }),
+    ).toBe("buzz-pulse-day-60d-public-2026-12-07.png");
+
+    // 4. Clicking Export in PulsarVignette encodes & triggers a local PNG download
+    const origGetContext = HTMLCanvasElement.prototype.getContext;
+    const origToBlob = HTMLCanvasElement.prototype.toBlob;
+    const origCreateObjectURL = URL.createObjectURL;
+    const origRevokeObjectURL = URL.revokeObjectURL;
+
+    let downloadedName = "";
+    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
+      this: HTMLAnchorElement,
+    ) {
+      downloadedName = this.download;
+    });
+    const fakeBlob = new Blob([new Uint8Array(pngBytes!)], { type: "image/png" });
+    URL.createObjectURL = vi.fn(() => "blob:pulse-poster-test");
+    URL.revokeObjectURL = vi.fn();
+    HTMLCanvasElement.prototype.toBlob = vi.fn(function (cb: BlobCallback) {
+      cb(fakeBlob);
+    });
+    const getCtxSpy = vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(function (
+      this: HTMLCanvasElement,
+    ) {
+      const mockCtx = makeCanvasCtxMock() as unknown as CanvasRenderingContext2D;
+      if (this.width === POSTER_PIXEL_WIDTH && this.height === POSTER_PIXEL_HEIGHT) {
+        (mockCtx as unknown as { getImageData?: () => ImageData }).getImageData = undefined;
+      }
+      return mockCtx;
+    });
+
+    const mockObserver = {
+      getState: () => ({
+        active: true,
+        relay: { status: "live" as const, channels: 1, events: 1 },
+        firehose: { status: "live" as const, channels: 1, error: null },
+        relayUrl: "wss://relay.example.org",
+      }),
+      subscribeState: () => () => {},
+      start: vi.fn(),
+      pause: vi.fn(),
+      pairDirectStream: vi.fn().mockResolvedValue(undefined),
+      unpairDirectStream: vi.fn().mockResolvedValue(undefined),
+      clearAllCaches: vi.fn().mockResolvedValue(undefined),
+      subscribeLive: () => () => {},
+      queryEvents: vi.fn().mockResolvedValue([]),
+      queryEventsPaged: vi.fn().mockResolvedValue([
+        {
+          id: "ev-export-1",
+          kind: 9,
+          pubkey: "a".repeat(64),
+          created_at: todayStart + 3600,
+          content: "poster test",
+          tags: [["h", "ch-1"]],
+        },
+      ]),
+      pollPresenceForAuthors: vi.fn().mockResolvedValue(0),
+      getProfileSummary: (pk: string) => ({ pubkey: pk, name: pk, isAgent: false }),
+      ensureProfiles: vi.fn(),
+      subscribeProfiles: () => () => {},
+      listChannels: () => [],
+      getChannelName: () => "general",
+      getChannelMeta: () => undefined,
+      subscribeChannels: () => () => {},
+      getTypingSnapshot: () => [],
+      subscribeTyping: () => () => {},
+      canNavigate: () => true,
+      navigateToConversation: vi.fn(),
+    };
+
+    function ExportHarness() {
+      const [controls, setControls] = React.useState<React.ReactNode>(null);
+      return React.createElement(
+        "div",
+        { className: "buzz-vizz", tabIndex: -1 },
+        React.createElement("div", { className: "bv-subbar" }, controls),
+        React.createElement(PulsarVignette, {
+          observer: mockObserver as unknown as import("./observer").RelayObserver,
+          onControls: setControls,
+        }),
+      );
+    }
+
+    const view = render(React.createElement(ExportHarness));
+    try {
+      await waitFor(() => expect(view.container.textContent).toContain("Export"));
+      const exportBtn = Array.from(view.container.querySelectorAll("button")).find(
+        (b) => b.textContent?.trim() === "Export",
+      );
+      expect(exportBtn).toBeTruthy();
+      fireEvent.click(exportBtn!);
+      await waitFor(() => expect(exportBtn!.textContent).toContain("Saved ·"));
+      expect(downloadedName).toMatch(/^buzz-pulse-week-(?:all|16w)-\d{4}-\d{2}-\d{2}\.png$/);
+    } finally {
+      view.unmount();
+      clickSpy.mockRestore();
+      getCtxSpy.mockRestore();
+      HTMLCanvasElement.prototype.getContext = origGetContext;
+      HTMLCanvasElement.prototype.toBlob = origToBlob;
+      URL.createObjectURL = origCreateObjectURL;
+      URL.revokeObjectURL = origRevokeObjectURL;
+    }
+  });
 });
