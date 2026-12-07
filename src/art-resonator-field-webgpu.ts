@@ -20,6 +20,7 @@
 //         so pitch-black negative space stays completely crisp.
 
 import type { ClassifiedSignal, SignalBridge, SignalLane } from "./art-metal-events";
+import { isSoftwareAdapterInfo, meetsComputeLimits } from "./webgpu-support";
 
 const GPU_BUF_COPY_DST = 0x08;
 const GPU_BUF_UNIFORM = 0x40;
@@ -655,16 +656,19 @@ export class ResonatorFieldEngine {
   private lastFrameMs = 0;
   private paused = false;
   private destroyed = false;
+  private readonly onLost?: (reason: string) => void;
 
   private constructor(
     canvas: HTMLCanvasElement,
     device: GPUDevice,
     ctx: GPUCanvasContext,
     format: GPUTextureFormat,
+    onLost?: (reason: string) => void,
   ) {
     this.canvas = canvas;
     this.device = device;
     this.ctx = ctx;
+    this.onLost = onLost;
 
     const agentMod = device.createShaderModule({ code: FIELD_AGENT_WGSL });
     const diffMod = device.createShaderModule({ code: FIELD_DIFFUSE_WGSL });
@@ -808,18 +812,53 @@ export class ResonatorFieldEngine {
     }
 
     this.reseed(2026);
+
+    const lostPromise = (device as unknown as { lost?: Promise<{ reason?: string; message?: string }> }).lost;
+    if (lostPromise && typeof lostPromise.then === "function") {
+      void lostPromise.then((info) => {
+        if (this.destroyed || info?.reason === "destroyed") return;
+        this.destroyed = true;
+        this.onLost?.(info?.message?.trim() || "The GPU rendering context was interrupted.");
+      });
+    }
   }
 
-  static async create(canvas: HTMLCanvasElement): Promise<ResonatorFieldEngine> {
-    if (!navigator.gpu) throw new Error("WebGPU unavailable");
-    const adapter = await navigator.gpu.requestAdapter({ powerPreference: "high-performance" });
-    if (!adapter) throw new Error("No Metal GPU adapter");
+  static async create(
+    canvas: HTMLCanvasElement,
+    options?: { onLost?: (reason: string) => void },
+  ): Promise<ResonatorFieldEngine> {
+    if (!navigator.gpu) throw new Error("Hardware WebGPU is not available on this device.");
+    const adapter =
+      (await navigator.gpu.requestAdapter({ powerPreference: "high-performance" })) ??
+      (await navigator.gpu.requestAdapter());
+    const adapterLike = adapter as unknown as {
+      isFallbackAdapter?: boolean;
+      info?: { vendor?: string; architecture?: string; device?: string; description?: string };
+    } | null;
+    if (!adapter || adapterLike?.isFallbackAdapter === true || isSoftwareAdapterInfo(adapterLike?.info)) {
+      throw new Error("Resonator requires a hardware GPU with WebGPU compute support.");
+    }
     const device = await adapter.requestDevice();
+    if (!meetsComputeLimits(device.limits)) {
+      try {
+        device.destroy();
+      } catch {
+        // ignore cleanup error
+      }
+      throw new Error("This GPU does not meet the WebGPU compute limits needed for Resonator.");
+    }
     const ctx = canvas.getContext("webgpu") as unknown as GPUCanvasContext | null;
-    if (!ctx) throw new Error("Could not acquire WebGPU context");
+    if (!ctx) {
+      try {
+        device.destroy();
+      } catch {
+        // ignore cleanup error
+      }
+      throw new Error("Could not acquire a WebGPU canvas context.");
+    }
     const format = navigator.gpu.getPreferredCanvasFormat();
     ctx.configure({ device, format, alphaMode: "opaque" });
-    return new ResonatorFieldEngine(canvas, device, ctx, format);
+    return new ResonatorFieldEngine(canvas, device, ctx, format, options?.onLost);
   }
 
   resize(cssW: number, cssH: number, dpr: number): void {
@@ -1203,80 +1242,87 @@ export class ResonatorFieldEngine {
       this.lightMix = this.lightTarget;
     }
 
-    const enc = this.device.createCommandEncoder();
-    let renBindGroup: GPUBindGroup;
+    try {
+      const enc = this.device.createCommandEncoder();
+      let renBindGroup: GPUBindGroup;
 
-    if (this.paused) {
-      // Freeze physics, filaments, pulses & bridges while still repainting the frozen canvas
-      // cleanly on resize or dark/light theme transitions.
-      this.uniUpload[0] = MW;
-      this.uniUpload[1] = MH;
-      this.uniUpload[2] = this.simTime;
-      this.uniUpload[3] = AGENT_COUNT;
-      this.uniUpload[4] = 0;
-      this.uniUpload[5] = this.heroEnergy;
-      this.uniUpload[6] = this.hasActiveBridges ? 0.075 : 0;
-      this.uniUpload[7] = this.lightMix;
-      this.device.queue.writeBuffer(this.uniBuf, 0, this.uniUpload);
-      renBindGroup = this.stepParity === 1 ? this.bgRenB : this.bgRenA;
-    } else {
-      const dtScale = Math.min(1.35, Math.max(0.5, dt / 0.01667));
-      this.simTime += dt;
-      this.heroEnergy *= Math.exp(-dt * 1.1);
+      if (this.paused) {
+        // Freeze physics, filaments, pulses & bridges while still repainting the frozen canvas
+        // cleanly on resize or dark/light theme transitions.
+        this.uniUpload[0] = MW;
+        this.uniUpload[1] = MH;
+        this.uniUpload[2] = this.simTime;
+        this.uniUpload[3] = AGENT_COUNT;
+        this.uniUpload[4] = 0;
+        this.uniUpload[5] = this.heroEnergy;
+        this.uniUpload[6] = this.hasActiveBridges ? 0.075 : 0;
+        this.uniUpload[7] = this.lightMix;
+        this.device.queue.writeBuffer(this.uniBuf, 0, this.uniUpload);
+        renBindGroup = this.stepParity === 1 ? this.bgRenB : this.bgRenA;
+      } else {
+        const dtScale = Math.min(1.35, Math.max(0.5, dt / 0.01667));
+        this.simTime += dt;
+        this.heroEnergy *= Math.exp(-dt * 1.1);
 
-      this.uploadBuffers(dt);
+        this.uploadBuffers(dt);
 
-      this.uniUpload[0] = MW;
-      this.uniUpload[1] = MH;
-      this.uniUpload[2] = this.simTime;
-      this.uniUpload[3] = AGENT_COUNT;
-      this.uniUpload[4] = dtScale;
-      this.uniUpload[5] = this.heroEnergy;
-      this.uniUpload[6] = this.hasActiveBridges ? 0.075 : 0;
-      this.uniUpload[7] = this.lightMix;
-      this.device.queue.writeBuffer(this.uniBuf, 0, this.uniUpload);
+        this.uniUpload[0] = MW;
+        this.uniUpload[1] = MH;
+        this.uniUpload[2] = this.simTime;
+        this.uniUpload[3] = AGENT_COUNT;
+        this.uniUpload[4] = dtScale;
+        this.uniUpload[5] = this.heroEnergy;
+        this.uniUpload[6] = this.hasActiveBridges ? 0.075 : 0;
+        this.uniUpload[7] = this.lightMix;
+        this.device.queue.writeBuffer(this.uniBuf, 0, this.uniUpload);
 
-      const useA = this.stepParity === 0;
-      this.stepParity = 1 - this.stepParity;
+        const useA = this.stepParity === 0;
+        this.stepParity = 1 - this.stepParity;
 
-      const c1 = enc.beginComputePass();
-      c1.setPipeline(this.pAgent);
-      c1.setBindGroup(0, useA ? this.bgA_A : this.bgA_B);
-      c1.dispatchWorkgroups(Math.ceil(AGENT_COUNT / 128));
-      c1.end();
+        const c1 = enc.beginComputePass();
+        c1.setPipeline(this.pAgent);
+        c1.setBindGroup(0, useA ? this.bgA_A : this.bgA_B);
+        c1.dispatchWorkgroups(Math.ceil(AGENT_COUNT / 128));
+        c1.end();
 
-      const c2 = enc.beginComputePass();
-      c2.setPipeline(this.pDiff);
-      c2.setBindGroup(0, useA ? this.bgD_A2B : this.bgD_B2A);
-      c2.dispatchWorkgroups(Math.ceil(MW / 16), Math.ceil(MH / 16));
-      c2.end();
+        const c2 = enc.beginComputePass();
+        c2.setPipeline(this.pDiff);
+        c2.setBindGroup(0, useA ? this.bgD_A2B : this.bgD_B2A);
+        c2.dispatchWorkgroups(Math.ceil(MW / 16), Math.ceil(MH / 16));
+        c2.end();
 
-      renBindGroup = useA ? this.bgRenB : this.bgRenA;
-    }
+        renBindGroup = useA ? this.bgRenB : this.bgRenA;
+      }
 
-    const lm = this.lightMix;
-    const rp = enc.beginRenderPass({
-      colorAttachments: [
-        {
-          view: this.ctx.getCurrentTexture().createView(),
-          loadOp: "clear",
-          storeOp: "store",
-          clearValue: {
-            r: 0.002 + (0.964 - 0.002) * lm,
-            g: 0.003 + (0.960 - 0.003) * lm,
-            b: 0.005 + (0.950 - 0.005) * lm,
-            a: 1,
+      const lm = this.lightMix;
+      const rp = enc.beginRenderPass({
+        colorAttachments: [
+          {
+            view: this.ctx.getCurrentTexture().createView(),
+            loadOp: "clear",
+            storeOp: "store",
+            clearValue: {
+              r: 0.002 + (0.964 - 0.002) * lm,
+              g: 0.003 + (0.960 - 0.003) * lm,
+              b: 0.005 + (0.950 - 0.005) * lm,
+              a: 1,
+            },
           },
-        },
-      ],
-    });
-    rp.setPipeline(this.pRen);
-    rp.setBindGroup(0, renBindGroup);
-    rp.draw(3);
-    rp.end();
+        ],
+      });
+      rp.setPipeline(this.pRen);
+      rp.setBindGroup(0, renBindGroup);
+      rp.draw(3);
+      rp.end();
 
-    this.device.queue.submit([enc.finish()]);
-    this.lastFrameMs = performance.now() - t0;
+      this.device.queue.submit([enc.finish()]);
+      this.lastFrameMs = performance.now() - t0;
+    } catch (err) {
+      if (!this.destroyed) {
+        this.destroyed = true;
+        this.onLost?.(err instanceof Error ? err.message : "GPU rendering was interrupted.");
+      }
+    }
   }
 
   destroy(): void {
@@ -1291,6 +1337,7 @@ export class ResonatorFieldEngine {
       this.pulseBuf.destroy();
       this.bridgeBuf.destroy();
       this.ctx.unconfigure();
+      this.device.destroy();
     } catch {
       // ignore teardown errors
     }

@@ -4541,4 +4541,118 @@ describe("xyz.block.buzz-vizz", () => {
       cleanups.forEach((fn) => fn());
     }
   });
+
+  it("probeWebGpuSupport rejects software adapters, insufficient compute limits, and broken compute pipelines while passing Metal hardware", async () => {
+    const {
+      probeWebGpuSupport,
+      getWebGpuAdapterLabel,
+      setWebGpuSupportForTest,
+      isSoftwareAdapterInfo,
+      meetsComputeLimits,
+      RESONATOR_MIN_GPU_LIMITS,
+    } = await import("./webgpu-support");
+
+    expect(isSoftwareAdapterInfo({ description: "Google SwiftShader" })).toBe(true);
+    expect(isSoftwareAdapterInfo({ description: "llvmpipe (LLVM 17)" })).toBe(true);
+    expect(isSoftwareAdapterInfo({ description: "Microsoft Basic Render Driver" })).toBe(true);
+    expect(isSoftwareAdapterInfo({ vendor: "apple", architecture: "metal-3" })).toBe(false);
+
+    expect(meetsComputeLimits({ ...RESONATOR_MIN_GPU_LIMITS })).toBe(true);
+    expect(meetsComputeLimits({ ...RESONATOR_MIN_GPU_LIMITS, maxStorageBuffersPerShaderStage: 2 })).toBe(false);
+    expect(meetsComputeLimits({ ...RESONATOR_MIN_GPU_LIMITS, maxComputeInvocationsPerWorkgroup: 128 })).toBe(false);
+    expect(meetsComputeLimits({ ...RESONATOR_MIN_GPU_LIMITS, maxStorageBufferBindingSize: 1_000_000 })).toBe(false);
+
+    const origGpu = (navigator as unknown as { gpu?: unknown }).gpu;
+    const origGetContext = HTMLCanvasElement.prototype.getContext;
+    const configure = vi.fn();
+    const unconfigure = vi.fn();
+    const destroy = vi.fn();
+
+    const makeMockGpu = (opts: {
+      isFallbackAdapter?: boolean;
+      info?: { vendor?: string; architecture?: string; description?: string };
+      limits?: Record<string, number>;
+      shaderError?: boolean;
+      pipelineThrows?: boolean;
+    }) => ({
+      getPreferredCanvasFormat: () => "bgra8unorm",
+      requestAdapter: vi.fn(async () => ({
+        isFallbackAdapter: opts.isFallbackAdapter ?? false,
+        info: opts.info ?? { vendor: "apple", architecture: "metal-3" },
+        requestDevice: vi.fn(async () => ({
+          limits: opts.limits ?? { ...RESONATOR_MIN_GPU_LIMITS },
+          queue: { writeBuffer: vi.fn(), submit: vi.fn() },
+          createBuffer: vi.fn(),
+          createShaderModule: vi.fn(() => ({
+            getCompilationInfo: async () => ({
+              messages: opts.shaderError ? [{ type: "error", message: "unsupported compute" }] : [],
+            }),
+          })),
+          createRenderPipeline: vi.fn(),
+          createComputePipeline: vi.fn(() => {
+            if (opts.pipelineThrows) throw new Error("compute failed");
+            return { getBindGroupLayout: vi.fn() };
+          }),
+          createBindGroup: vi.fn(),
+          createCommandEncoder: vi.fn(),
+          destroy,
+        })),
+      })),
+    });
+
+    try {
+      HTMLCanvasElement.prototype.getContext = vi.fn((type: string) =>
+        type === "webgpu"
+          ? ({ configure, unconfigure, getCurrentTexture: vi.fn() } as unknown as RenderingContext)
+          : null,
+      ) as unknown as typeof HTMLCanvasElement.prototype.getContext;
+
+      // 1. Software adapter description rejected
+      setWebGpuSupportForTest("unknown");
+      Object.defineProperty(navigator, "gpu", {
+        configurable: true,
+        value: makeMockGpu({ info: { vendor: "google", description: "SwiftShader Device" } }),
+      });
+      expect(await probeWebGpuSupport()).toBe(false);
+
+      // 2. Insufficient compute storage limits rejected
+      setWebGpuSupportForTest("unknown");
+      Object.defineProperty(navigator, "gpu", {
+        configurable: true,
+        value: makeMockGpu({ limits: { ...RESONATOR_MIN_GPU_LIMITS, maxStorageBuffersPerShaderStage: 2 } }),
+      });
+      expect(await probeWebGpuSupport()).toBe(false);
+
+      // 3. Compute shader compilation error rejected
+      setWebGpuSupportForTest("unknown");
+      Object.defineProperty(navigator, "gpu", {
+        configurable: true,
+        value: makeMockGpu({ shaderError: true }),
+      });
+      expect(await probeWebGpuSupport()).toBe(false);
+
+      // 4. Valid Apple Metal hardware adapter passes & cleans up probe device/canvas
+      configure.mockClear();
+      unconfigure.mockClear();
+      destroy.mockClear();
+      setWebGpuSupportForTest("unknown");
+      Object.defineProperty(navigator, "gpu", {
+        configurable: true,
+        value: makeMockGpu({ info: { vendor: "apple", architecture: "metal-3" } }),
+      });
+      expect(await probeWebGpuSupport()).toBe(true);
+      expect(getWebGpuAdapterLabel()).toBe("WebGPU · Metal");
+      expect(configure).toHaveBeenCalledTimes(1);
+      expect(unconfigure).toHaveBeenCalledTimes(1);
+      expect(destroy).toHaveBeenCalledTimes(1);
+    } finally {
+      HTMLCanvasElement.prototype.getContext = origGetContext;
+      if (origGpu === undefined) {
+        delete (navigator as unknown as { gpu?: unknown }).gpu;
+      } else {
+        Object.defineProperty(navigator, "gpu", { configurable: true, value: origGpu });
+      }
+      setWebGpuSupportForTest("unknown");
+    }
+  });
 });

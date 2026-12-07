@@ -71,8 +71,18 @@ export interface GPUTextureLike {
   destroy?(): void;
 }
 
+export interface GPUDeviceLimitsLike {
+  readonly maxStorageBuffersPerShaderStage?: number;
+  readonly maxComputeWorkgroupSizeX?: number;
+  readonly maxComputeWorkgroupSizeY?: number;
+  readonly maxComputeInvocationsPerWorkgroup?: number;
+  readonly maxStorageBufferBindingSize?: number;
+  readonly maxBufferSize?: number;
+}
+
 export interface GPUDeviceLike {
   readonly queue: GPUQueueLike;
+  readonly limits?: GPUDeviceLimitsLike;
   readonly lost?: Promise<{ readonly reason?: string; readonly message?: string }>;
   createBuffer(descriptor: { size: number; usage: number; mappedAtCreation?: boolean }): GPUBufferLike;
   createShaderModule(descriptor: { code: string; label?: string }): GPUShaderModuleLike;
@@ -151,9 +161,51 @@ export function subscribeWebGpuSupport(cb: () => void): () => void {
   };
 }
 
+/** Minimum WebGPU compute & storage limits required by Resonator's 800x500 compute shaders. */
+export const RESONATOR_MIN_GPU_LIMITS = {
+  maxStorageBuffersPerShaderStage: 4,
+  maxComputeWorkgroupSizeX: 128,
+  maxComputeWorkgroupSizeY: 16,
+  maxComputeInvocationsPerWorkgroup: 256,
+  maxStorageBufferBindingSize: 800 * 500 * 16,
+  maxBufferSize: 800 * 500 * 16,
+} as const;
+
+const SOFTWARE_ADAPTER_RE =
+  /swiftshader|llvmpipe|lavapipe|softpipe|basic render|microsoft basic|software|cpu/i;
+
+/** Returns true when adapter metadata indicates a CPU / software rasterizer. */
+export function isSoftwareAdapterInfo(info?: GPUAdapterInfoLike | null): boolean {
+  if (!info) return false;
+  const combined = `${info.vendor ?? ""} ${info.architecture ?? ""} ${info.device ?? ""} ${info.description ?? ""}`;
+  return SOFTWARE_ADAPTER_RE.test(combined);
+}
+
+/** Returns true when a device's exposed limits meet Resonator's compute shader requirements. */
+export function meetsComputeLimits(limits?: GPUDeviceLimitsLike | null): boolean {
+  if (!limits) return true;
+  const check = (actual: number | undefined, required: number) =>
+    actual === undefined || actual >= required;
+  return (
+    check(limits.maxStorageBuffersPerShaderStage, RESONATOR_MIN_GPU_LIMITS.maxStorageBuffersPerShaderStage) &&
+    check(limits.maxComputeWorkgroupSizeX, RESONATOR_MIN_GPU_LIMITS.maxComputeWorkgroupSizeX) &&
+    check(limits.maxComputeWorkgroupSizeY, RESONATOR_MIN_GPU_LIMITS.maxComputeWorkgroupSizeY) &&
+    check(limits.maxComputeInvocationsPerWorkgroup, RESONATOR_MIN_GPU_LIMITS.maxComputeInvocationsPerWorkgroup) &&
+    check(limits.maxStorageBufferBindingSize, RESONATOR_MIN_GPU_LIMITS.maxStorageBufferBindingSize) &&
+    check(limits.maxBufferSize, RESONATOR_MIN_GPU_LIMITS.maxBufferSize)
+  );
+}
+
+const COMPUTE_PROBE_WGSL = /* wgsl */ `
+@compute @workgroup_size(16, 16)
+fn cs_probe() {}
+`;
+
 /**
- * Probe once whether this device can initialize a hardware WebGPU adapter, device, and canvas context.
- * Resolves false on unsupported browsers, headless/jsdom environments, or software-only fallback adapters.
+ * Probe once whether this device can initialize a real hardware WebGPU adapter,
+ * compute shader pipeline, required storage/workgroup limits, and canvas context.
+ * Resolves false on unsupported browsers, headless/jsdom environments, underpowered GPUs,
+ * or software-only fallback adapters so Resonator stays cleanly hidden.
  */
 export async function probeWebGpuSupport(): Promise<boolean> {
   if (cachedState === "supported") return true;
@@ -170,11 +222,12 @@ export async function probeWebGpuSupport(): Promise<boolean> {
     }
 
     let device: GPUDeviceLike | null = null;
+    let ctx: GPUCanvasContextLike | null = null;
     try {
       const adapter =
         (await gpu.requestAdapter({ powerPreference: "high-performance" })) ??
         (await gpu.requestAdapter());
-      if (!adapter || adapter.isFallbackAdapter === true) {
+      if (!adapter || adapter.isFallbackAdapter === true || isSoftwareAdapterInfo(adapter.info)) {
         cachedState = "unsupported";
         cachedAdapterLabel = null;
         notifyListeners();
@@ -184,7 +237,7 @@ export async function probeWebGpuSupport(): Promise<boolean> {
       const probeCanvas = document.createElement("canvas");
       probeCanvas.width = 2;
       probeCanvas.height = 2;
-      const ctx = probeCanvas.getContext("webgpu") as GPUCanvasContextLike | null;
+      ctx = probeCanvas.getContext("webgpu") as GPUCanvasContextLike | null;
       if (!ctx) {
         cachedState = "unsupported";
         cachedAdapterLabel = null;
@@ -194,12 +247,29 @@ export async function probeWebGpuSupport(): Promise<boolean> {
 
       device = await adapter.requestDevice();
       const format = gpu.getPreferredCanvasFormat();
-      if (!device || !format) {
+      if (!device || !format || !meetsComputeLimits(device.limits)) {
         cachedState = "unsupported";
         cachedAdapterLabel = null;
         notifyListeners();
         return false;
       }
+
+      // Verify canvas context configuration & WGSL compute pipeline compilation
+      ctx.configure({ device, format, alphaMode: "opaque" });
+      const mod = device.createShaderModule({ code: COMPUTE_PROBE_WGSL, label: "buzz-vizz-probe" });
+      if (typeof mod.getCompilationInfo === "function") {
+        const comp = await mod.getCompilationInfo();
+        if (comp.messages.some((m) => m.type === "error")) {
+          cachedState = "unsupported";
+          cachedAdapterLabel = null;
+          notifyListeners();
+          return false;
+        }
+      }
+      device.createComputePipeline({
+        layout: "auto",
+        compute: { module: mod, entryPoint: "cs_probe" },
+      });
 
       const info = adapter.info;
       const vendor = info?.vendor?.trim() || "";
@@ -224,6 +294,11 @@ export async function probeWebGpuSupport(): Promise<boolean> {
       notifyListeners();
       return false;
     } finally {
+      try {
+        ctx?.unconfigure?.();
+      } catch {
+        // ignore cleanup errors
+      }
       try {
         device?.destroy();
       } catch {

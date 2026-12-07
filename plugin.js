@@ -6244,12 +6244,47 @@ var GALLERY_CSS = `
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  background: rgba(6, 10, 18, 0.88);
+  gap: 8px;
+  background: rgba(6, 10, 18, 0.92);
   color: #e6eefc;
   font-size: 13px;
-  padding: 24px;
+  padding: 28px;
   text-align: center;
+}
+.buzz-vizz .bv-rain-error-kicker {
+  font-family: "SF Mono", ui-monospace, Menlo, monospace;
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.16em;
+  color: rgba(196, 214, 242, 0.56);
+}
+.buzz-vizz .bv-rain-error-title {
+  font-weight: 500;
+  font-size: 15px;
+  letter-spacing: -0.01em;
+}
+.buzz-vizz .bv-rain-error-body {
+  margin: 0;
+  max-width: 360px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: rgba(196, 214, 242, 0.72);
+}
+.buzz-vizz .bv-rain-error-btn {
+  margin-top: 6px;
+  appearance: none;
+  background: transparent;
+  border: 1px solid rgba(210, 224, 248, 0.24);
+  border-radius: 6px;
+  padding: 6px 14px;
+  font-size: 12px;
+  color: #e6eefc;
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+.buzz-vizz .bv-rain-error-btn:hover {
+  border-color: rgba(210, 224, 248, 0.48);
+  background: rgba(210, 224, 248, 0.08);
 }
 .buzz-vizz .bv-rain-hud {
   position: absolute;
@@ -7008,7 +7043,22 @@ var GALLERY_CSS = `
   color: rgba(38, 52, 74, 0.68);
 }
 .buzz-vizz .bv-metal-stage.is-light .bv-rain-error {
+  background: rgba(246, 245, 240, 0.94);
   color: #1c2638;
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-rain-error-kicker {
+  color: rgba(38, 52, 74, 0.56);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-rain-error-body {
+  color: rgba(38, 52, 74, 0.72);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-rain-error-btn {
+  border-color: rgba(28, 38, 56, 0.22);
+  color: #1c2638;
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-rain-error-btn:hover {
+  border-color: rgba(28, 38, 56, 0.44);
+  background: rgba(28, 38, 56, 0.06);
 }
 
 /* ==========================================================================
@@ -26453,6 +26503,160 @@ var ResonatorAudioEngine = class {
 		} else finishClose();
 	}
 };
+// src/webgpu-support.ts
+var cachedState = "unknown";
+var inflightProbe = null;
+var listeners = /* @__PURE__ */ new Set();
+function notifyListeners() {
+	listeners.forEach((cb) => {
+		try {
+			cb();
+		} catch {}
+	});
+}
+function getNavigatorGpu() {
+	if (typeof navigator === "undefined") return null;
+	const gpu = navigator.gpu;
+	if (!gpu || typeof gpu.requestAdapter !== "function" || typeof gpu.getPreferredCanvasFormat !== "function") return null;
+	return gpu;
+}
+function getWebGpuSupport() {
+	return cachedState;
+}
+function subscribeWebGpuSupport(cb) {
+	listeners.add(cb);
+	return () => {
+		listeners.delete(cb);
+	};
+}
+/** Minimum WebGPU compute & storage limits required by Resonator's 800x500 compute shaders. */
+var RESONATOR_MIN_GPU_LIMITS = {
+	maxStorageBuffersPerShaderStage: 4,
+	maxComputeWorkgroupSizeX: 128,
+	maxComputeWorkgroupSizeY: 16,
+	maxComputeInvocationsPerWorkgroup: 256,
+	maxStorageBufferBindingSize: 64e5,
+	maxBufferSize: 64e5
+};
+var SOFTWARE_ADAPTER_RE = /swiftshader|llvmpipe|lavapipe|softpipe|basic render|microsoft basic|software|cpu/i;
+/** Returns true when adapter metadata indicates a CPU / software rasterizer. */
+function isSoftwareAdapterInfo(info) {
+	if (!info) return false;
+	const combined = `${info.vendor ?? ""} ${info.architecture ?? ""} ${info.device ?? ""} ${info.description ?? ""}`;
+	return SOFTWARE_ADAPTER_RE.test(combined);
+}
+/** Returns true when a device's exposed limits meet Resonator's compute shader requirements. */
+function meetsComputeLimits(limits) {
+	if (!limits) return true;
+	const check = (actual, required) => actual === void 0 || actual >= required;
+	return check(limits.maxStorageBuffersPerShaderStage, RESONATOR_MIN_GPU_LIMITS.maxStorageBuffersPerShaderStage) && check(limits.maxComputeWorkgroupSizeX, RESONATOR_MIN_GPU_LIMITS.maxComputeWorkgroupSizeX) && check(limits.maxComputeWorkgroupSizeY, RESONATOR_MIN_GPU_LIMITS.maxComputeWorkgroupSizeY) && check(limits.maxComputeInvocationsPerWorkgroup, RESONATOR_MIN_GPU_LIMITS.maxComputeInvocationsPerWorkgroup) && check(limits.maxStorageBufferBindingSize, RESONATOR_MIN_GPU_LIMITS.maxStorageBufferBindingSize) && check(limits.maxBufferSize, RESONATOR_MIN_GPU_LIMITS.maxBufferSize);
+}
+var COMPUTE_PROBE_WGSL = `
+@compute @workgroup_size(16, 16)
+fn cs_probe() {}
+`;
+/**
+* Probe once whether this device can initialize a real hardware WebGPU adapter,
+* compute shader pipeline, required storage/workgroup limits, and canvas context.
+* Resolves false on unsupported browsers, headless/jsdom environments, underpowered GPUs,
+* or software-only fallback adapters so Resonator stays cleanly hidden.
+*/
+async function probeWebGpuSupport() {
+	if (cachedState === "supported") return true;
+	if (cachedState === "unsupported") return false;
+	if (inflightProbe) return inflightProbe;
+	inflightProbe = (async () => {
+		const gpu = getNavigatorGpu();
+		if (!gpu || typeof document === "undefined") {
+			cachedState = "unsupported";
+			notifyListeners();
+			return false;
+		}
+		let device = null;
+		let ctx = null;
+		try {
+			const adapter = await gpu.requestAdapter({ powerPreference: "high-performance" }) ?? await gpu.requestAdapter();
+			if (!adapter || adapter.isFallbackAdapter === true || isSoftwareAdapterInfo(adapter.info)) {
+				cachedState = "unsupported";
+				notifyListeners();
+				return false;
+			}
+			const probeCanvas = document.createElement("canvas");
+			probeCanvas.width = 2;
+			probeCanvas.height = 2;
+			ctx = probeCanvas.getContext("webgpu");
+			if (!ctx) {
+				cachedState = "unsupported";
+				notifyListeners();
+				return false;
+			}
+			device = await adapter.requestDevice();
+			const format = gpu.getPreferredCanvasFormat();
+			if (!device || !format || !meetsComputeLimits(device.limits)) {
+				cachedState = "unsupported";
+				notifyListeners();
+				return false;
+			}
+			ctx.configure({
+				device,
+				format,
+				alphaMode: "opaque"
+			});
+			const mod = device.createShaderModule({
+				code: COMPUTE_PROBE_WGSL,
+				label: "buzz-vizz-probe"
+			});
+			if (typeof mod.getCompilationInfo === "function") {
+				if ((await mod.getCompilationInfo()).messages.some((m) => m.type === "error")) {
+					cachedState = "unsupported";
+					notifyListeners();
+					return false;
+				}
+			}
+			device.createComputePipeline({
+				layout: "auto",
+				compute: {
+					module: mod,
+					entryPoint: "cs_probe"
+				}
+			});
+			const info = adapter.info;
+			const vendor = info?.vendor?.trim() || "";
+			const arch = info?.architecture?.trim() || "";
+			const desc = info?.description?.trim() || "";
+			if (vendor.toLowerCase().includes("apple") || arch.toLowerCase().includes("apple"));
+			else if (desc) `${desc}`;
+			else if (vendor) `${vendor}`;
+			cachedState = "supported";
+			notifyListeners();
+			return true;
+		} catch {
+			cachedState = "unsupported";
+			notifyListeners();
+			return false;
+		} finally {
+			try {
+				ctx?.unconfigure?.();
+			} catch {}
+			try {
+				device?.destroy();
+			} catch {}
+			inflightProbe = null;
+		}
+	})();
+	return inflightProbe;
+}
+/** React hook that lazily probes WebGPU hardware support and re-renders once resolved. */
+function useWebGpuSupport() {
+	const [state, setState] = React.useState(() => getWebGpuSupport());
+	React.useEffect(() => {
+		setState(getWebGpuSupport());
+		const unsub = subscribeWebGpuSupport(() => setState(getWebGpuSupport()));
+		if (getWebGpuSupport() === "unknown") probeWebGpuSupport();
+		return unsub;
+	}, []);
+	return state;
+}
 // src/art-resonator-field-webgpu.ts
 var MW = 800;
 var MH = 500;
@@ -27007,10 +27211,12 @@ var ResonatorFieldEngine = class ResonatorFieldEngine {
 	lastFrameMs = 0;
 	paused = false;
 	destroyed = false;
-	constructor(canvas, device, ctx, format) {
+	onLost;
+	constructor(canvas, device, ctx, format, onLost) {
 		this.canvas = canvas;
 		this.device = device;
 		this.ctx = ctx;
+		this.onLost = onLost;
 		const agentMod = device.createShaderModule({ code: FIELD_AGENT_WGSL });
 		const diffMod = device.createShaderModule({ code: FIELD_DIFFUSE_WGSL });
 		const renMod = device.createShaderModule({ code: FIELD_RENDER_WGSL });
@@ -27247,21 +27453,39 @@ var ResonatorFieldEngine = class ResonatorFieldEngine {
 			kind: 0
 		});
 		this.reseed(2026);
+		const lostPromise = device.lost;
+		if (lostPromise && typeof lostPromise.then === "function") lostPromise.then((info) => {
+			if (this.destroyed || info?.reason === "destroyed") return;
+			this.destroyed = true;
+			this.onLost?.(info?.message?.trim() || "The GPU rendering context was interrupted.");
+		});
 	}
-	static async create(canvas) {
-		if (!navigator.gpu) throw new Error("WebGPU unavailable");
-		const adapter = await navigator.gpu.requestAdapter({ powerPreference: "high-performance" });
-		if (!adapter) throw new Error("No Metal GPU adapter");
+	static async create(canvas, options) {
+		if (!navigator.gpu) throw new Error("Hardware WebGPU is not available on this device.");
+		const adapter = await navigator.gpu.requestAdapter({ powerPreference: "high-performance" }) ?? await navigator.gpu.requestAdapter();
+		const adapterLike = adapter;
+		if (!adapter || adapterLike?.isFallbackAdapter === true || isSoftwareAdapterInfo(adapterLike?.info)) throw new Error("Resonator requires a hardware GPU with WebGPU compute support.");
 		const device = await adapter.requestDevice();
+		if (!meetsComputeLimits(device.limits)) {
+			try {
+				device.destroy();
+			} catch {}
+			throw new Error("This GPU does not meet the WebGPU compute limits needed for Resonator.");
+		}
 		const ctx = canvas.getContext("webgpu");
-		if (!ctx) throw new Error("Could not acquire WebGPU context");
+		if (!ctx) {
+			try {
+				device.destroy();
+			} catch {}
+			throw new Error("Could not acquire a WebGPU canvas context.");
+		}
 		const format = navigator.gpu.getPreferredCanvasFormat();
 		ctx.configure({
 			device,
 			format,
 			alphaMode: "opaque"
 		});
-		return new ResonatorFieldEngine(canvas, device, ctx, format);
+		return new ResonatorFieldEngine(canvas, device, ctx, format, options?.onLost);
 	}
 	resize(cssW, cssH, dpr) {
 		if (this.destroyed) return;
@@ -27572,65 +27796,72 @@ var ResonatorFieldEngine = class ResonatorFieldEngine {
 		this.lastNow = nowMs;
 		if (Math.abs(this.lightMix - this.lightTarget) > .001) this.lightMix += (this.lightTarget - this.lightMix) * Math.min(1, dt * 6.5);
 		else this.lightMix = this.lightTarget;
-		const enc = this.device.createCommandEncoder();
-		let renBindGroup;
-		if (this.paused) {
-			this.uniUpload[0] = MW;
-			this.uniUpload[1] = MH;
-			this.uniUpload[2] = this.simTime;
-			this.uniUpload[3] = AGENT_COUNT;
-			this.uniUpload[4] = 0;
-			this.uniUpload[5] = this.heroEnergy;
-			this.uniUpload[6] = this.hasActiveBridges ? .075 : 0;
-			this.uniUpload[7] = this.lightMix;
-			this.device.queue.writeBuffer(this.uniBuf, 0, this.uniUpload);
-			renBindGroup = this.stepParity === 1 ? this.bgRenB : this.bgRenA;
-		} else {
-			const dtScale = Math.min(1.35, Math.max(.5, dt / .01667));
-			this.simTime += dt;
-			this.heroEnergy *= Math.exp(-dt * 1.1);
-			this.uploadBuffers(dt);
-			this.uniUpload[0] = MW;
-			this.uniUpload[1] = MH;
-			this.uniUpload[2] = this.simTime;
-			this.uniUpload[3] = AGENT_COUNT;
-			this.uniUpload[4] = dtScale;
-			this.uniUpload[5] = this.heroEnergy;
-			this.uniUpload[6] = this.hasActiveBridges ? .075 : 0;
-			this.uniUpload[7] = this.lightMix;
-			this.device.queue.writeBuffer(this.uniBuf, 0, this.uniUpload);
-			const useA = this.stepParity === 0;
-			this.stepParity = 1 - this.stepParity;
-			const c1 = enc.beginComputePass();
-			c1.setPipeline(this.pAgent);
-			c1.setBindGroup(0, useA ? this.bgA_A : this.bgA_B);
-			c1.dispatchWorkgroups(Math.ceil(AGENT_COUNT / 128));
-			c1.end();
-			const c2 = enc.beginComputePass();
-			c2.setPipeline(this.pDiff);
-			c2.setBindGroup(0, useA ? this.bgD_A2B : this.bgD_B2A);
-			c2.dispatchWorkgroups(Math.ceil(MW / 16), Math.ceil(MH / 16));
-			c2.end();
-			renBindGroup = useA ? this.bgRenB : this.bgRenA;
-		}
-		const lm = this.lightMix;
-		const rp = enc.beginRenderPass({ colorAttachments: [{
-			view: this.ctx.getCurrentTexture().createView(),
-			loadOp: "clear",
-			storeOp: "store",
-			clearValue: {
-				r: .002 + .962 * lm,
-				g: .003 + .957 * lm,
-				b: .005 + .945 * lm,
-				a: 1
+		try {
+			const enc = this.device.createCommandEncoder();
+			let renBindGroup;
+			if (this.paused) {
+				this.uniUpload[0] = MW;
+				this.uniUpload[1] = MH;
+				this.uniUpload[2] = this.simTime;
+				this.uniUpload[3] = AGENT_COUNT;
+				this.uniUpload[4] = 0;
+				this.uniUpload[5] = this.heroEnergy;
+				this.uniUpload[6] = this.hasActiveBridges ? .075 : 0;
+				this.uniUpload[7] = this.lightMix;
+				this.device.queue.writeBuffer(this.uniBuf, 0, this.uniUpload);
+				renBindGroup = this.stepParity === 1 ? this.bgRenB : this.bgRenA;
+			} else {
+				const dtScale = Math.min(1.35, Math.max(.5, dt / .01667));
+				this.simTime += dt;
+				this.heroEnergy *= Math.exp(-dt * 1.1);
+				this.uploadBuffers(dt);
+				this.uniUpload[0] = MW;
+				this.uniUpload[1] = MH;
+				this.uniUpload[2] = this.simTime;
+				this.uniUpload[3] = AGENT_COUNT;
+				this.uniUpload[4] = dtScale;
+				this.uniUpload[5] = this.heroEnergy;
+				this.uniUpload[6] = this.hasActiveBridges ? .075 : 0;
+				this.uniUpload[7] = this.lightMix;
+				this.device.queue.writeBuffer(this.uniBuf, 0, this.uniUpload);
+				const useA = this.stepParity === 0;
+				this.stepParity = 1 - this.stepParity;
+				const c1 = enc.beginComputePass();
+				c1.setPipeline(this.pAgent);
+				c1.setBindGroup(0, useA ? this.bgA_A : this.bgA_B);
+				c1.dispatchWorkgroups(Math.ceil(AGENT_COUNT / 128));
+				c1.end();
+				const c2 = enc.beginComputePass();
+				c2.setPipeline(this.pDiff);
+				c2.setBindGroup(0, useA ? this.bgD_A2B : this.bgD_B2A);
+				c2.dispatchWorkgroups(Math.ceil(MW / 16), Math.ceil(MH / 16));
+				c2.end();
+				renBindGroup = useA ? this.bgRenB : this.bgRenA;
 			}
-		}] });
-		rp.setPipeline(this.pRen);
-		rp.setBindGroup(0, renBindGroup);
-		rp.draw(3);
-		rp.end();
-		this.device.queue.submit([enc.finish()]);
-		this.lastFrameMs = performance.now() - t0;
+			const lm = this.lightMix;
+			const rp = enc.beginRenderPass({ colorAttachments: [{
+				view: this.ctx.getCurrentTexture().createView(),
+				loadOp: "clear",
+				storeOp: "store",
+				clearValue: {
+					r: .002 + .962 * lm,
+					g: .003 + .957 * lm,
+					b: .005 + .945 * lm,
+					a: 1
+				}
+			}] });
+			rp.setPipeline(this.pRen);
+			rp.setBindGroup(0, renBindGroup);
+			rp.draw(3);
+			rp.end();
+			this.device.queue.submit([enc.finish()]);
+			this.lastFrameMs = performance.now() - t0;
+		} catch (err) {
+			if (!this.destroyed) {
+				this.destroyed = true;
+				this.onLost?.(err instanceof Error ? err.message : "GPU rendering was interrupted.");
+			}
+		}
 	}
 	destroy() {
 		if (this.destroyed) return;
@@ -27644,6 +27875,7 @@ var ResonatorFieldEngine = class ResonatorFieldEngine {
 			this.pulseBuf.destroy();
 			this.bridgeBuf.destroy();
 			this.ctx.unconfigure();
+			this.device.destroy();
 		} catch {}
 	}
 };
@@ -28004,6 +28236,7 @@ function ResonatorVignette({ observer, compact, publicMode = false, onControls }
 	const [soundOn, setSoundOn] = React.useState(false);
 	const [isLight, setIsLight] = React.useState(() => isHostLightTheme());
 	const [gpuError, setGpuError] = React.useState(null);
+	const [retryEpoch, setRetryEpoch] = React.useState(0);
 	const [interpreter, setInterpreter] = React.useState(null);
 	const [selectedRegionId, setSelectedRegionId] = React.useState(null);
 	const [stageSize, setStageSize] = React.useState({
@@ -28090,7 +28323,18 @@ function ResonatorVignette({ observer, compact, publicMode = false, onControls }
 			});
 			eng.resize(w, h, window.devicePixelRatio || 1);
 		};
-		ResonatorFieldEngine.create(canvas).then((created) => {
+		ResonatorFieldEngine.create(canvas, { onLost: (reason) => {
+			if (cancelled) return;
+			if (rafId) {
+				cancelAnimationFrame(rafId);
+				rafId = 0;
+			}
+			engineRef.current = null;
+			audioRef.current?.setPaused(true);
+			setInterpreter(null);
+			pausedRef.current = false;
+			setGpuError(reason);
+		} }).then((created) => {
 			if (cancelled) {
 				created.destroy();
 				return;
@@ -28099,6 +28343,7 @@ function ResonatorVignette({ observer, compact, publicMode = false, onControls }
 			engineRef.current = created;
 			created.setLightMode(isLightRef.current, true);
 			setGpuError(null);
+			audioRef.current?.setPaused(pausedRef.current);
 			updateSize(created);
 			if (typeof ResizeObserver !== "undefined") {
 				ro = new ResizeObserver(() => updateSize(created));
@@ -28111,7 +28356,10 @@ function ResonatorVignette({ observer, compact, publicMode = false, onControls }
 			};
 			rafId = requestAnimationFrame(tick);
 		}).catch((err) => {
-			if (!cancelled) setGpuError(err instanceof Error ? err.message : "Could not initialize WebGPU.");
+			if (!cancelled) {
+				audioRef.current?.setPaused(true);
+				setGpuError(err instanceof Error ? err.message : "Could not initialize WebGPU.");
+			}
 		});
 		return () => {
 			cancelled = true;
@@ -28120,7 +28368,7 @@ function ResonatorVignette({ observer, compact, publicMode = false, onControls }
 			engineRef.current = null;
 			engine?.destroy();
 		};
-	}, []);
+	}, [retryEpoch]);
 	React.useEffect(() => {
 		const sync = () => {
 			const next = isHostLightTheme(stageRef.current);
@@ -28416,7 +28664,17 @@ function ResonatorVignette({ observer, compact, publicMode = false, onControls }
 		ref: canvasRef,
 		className: "bv-rain-canvas",
 		onClick: onCanvasClick
-	}), gpuError ? /* @__PURE__ */ React.createElement("div", { className: "bv-rain-error" }, gpuError) : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", {
+	}), gpuError ? /* @__PURE__ */ React.createElement("div", {
+		className: "bv-rain-error",
+		role: "status"
+	}, /* @__PURE__ */ React.createElement("span", { className: "bv-rain-error-kicker" }, "RESONATOR"), /* @__PURE__ */ React.createElement("strong", { className: "bv-rain-error-title" }, "Hardware WebGPU unavailable"), /* @__PURE__ */ React.createElement("p", { className: "bv-rain-error-body" }, gpuError), /* @__PURE__ */ React.createElement("button", {
+		type: "button",
+		className: "bv-rain-error-btn",
+		onClick: () => {
+			setGpuError(null);
+			setRetryEpoch((n) => n + 1);
+		}
+	}, "Try again")) : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", {
 		className: "bv-res-tl",
 		"aria-live": "off"
 	}, /* @__PURE__ */ React.createElement(BuzzLogo, {
@@ -30353,104 +30611,6 @@ function getVizById(id) {
 	return VIZ_REGISTRY.find((viz) => viz.id === id);
 }
 validateVizRegistry(VIZ_REGISTRY);
-// src/webgpu-support.ts
-var cachedState = "unknown";
-var inflightProbe = null;
-var listeners = /* @__PURE__ */ new Set();
-function notifyListeners() {
-	listeners.forEach((cb) => {
-		try {
-			cb();
-		} catch {}
-	});
-}
-function getNavigatorGpu() {
-	if (typeof navigator === "undefined") return null;
-	const gpu = navigator.gpu;
-	if (!gpu || typeof gpu.requestAdapter !== "function" || typeof gpu.getPreferredCanvasFormat !== "function") return null;
-	return gpu;
-}
-function getWebGpuSupport() {
-	return cachedState;
-}
-function subscribeWebGpuSupport(cb) {
-	listeners.add(cb);
-	return () => {
-		listeners.delete(cb);
-	};
-}
-/**
-* Probe once whether this device can initialize a hardware WebGPU adapter, device, and canvas context.
-* Resolves false on unsupported browsers, headless/jsdom environments, or software-only fallback adapters.
-*/
-async function probeWebGpuSupport() {
-	if (cachedState === "supported") return true;
-	if (cachedState === "unsupported") return false;
-	if (inflightProbe) return inflightProbe;
-	inflightProbe = (async () => {
-		const gpu = getNavigatorGpu();
-		if (!gpu || typeof document === "undefined") {
-			cachedState = "unsupported";
-			notifyListeners();
-			return false;
-		}
-		let device = null;
-		try {
-			const adapter = await gpu.requestAdapter({ powerPreference: "high-performance" }) ?? await gpu.requestAdapter();
-			if (!adapter || adapter.isFallbackAdapter === true) {
-				cachedState = "unsupported";
-				notifyListeners();
-				return false;
-			}
-			const probeCanvas = document.createElement("canvas");
-			probeCanvas.width = 2;
-			probeCanvas.height = 2;
-			if (!probeCanvas.getContext("webgpu")) {
-				cachedState = "unsupported";
-				notifyListeners();
-				return false;
-			}
-			device = await adapter.requestDevice();
-			const format = gpu.getPreferredCanvasFormat();
-			if (!device || !format) {
-				cachedState = "unsupported";
-				notifyListeners();
-				return false;
-			}
-			const info = adapter.info;
-			const vendor = info?.vendor?.trim() || "";
-			const arch = info?.architecture?.trim() || "";
-			const desc = info?.description?.trim() || "";
-			if (vendor.toLowerCase().includes("apple") || arch.toLowerCase().includes("apple"));
-			else if (desc) `${desc}`;
-			else if (vendor) `${vendor}`;
-			cachedState = "supported";
-			notifyListeners();
-			return true;
-		} catch {
-			cachedState = "unsupported";
-			notifyListeners();
-			return false;
-		} finally {
-			try {
-				device?.destroy();
-			} catch {}
-			inflightProbe = null;
-		}
-	})();
-	return inflightProbe;
-}
-/** React hook that lazily probes WebGPU hardware support and re-renders once resolved. */
-function useWebGpuSupport() {
-	const [state, setState] = React.useState(() => getWebGpuSupport());
-	React.useEffect(() => {
-		setState(getWebGpuSupport());
-		const unsub = subscribeWebGpuSupport(() => setState(getWebGpuSupport()));
-		if (getWebGpuSupport() === "unknown") probeWebGpuSupport();
-		return unsub;
-	}, []);
-	return state;
-}
 // src/gallery/GalleryHome.tsx
 function ExpandIcon$1() {
 	return /* @__PURE__ */ React.createElement("svg", {

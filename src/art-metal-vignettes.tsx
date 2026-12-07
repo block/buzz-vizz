@@ -141,6 +141,7 @@ export function ResonatorVignette({ observer, compact, publicMode = false, onCon
   const [soundOn, setSoundOn] = React.useState<boolean>(false);
   const [isLight, setIsLight] = React.useState<boolean>(() => isHostLightTheme());
   const [gpuError, setGpuError] = React.useState<string | null>(null);
+  const [retryEpoch, setRetryEpoch] = React.useState<number>(0);
   const [interpreter, setInterpreter] = React.useState<InterpreterSnapshot | null>(null);
   const [selectedRegionId, setSelectedRegionId] = React.useState<number | null>(null);
   const [stageSize, setStageSize] = React.useState<{ width: number; height: number }>({
@@ -232,7 +233,20 @@ export function ResonatorVignette({ observer, compact, publicMode = false, onCon
       eng.resize(w, h, window.devicePixelRatio || 1);
     };
 
-    ResonatorFieldEngine.create(canvas)
+    ResonatorFieldEngine.create(canvas, {
+      onLost: (reason) => {
+        if (cancelled) return;
+        if (rafId) {
+          cancelAnimationFrame(rafId);
+          rafId = 0;
+        }
+        engineRef.current = null;
+        audioRef.current?.setPaused(true);
+        setInterpreter(null);
+        pausedRef.current = false;
+        setGpuError(reason);
+      },
+    })
       .then((created) => {
         if (cancelled) {
           created.destroy();
@@ -242,6 +256,7 @@ export function ResonatorVignette({ observer, compact, publicMode = false, onCon
         engineRef.current = created;
         created.setLightMode(isLightRef.current, true);
         setGpuError(null);
+        audioRef.current?.setPaused(pausedRef.current);
         updateSize(created);
 
         if (typeof ResizeObserver !== "undefined") {
@@ -258,6 +273,7 @@ export function ResonatorVignette({ observer, compact, publicMode = false, onCon
       })
       .catch((err) => {
         if (!cancelled) {
+          audioRef.current?.setPaused(true);
           setGpuError(err instanceof Error ? err.message : "Could not initialize WebGPU.");
         }
       });
@@ -269,7 +285,7 @@ export function ResonatorVignette({ observer, compact, publicMode = false, onCon
       engineRef.current = null;
       engine?.destroy();
     };
-  }, []);
+  }, [retryEpoch]);
 
   // Sync live with Buzz host light/dark theme (and smoothly cross-dissolve GPU shader)
   React.useEffect(() => {
@@ -646,7 +662,21 @@ export function ResonatorVignette({ observer, compact, publicMode = false, onCon
       />
 
       {gpuError ? (
-        <div className="bv-rain-error">{gpuError}</div>
+        <div className="bv-rain-error" role="status">
+          <span className="bv-rain-error-kicker">RESONATOR</span>
+          <strong className="bv-rain-error-title">Hardware WebGPU unavailable</strong>
+          <p className="bv-rain-error-body">{gpuError}</p>
+          <button
+            type="button"
+            className="bv-rain-error-btn"
+            onClick={() => {
+              setGpuError(null);
+              setRetryEpoch((n) => n + 1);
+            }}
+          >
+            Try again
+          </button>
+        </div>
       ) : (
         <>
           {/* Top-Left: Buzz Mark + Quiet Title + Micro Pulse Wave + Latest Redacted Spark */}
