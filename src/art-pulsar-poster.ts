@@ -220,13 +220,19 @@ function formatRelayHost(relayUrl?: string | null): string | null {
   }
 }
 
-function formatPosterDateRange(days: readonly PulsarRow[], fallback: string): string {
+function formatCalendarShortDate(sec: number): string {
+  const d = new Date(sec * 1000);
+  return d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+}
+
+function formatPosterDateRange(days: readonly PulsarRow[], fallback: string, nowSec: number): string {
   if (days.length === 0) return fallback.toUpperCase();
   const minStart = days.reduce((m, d) => Math.min(m, d.start), days[0].start);
-  const maxEnd = days.reduce((m, d) => {
+  const rawMaxEnd = days.reduce((m, d) => {
     const lastDayStart = d.dayStarts[d.dayStarts.length - 1] ?? d.start;
     return Math.max(m, lastDayStart);
   }, days[0].start);
+  const maxEnd = Math.max(minStart, Math.min(rawMaxEnd, nowSec));
   const d0 = new Date(minStart * 1000);
   const d1 = new Date(maxEnd * 1000);
   const fmt = (d: Date, withYear: boolean) =>
@@ -237,9 +243,18 @@ function formatPosterDateRange(days: readonly PulsarRow[], fallback: string): st
         ...(withYear ? { year: "numeric" } : {}),
       })
       .toUpperCase();
-  if (minStart === maxEnd) return fmt(d1, true);
+  if (d0.getFullYear() === d1.getFullYear() && d0.getMonth() === d1.getMonth() && d0.getDate() === d1.getDate()) {
+    return fmt(d1, true);
+  }
   return `${fmt(d0, d0.getFullYear() !== d1.getFullYear())} – ${fmt(d1, true)}`;
 }
+
+const SCALE_LABELS: Record<PulsarScale, string> = {
+  linear: "LINEAR SCALE",
+  peak: "PEAK SCALE",
+  log: "LOG SCALE",
+  sqrt: "SQRT SCALE",
+};
 
 /** Build a clean, descriptive download filename for the exported poster PNG. */
 export function buildPosterFilename(params: {
@@ -266,7 +281,8 @@ export function renderPulsePosterCanvas(
   ctx: CanvasRenderingContext2D,
   params: PulsePosterParams,
 ): PulsarLayout {
-  const { days, summary, grain, scale, relief, order, light, redact, nowSlot, relayUrl } = params;
+  const { days, summary, grain, scale, relief, light, redact, nowSlot, relayUrl } = params;
+  const nowSec = params.nowSec ?? Math.floor(Date.now() / 1000);
   const palette = light ? LIGHT_PALETTE : DARK_PALETTE;
   const ruleInk = light ? "rgba(20, 20, 22, 0.16)" : "rgba(244, 244, 248, 0.16)";
   const sansFont = '-apple-system, BlinkMacSystemFont, "Inter", "Helvetica Neue", Arial, sans-serif';
@@ -281,14 +297,14 @@ export function renderPulsePosterCanvas(
   ctx.fillStyle = palette.bg;
   ctx.fillRect(0, 0, POSTER_LOGICAL_WIDTH, POSTER_LOGICAL_HEIGHT);
 
-  // 2. Top masthead: iconic tracked title + date span + technical spec line.
+  // 2. Top masthead: iconic tracked title + honest date span + clean editorial caption.
   ctx.textBaseline = "alphabetic";
   ctx.textAlign = "left";
   ctx.font = `700 22px ${sansFont}`;
   ctx.fillStyle = palette.todayInk;
   drawTrackedText(ctx, "PULSE", frameLeft, 76, 6);
 
-  const dateRange = formatPosterDateRange(days, summary.dateRangeLabel);
+  const dateRange = formatPosterDateRange(days, summary.dateRangeLabel, nowSec);
   ctx.textAlign = "right";
   ctx.font = `500 11px ${monoFont}`;
   ctx.fillStyle = palette.inkMuted;
@@ -297,11 +313,9 @@ export function renderPulsePosterCanvas(
   const unitWord = grain === "week" ? (days.length === 1 ? "WEEK" : "WEEKS") : days.length === 1 ? "DAY" : "DAYS";
   const grainLine =
     grain === "week"
-      ? `WEEKLY RELAY PULSES · ${days.length} ${unitWord} · 5-MIN`
-      : `DAILY RELAY PULSES · ${days.length} ${unitWord} · 5-MIN`;
-  const specLine = `${scale.toUpperCase()} · RELIEF ${relief.toFixed(1)}× · ${
-    order === "newest-front" ? "NEWEST ↓" : "OLDEST ↓"
-  }`;
+      ? `WEEKLY ACTIVITY · ${days.length} ${unitWord} · 5-MIN INTERVALS`
+      : `DAILY ACTIVITY · ${days.length} ${unitWord} · 5-MIN INTERVALS`;
+  const specLine = SCALE_LABELS[scale];
 
   ctx.font = `400 10px ${monoFont}`;
   ctx.fillStyle = palette.inkFaint;
@@ -319,14 +333,23 @@ export function renderPulsePosterCanvas(
   ctx.stroke();
   ctx.restore();
 
-  // 3. Centerpiece CP 1919 ridgeline stack (pure monochrome print, no interactive hover or live beacon).
-  const posterLayout = computePosterPlotLayout(days, summary.ceiling, scale, relief);
+  // 3. Centerpiece CP 1919 ridgeline stack (timeless calendar dates, uniform monochrome ink, no UI chrome).
+  const posterDays: PulsarRow[] = days.map((row) =>
+    row.isCurrent
+      ? {
+          ...row,
+          isCurrent: false,
+          labelShort: formatCalendarShortDate(row.start),
+        }
+      : row,
+  );
+  const posterLayout = computePosterPlotLayout(posterDays, summary.ceiling, scale, relief);
   renderPulsarCanvas({
     ctx,
     width: POSTER_LOGICAL_WIDTH,
     height: POSTER_LOGICAL_HEIGHT,
     dpr: POSTER_DPR,
-    days,
+    days: posterDays,
     ceiling: summary.ceiling,
     grain,
     scale,
@@ -342,7 +365,7 @@ export function renderPulsePosterCanvas(
     layoutOverride: posterLayout,
   });
 
-  // 4. Bottom colophon: hairline rule + Buzz bee mark + aggregate telemetry.
+  // 4. Bottom colophon: hairline rule + Buzz bee mark (+ relay host when not Public) + aggregate telemetry.
   ctx.save();
   ctx.setTransform(POSTER_DPR, 0, 0, POSTER_DPR, 0, 0);
 
@@ -358,30 +381,28 @@ export function renderPulsePosterCanvas(
   drawPosterBuzzBee(ctx, frameLeft, footerCenterY, 18, palette.inkMuted);
 
   const relayHost = redact ? null : formatRelayHost(relayUrl);
-  const brandMeta = redact
-    ? "BUZZ · PUBLIC EDITION"
-    : relayHost
-      ? `BUZZ · ${relayHost.toUpperCase()}`
-      : "BUZZ · NOSTR KIND 9";
-
-  ctx.textBaseline = "middle";
-  ctx.textAlign = "left";
-  ctx.font = `500 10px ${monoFont}`;
-  ctx.fillStyle = palette.inkMuted;
-  ctx.fillText(brandMeta, frameLeft + 26, footerCenterY + 0.5);
+  if (!redact && relayHost) {
+    ctx.textBaseline = "middle";
+    ctx.textAlign = "left";
+    ctx.font = `500 10px ${monoFont}`;
+    ctx.fillStyle = palette.inkMuted;
+    ctx.fillText(relayHost.toUpperCase(), frameLeft + 26, footerCenterY + 0.5);
+  }
 
   const metricsParts: string[] = [];
   if (summary.totalMessages > 0) {
     metricsParts.push(`${summary.totalMessages.toLocaleString()} MESSAGES`);
   }
   if (summary.peakSlotValue > 0) {
-    metricsParts.push(`PEAK ${Math.round(summary.peakSlotValue).toLocaleString()} / 5M`);
+    metricsParts.push(`PEAK ${Math.round(summary.peakSlotValue).toLocaleString()} PER 5 MIN`);
   }
-  const rightMeta = metricsParts.length > 0 ? metricsParts.join(" · ") : "NOSTR KIND 9";
-  ctx.textAlign = "right";
-  ctx.font = `400 10px ${monoFont}`;
-  ctx.fillStyle = palette.inkFaint;
-  ctx.fillText(rightMeta, frameRight, footerCenterY + 0.5);
+  if (metricsParts.length > 0) {
+    ctx.textBaseline = "middle";
+    ctx.textAlign = "right";
+    ctx.font = `400 10px ${monoFont}`;
+    ctx.fillStyle = palette.inkFaint;
+    ctx.fillText(metricsParts.join(" · "), frameRight, footerCenterY + 0.5);
+  }
 
   ctx.restore();
   return posterLayout;
@@ -429,11 +450,29 @@ async function zlibDeflate(input: Uint8Array): Promise<Uint8Array | null> {
   if (typeof CompressionStream !== "function") return null;
   try {
     const cs = new CompressionStream("deflate");
+    let out: Uint8Array;
+    if (typeof Response === "function" && typeof Blob === "function") {
+      const copy = new Uint8Array(input.byteLength);
+      copy.set(input);
+      const blob = new Blob([copy]);
+      if (typeof blob.stream === "function") {
+        const ab = await new Response(blob.stream().pipeThrough(cs)).arrayBuffer();
+        out = new Uint8Array(ab);
+        return out.length >= 6 && (out[0] & 0x0f) === 8 ? out : null;
+      }
+    }
     const writer = cs.writable.getWriter();
-    const copy = new Uint8Array(input.byteLength);
-    copy.set(input);
-    const writePromise = writer.write(copy).then(() => writer.close());
     const reader = cs.readable.getReader();
+    const CHUNK = 65536;
+    const writePromise = (async () => {
+      for (let off = 0; off < input.byteLength; off += CHUNK) {
+        const end = Math.min(input.byteLength, off + CHUNK);
+        const slice = new Uint8Array(end - off);
+        slice.set(input.subarray(off, end));
+        await writer.write(slice);
+      }
+      await writer.close();
+    })();
     const chunks: Uint8Array[] = [];
     let total = 0;
     while (true) {
@@ -445,7 +484,7 @@ async function zlibDeflate(input: Uint8Array): Promise<Uint8Array | null> {
       }
     }
     await writePromise;
-    const out = new Uint8Array(total);
+    out = new Uint8Array(total);
     let offset = 0;
     for (const chunk of chunks) {
       out.set(chunk, offset);

@@ -3617,9 +3617,13 @@ describe("xyz.block.buzz-vizz", () => {
     });
     const texts = (ctx.fillText as ReturnType<typeof vi.fn>).mock.calls.map((c: unknown[]) => String(c[0]));
     expect(texts.join("")).toContain("PULSE");
-    expect(texts.some((t) => t.includes("BUZZ · PUBLIC EDITION"))).toBe(true);
+    expect(texts.some((t) => t.includes("WEEKLY ACTIVITY") && t.includes("5-MIN INTERVALS"))).toBe(true);
+    expect(texts.some((t) => t === "LINEAR SCALE")).toBe(true);
+    expect(texts.some((t) => t.includes("PUBLIC"))).toBe(false);
     expect(texts.some((t) => t.includes("SECRET-RELAY"))).toBe(false);
-    expect(texts.some((t) => t.includes("42 MESSAGES"))).toBe(true);
+    expect(texts.some((t) => t.includes("RELIEF"))).toBe(false);
+    expect(texts.some((t) => t.includes("This wk") || t.includes("Today"))).toBe(false);
+    expect(texts.some((t) => t.includes("42 MESSAGES") && t.includes("PER 5 MIN"))).toBe(true);
 
     // 2. Optimized PNG-8 encoder produces a valid 300-DPI indexed PNG (both <=256 exact & >256 quantized)
     const w = 64;
