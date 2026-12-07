@@ -15,6 +15,7 @@
 
 import { React } from "./react";
 import type { VizComponentProps } from "./gallery";
+import { BuzzLogo } from "./art-logo";
 import { classifyLiveSignal, type SignalLane } from "./art-metal-events";
 import {
   ResonatorFieldEngine,
@@ -524,33 +525,41 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
             </div>
           </div>
 
-          {/* Top-Left: Quiet Title + Micro Pulse Wave + Latest Plain-English Spark */}
+          {/* Top-Left: Buzz Mark + Quiet Title + Micro Pulse Wave + Latest Redacted Spark */}
           <div className={`bv-res-tl${uiHidden ? " is-hidden" : ""}`} aria-live="off">
-            <div className="bv-res-idbar">
-              <span className="bv-res-beacon" />
-              <strong>RESONATOR</strong>
-              <svg
-                className="bv-res-wave"
-                viewBox="0 0 112 22"
-                preserveAspectRatio="none"
-                aria-hidden="true"
-              >
-                <line className="bv-res-wave-base" x1="0" y1="20" x2="112" y2="20" />
-                <polyline ref={wavePolyRef} className="bv-res-wave-line" points="0,20 112,20" />
-              </svg>
-            </div>
-            {!compact && (
-              <div className="bv-res-latest">
-                <span
-                  ref={latestPipRef}
-                  className="bv-res-latest-pip"
-                  style={{ ["--lane-col" as string]: "#f0f4ff" }}
-                />
-                <span ref={latestTextRef} className="bv-res-latest-text">
-                  Listening to the live stream…
-                </span>
+            <BuzzLogo
+              className="bv-res-brand"
+              width={compact ? 22 : 30}
+              height={compact ? 15 : 20}
+            />
+            <span className="bv-res-brand-rule" aria-hidden="true" />
+            <div className="bv-res-tl-stack">
+              <div className="bv-res-idbar">
+                <span className="bv-res-beacon" />
+                <strong>RESONATOR</strong>
+                <svg
+                  className="bv-res-wave"
+                  viewBox="0 0 112 22"
+                  preserveAspectRatio="none"
+                  aria-hidden="true"
+                >
+                  <line className="bv-res-wave-base" x1="0" y1="20" x2="112" y2="20" />
+                  <polyline ref={wavePolyRef} className="bv-res-wave-line" points="0,20 112,20" />
+                </svg>
               </div>
-            )}
+              {!compact && (
+                <div className="bv-res-latest">
+                  <span
+                    ref={latestPipRef}
+                    className="bv-res-latest-pip"
+                    style={{ ["--lane-col" as string]: "#f0f4ff" }}
+                  />
+                  <span ref={latestTextRef} className="bv-res-latest-text">
+                    Listening to the live stream…
+                  </span>
+                </div>
+              )}
+            </div>
           </div>
 
           {uiHidden && (

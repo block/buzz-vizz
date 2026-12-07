@@ -4267,18 +4267,49 @@ const GALLERY_CSS = `
   transform: translateY(4px);
 }
 
-/* Top-Left: Quiet Title + Micro Pulse Wave + Single Plain-English Line */
+/* Top-Left: Buzz Mark + Quiet Title + Micro Pulse Wave + Single Redacted Line */
 .buzz-vizz .bv-res-tl {
   position: absolute;
   top: 22px;
   left: 24px;
   display: flex;
-  flex-direction: column;
-  gap: 7px;
-  max-width: min(360px, calc(100% - 180px));
+  flex-direction: row;
+  align-items: center;
+  gap: 13px;
+  max-width: min(410px, calc(100% - 180px));
   pointer-events: none;
   z-index: 4;
   transition: opacity 260ms ease, transform 260ms ease;
+}
+.buzz-vizz .bv-res-brand {
+  flex: none;
+  display: block;
+  opacity: 0.92;
+  filter: drop-shadow(0 0 8px rgba(210, 232, 255, 0.16));
+}
+.buzz-vizz .bv-metal-stage .bv-res-brand .art-logo-fill,
+.buzz-vizz[data-bv-theme="light"] .bv-metal-stage .bv-res-brand .art-logo-fill {
+  fill: #eef4ff;
+}
+.buzz-vizz .bv-res-brand-rule {
+  width: 1px;
+  height: 32px;
+  flex: none;
+  background: linear-gradient(
+    180deg,
+    rgba(215, 232, 255, 0.05) 0%,
+    rgba(215, 232, 255, 0.3) 50%,
+    rgba(215, 232, 255, 0.05) 100%
+  );
+}
+.buzz-vizz .bv-metal-stage.is-compact .bv-res-brand-rule {
+  height: 15px;
+}
+.buzz-vizz .bv-res-tl-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
 }
 .buzz-vizz .bv-res-idbar {
   display: inline-flex;

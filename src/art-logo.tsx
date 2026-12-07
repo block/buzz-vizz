@@ -3,10 +3,18 @@ import { React } from "./react";
 
 const BLINK = { values: "27;2;27;2;27;27", keyTimes: "0;0.019;0.037;0.056;0.103;1", dur: "7s", begin: "2s", repeatCount: "indefinite" } as const;
 
-export function BuzzLogo() {
+export function BuzzLogo({
+  className = "art-logo",
+  width = 44,
+  height = 29,
+}: {
+  className?: string;
+  width?: number;
+  height?: number;
+} = {}) {
   const maskId = React.useId();
   return (
-    <svg className="art-logo" viewBox="0 0 466 309" width="44" height="29" aria-label="Buzz" role="img" focusable="false">
+    <svg className={className} viewBox="0 0 466 309" width={width} height={height} aria-label="Buzz" role="img" focusable="false">
       <defs>
         <mask id={maskId}>
           <circle cx="91.7" cy="154.5" r="91.7" fill="white" />

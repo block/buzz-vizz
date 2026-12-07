@@ -3860,9 +3860,10 @@ describe("xyz.block.buzz-vizz", () => {
         expect(screen.getByRole("group", { name: "Galaxy trace arcs" })).toBeTruthy();
       });
 
-      // Switching to Resonator mounts zero extra top-bar clutter (always full relay, always redacted)
+      // Switching to Resonator mounts zero extra top-bar clutter (always full relay, always redacted, Buzz mark in HUD)
       fireEvent.click(screen.getByRole("button", { name: "Resonator" }));
       await waitFor(() => {
+        expect(screen.getByRole("img", { name: "Buzz" })).toBeTruthy();
         expect(screen.getByRole("button", { name: /About/i })).toBeTruthy();
         expect(screen.queryByRole("group", { name: "Live aperture" })).toBeNull();
         expect(screen.queryByRole("button", { name: "Public" })).toBeNull();
