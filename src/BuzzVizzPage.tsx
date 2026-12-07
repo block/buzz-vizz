@@ -1,6 +1,7 @@
 // Buzz Vizz: demand-driven relay observation platform & visualization gallery.
 import type { ReactNode } from "react";
 import { React } from "./react";
+import { artPref } from "./art-audio";
 import { BuzzLogo } from "./art-logo";
 import { GalleryHome, getSupportedVizzes, getVizById, isVizSupported, type VizId } from "./gallery";
 import { isHostLightTheme, subscribeHostTheme } from "./host-theme";
@@ -88,6 +89,21 @@ export function BuzzVizzPage({
   const [cacheState, setCacheState] = React.useState<"idle" | "clearing" | "cleared">("idle");
   const [cacheEpoch, setCacheEpoch] = React.useState(0);
   const [isLightTheme, setIsLightTheme] = React.useState<boolean>(() => isHostLightTheme());
+  const [publicMode, setPublicMode] = React.useState<boolean>(() => {
+    const saved = artPref.get("public-mode", "");
+    if (saved === "1") return true;
+    if (saved === "0") return false;
+    return artPref.get("trace-redact", "0") === "1";
+  });
+
+  const onTogglePublicMode = React.useCallback(() => {
+    setPublicMode((cur) => {
+      const next = !cur;
+      artPref.set("public-mode", next ? "1" : "0");
+      artPref.set("trace-redact", next ? "1" : "0");
+      return next;
+    });
+  }, []);
 
   const root = React.useRef<HTMLDivElement>(null);
   const observerMenuRef = React.useRef<HTMLDivElement>(null);
@@ -352,6 +368,7 @@ export function BuzzVizzPage({
                     >
                       <span className="bv-fh-dot" aria-hidden />
                       <span>{pillLabel}</span>
+                      {publicMode && <span className="bv-fh-pub">Public</span>}
                       <span className="bv-fh-caret" aria-hidden>
                         <svg width="10" height="10" viewBox="0 0 10 10" fill="none">
                           <path
@@ -373,6 +390,26 @@ export function BuzzVizzPage({
                               ? "Connecting to direct stream"
                               : "Buzz HTTP session reader"}
                         </div>
+                        <button
+                          type="button"
+                          role="menuitemcheckbox"
+                          aria-checked={publicMode}
+                          className={`bv-obs-item bv-obs-toggle${publicMode ? " on" : ""}`}
+                          onClick={onTogglePublicMode}
+                        >
+                          <span className="bv-obs-toggle-text">
+                            <span className="bv-obs-toggle-title">Public data</span>
+                            <span className="bv-obs-toggle-sub">
+                              {publicMode
+                                ? "Hiding names & message content"
+                                : "Showing channel & actor names"}
+                            </span>
+                          </span>
+                          <span className={`bv-obs-switch${publicMode ? " on" : ""}`} aria-hidden="true">
+                            <span className="bv-obs-switch-thumb" />
+                          </span>
+                        </button>
+                        <div className="bv-obs-sep" role="separator" />
                         {canPair && (
                           <button
                             type="button"
@@ -515,6 +552,7 @@ export function BuzzVizzPage({
             <activeViz.Component
               observer={relayObserver}
               compact={compact}
+              publicMode={publicMode}
               channelId={channelId}
               channelName={channelName}
               focusEventId={focusEventId}

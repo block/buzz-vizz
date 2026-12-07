@@ -64,6 +64,10 @@ export interface ClassifiedSignal {
   isAgent: boolean;
   /** Always-redacted, public-safe plain-English activity label (never reveals channel names or contents). */
   label: string;
+  /** Optional open-channel / actor-enriched label shown only when Public data redaction is OFF (always undefined for private channels & DMs). */
+  detailLabel?: string;
+  /** Optional open channel name shown only when Public data redaction is OFF (always undefined for private channels & DMs). */
+  channelName?: string;
   /** Working neighborhood group index from art-neighborhoods (-1 when unmapped). */
   neighborhoodGroup?: number;
   /** Optional real causal/relational bridges (reply, mention, citation, agent-owner, actor) for filament weaving. */
@@ -312,6 +316,8 @@ export function classifyLiveSignal(
 
   // Always-redacted public-safe plain-English label (never reveals channel names or contents)
   let label: string;
+  let detailLabel: string | undefined;
+  let channelName: string | undefined;
   if (priv) {
     if (e.kind === 1059) label = "Encrypted DM";
     else if (e.kind === 20002) label = "Private typing";
@@ -343,6 +349,20 @@ export function classifyLiveSignal(
               : lane === "agent"
                 ? "Agent activity"
                 : "Live activity";
+
+    const chNameRaw = ch ? observer.getChannelName(ch) : null;
+    if (chNameRaw && chNameRaw.trim()) {
+      channelName = chNameRaw.trim().replace(/^#/, "");
+    }
+    const actorRaw = profile?.name?.trim();
+    const actorName = actorRaw && actorRaw.length > 0 ? actorRaw : undefined;
+    if (actorName && channelName) {
+      detailLabel = `${actorName} · ${label} in #${channelName}`;
+    } else if (channelName) {
+      detailLabel = `${label} in #${channelName}`;
+    } else if (actorName) {
+      detailLabel = `${actorName} · ${label}`;
+    }
   }
 
   return {
@@ -361,6 +381,8 @@ export function classifyLiveSignal(
     isPrivate: priv,
     isAgent,
     label,
+    detailLabel,
+    channelName,
   };
 }
 

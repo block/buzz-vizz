@@ -17,6 +17,10 @@ export interface RecordedSignal {
   lane: SignalLane;
   priority: SignalPriority;
   label: string;
+  /** Unredacted open-channel/actor detail (never populated for private channels or DMs). */
+  detailLabel?: string;
+  /** Open channel name when publicMode is off (never populated for private channels or DMs). */
+  channelName?: string;
   x: number;
   y: number;
   group: number;
@@ -60,8 +64,10 @@ export interface InterpretedRegion {
   ry: number;
   /** Approximate head count in this neighborhood (0 when synthetic). */
   people: number;
-  /** Count of shared channels shaping this neighborhood (never named). */
+  /** Count of shared channels shaping this neighborhood. */
   channels: number;
+  /** Most active open channel names seen in this neighborhood (only shown when Public data is off). */
+  topChannels: string[];
   /** Group IDs with highest shared-channel affinity. */
   related: number[];
   totalEvents: number;
@@ -197,6 +203,7 @@ function buildFallbackZones(events: readonly RecordedSignal[]): InterpretedRegio
       ry: rad,
       people: 0,
       channels: 0,
+      topChannels: [],
       related: [],
       totalEvents: 0,
       heroCount: 0,
@@ -246,6 +253,7 @@ export function buildInterpreterSnapshot(params: {
           ry: rad,
           people: reg.people,
           channels: reg.channels,
+          topChannels: [] as string[],
           related: [...reg.related],
           totalEvents: 0,
           heroCount: 0,
@@ -343,6 +351,18 @@ export function buildInterpreterSnapshot(params: {
     const heroes = evs.filter((e) => e.priority === "hero");
     r.recentEvents = (heroes.length > 0 ? heroes : evs).slice(0, 24);
     r.plotEvents = (heroes.length > 0 ? heroes : evs).slice(0, 14);
+
+    // Most active open channels seen in this neighborhood (never populated for private events)
+    const chCounts = new Map<string, number>();
+    for (const e of evs) {
+      if (!e.isPrivate && e.channelName) {
+        chCounts.set(e.channelName, (chCounts.get(e.channelName) ?? 0) + 1);
+      }
+    }
+    r.topChannels = [...chCounts.entries()]
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 3)
+      .map(([name]) => name);
 
     // Peer links sorted by bridge volume
     const peers = peerAcc.get(r.id);

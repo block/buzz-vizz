@@ -27,6 +27,7 @@ export type VizThumbnailProps = {
 export type VizComponentProps = {
   observer: RelayObserver;
   compact?: boolean;
+  publicMode?: boolean;
   channelId?: string;
   channelName?: string;
   focusEventId?: string;

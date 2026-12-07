@@ -3409,7 +3409,7 @@ var SHELL_CSS = `
   position: absolute;
   top: calc(100% + 6px);
   right: 0;
-  min-width: 216px;
+  min-width: 244px;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -3449,6 +3449,74 @@ var SHELL_CSS = `
 }
 .buzz-vizz .bv-obs-item.danger {
   color: var(--text-danger, var(--bad));
+}
+.buzz-vizz .bv-obs-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 7px 10px;
+}
+.buzz-vizz .bv-obs-toggle-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.buzz-vizz .bv-obs-toggle-title {
+  font-size: var(--text-body-sm, 12.5px);
+  font-weight: 500;
+  color: var(--text-standard, var(--text));
+  line-height: 1.25;
+}
+.buzz-vizz .bv-obs-toggle-sub {
+  font-size: 10.5px;
+  color: var(--text-metadata, var(--muted));
+  line-height: 1.25;
+  white-space: nowrap;
+}
+.buzz-vizz .bv-obs-switch {
+  position: relative;
+  width: 28px;
+  height: 16px;
+  border-radius: 999px;
+  background: var(--border-standard, rgba(128, 128, 128, 0.32));
+  flex: none;
+  transition: background-color 150ms ease;
+}
+.buzz-vizz .bv-obs-switch.on {
+  background: var(--accent, #2f81f7);
+}
+.buzz-vizz .bv-obs-switch-thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.28);
+  transition: transform 150ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.buzz-vizz .bv-obs-switch.on .bv-obs-switch-thumb {
+  transform: translateX(12px);
+}
+.buzz-vizz .bv-obs-sep {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--border-standard, var(--border));
+}
+.buzz-vizz .bv-fh-pub {
+  font-family: "SF Mono", ui-monospace, Menlo, monospace;
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  padding: 2px 5px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent, #2f81f7) 18%, transparent);
+  color: var(--accent, #58a6ff);
+  line-height: 1.1;
 }
 .buzz-vizz .bv-fh-dot {
   width: 6px;
@@ -7198,6 +7266,9 @@ var GALLERY_CSS = `
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.buzz-vizz .bv-res-interp-hud-chans {
+  color: rgba(232, 241, 255, 0.86);
+}
 .buzz-vizz .bv-res-interp-hud-right {
   display: inline-flex;
   align-items: baseline;
@@ -7525,6 +7596,9 @@ var GALLERY_CSS = `
 }
 .buzz-vizz .bv-metal-stage.is-light .bv-res-interp-hud-num {
   color: #101826;
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-hud-chans {
+  color: rgba(16, 26, 44, 0.88);
 }
 .buzz-vizz .bv-metal-stage.is-light .bv-res-interp-step {
   border-left-color: rgba(22, 32, 48, 0.14);
@@ -8883,6 +8957,333 @@ function mountStyles() {
 		style.remove();
 	};
 }
+// src/art-audio.ts
+var PREF_PREFIX = "buzz-vizz:pref:";
+var artPref = {
+	get(key, fallback) {
+		try {
+			const v = window.localStorage?.getItem(PREF_PREFIX + key);
+			return v === null || v === void 0 ? fallback : v;
+		} catch {
+			return fallback;
+		}
+	},
+	set(key, value) {
+		try {
+			window.localStorage?.setItem(PREF_PREFIX + key, value);
+		} catch {}
+	}
+};
+/** Stable 32-bit FNV-1a hash, for pan, pitch, and deterministic jitter. */
+function hashStr(s) {
+	let h = 0x811c9dc5;
+	for (let i = 0; i < s.length; i++) {
+		h ^= s.charCodeAt(i);
+		h = Math.imul(h, 16777619);
+	}
+	return h >>> 0;
+}
+/**
+* Spread `n` events across one delivery window. Each event gets its own slice of
+* the window and a random place inside it, so a batch reads as a run of
+* keystrokes instead of one burst at the start. Returned ascending, in ms.
+*/
+function planOffsets(n, windowMs, rand = Math.random) {
+	const out = [];
+	const slice = windowMs / Math.max(1, n);
+	for (let i = 0; i < n; i++) out.push(Math.min(windowMs - 1, (i + rand()) * slice));
+	return out;
+}
+/**
+* Caps sounds per second (token bucket) and polyphony (live voices). Low
+* priority sounds (agent ticks) must leave `reserve` tokens for high priority
+* ones (humans), so a flood of agent pulses can't mask someone typing.
+* Times are in seconds and may be a little in the future.
+*/
+var RateGate = class {
+	perSec;
+	burst;
+	reserve;
+	maxVoices;
+	tokens;
+	last = 0;
+	ends = [];
+	recent = [];
+	constructor(perSec = 26, burst = 8, reserve = 3, maxVoices = 16) {
+		this.perSec = perSec;
+		this.burst = burst;
+		this.reserve = reserve;
+		this.maxVoices = maxVoices;
+		this.tokens = burst;
+	}
+	allow(t, priority, duration) {
+		t = Math.max(t, this.last);
+		this.tokens = Math.min(this.burst, this.tokens + (t - this.last) * this.perSec);
+		this.last = t;
+		this.ends = this.ends.filter((e) => e > t);
+		const need = priority === "high" ? 1 : 1 + this.reserve;
+		if (this.tokens < need) return false;
+		if (this.ends.length >= (priority === "high" ? this.maxVoices + 4 : this.maxVoices)) return false;
+		this.tokens -= 1;
+		this.ends.push(t + duration);
+		this.recent.push(t);
+		return true;
+	}
+	/** Accepted sounds per second over the last second, for loudness scaling. */
+	rate(t) {
+		const from = t - 1;
+		this.recent = this.recent.filter((r) => r > from);
+		return this.recent.length;
+	}
+};
+/**
+* Shared AudioContext output for Buzz Vizz vignettes. Starts muted and only
+* creates the AudioContext inside a user click (autoplay policy).
+*/
+var ArtAudio = class {
+	muted = true;
+	volume = ((v) => Number.isFinite(v) && v >= .05 ? Math.min(1, v) : .6)(Number(artPref.get("volume", "0.6")));
+	played = 0;
+	wantsSound = artPref.get("sound", "0") === "1";
+	ctx = null;
+	bus = null;
+	noise = null;
+	master = null;
+	subs = /* @__PURE__ */ new Set();
+	disposed = false;
+	suspendTimer = null;
+	constructor() {
+		if (typeof document !== "undefined") document.addEventListener("visibilitychange", this.onVisibility);
+	}
+	subscribe(cb) {
+		this.subs.add(cb);
+		return () => {
+			this.subs.delete(cb);
+		};
+	}
+	emit() {
+		this.subs.forEach((s) => s());
+	}
+	/** True when sounds can be scheduled right now. */
+	get ready() {
+		return !!this.ctx && !this.muted && this.ctx.state === "running" && !document.hidden && !this.disposed;
+	}
+	get supported() {
+		return typeof window !== "undefined" && typeof window.AudioContext === "function";
+	}
+	build() {
+		if (!this.supported) return;
+		const ctx = new AudioContext({ latencyHint: "interactive" });
+		this.ctx = ctx;
+		ctx.onstatechange = () => this.emit();
+		const bus = ctx.createGain();
+		const comp = ctx.createDynamicsCompressor();
+		comp.threshold.value = -16;
+		comp.knee.value = 12;
+		comp.ratio.value = 4;
+		comp.attack.value = .003;
+		comp.release.value = .15;
+		const master = ctx.createGain();
+		master.gain.value = 0;
+		const verb = ctx.createConvolver();
+		const len = Math.floor(ctx.sampleRate * 1.2);
+		const ir = ctx.createBuffer(2, len, ctx.sampleRate);
+		for (let c = 0; c < 2; c++) {
+			const d = ir.getChannelData(c);
+			for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 3.2);
+		}
+		verb.buffer = ir;
+		const wet = ctx.createGain();
+		wet.gain.value = .16;
+		bus.connect(comp);
+		bus.connect(verb);
+		verb.connect(wet);
+		wet.connect(comp);
+		comp.connect(master);
+		master.connect(ctx.destination);
+		this.bus = bus;
+		this.master = master;
+		const n = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
+		const d = n.getChannelData(0);
+		for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+		this.noise = n;
+	}
+	level() {
+		return Math.min(1.4, this.volume * this.volume * 1.5);
+	}
+	get status() {
+		if (this.muted || !this.ctx) return "off";
+		return this.ctx.state;
+	}
+	enable() {
+		if (this.disposed || !this.supported) return;
+		if (!this.ctx || this.ctx.state === "closed") this.build();
+		const ctx = this.ctx;
+		if (!ctx || !this.master) return;
+		if (this.suspendTimer) clearTimeout(this.suspendTimer);
+		const resumed = ctx.resume();
+		this.muted = false;
+		this.wantsSound = true;
+		artPref.set("sound", "1");
+		this.master.gain.cancelScheduledValues(ctx.currentTime);
+		this.master.gain.setValueAtTime(this.level(), ctx.currentTime);
+		this.emit();
+		resumed.then(() => this.emit());
+	}
+	disable() {
+		this.muted = true;
+		this.wantsSound = false;
+		artPref.set("sound", "0");
+		const ctx = this.ctx;
+		if (ctx && this.master) {
+			this.master.gain.setTargetAtTime(0, ctx.currentTime, .03);
+			this.suspendTimer = setTimeout(() => {
+				if (this.muted && ctx.state === "running") ctx.suspend();
+			}, 250);
+		}
+		this.emit();
+	}
+	toggle() {
+		if (this.muted) this.enable();
+		else this.disable();
+	}
+	setVolume(v) {
+		this.volume = Math.min(1, Math.max(0, v));
+		artPref.set("volume", String(this.volume));
+		if (this.ctx && this.master && !this.muted) this.master.gain.setTargetAtTime(this.level(), this.ctx.currentTime, .02);
+		this.emit();
+	}
+	onVisibility = () => {
+		const ctx = this.ctx;
+		if (!ctx || this.disposed) return;
+		if (document.hidden) ctx.suspend();
+		else if (!this.muted) ctx.resume();
+	};
+	dispose() {
+		this.disposed = true;
+		if (typeof document !== "undefined") document.removeEventListener("visibilitychange", this.onVisibility);
+		if (this.suspendTimer) clearTimeout(this.suspendTimer);
+		const ctx = this.ctx;
+		this.ctx = this.bus = this.master = this.noise = null;
+		if (ctx && ctx.state !== "closed") ctx.close();
+		this.subs.clear();
+	}
+};
+var SCALE = [
+	146.83,
+	174.61,
+	196,
+	220,
+	261.63,
+	293.66
+];
+var rnd = (a, b) => a + Math.random() * (b - a);
+/**
+* Humans: a crisp mechanical click (bright noise burst, a high transient) over a
+* short triangle "thock". Agents: a soft felted tap with the note an octave up.
+* A send, from either, is a heavy Enter key. Both pitch from the same scale, chosen by
+* channel, and pan by channel, so each channel keeps its own voice and place.
+*/
+var TypingSynth = class {
+	audio;
+	gate = new RateGate();
+	sendGate = new RateGate(2.5, 3, 0, 4);
+	constructor(audio) {
+		this.audio = audio;
+	}
+	strike(s, delayMs = 0) {
+		const a = this.audio;
+		if (!a.ready) return false;
+		const at = a.ctx.currentTime + .015 + delayMs / 1e3;
+		const h = hashStr(s.channel);
+		const human = s.kind === "human";
+		if (!this.gate.allow(at, human ? "high" : "low", .2)) return false;
+		a.played++;
+		const density = 1 / (1 + this.gate.rate(at) / 30);
+		const vel = rnd(.7, 1) * density;
+		const pan = (h >>> 5) % 1e3 / 999 * 1.6 - .8;
+		const note = SCALE[(h >>> 11) % SCALE.length];
+		const space = human && Math.random() < .08;
+		if (human) this.click(at, pan, vel, note, space);
+		else this.tick(at, pan, vel, note);
+		return true;
+	}
+	send(s) {
+		const a = this.audio;
+		if (!a.ready) return false;
+		const at = a.ctx.currentTime + .02;
+		if (!this.sendGate.allow(at, "high", .6)) return false;
+		a.played++;
+		const h = hashStr(s.channel);
+		const pan = (h >>> 5) % 1e3 / 999 * 1.6 - .8;
+		const note = SCALE[(h >>> 11) % SCALE.length];
+		this.enterKey(at, pan, note, s.kind === "human" ? 1 : .7);
+		return true;
+	}
+	out(pan) {
+		const p = this.audio.ctx.createStereoPanner();
+		p.pan.value = pan;
+		p.connect(this.audio.bus);
+		return p;
+	}
+	burst(dest, at, type, freq, q, peak, attack, decay) {
+		const ctx = this.audio.ctx;
+		const src = ctx.createBufferSource();
+		src.buffer = this.audio.noise;
+		const f = ctx.createBiquadFilter();
+		f.type = type;
+		f.frequency.value = freq;
+		f.Q.value = q;
+		const g = ctx.createGain();
+		g.gain.setValueAtTime(1e-4, at);
+		g.gain.linearRampToValueAtTime(peak, at + attack);
+		g.gain.exponentialRampToValueAtTime(1e-4, at + attack + decay);
+		src.connect(f);
+		f.connect(g);
+		g.connect(dest);
+		src.start(at, Math.random() * 1.8, attack + decay + .02);
+	}
+	tone(dest, at, type, f0, f1, peak, attack, decay, sweep = .02) {
+		const ctx = this.audio.ctx;
+		const o = ctx.createOscillator();
+		o.type = type;
+		o.frequency.setValueAtTime(f0, at);
+		if (f1 !== f0) o.frequency.exponentialRampToValueAtTime(f1, at + sweep);
+		const g = ctx.createGain();
+		g.gain.setValueAtTime(1e-4, at);
+		g.gain.linearRampToValueAtTime(peak, at + attack);
+		g.gain.exponentialRampToValueAtTime(1e-4, at + attack + decay);
+		o.connect(g);
+		g.connect(dest);
+		o.start(at);
+		o.stop(at + attack + decay + .02);
+	}
+	click(at, pan, vel, note, space) {
+		const d = this.out(pan);
+		if (space) {
+			this.burst(d, at, "bandpass", rnd(1100, 1600), .8, .45 * vel, .001, .05);
+			this.tone(d, at, "triangle", note * .62 * 1.5, note * .62, .42 * vel, .002, .11, .03);
+			return;
+		}
+		this.burst(d, at, "bandpass", rnd(2300, 4600), 1.3, .8 * vel, 7e-4, rnd(.014, .026));
+		this.burst(d, at, "highpass", rnd(5200, 7200), .7, .2 * vel, 4e-4, .006);
+		this.tone(d, at, "triangle", note * 1.5 * rnd(.99, 1.01), note, .5 * vel, .0015, rnd(.045, .075));
+	}
+	tick(at, pan, vel, note) {
+		const d = this.out(pan);
+		this.burst(d, at, "bandpass", rnd(1800, 2600), 1.6, .22 * vel, .0015, .018);
+		this.tone(d, at, "sine", note * 2 * 1.04, note * 2, .22 * vel, .002, rnd(.06, .09), .015);
+		this.tone(d, at, "sine", note * 3, note * 3, .05 * vel, .002, .04);
+	}
+	enterKey(at, pan, note, weight) {
+		const d = this.out(pan);
+		this.tone(d, at, "sine", 170, 62, .75 * weight, .002, .13, .06);
+		this.burst(d, at, "bandpass", rnd(850, 1050), .8, .8 * weight, 8e-4, .06);
+		this.burst(d, at, "highpass", 4800, .7, .18 * weight, 4e-4, .012);
+		this.tone(d, at, "triangle", note * .5 * 1.3, note * .5, .28 * weight, .002, .14, .03);
+		this.burst(d, at + .05, "bandpass", rnd(2200, 2800), 1.2, .25 * weight, 6e-4, .018);
+	}
+};
 // src/art-logo.tsx
 var BLINK = {
 	values: "27;2;27;2;27;27",
@@ -10706,7 +11107,7 @@ function makeColTallies() {
 	});
 	return arr;
 }
-function StreamVignette({ observer, compact = false, onControls }) {
+function StreamVignette({ observer, compact = false, publicMode = false, onControls }) {
 	const initFh = observer.getState().firehose;
 	const initWaitingForFirehose = FIREHOSE_WARMING_STATUSES.has(initFh.status) || initFh.status === "live" && initFh.readyAt === null;
 	const initSettleUntil = initFh.status === "live" && initFh.readyAt !== null ? initFh.readyAt + FIREHOSE_EOSE_SETTLE_MS : 0;
@@ -11378,12 +11779,12 @@ function StreamVignette({ observer, compact = false, onControls }) {
 	}, /* @__PURE__ */ React.createElement("div", { className: "bv-str-card-top" }, /* @__PURE__ */ React.createElement("span", { className: `bv-str-badge${inspected.isAgent ? " agent" : ""}` }, /* @__PURE__ */ React.createElement("span", {
 		className: `bv-str-swatch ${inspected.isAgent ? "agent" : "human"}`,
 		"aria-hidden": true
-	}), inspected.isAgent ? "Agent" : "Human"), /* @__PURE__ */ React.createElement("span", { className: "bv-str-author" }, inspectedProfile?.name || inspected.event.pubkey.slice(0, 10)), inspectedOwner && /* @__PURE__ */ React.createElement("span", { className: "bv-str-owner" }, "by ", inspectedOwner.name), /* @__PURE__ */ React.createElement("span", { className: "bv-str-meta" }, kindLabel(inspected.event.kind), inspectedChannel ? ` · #${inspectedChannel}` : "", " · ", inspectedTime), isPinned && /* @__PURE__ */ React.createElement("button", {
+	}), inspected.isAgent ? "Agent" : "Human"), /* @__PURE__ */ React.createElement("span", { className: "bv-str-author" }, publicMode ? "Redacted" : inspectedProfile?.name || inspected.event.pubkey.slice(0, 10)), !publicMode && inspectedOwner && /* @__PURE__ */ React.createElement("span", { className: "bv-str-owner" }, "by ", inspectedOwner.name), /* @__PURE__ */ React.createElement("span", { className: "bv-str-meta" }, kindLabel(inspected.event.kind), !publicMode && inspectedChannel ? ` · #${inspectedChannel}` : "", " · ", inspectedTime), isPinned && /* @__PURE__ */ React.createElement("button", {
 		type: "button",
 		className: "bv-str-card-close",
 		"aria-label": "Close event details and resume",
 		onClick: () => dismissSelection(true)
-	}, "×")), inspectedContent && /* @__PURE__ */ React.createElement("div", { className: `bv-str-body${isPinned ? " full" : ""}` }, inspectedContent), isPinned && /* @__PURE__ */ React.createElement("div", { className: "bv-str-card-meta-row" }, /* @__PURE__ */ React.createElement("span", null, "id ", inspected.event.id.slice(0, 12)), /* @__PURE__ */ React.createElement("span", null, "·"), /* @__PURE__ */ React.createElement("span", null, "pubkey ", inspected.event.pubkey.slice(0, 10)), inspected.bytes > 0 && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("span", null, "·"), /* @__PURE__ */ React.createElement("span", null, inspected.bytes, " B")), inspectedTags.length > 0 && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("span", null, "·"), /* @__PURE__ */ React.createElement("span", null, inspectedTags.join(" ")))), isPinned ? /* @__PURE__ */ React.createElement("div", { className: "bv-str-card-actions" }, canOpenInBuzz && inspected.channelId && /* @__PURE__ */ React.createElement("button", {
+	}, "×")), !publicMode && inspectedContent && /* @__PURE__ */ React.createElement("div", { className: `bv-str-body${isPinned ? " full" : ""}` }, inspectedContent), isPinned && /* @__PURE__ */ React.createElement("div", { className: "bv-str-card-meta-row" }, publicMode ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("span", null, "kind ", inspected.event.kind), inspected.bytes > 0 && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("span", null, "·"), /* @__PURE__ */ React.createElement("span", null, inspected.bytes, " B")), /* @__PURE__ */ React.createElement("span", null, "·"), /* @__PURE__ */ React.createElement("span", null, "Public mode (names & content hidden)")) : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("span", null, "id ", inspected.event.id.slice(0, 12)), /* @__PURE__ */ React.createElement("span", null, "·"), /* @__PURE__ */ React.createElement("span", null, "pubkey ", inspected.event.pubkey.slice(0, 10)), inspected.bytes > 0 && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("span", null, "·"), /* @__PURE__ */ React.createElement("span", null, inspected.bytes, " B")), inspectedTags.length > 0 && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("span", null, "·"), /* @__PURE__ */ React.createElement("span", null, inspectedTags.join(" "))))), isPinned ? /* @__PURE__ */ React.createElement("div", { className: "bv-str-card-actions" }, !publicMode && canOpenInBuzz && inspected.channelId && /* @__PURE__ */ React.createElement("button", {
 		type: "button",
 		className: "bv-str-card-btn primary",
 		onClick: () => {
@@ -11395,333 +11796,6 @@ function StreamVignette({ observer, compact = false, onControls }) {
 		onClick: () => dismissSelection(true)
 	}, autoPausedBySelectRef.current ? "Resume" : "Close"), /* @__PURE__ */ React.createElement("span", { className: "bv-str-hint" }, "Paused · scroll paper · click another mark or Esc")) : /* @__PURE__ */ React.createElement("div", { className: "bv-str-hint" }, "Click to pause & read details")));
 }
-// src/art-audio.ts
-var PREF_PREFIX = "buzz-vizz:pref:";
-var artPref = {
-	get(key, fallback) {
-		try {
-			const v = window.localStorage?.getItem(PREF_PREFIX + key);
-			return v === null || v === void 0 ? fallback : v;
-		} catch {
-			return fallback;
-		}
-	},
-	set(key, value) {
-		try {
-			window.localStorage?.setItem(PREF_PREFIX + key, value);
-		} catch {}
-	}
-};
-/** Stable 32-bit FNV-1a hash, for pan, pitch, and deterministic jitter. */
-function hashStr(s) {
-	let h = 0x811c9dc5;
-	for (let i = 0; i < s.length; i++) {
-		h ^= s.charCodeAt(i);
-		h = Math.imul(h, 16777619);
-	}
-	return h >>> 0;
-}
-/**
-* Spread `n` events across one delivery window. Each event gets its own slice of
-* the window and a random place inside it, so a batch reads as a run of
-* keystrokes instead of one burst at the start. Returned ascending, in ms.
-*/
-function planOffsets(n, windowMs, rand = Math.random) {
-	const out = [];
-	const slice = windowMs / Math.max(1, n);
-	for (let i = 0; i < n; i++) out.push(Math.min(windowMs - 1, (i + rand()) * slice));
-	return out;
-}
-/**
-* Caps sounds per second (token bucket) and polyphony (live voices). Low
-* priority sounds (agent ticks) must leave `reserve` tokens for high priority
-* ones (humans), so a flood of agent pulses can't mask someone typing.
-* Times are in seconds and may be a little in the future.
-*/
-var RateGate = class {
-	perSec;
-	burst;
-	reserve;
-	maxVoices;
-	tokens;
-	last = 0;
-	ends = [];
-	recent = [];
-	constructor(perSec = 26, burst = 8, reserve = 3, maxVoices = 16) {
-		this.perSec = perSec;
-		this.burst = burst;
-		this.reserve = reserve;
-		this.maxVoices = maxVoices;
-		this.tokens = burst;
-	}
-	allow(t, priority, duration) {
-		t = Math.max(t, this.last);
-		this.tokens = Math.min(this.burst, this.tokens + (t - this.last) * this.perSec);
-		this.last = t;
-		this.ends = this.ends.filter((e) => e > t);
-		const need = priority === "high" ? 1 : 1 + this.reserve;
-		if (this.tokens < need) return false;
-		if (this.ends.length >= (priority === "high" ? this.maxVoices + 4 : this.maxVoices)) return false;
-		this.tokens -= 1;
-		this.ends.push(t + duration);
-		this.recent.push(t);
-		return true;
-	}
-	/** Accepted sounds per second over the last second, for loudness scaling. */
-	rate(t) {
-		const from = t - 1;
-		this.recent = this.recent.filter((r) => r > from);
-		return this.recent.length;
-	}
-};
-/**
-* Shared AudioContext output for Buzz Vizz vignettes. Starts muted and only
-* creates the AudioContext inside a user click (autoplay policy).
-*/
-var ArtAudio = class {
-	muted = true;
-	volume = ((v) => Number.isFinite(v) && v >= .05 ? Math.min(1, v) : .6)(Number(artPref.get("volume", "0.6")));
-	played = 0;
-	wantsSound = artPref.get("sound", "0") === "1";
-	ctx = null;
-	bus = null;
-	noise = null;
-	master = null;
-	subs = /* @__PURE__ */ new Set();
-	disposed = false;
-	suspendTimer = null;
-	constructor() {
-		if (typeof document !== "undefined") document.addEventListener("visibilitychange", this.onVisibility);
-	}
-	subscribe(cb) {
-		this.subs.add(cb);
-		return () => {
-			this.subs.delete(cb);
-		};
-	}
-	emit() {
-		this.subs.forEach((s) => s());
-	}
-	/** True when sounds can be scheduled right now. */
-	get ready() {
-		return !!this.ctx && !this.muted && this.ctx.state === "running" && !document.hidden && !this.disposed;
-	}
-	get supported() {
-		return typeof window !== "undefined" && typeof window.AudioContext === "function";
-	}
-	build() {
-		if (!this.supported) return;
-		const ctx = new AudioContext({ latencyHint: "interactive" });
-		this.ctx = ctx;
-		ctx.onstatechange = () => this.emit();
-		const bus = ctx.createGain();
-		const comp = ctx.createDynamicsCompressor();
-		comp.threshold.value = -16;
-		comp.knee.value = 12;
-		comp.ratio.value = 4;
-		comp.attack.value = .003;
-		comp.release.value = .15;
-		const master = ctx.createGain();
-		master.gain.value = 0;
-		const verb = ctx.createConvolver();
-		const len = Math.floor(ctx.sampleRate * 1.2);
-		const ir = ctx.createBuffer(2, len, ctx.sampleRate);
-		for (let c = 0; c < 2; c++) {
-			const d = ir.getChannelData(c);
-			for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 3.2);
-		}
-		verb.buffer = ir;
-		const wet = ctx.createGain();
-		wet.gain.value = .16;
-		bus.connect(comp);
-		bus.connect(verb);
-		verb.connect(wet);
-		wet.connect(comp);
-		comp.connect(master);
-		master.connect(ctx.destination);
-		this.bus = bus;
-		this.master = master;
-		const n = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
-		const d = n.getChannelData(0);
-		for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
-		this.noise = n;
-	}
-	level() {
-		return Math.min(1.4, this.volume * this.volume * 1.5);
-	}
-	get status() {
-		if (this.muted || !this.ctx) return "off";
-		return this.ctx.state;
-	}
-	enable() {
-		if (this.disposed || !this.supported) return;
-		if (!this.ctx || this.ctx.state === "closed") this.build();
-		const ctx = this.ctx;
-		if (!ctx || !this.master) return;
-		if (this.suspendTimer) clearTimeout(this.suspendTimer);
-		const resumed = ctx.resume();
-		this.muted = false;
-		this.wantsSound = true;
-		artPref.set("sound", "1");
-		this.master.gain.cancelScheduledValues(ctx.currentTime);
-		this.master.gain.setValueAtTime(this.level(), ctx.currentTime);
-		this.emit();
-		resumed.then(() => this.emit());
-	}
-	disable() {
-		this.muted = true;
-		this.wantsSound = false;
-		artPref.set("sound", "0");
-		const ctx = this.ctx;
-		if (ctx && this.master) {
-			this.master.gain.setTargetAtTime(0, ctx.currentTime, .03);
-			this.suspendTimer = setTimeout(() => {
-				if (this.muted && ctx.state === "running") ctx.suspend();
-			}, 250);
-		}
-		this.emit();
-	}
-	toggle() {
-		if (this.muted) this.enable();
-		else this.disable();
-	}
-	setVolume(v) {
-		this.volume = Math.min(1, Math.max(0, v));
-		artPref.set("volume", String(this.volume));
-		if (this.ctx && this.master && !this.muted) this.master.gain.setTargetAtTime(this.level(), this.ctx.currentTime, .02);
-		this.emit();
-	}
-	onVisibility = () => {
-		const ctx = this.ctx;
-		if (!ctx || this.disposed) return;
-		if (document.hidden) ctx.suspend();
-		else if (!this.muted) ctx.resume();
-	};
-	dispose() {
-		this.disposed = true;
-		if (typeof document !== "undefined") document.removeEventListener("visibilitychange", this.onVisibility);
-		if (this.suspendTimer) clearTimeout(this.suspendTimer);
-		const ctx = this.ctx;
-		this.ctx = this.bus = this.master = this.noise = null;
-		if (ctx && ctx.state !== "closed") ctx.close();
-		this.subs.clear();
-	}
-};
-var SCALE = [
-	146.83,
-	174.61,
-	196,
-	220,
-	261.63,
-	293.66
-];
-var rnd = (a, b) => a + Math.random() * (b - a);
-/**
-* Humans: a crisp mechanical click (bright noise burst, a high transient) over a
-* short triangle "thock". Agents: a soft felted tap with the note an octave up.
-* A send, from either, is a heavy Enter key. Both pitch from the same scale, chosen by
-* channel, and pan by channel, so each channel keeps its own voice and place.
-*/
-var TypingSynth = class {
-	audio;
-	gate = new RateGate();
-	sendGate = new RateGate(2.5, 3, 0, 4);
-	constructor(audio) {
-		this.audio = audio;
-	}
-	strike(s, delayMs = 0) {
-		const a = this.audio;
-		if (!a.ready) return false;
-		const at = a.ctx.currentTime + .015 + delayMs / 1e3;
-		const h = hashStr(s.channel);
-		const human = s.kind === "human";
-		if (!this.gate.allow(at, human ? "high" : "low", .2)) return false;
-		a.played++;
-		const density = 1 / (1 + this.gate.rate(at) / 30);
-		const vel = rnd(.7, 1) * density;
-		const pan = (h >>> 5) % 1e3 / 999 * 1.6 - .8;
-		const note = SCALE[(h >>> 11) % SCALE.length];
-		const space = human && Math.random() < .08;
-		if (human) this.click(at, pan, vel, note, space);
-		else this.tick(at, pan, vel, note);
-		return true;
-	}
-	send(s) {
-		const a = this.audio;
-		if (!a.ready) return false;
-		const at = a.ctx.currentTime + .02;
-		if (!this.sendGate.allow(at, "high", .6)) return false;
-		a.played++;
-		const h = hashStr(s.channel);
-		const pan = (h >>> 5) % 1e3 / 999 * 1.6 - .8;
-		const note = SCALE[(h >>> 11) % SCALE.length];
-		this.enterKey(at, pan, note, s.kind === "human" ? 1 : .7);
-		return true;
-	}
-	out(pan) {
-		const p = this.audio.ctx.createStereoPanner();
-		p.pan.value = pan;
-		p.connect(this.audio.bus);
-		return p;
-	}
-	burst(dest, at, type, freq, q, peak, attack, decay) {
-		const ctx = this.audio.ctx;
-		const src = ctx.createBufferSource();
-		src.buffer = this.audio.noise;
-		const f = ctx.createBiquadFilter();
-		f.type = type;
-		f.frequency.value = freq;
-		f.Q.value = q;
-		const g = ctx.createGain();
-		g.gain.setValueAtTime(1e-4, at);
-		g.gain.linearRampToValueAtTime(peak, at + attack);
-		g.gain.exponentialRampToValueAtTime(1e-4, at + attack + decay);
-		src.connect(f);
-		f.connect(g);
-		g.connect(dest);
-		src.start(at, Math.random() * 1.8, attack + decay + .02);
-	}
-	tone(dest, at, type, f0, f1, peak, attack, decay, sweep = .02) {
-		const ctx = this.audio.ctx;
-		const o = ctx.createOscillator();
-		o.type = type;
-		o.frequency.setValueAtTime(f0, at);
-		if (f1 !== f0) o.frequency.exponentialRampToValueAtTime(f1, at + sweep);
-		const g = ctx.createGain();
-		g.gain.setValueAtTime(1e-4, at);
-		g.gain.linearRampToValueAtTime(peak, at + attack);
-		g.gain.exponentialRampToValueAtTime(1e-4, at + attack + decay);
-		o.connect(g);
-		g.connect(dest);
-		o.start(at);
-		o.stop(at + attack + decay + .02);
-	}
-	click(at, pan, vel, note, space) {
-		const d = this.out(pan);
-		if (space) {
-			this.burst(d, at, "bandpass", rnd(1100, 1600), .8, .45 * vel, .001, .05);
-			this.tone(d, at, "triangle", note * .62 * 1.5, note * .62, .42 * vel, .002, .11, .03);
-			return;
-		}
-		this.burst(d, at, "bandpass", rnd(2300, 4600), 1.3, .8 * vel, 7e-4, rnd(.014, .026));
-		this.burst(d, at, "highpass", rnd(5200, 7200), .7, .2 * vel, 4e-4, .006);
-		this.tone(d, at, "triangle", note * 1.5 * rnd(.99, 1.01), note, .5 * vel, .0015, rnd(.045, .075));
-	}
-	tick(at, pan, vel, note) {
-		const d = this.out(pan);
-		this.burst(d, at, "bandpass", rnd(1800, 2600), 1.6, .22 * vel, .0015, .018);
-		this.tone(d, at, "sine", note * 2 * 1.04, note * 2, .22 * vel, .002, rnd(.06, .09), .015);
-		this.tone(d, at, "sine", note * 3, note * 3, .05 * vel, .002, .04);
-	}
-	enterKey(at, pan, note, weight) {
-		const d = this.out(pan);
-		this.tone(d, at, "sine", 170, 62, .75 * weight, .002, .13, .06);
-		this.burst(d, at, "bandpass", rnd(850, 1050), .8, .8 * weight, 8e-4, .06);
-		this.burst(d, at, "highpass", 4800, .7, .18 * weight, 4e-4, .012);
-		this.tone(d, at, "triangle", note * .5 * 1.3, note * .5, .28 * weight, .002, .14, .03);
-		this.burst(d, at + .05, "bandpass", rnd(2200, 2800), 1.2, .25 * weight, 6e-4, .018);
-	}
-};
 // src/art-nostr.tsx
 function NostrCard({ title, kinds, tag, live, children }) {
 	const lines = Array.isArray(tag) ? tag : [tag ?? title];
@@ -19811,7 +19885,7 @@ function TraceDateControl({ selectedDayStartMs, isToday, dayFullLabel, onSelectD
 		onClick: () => pickDay(shiftLocalDayMs(todayStart, -7))
 	}, "7d ago"))));
 }
-function TraceVignette({ channelId, channelName, focusEventId, compact = false, onControls }) {
+function TraceVignette({ channelId, channelName, focusEventId, compact = false, publicMode, onControls }) {
 	const relayState = useRelayState();
 	const firehose = useFirehoseState();
 	const viewerPk = relayState.pubkey ?? null;
@@ -19829,7 +19903,7 @@ function TraceVignette({ channelId, channelName, focusEventId, compact = false, 
 		return saved === "score" || saved === "cascade" ? saved : "dial";
 	});
 	const [traceTypeFilter, setTraceTypeFilter] = React.useState("all");
-	const [redact, setRedact] = React.useState(() => artPref.get("trace-redact", "0") === "1");
+	const redact = publicMode ?? artPref.get("public-mode", artPref.get("trace-redact", "0")) === "1";
 	const [cacheEpoch, setCacheEpoch] = React.useState(0);
 	const [isLight, setIsLight] = React.useState(() => readIsLight());
 	const rootRef = React.useRef(null);
@@ -20792,13 +20866,6 @@ function TraceVignette({ channelId, channelName, focusEventId, compact = false, 
 		selectedDayEndMs,
 		plateMode
 	]);
-	const toggleRedact = React.useCallback(() => {
-		setRedact((cur) => {
-			const next = !cur;
-			artPref.set("trace-redact", next ? "1" : "0");
-			return next;
-		});
-	}, []);
 	const handleFindSubmit = React.useCallback(async (e) => {
 		e.preventDefault();
 		const parsed = parseTraceInput(findInput);
@@ -21167,13 +21234,7 @@ function TraceVignette({ channelId, channelName, focusEventId, compact = false, 
 				setLens((cur) => cur === "fleet" ? "relay" : "fleet");
 			},
 			title: "Isolate your and your agents' traces on this day"
-		}, "My Fleet"), /* @__PURE__ */ React.createElement("button", {
-			type: "button",
-			className: `bv-btn${redact ? " on" : ""}`,
-			"aria-pressed": redact,
-			onClick: toggleRedact,
-			title: "Public mode: pseudonymize channel names, actors, and event IDs for safe sharing and screenshots"
-		}, "Public"), isZoomed && /* @__PURE__ */ React.createElement("button", {
+		}, "My Fleet"), isZoomed && /* @__PURE__ */ React.createElement("button", {
 			type: "button",
 			className: "bv-btn",
 			onClick: resetZoom,
@@ -21201,8 +21262,6 @@ function TraceVignette({ channelId, channelName, focusEventId, compact = false, 
 		lens,
 		mindTarget,
 		viewerPk,
-		redact,
-		toggleRedact,
 		isZoomed,
 		resetZoom,
 		findOpen
@@ -25091,6 +25150,8 @@ function classifyLiveSignal(e, observer, jitterFn = Math.random) {
 		energy = .2;
 	}
 	let label;
+	let detailLabel;
+	let channelName;
 	if (priv) {
 		if (e.kind === 1059) label = "Encrypted DM";
 		else if (e.kind === 20002) label = "Private typing";
@@ -25102,6 +25163,13 @@ function classifyLiveSignal(e, observer, jitterFn = Math.random) {
 	} else {
 		const named = KIND_LABELS[e.kind];
 		label = named ? e.kind === 9 && isAgent ? "Agent message" : e.kind === 45010 && isAgent ? "Agent artifact" : named : lane === "message" ? isAgent ? "Agent message" : "Message" : lane === "artifact" ? isAgent ? "Agent artifact" : "Artifact" : lane === "reaction" ? "Reaction" : lane === "status" ? "Status update" : lane === "agent" ? "Agent activity" : "Live activity";
+		const chNameRaw = ch ? observer.getChannelName(ch) : null;
+		if (chNameRaw && chNameRaw.trim()) channelName = chNameRaw.trim().replace(/^#/, "");
+		const actorRaw = profile?.name?.trim();
+		const actorName = actorRaw && actorRaw.length > 0 ? actorRaw : void 0;
+		if (actorName && channelName) detailLabel = `${actorName} · ${label} in #${channelName}`;
+		else if (channelName) detailLabel = `${label} in #${channelName}`;
+		else if (actorName) detailLabel = `${actorName} · ${label}`;
 	}
 	return {
 		lane,
@@ -25118,7 +25186,9 @@ function classifyLiveSignal(e, observer, jitterFn = Math.random) {
 		dirZ,
 		isPrivate: priv,
 		isAgent,
-		label
+		label,
+		detailLabel,
+		channelName
 	};
 }
 var HEX64 = /^[0-9a-f]{64}$/;
@@ -27678,6 +27748,7 @@ function buildFallbackZones(events) {
 			ry: rad,
 			people: 0,
 			channels: 0,
+			topChannels: [],
 			related: [],
 			totalEvents: 0,
 			heroCount: 0,
@@ -27715,6 +27786,7 @@ function buildInterpreterSnapshot(params) {
 			ry: rad,
 			people: reg.people,
 			channels: reg.channels,
+			topChannels: [],
 			related: [...reg.related],
 			totalEvents: 0,
 			heroCount: 0,
@@ -27795,6 +27867,9 @@ function buildInterpreterSnapshot(params) {
 		const heroes = evs.filter((e) => e.priority === "hero");
 		r.recentEvents = (heroes.length > 0 ? heroes : evs).slice(0, 24);
 		r.plotEvents = (heroes.length > 0 ? heroes : evs).slice(0, 14);
+		const chCounts = /* @__PURE__ */ new Map();
+		for (const e of evs) if (!e.isPrivate && e.channelName) chCounts.set(e.channelName, (chCounts.get(e.channelName) ?? 0) + 1);
+		r.topChannels = [...chCounts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([name]) => name);
 		const peers = peerAcc.get(r.id);
 		if (peers) r.linkedPeers = [...peers.entries()].map(([peerId, data]) => {
 			const peer = byId.get(peerId);
@@ -27924,7 +27999,7 @@ function buildPolylinePoints(samples, width, height, baselineY, scale) {
 	}
 	return out;
 }
-function ResonatorVignette({ observer, compact, onControls }) {
+function ResonatorVignette({ observer, compact, publicMode = false, onControls }) {
 	const [showAbout, setShowAbout] = React.useState(false);
 	const [soundOn, setSoundOn] = React.useState(false);
 	const [isLight, setIsLight] = React.useState(() => isHostLightTheme());
@@ -27938,6 +28013,8 @@ function ResonatorVignette({ observer, compact, onControls }) {
 	const stageRef = React.useRef(null);
 	const isLightRef = React.useRef(isLight);
 	isLightRef.current = isLight;
+	const publicModeRef = React.useRef(publicMode);
+	publicModeRef.current = publicMode;
 	const pausedRef = React.useRef(false);
 	const stageSizeRef = React.useRef({
 		width: 960,
@@ -27980,6 +28057,7 @@ function ResonatorVignette({ observer, compact, onControls }) {
 		lastHeroAt: 0,
 		timestamps: [],
 		latestLabel: "Listening to the live stream…",
+		latestDetailLabel: void 0,
 		latestLane: "message",
 		latestDirty: false
 	});
@@ -28086,6 +28164,8 @@ function ResonatorVignette({ observer, compact, onControls }) {
 					lane: sig.lane,
 					priority: sig.priority,
 					label: sig.label,
+					detailLabel: sig.detailLabel,
+					channelName: sig.channelName,
 					x: sig.seedX,
 					y: sig.seedY,
 					group: sig.neighborhoodGroup ?? -1,
@@ -28120,10 +28200,12 @@ function ResonatorVignette({ observer, compact, onControls }) {
 						st.heroBucket = Math.min(4.5, st.heroBucket + .68 + sig.energy * .3);
 						st.lastHeroAt = now;
 						st.latestLabel = sig.label;
+						st.latestDetailLabel = sig.detailLabel;
 						st.latestLane = sig.lane;
 						st.latestDirty = true;
 					} else if (now - st.lastHeroAt > 6e3) {
 						st.latestLabel = sig.label;
+						st.latestDetailLabel = sig.detailLabel;
 						st.latestLane = sig.lane;
 						st.latestDirty = true;
 					}
@@ -28178,7 +28260,7 @@ function ResonatorVignette({ observer, compact, onControls }) {
 					const palette = isLightRef.current ? LANE_COLOR_MAP_LIGHT : LANE_COLOR_MAP;
 					latestPipRef.current.style.setProperty("--lane-col", palette[st.latestLane]);
 				}
-				if (latestTextRef.current) latestTextRef.current.textContent = st.latestLabel;
+				if (latestTextRef.current) latestTextRef.current.textContent = !publicModeRef.current && st.latestDetailLabel ? st.latestDetailLabel : st.latestLabel;
 				st.latestDirty = false;
 			}
 			const ratePerSec = st.timestamps.length / 10;
@@ -28190,6 +28272,11 @@ function ResonatorVignette({ observer, compact, onControls }) {
 		const timer = window.setInterval(flush, 125);
 		return () => window.clearInterval(timer);
 	}, []);
+	React.useEffect(() => {
+		const st = statsRef.current;
+		st.latestDirty = true;
+		if (latestTextRef.current) latestTextRef.current.textContent = !publicMode && st.latestDetailLabel ? st.latestDetailLabel : st.latestLabel;
+	}, [publicMode]);
 	const openInterpreter = React.useCallback((clickUv = null) => {
 		const stage = stageRef.current;
 		if (stage) {
@@ -28536,7 +28623,7 @@ function ResonatorVignette({ observer, compact, onControls }) {
 		className: "bv-res-interp-hud",
 		"aria-label": "Neighborhood details",
 		onClick: (ev) => ev.stopPropagation()
-	}, selectedRegion ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", { className: "bv-res-interp-hud-head" }, /* @__PURE__ */ React.createElement("div", { className: "bv-res-interp-hud-id" }, /* @__PURE__ */ React.createElement("div", { className: "bv-res-interp-hud-kicker" }, selectedRegion.synthetic ? `CLUSTER ${selectedRegion.label}` : selectedRegion.loose ? "PERIPHERY" : `NEIGHBORHOOD ${selectedRegion.label}`), /* @__PURE__ */ React.createElement("div", { className: "bv-res-interp-hud-sub" }, selectedRegion.synthetic ? /* @__PURE__ */ React.createElement("span", null, "Spatial cluster · ", interpreter.windowSec, "s") : selectedRegion.loose ? /* @__PURE__ */ React.createElement("span", null, "Unmapped participants · ", interpreter.windowSec, "s") : /* @__PURE__ */ React.createElement("span", null, "~", selectedRegion.people, " people · ", selectedRegion.channels, " channels"))), /* @__PURE__ */ React.createElement("div", { className: "bv-res-interp-hud-right" }, /* @__PURE__ */ React.createElement("div", { className: "bv-res-interp-hud-count" }, /* @__PURE__ */ React.createElement("span", { className: "bv-res-interp-hud-num" }, selectedRegion.totalEvents), /* @__PURE__ */ React.createElement("span", { className: "bv-res-interp-hud-unit" }, selectedRegion.totalEvents === 1 ? "event" : "events")), interpreter.regions.length > 1 && /* @__PURE__ */ React.createElement("div", { className: "bv-res-interp-step" }, /* @__PURE__ */ React.createElement("button", {
+	}, selectedRegion ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", { className: "bv-res-interp-hud-head" }, /* @__PURE__ */ React.createElement("div", { className: "bv-res-interp-hud-id" }, /* @__PURE__ */ React.createElement("div", { className: "bv-res-interp-hud-kicker" }, selectedRegion.synthetic ? `CLUSTER ${selectedRegion.label}` : selectedRegion.loose ? "PERIPHERY" : `NEIGHBORHOOD ${selectedRegion.label}`), /* @__PURE__ */ React.createElement("div", { className: "bv-res-interp-hud-sub" }, selectedRegion.synthetic ? /* @__PURE__ */ React.createElement("span", null, "Spatial cluster · ", interpreter.windowSec, "s") : selectedRegion.loose ? /* @__PURE__ */ React.createElement("span", null, "Unmapped participants · ", interpreter.windowSec, "s") : /* @__PURE__ */ React.createElement("span", null, "~", selectedRegion.people, " people · ", selectedRegion.channels, " channels"), !publicMode && selectedRegion.topChannels.length > 0 && /* @__PURE__ */ React.createElement("span", { className: "bv-res-interp-hud-chans" }, " · ", selectedRegion.topChannels.map((ch) => `#${ch}`).join(", ")))), /* @__PURE__ */ React.createElement("div", { className: "bv-res-interp-hud-right" }, /* @__PURE__ */ React.createElement("div", { className: "bv-res-interp-hud-count" }, /* @__PURE__ */ React.createElement("span", { className: "bv-res-interp-hud-num" }, selectedRegion.totalEvents), /* @__PURE__ */ React.createElement("span", { className: "bv-res-interp-hud-unit" }, selectedRegion.totalEvents === 1 ? "event" : "events")), interpreter.regions.length > 1 && /* @__PURE__ */ React.createElement("div", { className: "bv-res-interp-step" }, /* @__PURE__ */ React.createElement("button", {
 		type: "button",
 		className: "bv-res-interp-step-btn",
 		"aria-label": "Previous neighborhood",
@@ -28601,7 +28688,7 @@ function ResonatorVignette({ observer, compact, onControls }) {
 	}, /* @__PURE__ */ React.createElement("span", {
 		className: "bv-res-interp-ev-pip",
 		"aria-hidden": "true"
-	}), /* @__PURE__ */ React.createElement("span", { className: "bv-res-interp-ev-label" }, evItem.label), evItem.bridgeKind && /* @__PURE__ */ React.createElement("span", { className: "bv-res-interp-ev-kind" }, "· ", BRIDGE_KIND_LABELS[evItem.bridgeKind]), /* @__PURE__ */ React.createElement("span", { className: "bv-res-interp-ev-ago" }, formatPausedAgo(interpreter.pausedAt - evItem.ts)))), selectedRegion.heroCount > 0 && selectedRegion.ambientCount > 0 && /* @__PURE__ */ React.createElement("div", { className: "bv-res-interp-feed-foot" }, "+", selectedRegion.ambientCount, " presence & typing pulses")) : /* @__PURE__ */ React.createElement("p", { className: "bv-res-interp-empty" }, "Quiet over the last ", interpreter.windowSec, "s — click another index on the field.")) : /* @__PURE__ */ React.createElement("div", { className: "bv-res-interp-empty-wrap" }, /* @__PURE__ */ React.createElement("div", { className: "bv-res-interp-hud-kicker" }, "INTERPRETER"), /* @__PURE__ */ React.createElement("p", { className: "bv-res-interp-empty" }, "Listening for live signals. Resume for a moment, then click anywhere to inspect.")))), /* @__PURE__ */ React.createElement("div", { className: "bv-res-tr" }, isInterpreting ? /* @__PURE__ */ React.createElement("button", {
+	}), /* @__PURE__ */ React.createElement("span", { className: "bv-res-interp-ev-label" }, !publicMode && evItem.detailLabel ? evItem.detailLabel : evItem.label), evItem.bridgeKind && /* @__PURE__ */ React.createElement("span", { className: "bv-res-interp-ev-kind" }, "· ", BRIDGE_KIND_LABELS[evItem.bridgeKind]), /* @__PURE__ */ React.createElement("span", { className: "bv-res-interp-ev-ago" }, formatPausedAgo(interpreter.pausedAt - evItem.ts)))), selectedRegion.heroCount > 0 && selectedRegion.ambientCount > 0 && /* @__PURE__ */ React.createElement("div", { className: "bv-res-interp-feed-foot" }, "+", selectedRegion.ambientCount, " presence & typing pulses")) : /* @__PURE__ */ React.createElement("p", { className: "bv-res-interp-empty" }, "Quiet over the last ", interpreter.windowSec, "s — click another index on the field.")) : /* @__PURE__ */ React.createElement("div", { className: "bv-res-interp-empty-wrap" }, /* @__PURE__ */ React.createElement("div", { className: "bv-res-interp-hud-kicker" }, "INTERPRETER"), /* @__PURE__ */ React.createElement("p", { className: "bv-res-interp-empty" }, "Listening for live signals. Resume for a moment, then click anywhere to inspect.")))), /* @__PURE__ */ React.createElement("div", { className: "bv-res-tr" }, isInterpreting ? /* @__PURE__ */ React.createElement("button", {
 		type: "button",
 		className: "bv-res-about-btn bv-res-resume-btn",
 		onClick: closeInterpreter
@@ -30225,11 +30312,12 @@ var VIZ_REGISTRY = [
 			caption: "24-hour channel hairlines linked by reply, delegation, and citation arcs"
 		},
 		Thumbnail: TraceThumbnail,
-		Component: ({ channelId, channelName, focusEventId, compact, onControls }) => /* @__PURE__ */ React.createElement(TraceVignette, {
+		Component: ({ channelId, channelName, focusEventId, compact, publicMode, onControls }) => /* @__PURE__ */ React.createElement(TraceVignette, {
 			channelId,
 			channelName,
 			focusEventId,
 			compact,
+			publicMode,
 			onControls
 		}),
 		showLogo: false
@@ -30556,6 +30644,20 @@ function BuzzVizzPage({ compact = false, initialVizId = null, channelId, channel
 	const [cacheState, setCacheState] = React.useState("idle");
 	const [cacheEpoch, setCacheEpoch] = React.useState(0);
 	const [isLightTheme, setIsLightTheme] = React.useState(() => isHostLightTheme());
+	const [publicMode, setPublicMode] = React.useState(() => {
+		const saved = artPref.get("public-mode", "");
+		if (saved === "1") return true;
+		if (saved === "0") return false;
+		return artPref.get("trace-redact", "0") === "1";
+	});
+	const onTogglePublicMode = React.useCallback(() => {
+		setPublicMode((cur) => {
+			const next = !cur;
+			artPref.set("public-mode", next ? "1" : "0");
+			artPref.set("trace-redact", next ? "1" : "0");
+			return next;
+		});
+	}, []);
 	const root = React.useRef(null);
 	const observerMenuRef = React.useRef(null);
 	const cacheTimerRef = React.useRef(null);
@@ -30730,7 +30832,7 @@ function BuzzVizzPage({ compact = false, initialVizId = null, channelId, channel
 	}, /* @__PURE__ */ React.createElement("span", {
 		className: "bv-fh-dot",
 		"aria-hidden": true
-	}), /* @__PURE__ */ React.createElement("span", null, pillLabel), /* @__PURE__ */ React.createElement("span", {
+	}), /* @__PURE__ */ React.createElement("span", null, pillLabel), publicMode && /* @__PURE__ */ React.createElement("span", { className: "bv-fh-pub" }, "Public"), /* @__PURE__ */ React.createElement("span", {
 		className: "bv-fh-caret",
 		"aria-hidden": true
 	}, /* @__PURE__ */ React.createElement("svg", {
@@ -30748,7 +30850,19 @@ function BuzzVizzPage({ compact = false, initialVizId = null, channelId, channel
 		className: "bv-obs-menu",
 		role: "menu",
 		"aria-label": "Relay observation controls"
-	}, /* @__PURE__ */ React.createElement("div", { className: "bv-obs-meta" }, firehose.status === "live" ? `Direct relay stream${firehose.channels > 0 ? ` · ${firehose.channels.toLocaleString()} ch` : ""}` : isBusy ? "Connecting to direct stream" : "Buzz HTTP session reader"), canPair && /* @__PURE__ */ React.createElement("button", {
+	}, /* @__PURE__ */ React.createElement("div", { className: "bv-obs-meta" }, firehose.status === "live" ? `Direct relay stream${firehose.channels > 0 ? ` · ${firehose.channels.toLocaleString()} ch` : ""}` : isBusy ? "Connecting to direct stream" : "Buzz HTTP session reader"), /* @__PURE__ */ React.createElement("button", {
+		type: "button",
+		role: "menuitemcheckbox",
+		"aria-checked": publicMode,
+		className: `bv-obs-item bv-obs-toggle${publicMode ? " on" : ""}`,
+		onClick: onTogglePublicMode
+	}, /* @__PURE__ */ React.createElement("span", { className: "bv-obs-toggle-text" }, /* @__PURE__ */ React.createElement("span", { className: "bv-obs-toggle-title" }, "Public data"), /* @__PURE__ */ React.createElement("span", { className: "bv-obs-toggle-sub" }, publicMode ? "Hiding names & message content" : "Showing channel & actor names")), /* @__PURE__ */ React.createElement("span", {
+		className: `bv-obs-switch${publicMode ? " on" : ""}`,
+		"aria-hidden": "true"
+	}, /* @__PURE__ */ React.createElement("span", { className: "bv-obs-switch-thumb" }))), /* @__PURE__ */ React.createElement("div", {
+		className: "bv-obs-sep",
+		role: "separator"
+	}), canPair && /* @__PURE__ */ React.createElement("button", {
 		type: "button",
 		role: "menuitem",
 		className: "bv-obs-item",
@@ -30815,6 +30929,7 @@ function BuzzVizzPage({ compact = false, initialVizId = null, channelId, channel
 	}, /* @__PURE__ */ React.createElement(activeViz.Component, {
 		observer: relayObserver,
 		compact,
+		publicMode,
 		channelId,
 		channelName,
 		focusEventId,

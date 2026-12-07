@@ -135,7 +135,7 @@ function makeColTallies(): ColumnTally[] {
   return arr;
 }
 
-export function StreamVignette({ observer, compact = false, onControls }: VizComponentProps) {
+export function StreamVignette({ observer, compact = false, publicMode = false, onControls }: VizComponentProps) {
   const initFh = observer.getState().firehose;
   const initWaitingForFirehose =
     FIREHOSE_WARMING_STATUSES.has(initFh.status) ||
@@ -1041,14 +1041,16 @@ export function StreamVignette({ observer, compact = false, onControls }: VizCom
               {inspected.isAgent ? "Agent" : "Human"}
             </span>
             <span className="bv-str-author">
-              {inspectedProfile?.name || inspected.event.pubkey.slice(0, 10)}
+              {publicMode
+                ? "Redacted"
+                : inspectedProfile?.name || inspected.event.pubkey.slice(0, 10)}
             </span>
-            {inspectedOwner && (
+            {!publicMode && inspectedOwner && (
               <span className="bv-str-owner">by {inspectedOwner.name}</span>
             )}
             <span className="bv-str-meta">
               {kindLabel(inspected.event.kind)}
-              {inspectedChannel ? ` · #${inspectedChannel}` : ""} · {inspectedTime}
+              {!publicMode && inspectedChannel ? ` · #${inspectedChannel}` : ""} · {inspectedTime}
             </span>
             {isPinned && (
               <button
@@ -1062,7 +1064,7 @@ export function StreamVignette({ observer, compact = false, onControls }: VizCom
             )}
           </div>
 
-          {inspectedContent && (
+          {!publicMode && inspectedContent && (
             <div className={`bv-str-body${isPinned ? " full" : ""}`}>
               {inspectedContent}
             </div>
@@ -1070,19 +1072,35 @@ export function StreamVignette({ observer, compact = false, onControls }: VizCom
 
           {isPinned && (
             <div className="bv-str-card-meta-row">
-              <span>id {inspected.event.id.slice(0, 12)}</span>
-              <span>·</span>
-              <span>pubkey {inspected.event.pubkey.slice(0, 10)}</span>
-              {inspected.bytes > 0 && (
+              {publicMode ? (
                 <>
+                  <span>kind {inspected.event.kind}</span>
+                  {inspected.bytes > 0 && (
+                    <>
+                      <span>·</span>
+                      <span>{inspected.bytes} B</span>
+                    </>
+                  )}
                   <span>·</span>
-                  <span>{inspected.bytes} B</span>
+                  <span>Public mode (names &amp; content hidden)</span>
                 </>
-              )}
-              {inspectedTags.length > 0 && (
+              ) : (
                 <>
+                  <span>id {inspected.event.id.slice(0, 12)}</span>
                   <span>·</span>
-                  <span>{inspectedTags.join(" ")}</span>
+                  <span>pubkey {inspected.event.pubkey.slice(0, 10)}</span>
+                  {inspected.bytes > 0 && (
+                    <>
+                      <span>·</span>
+                      <span>{inspected.bytes} B</span>
+                    </>
+                  )}
+                  {inspectedTags.length > 0 && (
+                    <>
+                      <span>·</span>
+                      <span>{inspectedTags.join(" ")}</span>
+                    </>
+                  )}
                 </>
               )}
             </div>
@@ -1090,7 +1108,7 @@ export function StreamVignette({ observer, compact = false, onControls }: VizCom
 
           {isPinned ? (
             <div className="bv-str-card-actions">
-              {canOpenInBuzz && inspected.channelId && (
+              {!publicMode && canOpenInBuzz && inspected.channelId && (
                 <button
                   type="button"
                   className="bv-str-card-btn primary"

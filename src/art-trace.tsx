@@ -76,6 +76,7 @@ export type TraceVignetteProps = {
   channelName?: string;
   focusEventId?: string;
   compact?: boolean;
+  publicMode?: boolean;
   onControls?: (node: ReactNode) => void;
 };
 
@@ -413,6 +414,7 @@ export function TraceVignette({
   channelName,
   focusEventId,
   compact = false,
+  publicMode,
   onControls,
 }: TraceVignetteProps) {
   const relayState = useRelayState();
@@ -435,7 +437,7 @@ export function TraceVignette({
     return saved === "score" || saved === "cascade" ? saved : "dial";
   });
   const [traceTypeFilter, setTraceTypeFilter] = React.useState<TraceTypeKey>("all");
-  const [redact, setRedact] = React.useState<boolean>(() => artPref.get("trace-redact", "0") === "1");
+  const redact = publicMode ?? (artPref.get("public-mode", artPref.get("trace-redact", "0")) === "1");
   const [cacheEpoch, setCacheEpoch] = React.useState(0);
   const [isLight, setIsLight] = React.useState<boolean>(() => readIsLight());
   const rootRef = React.useRef<HTMLDivElement>(null);
@@ -1535,14 +1537,6 @@ export function TraceVignette({
     setCustomWindow({ startMs, endMs });
   }, [pinnedPathway, customWindow, selectedDayStartMs, selectedDayEndMs, plateMode]);
 
-  const toggleRedact = React.useCallback(() => {
-    setRedact((cur) => {
-      const next = !cur;
-      artPref.set("trace-redact", next ? "1" : "0");
-      return next;
-    });
-  }, []);
-
   const handleFindSubmit = React.useCallback(
     async (e: React.FormEvent) => {
       e.preventDefault();
@@ -1918,15 +1912,6 @@ export function TraceVignette({
         >
           My Fleet
         </button>
-        <button
-          type="button"
-          className={`bv-btn${redact ? " on" : ""}`}
-          aria-pressed={redact}
-          onClick={toggleRedact}
-          title="Public mode: pseudonymize channel names, actors, and event IDs for safe sharing and screenshots"
-        >
-          Public
-        </button>
         {isZoomed && (
           <button type="button" className="bv-btn" onClick={resetZoom} title="Reset to full 00:00–24:00 day">
             Reset day
@@ -1959,8 +1944,6 @@ export function TraceVignette({
     lens,
     mindTarget,
     viewerPk,
-    redact,
-    toggleRedact,
     isZoomed,
     resetZoom,
     findOpen,

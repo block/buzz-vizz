@@ -136,7 +136,7 @@ function buildPolylinePoints(
   return out;
 }
 
-export function ResonatorVignette({ observer, compact, onControls }: VizComponentProps) {
+export function ResonatorVignette({ observer, compact, publicMode = false, onControls }: VizComponentProps) {
   const [showAbout, setShowAbout] = React.useState<boolean>(false);
   const [soundOn, setSoundOn] = React.useState<boolean>(false);
   const [isLight, setIsLight] = React.useState<boolean>(() => isHostLightTheme());
@@ -151,6 +151,8 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
   const stageRef = React.useRef<HTMLDivElement>(null);
   const isLightRef = React.useRef<boolean>(isLight);
   isLightRef.current = isLight;
+  const publicModeRef = React.useRef<boolean>(publicMode);
+  publicModeRef.current = publicMode;
   const pausedRef = React.useRef<boolean>(false);
   const stageSizeRef = React.useRef<{ width: number; height: number }>({ width: 960, height: 600 });
   const canvasRef = React.useRef<HTMLCanvasElement>(null);
@@ -194,6 +196,7 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
     lastHeroAt: 0,
     timestamps: [] as number[],
     latestLabel: "Listening to the live stream…",
+    latestDetailLabel: undefined as string | undefined,
     latestLane: "message" as SignalLane,
     latestDirty: false,
   });
@@ -315,13 +318,15 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
         const sig = tracker ? tracker.resolve(e, observer, Math.random, now) : null;
         if (!sig) continue;
 
-        // Always record redacted event & bridge history for the Field Interpreter
+        // Record event & bridge history for the Field Interpreter (private channels & DMs stay strictly redacted)
         const rec: RecordedSignal = {
           id: nextEventSeqRef.current++,
           ts: now,
           lane: sig.lane,
           priority: sig.priority,
           label: sig.label,
+          detailLabel: sig.detailLabel,
+          channelName: sig.channelName,
           x: sig.seedX,
           y: sig.seedY,
           group: sig.neighborhoodGroup ?? -1,
@@ -365,10 +370,12 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
             st.heroBucket = Math.min(4.5, st.heroBucket + 0.68 + sig.energy * 0.3);
             st.lastHeroAt = now;
             st.latestLabel = sig.label;
+            st.latestDetailLabel = sig.detailLabel;
             st.latestLane = sig.lane;
             st.latestDirty = true;
           } else if (now - st.lastHeroAt > 6000) {
             st.latestLabel = sig.label;
+            st.latestDetailLabel = sig.detailLabel;
             st.latestLane = sig.lane;
             st.latestDirty = true;
           }
@@ -447,7 +454,8 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
           latestPipRef.current.style.setProperty("--lane-col", palette[st.latestLane]);
         }
         if (latestTextRef.current) {
-          latestTextRef.current.textContent = st.latestLabel;
+          latestTextRef.current.textContent =
+            !publicModeRef.current && st.latestDetailLabel ? st.latestDetailLabel : st.latestLabel;
         }
         st.latestDirty = false;
       }
@@ -472,6 +480,16 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
     const timer = window.setInterval(flush, 125);
     return () => window.clearInterval(timer);
   }, []);
+
+  // Immediately flip live ticker between redacted & open-channel detail when Public data toggles
+  React.useEffect(() => {
+    const st = statsRef.current;
+    st.latestDirty = true;
+    if (latestTextRef.current) {
+      latestTextRef.current.textContent =
+        !publicMode && st.latestDetailLabel ? st.latestDetailLabel : st.latestLabel;
+    }
+  }, [publicMode]);
 
   const openInterpreter = React.useCallback((clickUv: readonly [number, number] | null = null) => {
     const stage = stageRef.current;
@@ -956,6 +974,12 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
                           ~{selectedRegion.people} people · {selectedRegion.channels} channels
                         </span>
                       )}
+                      {!publicMode && selectedRegion.topChannels.length > 0 && (
+                        <span className="bv-res-interp-hud-chans">
+                          {" · "}
+                          {selectedRegion.topChannels.map((ch) => `#${ch}`).join(", ")}
+                        </span>
+                      )}
                     </div>
                   </div>
                   <div className="bv-res-interp-hud-right">
@@ -1095,7 +1119,9 @@ export function ResonatorVignette({ observer, compact, onControls }: VizComponen
                         style={{ ["--lane-col" as string]: palette[evItem.lane] }}
                       >
                         <span className="bv-res-interp-ev-pip" aria-hidden="true" />
-                        <span className="bv-res-interp-ev-label">{evItem.label}</span>
+                        <span className="bv-res-interp-ev-label">
+                          {!publicMode && evItem.detailLabel ? evItem.detailLabel : evItem.label}
+                        </span>
                         {evItem.bridgeKind && (
                           <span className="bv-res-interp-ev-kind">
                             · {BRIDGE_KIND_LABELS[evItem.bridgeKind]}

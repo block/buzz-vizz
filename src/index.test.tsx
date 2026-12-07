@@ -828,17 +828,23 @@ describe("xyz.block.buzz-vizz", () => {
     fireEvent.click(crossFilterBtn);
     expect(crossFilterBtn.getAttribute("aria-pressed")).toBe("false");
 
-    // Public (Redact) mode pseudonymizes names, hides Peek & Open in Buzz, and stamps PUBLIC
-    fireEvent.click(screen.getByRole("button", { name: "Public" }));
-    expect(screen.getByRole("button", { name: "Public" }).getAttribute("aria-pressed")).toBe("true");
+    // Public data toggle in the Observing dropdown pseudonymizes names, hides Peek & Open in Buzz, and stamps PUBLIC
+    fireEvent.click(screen.getByRole("button", { name: /Buzz reader|Observing/i }));
+    const publicToggle = screen.getByRole("menuitemcheckbox", { name: /Public data/i });
+    expect(publicToggle.getAttribute("aria-checked")).toBe("false");
+    fireEvent.click(publicToggle);
+    expect(publicToggle.getAttribute("aria-checked")).toBe("true");
     expect(screen.queryByRole("button", { name: "Peek" })).toBeNull();
     expect(screen.queryByRole("button", { name: /Open in Buzz/i })).toBeNull();
     expect(screen.getByText("PUBLIC")).toBeTruthy();
     expect(screen.getAllByText(/#ch-01/i).length).toBeGreaterThanOrEqual(1);
     expect(screen.queryByText(/#design-sync/i)).toBeNull();
-    // Turn Public mode back off
-    fireEvent.click(screen.getByRole("button", { name: "Public" }));
+    // Turn Public data mode back off
+    fireEvent.click(publicToggle);
+    expect(publicToggle.getAttribute("aria-checked")).toBe("false");
     expect(screen.getByRole("button", { name: "Peek" })).toBeTruthy();
+    // Close the Observing dropdown
+    fireEvent.click(screen.getByRole("button", { name: /Buzz reader|Observing/i }));
 
     // Switch through Score and Cascade (Dial was default first)
     fireEvent.click(screen.getByRole("button", { name: "Score" }));
@@ -3948,6 +3954,8 @@ describe("xyz.block.buzz-vizz", () => {
     expect(artifact.isAgent).toBe(true);
     expect(artifact.label).toBe("Agent artifact");
     expect(artifact.label).not.toContain("general");
+    expect(artifact.channelName).toBe("general");
+    expect(artifact.detailLabel).toContain("#general");
 
     const reaction = classifyLiveSignal(
       { id: "r1", kind: 7, pubkey: "a".repeat(64), created_at: 1700000006, tags: [["h", "ch-open"]], content: "+" },
@@ -4012,6 +4020,8 @@ describe("xyz.block.buzz-vizz", () => {
     expect(privTyping.priority).toBe("ambient");
     expect(privTyping.label).toBe("Private typing");
     expect(privTyping.label).not.toContain("Secret");
+    expect(privTyping.channelName).toBeUndefined();
+    expect(privTyping.detailLabel).toBeUndefined();
   });
 
   it("encodes real neighborhood coordinates and causal bridges (reply, mention, citation, agent-owner) in RelationalTracker", async () => {
@@ -4375,6 +4385,8 @@ describe("xyz.block.buzz-vizz", () => {
         lane: "agent" as const,
         priority: "hero" as const,
         label: "Agent turn",
+        detailLabel: "Atlas · Agent turn in #design",
+        channelName: "design",
         x: 0.68,
         y: 0.5,
         group: 1,
@@ -4388,6 +4400,7 @@ describe("xyz.block.buzz-vizz", () => {
         lane: "private" as const,
         priority: "hero" as const,
         label: "Encrypted DM",
+        channelName: "secret",
         x: 0.69,
         y: 0.52,
         group: 1,
@@ -4426,6 +4439,7 @@ describe("xyz.block.buzz-vizz", () => {
     const n2 = snap.regions.find((r) => r.id === 1)!;
     expect(n2.title).toBe("Neighborhood 02");
     expect(n2.recentEvents.map((e) => e.label)).toEqual(["Agent turn", "Encrypted DM"]);
+    expect(n2.topChannels).toEqual(["design"]);
     expect(n2.linkedPeers[0]?.regionId).toBe(0);
     expect(n2.linkedPeers[0]?.kinds).toContain("reply");
     expect(formatPausedAgo(2_000)).toBe("2s ago");
@@ -4509,6 +4523,18 @@ describe("xyz.block.buzz-vizz", () => {
         expect(screen.queryByRole("region", { name: "Resonator Field Interpreter" })).toBeNull();
       });
       expect(setPaused).toHaveBeenCalledWith(false);
+
+      // Observing dropdown exposes the global Public data toggle on Resonator as well
+      const obsPill = screen.getByRole("button", { name: /Buzz reader|Observing/i });
+      fireEvent.click(obsPill);
+      const pubToggle = screen.getByRole("menuitemcheckbox", { name: /Public data/i });
+      expect(pubToggle.getAttribute("aria-checked")).toBe("false");
+      fireEvent.click(pubToggle);
+      expect(pubToggle.getAttribute("aria-checked")).toBe("true");
+      expect(view.container.querySelector(".bv-fh-pub")?.textContent).toBe("Public");
+      fireEvent.click(pubToggle);
+      expect(pubToggle.getAttribute("aria-checked")).toBe("false");
+      expect(view.container.querySelector(".bv-fh-pub")).toBeNull();
     } finally {
       createSpy.mockRestore();
       setWebGpuSupportForTest("unknown");

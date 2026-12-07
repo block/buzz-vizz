@@ -100,12 +100,13 @@ export const VIZ_REGISTRY = [
       caption: "24-hour channel hairlines linked by reply, delegation, and citation arcs",
     },
     Thumbnail: TraceThumbnail,
-    Component: ({ channelId, channelName, focusEventId, compact, onControls }) => (
+    Component: ({ channelId, channelName, focusEventId, compact, publicMode, onControls }) => (
       <TraceVignette
         channelId={channelId}
         channelName={channelName}
         focusEventId={focusEventId}
         compact={compact}
+        publicMode={publicMode}
         onControls={onControls}
       />
     ),
