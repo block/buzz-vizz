@@ -201,6 +201,8 @@ export function ResonatorVignette({ observer, compact, publicMode = false, onCon
     } as Record<SignalLane, number>,
     lastHeroAt: 0,
     timestamps: [] as number[],
+    tsHead: 0,
+    lastPresenceResolveAt: 0,
     latestLabel: "Listening to the live stream…",
     latestDetailLabel: undefined as string | undefined,
     latestLane: "message" as SignalLane,
@@ -224,6 +226,7 @@ export function ResonatorVignette({ observer, compact, publicMode = false, onCon
 
     let cancelled = false;
     let rafId = 0;
+    let resizeRafId = 0;
     let engine: ResonatorFieldEngine | null = null;
     let ro: ResizeObserver | null = null;
     let stopVisibility: (() => void) | null = null;
@@ -245,6 +248,10 @@ export function ResonatorVignette({ observer, compact, publicMode = false, onCon
         if (rafId) {
           cancelAnimationFrame(rafId);
           rafId = 0;
+        }
+        if (resizeRafId) {
+          cancelAnimationFrame(resizeRafId);
+          resizeRafId = 0;
         }
         engineRef.current = null;
         audioRef.current?.setPaused(true);
@@ -286,8 +293,13 @@ export function ResonatorVignette({ observer, compact, publicMode = false, onCon
 
         if (typeof ResizeObserver !== "undefined") {
           ro = new ResizeObserver(() => {
-            updateSize(created);
-            scheduleRender();
+            if (cancelled || resizeRafId) return;
+            resizeRafId = requestAnimationFrame(() => {
+              resizeRafId = 0;
+              if (cancelled) return;
+              updateSize(created);
+              scheduleRender();
+            });
           });
           ro.observe(stage);
         }
@@ -319,6 +331,7 @@ export function ResonatorVignette({ observer, compact, publicMode = false, onCon
       requestRenderRef.current = null;
       stopVisibility?.();
       if (rafId) cancelAnimationFrame(rafId);
+      if (resizeRafId) cancelAnimationFrame(resizeRafId);
       ro?.disconnect();
       engineRef.current = null;
       engine?.destroy();
@@ -361,7 +374,7 @@ export function ResonatorVignette({ observer, compact, publicMode = false, onCon
       getBackgroundColor: () => (isLightRef.current ? "#f6f5f0" : "#020305"),
       getAudioStream: () => audioRef.current?.getMediaStream() ?? null,
       getLiveTelemetry: () => {
-        const rate = statsRef.current.timestamps.length / 10;
+        const rate = (statsRef.current.timestamps.length - statsRef.current.tsHead) / 10;
         if (rate <= 0) return null;
         return `${rate >= 10 ? rate.toFixed(0) : rate.toFixed(1)} Nostr events/s`;
       },
@@ -394,6 +407,21 @@ export function ResonatorVignette({ observer, compact, publicMode = false, onCon
       const now = Date.now();
 
       for (const e of batch) {
+        // Fast-path high-frequency ambient presence heartbeats (kinds 20001/20003) that are
+        // already rate-limited downstream: count them for exact event/s & VU telemetry without
+        // paying RelationalTracker.resolve() + channel centroid + object allocation overhead.
+        if ((e.kind === 20001 || e.kind === 20003) && now - st.lastPresenceResolveAt < 140) {
+          if (!pausedRef.current) {
+            st.lastHitAt.pulse = now;
+            st.timestamps.push(now);
+            st.vuLevel.pulse = Math.min(1, st.vuLevel.pulse + 0.1);
+          }
+          continue;
+        }
+        if (e.kind === 20001 || e.kind === 20003) {
+          st.lastPresenceResolveAt = now;
+        }
+
         const sig = tracker ? tracker.resolve(e, observer, Math.random, now) : null;
         if (!sig) continue;
 
@@ -480,13 +508,17 @@ export function ResonatorVignette({ observer, compact, publicMode = false, onCon
       if (bDrop > 0) brs.splice(0, bDrop);
       if (brs.length > 96) brs.splice(0, brs.length - 96);
 
-      // Prune timestamps older than the 10s rate window (no artificial 50/s cap)
+      // O(1)-amortized pruning of timestamps older than the 10s rate window (no O(N) splice per batch)
       const trimCutoff = now - 10_000;
-      let drop = 0;
-      while (drop < st.timestamps.length && st.timestamps[drop] < trimCutoff) drop++;
-      if (drop > 0) st.timestamps.splice(0, drop);
-      if (st.timestamps.length > 50_000) {
-        st.timestamps.splice(0, st.timestamps.length - 50_000);
+      const ts = st.timestamps;
+      let head = st.tsHead;
+      while (head < ts.length && ts[head] < trimCutoff) head++;
+      if (ts.length - head > 50_000) head = ts.length - 50_000;
+      if (head >= 4096 && head * 2 >= ts.length) {
+        st.timestamps = ts.slice(head);
+        st.tsHead = 0;
+      } else {
+        st.tsHead = head;
       }
     });
     return unsubscribe;
@@ -494,38 +526,62 @@ export function ResonatorVignette({ observer, compact, publicMode = false, onCon
 
   // Lightweight 8 Hz direct DOM-ref HUD refresh (zero React re-renders; frozen while interpreting)
   React.useEffect(() => {
+    let lastWavePoints = "";
+    let lastRateNum = "\0";
+    let lastRateUnit = "\0";
+    const lastVuTransform: Record<string, string> = {};
+    const lastVuLit: Record<string, boolean> = {};
+
     const flush = () => {
       if (pausedRef.current) return;
       const st = statsRef.current;
       const now = Date.now();
       const cutoff = now - 10_000;
-      let i = 0;
-      while (i < st.timestamps.length && st.timestamps[i] < cutoff) i++;
-      if (i > 0) st.timestamps.splice(0, i);
+      const ts = st.timestamps;
+      let head = st.tsHead;
+      while (head < ts.length && ts[head] < cutoff) head++;
+      if (head >= 4096 && head * 2 >= ts.length) {
+        st.timestamps = ts.slice(head);
+        st.tsHead = 0;
+      } else {
+        st.tsHead = head;
+      }
 
       st.wave.shift();
       st.wave.push(Math.min(1, st.heroBucket * 0.45));
       st.heroBucket *= 0.28;
 
-      if (wavePolyRef.current) {
-        wavePolyRef.current.setAttribute(
-          "points",
-          buildPolylinePoints(st.wave, 112, 22, 20, 1.0),
-        );
-      }
+      const ratePerSec = (st.timestamps.length - st.tsHead) / 10;
+      audioRef.current?.setActivity(ratePerSec);
 
       if (!visibleRef.current) return;
+
+      if (wavePolyRef.current) {
+        const nextPoints = buildPolylinePoints(st.wave, 112, 22, 20, 1.0);
+        if (nextPoints !== lastWavePoints) {
+          lastWavePoints = nextPoints;
+          wavePolyRef.current.setAttribute("points", nextPoints);
+        }
+      }
 
       for (const spec of VISIBLE_LANES) {
         const lane = spec.lane;
         st.vuLevel[lane] = Math.max(0.08, st.vuLevel[lane] * 0.85);
         const fillEl = vuFillRefs.current[lane];
         if (fillEl) {
-          fillEl.style.transform = `scaleY(${st.vuLevel[lane].toFixed(3)})`;
+          const nextTransform = `scaleY(${st.vuLevel[lane].toFixed(3)})`;
+          if (nextTransform !== lastVuTransform[lane]) {
+            lastVuTransform[lane] = nextTransform;
+            fillEl.style.transform = nextTransform;
+          }
         }
         const colEl = vuColRefs.current[lane];
         if (colEl) {
-          colEl.classList.toggle("is-lit", now - st.lastHitAt[lane] < 1400);
+          const isLit = now - st.lastHitAt[lane] < 1400;
+          if (isLit !== lastVuLit[lane]) {
+            lastVuLit[lane] = isLit;
+            colEl.classList.toggle("is-lit", isLit);
+          }
         }
       }
 
@@ -541,19 +597,24 @@ export function ResonatorVignette({ observer, compact, publicMode = false, onCon
         st.latestDirty = false;
       }
 
-      const ratePerSec = st.timestamps.length / 10;
-      audioRef.current?.setActivity(ratePerSec);
       if (rateNumRef.current) {
-        rateNumRef.current.textContent =
+        const nextNum =
           ratePerSec >= 10
             ? ratePerSec.toFixed(0)
             : ratePerSec > 0
               ? ratePerSec.toFixed(1)
               : "";
+        if (nextNum !== lastRateNum) {
+          lastRateNum = nextNum;
+          rateNumRef.current.textContent = nextNum;
+        }
       }
       if (rateUnitRef.current) {
-        rateUnitRef.current.textContent =
-          ratePerSec > 0 ? "Nostr events per second" : "quiet";
+        const nextUnit = ratePerSec > 0 ? "Nostr events per second" : "quiet";
+        if (nextUnit !== lastRateUnit) {
+          lastRateUnit = nextUnit;
+          rateUnitRef.current.textContent = nextUnit;
+        }
       }
     };
 

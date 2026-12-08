@@ -3766,6 +3766,7 @@ const GALLERY_CSS = `
   height: 100%;
   cursor: crosshair;
   touch-action: none;
+  contain: strict;
 }
 .buzz-vizz .bv-metal-stage .bv-rain-canvas {
   cursor: default;
@@ -3992,6 +3993,8 @@ const GALLERY_CSS = `
   max-width: min(410px, calc(100% - 140px));
   pointer-events: none;
   z-index: 4;
+  contain: layout style;
+  transform: translateZ(0);
 }
 .buzz-vizz .bv-res-brand {
   flex: none;
@@ -4091,6 +4094,8 @@ const GALLERY_CSS = `
   display: flex;
   align-items: center;
   z-index: 5;
+  contain: layout style;
+  transform: translateZ(0);
 }
 .buzz-vizz .bv-res-about-btn {
   pointer-events: auto;
@@ -4146,6 +4151,8 @@ const GALLERY_CSS = `
   align-items: center;
   gap: 14px;
   pointer-events: none;
+  contain: layout style;
+  transform: translateZ(0);
 }
 .buzz-vizz .bv-res-bl-rule {
   width: 1px;
@@ -4223,6 +4230,8 @@ const GALLERY_CSS = `
   display: inline-flex;
   align-items: center;
   pointer-events: none;
+  contain: layout style;
+  transform: translateZ(0);
 }
 .buzz-vizz .bv-res-mute-btn {
   pointer-events: auto;

@@ -25,9 +25,14 @@ import { isSoftwareAdapterInfo, meetsComputeLimits } from "./webgpu-support";
 const GPU_BUF_COPY_DST = 0x08;
 const GPU_BUF_UNIFORM = 0x40;
 const GPU_BUF_STORAGE = 0x80;
+const GPU_TEX_COPY_SRC = 0x01;
+const GPU_TEX_TEXTURE_BINDING = 0x04;
+const GPU_TEX_STORAGE_BINDING = 0x08;
+const GPU_TEX_RENDER_ATTACHMENT = 0x10;
 
 const MW = 800;
 const MH = 500;
+const ASPECT = MW / MH;
 const MAX_CANVAS_W = 1280;
 const MAX_CANVAS_H = 820;
 const AGENT_COUNT = 120_000;
@@ -37,6 +42,11 @@ const BRIDGE_SLOTS = 16;    // Curved relational chemotaxis bridges (replies, me
 const HOTSPOT_SLOTS = 18;   // CPU-side spatial hotspots for soft hover tooltips
 const HOTSPOT_TTL_MS = 28_000;
 const WARMUP_STEPS = 105;   // Opens straight into the mature luminous web
+// Pace continuous rendering to ~60 Hz (halves GPU work on 120 Hz ProMotion displays without
+// dropping 60 Hz frames) and cap GPU frames in flight so Metal's swapchain never stalls.
+const MIN_FRAME_INTERVAL_MS = 13.0;
+const MAX_IN_FLIGHT_FRAMES = 2;
+const IN_FLIGHT_RECOVERY_MS = 250;
 
 const LANE_HEX: Record<SignalLane, string> = {
   message: "#f0f4ff",
@@ -110,7 +120,15 @@ struct FParams {
   dtScale: f32,
   heroEnergy: f32,
   bridgePull: f32,
-  _p2: f32,
+  lightMix: f32,
+  activeAttractors: u32,
+  activePulses: u32,
+  activeDiffPulses: u32,
+  activeAgentBridges: u32,
+  activeVisualBridges: u32,
+  activeDiffBridges: u32,
+  evap: f32,
+  _pad0: f32,
 };
 
 struct Attractor {
@@ -120,29 +138,22 @@ struct Attractor {
   kind: f32,
 };
 
-struct Bridge {
-  p0: vec2<f32>,
-  p1: vec2<f32>,
-  ctrl: vec2<f32>,
-  prog: f32,
-  amp: f32,
-  col: vec3<f32>,
-  kind: f32,
+struct AgentBridge {
+  bound: vec4<f32>,
+  samples: array<vec4<f32>, 5>,
 };
 
 @group(0) @binding(0) var<storage, read_write> agents: array<Agent>;
 @group(0) @binding(1) var<storage, read_write> trail: array<vec4<f32>>;
 @group(0) @binding(2) var<uniform> u: FParams;
 @group(0) @binding(3) var<storage, read> attractors: array<Attractor>;
-@group(0) @binding(4) var<storage, read> bridges: array<Bridge>;
+@group(0) @binding(4) var<storage, read> bridges: array<AgentBridge>;
 
-fn evalBezier(p0: vec2<f32>, c: vec2<f32>, p1: vec2<f32>, t: f32) -> vec2<f32> {
-  let mt = 1.0 - t;
-  return mt * mt * p0 + 2.0 * mt * t * c + t * t * p1;
-}
+const COS_S: f32 = 0.88699492; // cos(0.48)
+const SIN_S: f32 = 0.46177918; // sin(0.48)
 
-fn evalBezierTan(p0: vec2<f32>, c: vec2<f32>, p1: vec2<f32>, t: f32) -> vec2<f32> {
-  return 2.0 * (1.0 - t) * (c - p0) + 2.0 * t * (p1 - c);
+fn wrapAngle(d: f32) -> f32 {
+  return d - 6.2831853 * round(d * 0.15915494);
 }
 
 fn hash(n: u32) -> f32 {
@@ -172,13 +183,26 @@ fn cs_main(@builtin(global_invocation_id) gid: vec3<u32>) {
   if (idx >= u32(u.count)) { return; }
   let iw = i32(u.w);
   let ih = i32(u.h);
+  let invW = 1.0 / u.w;
+  let invH = 1.0 / u.h;
   var a = agents[idx];
 
   let sDist = 10.0;
-  let sAng = 0.48;
-  let vF = sampleTrail(a.x + cos(a.ang) * sDist, a.y + sin(a.ang) * sDist, iw, ih);
-  let vL = sampleTrail(a.x + cos(a.ang - sAng) * sDist, a.y + sin(a.ang - sAng) * sDist, iw, ih);
-  let vR = sampleTrail(a.x + cos(a.ang + sAng) * sDist, a.y + sin(a.ang + sAng) * sDist, iw, ih);
+  let cA = cos(a.ang);
+  let sA = sin(a.ang);
+  let vF = sampleTrail(a.x + cA * sDist, a.y + sA * sDist, iw, ih);
+  let vL = sampleTrail(
+    a.x + (cA * COS_S + sA * SIN_S) * sDist,
+    a.y + (sA * COS_S - cA * SIN_S) * sDist,
+    iw,
+    ih,
+  );
+  let vR = sampleTrail(
+    a.x + (cA * COS_S - sA * SIN_S) * sDist,
+    a.y + (sA * COS_S + cA * SIN_S) * sDist,
+    iw,
+    ih,
+  );
 
   let tickSeed = idx * 1973u + u32(u.time * 1000.0);
   let rnd = hash(tickSeed);
@@ -205,54 +229,44 @@ fn cs_main(@builtin(global_invocation_id) gid: vec3<u32>) {
     a.ang = ra * 6.2831853;
   }
 
-  // Soft tangential orbital current around recent live event hubs:
-  // +1.38 rad (~79 deg) braids filaments smoothly around activity without
-  // ever pulling them radially into dense tangled knots.
-  let uv = vec2(a.x / u.w, a.y / u.h);
-  let aspect = u.w / u.h;
-  for (var k: u32 = 0u; k < 14u; k = k + 1u) {
+  // Soft tangential orbital current around active live event hubs only
+  let uv = vec2(a.x * invW, a.y * invH);
+  let aspect = u.w * invH;
+  for (var k: u32 = 0u; k < u.activeAttractors; k = k + 1u) {
     let at = attractors[k];
-    if (at.str <= 0.02) { continue; }
     let d = vec2(at.x - uv.x, at.y - uv.y);
     let dist2 = dot(d, d) + 0.045;
     if (dist2 < 0.14) {
       let swirlAng = atan2(d.y, d.x) + 1.38;
-      let diff = atan2(sin(swirlAng - a.ang), cos(swirlAng - a.ang));
+      let diff = wrapAngle(swirlAng - a.ang);
       a.ang += diff * min(0.09, (at.str * 0.0065 / dist2)) * u.dtScale;
     }
   }
 
-  // Purely tangential laminar alignment along active curved relational corridors
-  // (zero radial convergence so veins stay slender and never clump into white blotches)
-  if (u.bridgePull > 0.001) {
-    for (var bIdx: u32 = 0u; bIdx < 16u; bIdx = bIdx + 1u) {
+  // Purely tangential laminar alignment along precomputed curved relational corridors
+  if (u.activeAgentBridges > 0u && u.bridgePull > 0.001) {
+    for (var bIdx: u32 = 0u; bIdx < u.activeAgentBridges; bIdx = bIdx + 1u) {
       let br = bridges[bIdx];
-      if (br.amp <= 0.02) { continue; }
-      let roughD = vec2((uv.x - br.ctrl.x) * aspect, uv.y - br.ctrl.y);
-      if (dot(roughD, roughD) > 0.42) { continue; }
+      let roughD = vec2((uv.x - br.bound.x) * aspect, uv.y - br.bound.y);
+      if (dot(roughD, roughD) > br.bound.z) { continue; }
 
       var bestD2 = 999.0;
-      var bestT = 0.5;
-      for (var s: i32 = 0; s < 5; s = s + 1) {
-        let t = (f32(s) + 0.5) * 0.2;
-        let pt = evalBezier(br.p0, br.ctrl, br.p1, t);
-        let dv = vec2((uv.x - pt.x) * aspect, uv.y - pt.y);
+      var bestAng = 0.0;
+      for (var s: u32 = 0u; s < 5u; s = s + 1u) {
+        let sp = br.samples[s];
+        let dv = vec2((uv.x - sp.x) * aspect, uv.y - sp.y);
         let d2 = dot(dv, dv);
         if (d2 < bestD2) {
           bestD2 = d2;
-          bestT = t;
+          bestAng = sp.z;
         }
       }
       if (bestD2 < 0.0065) {
-        let tanV = evalBezierTan(br.p0, br.ctrl, br.p1, bestT);
-        let flow = normalize(tanV + vec2(0.0001, 0.0));
-        let targetAng = atan2(flow.y, flow.x);
-        var diff = atan2(sin(targetAng - a.ang), cos(targetAng - a.ang));
+        var diff = wrapAngle(bestAng - a.ang);
         if (abs(diff) > 1.570796) {
-          let revAng = targetAng + 3.1415926;
-          diff = atan2(sin(revAng - a.ang), cos(revAng - a.ang)) * 0.55;
+          diff = wrapAngle(bestAng + 3.1415926 - a.ang) * 0.55;
         }
-        let w = exp(-bestD2 / 0.0020) * br.amp * u.bridgePull;
+        let w = exp(-bestD2 * 500.0) * br.bound.w * u.bridgePull;
         a.ang += diff * min(0.075, w) * u.dtScale;
       }
     }
@@ -262,15 +276,16 @@ fn cs_main(@builtin(global_invocation_id) gid: vec3<u32>) {
   a.x += cos(a.ang) * speed;
   a.y += sin(a.ang) * speed;
 
-  // Smooth super-elliptical organic containment keeps threads floating gracefully
-  // inside the pitch-black frame with zero rectangular wall rails or corner whiskers
-  let nx = (a.x / u.w - 0.5) * 1.92;
-  let ny = (a.y / u.h - 0.5) * 1.96;
-  let edgeMetric = pow(abs(nx), 3.6) + pow(abs(ny), 3.6);
+  // Smooth super-elliptical organic containment (x^4 + y^4, zero pow() transcendentals)
+  let nx = (a.x * invW - 0.5) * 1.92;
+  let ny = (a.y * invH - 0.5) * 1.96;
+  let nx2 = nx * nx;
+  let ny2 = ny * ny;
+  let edgeMetric = nx2 * nx2 + ny2 * ny2;
   if (edgeMetric > 0.68) {
     let strength = min(0.55, (edgeMetric - 0.68) * 0.46) * u.dtScale;
     let inAng = atan2(-ny, -nx) + (rnd - 0.5) * 0.42;
-    let diff = atan2(sin(inAng - a.ang), cos(inAng - a.ang));
+    let diff = wrapAngle(inAng - a.ang);
     a.ang += diff * strength;
   }
   if (a.x < 10.0 || a.x >= u.w - 10.0 || a.y < 10.0 || a.y >= u.h - 10.0) {
@@ -304,7 +319,15 @@ struct FParams {
   dtScale: f32,
   heroEnergy: f32,
   bridgePull: f32,
-  _p2: f32,
+  lightMix: f32,
+  activeAttractors: u32,
+  activePulses: u32,
+  activeDiffPulses: u32,
+  activeAgentBridges: u32,
+  activeVisualBridges: u32,
+  activeDiffBridges: u32,
+  evap: f32,
+  _pad0: f32,
 };
 
 struct HeroPulse {
@@ -312,79 +335,101 @@ struct HeroPulse {
   colAmp: vec4<f32>, // r, g, b, amplitude
 };
 
-struct Bridge {
-  p0: vec2<f32>,
-  p1: vec2<f32>,
-  ctrl: vec2<f32>,
-  prog: f32,
-  amp: f32,
-  col: vec3<f32>,
-  kind: f32,
+struct VisualBridge {
+  colAmp: vec4<f32>,
+  bound: vec4<f32>,
+  pts: array<vec4<f32>, 4>,
 };
 
 @group(0) @binding(0) var<storage, read> trailIn: array<vec4<f32>>;
 @group(0) @binding(1) var<storage, read_write> trailOut: array<vec4<f32>>;
 @group(0) @binding(2) var<uniform> u: FParams;
 @group(0) @binding(3) var<storage, read> pulses: array<HeroPulse>;
-@group(0) @binding(4) var<storage, read> bridges: array<Bridge>;
+@group(0) @binding(4) var<storage, read> bridges: array<VisualBridge>;
+@group(0) @binding(5) var trailTex: texture_storage_2d<rgba16float, write>;
 
-fn evalBezier(p0: vec2<f32>, c: vec2<f32>, p1: vec2<f32>, t: f32) -> vec2<f32> {
-  let mt = 1.0 - t;
-  return mt * mt * p0 + 2.0 * mt * t * c + t * t * p1;
-}
+// 18x18 shared halo tile for 16x16 workgroup (5,184 B SRAM) — cuts global storage reads 7.1x
+var<workgroup> tile: array<vec4<f32>, 324>;
 
 @compute @workgroup_size(16, 16)
-fn cs_main(@builtin(global_invocation_id) gid: vec3<u32>) {
+fn cs_main(
+  @builtin(global_invocation_id) gid: vec3<u32>,
+  @builtin(local_invocation_id) lid2: vec3<u32>,
+  @builtin(workgroup_id) wgid: vec3<u32>,
+) {
   let iw = i32(u.w);
   let ih = i32(u.h);
+  let baseX = i32(wgid.x) * 16 - 1;
+  let baseY = i32(wgid.y) * 16 - 1;
+  let lid = lid2.y * 16u + lid2.x;
+
+  let tx0 = i32(lid % 18u);
+  let ty0 = i32(lid / 18u);
+  let gx0 = clamp(baseX + tx0, 0, iw - 1);
+  let gy0 = clamp(baseY + ty0, 0, ih - 1);
+  tile[lid] = trailIn[u32(gy0 * iw + gx0)];
+
+  if (lid < 68u) {
+    let idx1 = lid + 256u;
+    let tx1 = i32(idx1 % 18u);
+    let ty1 = i32(idx1 / 18u);
+    let gx1 = clamp(baseX + tx1, 0, iw - 1);
+    let gy1 = clamp(baseY + ty1, 0, ih - 1);
+    tile[idx1] = trailIn[u32(gy1 * iw + gx1)];
+  }
+
+  workgroupBarrier();
+
   let x = i32(gid.x);
   let y = i32(gid.y);
   if (x >= iw || y >= ih) { return; }
 
-  var sum = vec4(0.0);
-  for (var dy: i32 = -1; dy <= 1; dy = dy + 1) {
-    for (var dx: i32 = -1; dx <= 1; dx = dx + 1) {
-      let sx = clamp(x + dx, 0, iw - 1);
-      let sy = clamp(y + dy, 0, ih - 1);
-      let wt = select(0.5, 4.0, dx == 0 && dy == 0);
-      sum += trailIn[u32(sy * iw + sx)] * wt;
-    }
-  }
-  let evap = pow(0.934, u.dtScale);
-  var val = (sum / 8.0) * evap;
+  let lx = i32(lid2.x) + 1;
+  let ly = i32(lid2.y) + 1;
+  let row0 = u32((ly - 1) * 18 + lx);
+  let row1 = u32(ly * 18 + lx);
+  let row2 = u32((ly + 1) * 18 + lx);
+  let sum =
+    (tile[row0 - 1u] + tile[row0] + tile[row0 + 1u] +
+     tile[row1 - 1u] + tile[row1 + 1u] +
+     tile[row2 - 1u] + tile[row2] + tile[row2 + 1u]) * 0.5
+    + tile[row1] * 4.0;
+  var val = (sum * 0.125) * u.evap;
 
-  // Whisper-thin scent seed at fresh event birth so nearby filaments organically bridge
-  let uv = vec2((f32(x) + 0.5) / u.w, (f32(y) + 0.5) / u.h);
-  let aspect = u.w / u.h;
-  for (var k: u32 = 0u; k < 8u; k = k + 1u) {
-    let p = pulses[k];
-    if (p.colAmp.w <= 0.02 || p.posRad.w > 0.22) { continue; }
-    let d = vec2((uv.x - p.posRad.x) * aspect, uv.y - p.posRad.y);
-    let dist2 = dot(d, d);
-    if (dist2 < 0.00024) {
-      let seed = exp(-dist2 / 0.000042) * (1.0 - p.posRad.w * 4.5) * p.colAmp.w * 0.055 * u.dtScale;
-      val = min(vec4(3.4), val + vec4(p.colAmp.rgb * seed, 0.0));
-    }
-  }
+  if (u.activeDiffPulses > 0u || (u.activeDiffBridges > 0u && u.bridgePull > 0.001)) {
+    let uv = vec2((f32(x) + 0.5) / u.w, (f32(y) + 0.5) / u.h);
+    let aspect = u.w / u.h;
 
-  // Traveling Goldilocks-capped chemotaxis pheromone head along curved relational bridges
-  if (u.bridgePull > 0.001) {
-    for (var bIdx: u32 = 0u; bIdx < 16u; bIdx = bIdx + 1u) {
-      let br = bridges[bIdx];
-      if (br.amp <= 0.02 || br.prog > 1.05) { continue; }
-      let head = evalBezier(br.p0, br.ctrl, br.p1, clamp(br.prog, 0.0, 1.0));
-      let dh = vec2((uv.x - head.x) * aspect, uv.y - head.y);
-      let d2 = dot(dh, dh);
-      if (d2 < 0.00038) {
-        let curRaw = val.r + val.g + val.b;
-        let headroom = clamp(1.0 - curRaw / 2.2, 0.0, 1.0);
-        let seed = exp(-d2 / 0.000072) * br.amp * 0.075 * headroom * u.dtScale;
-        val = min(vec4(3.4), val + vec4(br.col * seed, 0.0));
+    // Whisper-thin scent seed at fresh event birth so nearby filaments organically bridge
+    for (var k: u32 = 0u; k < u.activeDiffPulses; k = k + 1u) {
+      let p = pulses[k];
+      let d = vec2((uv.x - p.posRad.x) * aspect, uv.y - p.posRad.y);
+      let dist2 = dot(d, d);
+      if (dist2 < 0.00024) {
+        let seed = exp(-dist2 / 0.000042) * (1.0 - p.posRad.w * 4.5) * p.colAmp.w * 0.055 * u.dtScale;
+        val = min(vec4(3.4), val + vec4(p.colAmp.rgb * seed, 0.0));
+      }
+    }
+
+    // Traveling Goldilocks-capped chemotaxis pheromone head (precomputed on CPU)
+    if (u.bridgePull > 0.001) {
+      for (var bIdx: u32 = 0u; bIdx < u.activeDiffBridges; bIdx = bIdx + 1u) {
+        let br = bridges[bIdx];
+        let head = br.pts[0].xy;
+        let dh = vec2((uv.x - head.x) * aspect, uv.y - head.y);
+        let d2 = dot(dh, dh);
+        if (d2 < 0.00038) {
+          let curRaw = val.r + val.g + val.b;
+          let headroom = clamp(1.0 - curRaw / 2.2, 0.0, 1.0);
+          let seed = exp(-d2 / 0.000072) * br.colAmp.w * 0.075 * headroom * u.dtScale;
+          val = min(vec4(3.4), val + vec4(br.colAmp.rgb * seed, 0.0));
+        }
       }
     }
   }
 
   trailOut[u32(y * iw + x)] = val;
+  textureStore(trailTex, vec2<i32>(x, y), val);
 }
 `;
 
@@ -398,6 +443,14 @@ struct FParams {
   heroEnergy: f32,
   bridgePull: f32,
   lightMix: f32,
+  activeAttractors: u32,
+  activePulses: u32,
+  activeDiffPulses: u32,
+  activeAgentBridges: u32,
+  activeVisualBridges: u32,
+  activeDiffBridges: u32,
+  evap: f32,
+  _pad0: f32,
 };
 
 struct HeroPulse {
@@ -405,25 +458,17 @@ struct HeroPulse {
   colAmp: vec4<f32>, // r, g, b, amplitude
 };
 
-struct Bridge {
-  p0: vec2<f32>,
-  p1: vec2<f32>,
-  ctrl: vec2<f32>,
-  prog: f32,
-  amp: f32,
-  col: vec3<f32>,
-  kind: f32,
+struct VisualBridge {
+  colAmp: vec4<f32>,
+  bound: vec4<f32>,
+  pts: array<vec4<f32>, 4>,
 };
 
-@group(0) @binding(0) var<storage, read> trail: array<vec4<f32>>;
-@group(0) @binding(1) var<uniform> u: FParams;
-@group(0) @binding(2) var<storage, read> pulses: array<HeroPulse>;
-@group(0) @binding(3) var<storage, read> bridges: array<Bridge>;
-
-fn evalBezier(p0: vec2<f32>, c: vec2<f32>, p1: vec2<f32>, t: f32) -> vec2<f32> {
-  let mt = 1.0 - t;
-  return mt * mt * p0 + 2.0 * mt * t * c + t * t * p1;
-}
+@group(0) @binding(0) var trailTex: texture_2d<f32>;
+@group(0) @binding(1) var trailSamp: sampler;
+@group(0) @binding(2) var<uniform> u: FParams;
+@group(0) @binding(3) var<storage, read> pulses: array<HeroPulse>;
+@group(0) @binding(4) var<storage, read> bridges: array<VisualBridge>;
 
 fn aces(x: vec3<f32>) -> vec3<f32> {
   return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), vec3(0.0), vec3(1.0));
@@ -442,31 +487,24 @@ fn toMineralInk(c: vec3<f32>) -> vec3<f32> {
 }
 
 @fragment fn fs_main(inp: VSOut) -> @location(0) vec4<f32> {
-  let iw = i32(u.w);
-  let ih = i32(u.h);
-  let fx = clamp(inp.uv.x * (u.w - 1.0), 0.0, u.w - 1.001);
-  let fy = clamp(inp.uv.y * (u.h - 1.0), 0.0, u.h - 1.001);
-  let x0 = i32(floor(fx));
-  let y0 = i32(floor(fy));
-  let x1 = min(x0 + 1, iw - 1);
-  let y1 = min(y0 + 1, ih - 1);
-  let tx = fx - f32(x0);
-  let ty = fy - f32(y0);
-  let raw = mix(
-    mix(trail[u32(y0 * iw + x0)].rgb, trail[u32(y0 * iw + x1)].rgb, tx),
-    mix(trail[u32(y1 * iw + x0)].rgb, trail[u32(y1 * iw + x1)].rgb, tx),
-    ty
-  );
-
+  // Hardware bilinear filter from rgba16float texture (8x less bandwidth than 4x vec4<f32> storage loads)
+  let raw = textureSample(trailTex, trailSamp, inp.uv).rgb;
   let energy = raw.r + raw.g + raw.b;
+
+  // Fast dark-mode void early-out skips filmic HDR/pulse/bridge math on ~65% pitch-black background pixels
+  if (energy <= 0.0004 && u.lightMix <= 0.001) {
+    return vec4(0.00043, 0.00064, 0.00107, 1.0);
+  }
+
   let naturalHue = raw / max(energy, 0.001);
   // Signature luminous pearl-silver-white threads with a hint of natural warmth
   let hue = mix(vec3(0.955, 0.97, 1.0), naturalHue * 1.05, 0.20);
 
   // Filmic HDR filament curve: smoky delicate silver halo around razor-bright ivory cores
   let mappedE = 1.0 - exp(-energy * 0.44);
+  let mappedE2 = mappedE * mappedE;
   let aura = pow(mappedE, 1.95);
-  let core = pow(mappedE, 5.0);
+  let core = mappedE2 * mappedE2 * mappedE;
 
   // Vein-masked spectral waves: ONLY illuminate existing threads so background space stays pure
   let aspect = u.w / u.h;
@@ -474,16 +512,20 @@ fn toMineralInk(c: vec3<f32>) -> vec3<f32> {
   var lightTintSum = vec3(0.0);
   var lightTintWt = 0.0;
   if (mappedE > 0.03) {
-    for (var k: u32 = 0u; k < 8u; k = k + 1u) {
+    for (var k: u32 = 0u; k < u.activePulses; k = k + 1u) {
       let p = pulses[k];
-      let amp = p.colAmp.w;
-      if (amp <= 0.005) { continue; }
       let d = vec2((inp.uv.x - p.posRad.x) * aspect, inp.uv.y - p.posRad.y);
-      let dist = length(d);
-      let band = exp(-pow((dist - p.posRad.z) / 0.058, 2.0));
-      let hub = exp(-dist * dist / 0.0068) * (1.0 - p.posRad.w * 0.72);
+      let dist2 = dot(d, d);
+      let maxR = max(p.posRad.z + 0.13, 0.18);
+      if (dist2 > maxR * maxR) { continue; }
+
+      let dist = sqrt(dist2);
+      let ringDelta = (dist - p.posRad.z) * 17.241379; // / 0.058
+      let band = exp(-ringDelta * ringDelta);
+      let hub = select(0.0, exp(-dist2 * 147.05882) * (1.0 - p.posRad.w * 0.72), dist2 < 0.032);
       let wave = max(band, hub * 0.80);
       if (wave > 0.01) {
+        let amp = p.colAmp.w;
         let pCol = mix(vec3(1.0, 0.99, 0.96), p.colAmp.rgb * 1.4, 0.68);
         pulseGlow += pCol * wave * amp * (aura * 1.55 + core * 1.95);
         if (u.lightMix > 0.001) {
@@ -494,26 +536,30 @@ fn toMineralInk(c: vec3<f32>) -> vec3<f32> {
       }
     }
 
-    // Vein-masked traveling signal packet racing along curved causal bridges
-    if (u.bridgePull > 0.001) {
-      for (var bIdx: u32 = 0u; bIdx < 16u; bIdx = bIdx + 1u) {
+    // Vein-masked traveling signal packet racing along curved causal bridges (precomputed on CPU)
+    if (u.activeVisualBridges > 0u && u.bridgePull > 0.001) {
+      for (var bIdx: u32 = 0u; bIdx < u.activeVisualBridges; bIdx = bIdx + 1u) {
         let br = bridges[bIdx];
-        if (br.amp <= 0.01) { continue; }
+        if (br.bound.w <= 0.0) { continue; }
+        let db = vec2((inp.uv.x - br.bound.x) * aspect, inp.uv.y - br.bound.y);
+        if (dot(db, db) > br.bound.z) { continue; }
+
         var bWave = 0.0;
-        for (var s: i32 = 0; s < 4; s = s + 1) {
-          let tt = br.prog - f32(s) * 0.075;
-          if (tt < -0.02 || tt > 1.02) { continue; }
-          let pt = evalBezier(br.p0, br.ctrl, br.p1, clamp(tt, 0.0, 1.0));
+        for (var s: u32 = 0u; s < 4u; s = s + 1u) {
+          let pt = br.pts[s];
+          if (pt.z <= 0.0) { continue; }
           let dv = vec2((inp.uv.x - pt.x) * aspect, inp.uv.y - pt.y);
-          let fall = exp(-dot(dv, dv) / (0.0011 + f32(s) * 0.00045)) * (1.0 - f32(s) * 0.22);
-          bWave = max(bWave, fall);
+          let arg = dot(dv, dv) * pt.w;
+          if (arg < 4.61) {
+            bWave = max(bWave, exp(-arg) * pt.z);
+          }
         }
         if (bWave > 0.01) {
-          let bCol = mix(vec3(1.0, 0.99, 0.96), br.col * 1.38, 0.72);
-          pulseGlow += bCol * bWave * br.amp * (aura * 1.45 + core * 2.15);
+          let bCol = mix(vec3(1.0, 0.99, 0.96), br.colAmp.rgb * 1.38, 0.72);
+          pulseGlow += bCol * bWave * br.colAmp.w * (aura * 1.45 + core * 2.15);
           if (u.lightMix > 0.001) {
-            let lw = bWave * br.amp * 1.35;
-            lightTintSum += toMineralInk(br.col) * lw;
+            let lw = bWave * br.colAmp.w * 1.35;
+            lightTintSum += toMineralInk(br.colAmp.rgb) * lw;
             lightTintWt += lw;
           }
         }
@@ -522,7 +568,7 @@ fn toMineralInk(c: vec3<f32>) -> vec3<f32> {
   }
 
   let bg = vec3(0.002, 0.003, 0.005);
-  var darkRaw = bg
+  let darkRaw = bg
     + hue * aura * 1.52
     + vec3(1.0, 0.985, 0.95) * core * 1.05
     + pulseGlow;
@@ -606,10 +652,26 @@ interface InternalHotspot {
   hits: number;
 }
 
+const AGENT_BRIDGE_TS = [0.08, 0.29, 0.5, 0.71, 0.92] as const;
+const VISUAL_DOT_WEIGHTS = [1.0, 0.72, 0.44, 0.16] as const;
+const VISUAL_DOT_INV_SPREADS = [
+  1 / 0.00058,
+  1 / 0.00105,
+  1 / 0.00152,
+  1 / 0.00199,
+] as const;
+const VISUAL_DOT_RADII = [
+  Math.sqrt(4.61 * 0.00058),
+  Math.sqrt(4.61 * 0.00105),
+  Math.sqrt(4.61 * 0.00152),
+  Math.sqrt(4.61 * 0.00199),
+] as const;
+
 export class ResonatorFieldEngine {
   private readonly canvas: HTMLCanvasElement;
   private readonly device: GPUDevice;
   private readonly ctx: GPUCanvasContext;
+  private readonly format: GPUTextureFormat;
 
   private readonly pAgent: GPUComputePipeline;
   private readonly pDiff: GPUComputePipeline;
@@ -618,17 +680,19 @@ export class ResonatorFieldEngine {
   private readonly agentBuf: GPUBuffer;
   private readonly tBufA: GPUBuffer;
   private readonly tBufB: GPUBuffer;
+  private readonly trailTex: GPUTexture;
+  private readonly trailSamp: GPUSampler;
   private readonly uniBuf: GPUBuffer;
   private readonly attBuf: GPUBuffer;
   private readonly pulseBuf: GPUBuffer;
-  private readonly bridgeBuf: GPUBuffer;
+  private readonly agentBridgeBuf: GPUBuffer;
+  private readonly visualBridgeBuf: GPUBuffer;
 
   private readonly bgA_A: GPUBindGroup;
   private readonly bgD_A2B: GPUBindGroup;
   private readonly bgA_B: GPUBindGroup;
   private readonly bgD_B2A: GPUBindGroup;
-  private readonly bgRenA: GPUBindGroup;
-  private readonly bgRenB: GPUBindGroup;
+  private readonly bgRen: GPUBindGroup;
 
   private readonly attractors: AttractorSlot[] = [];
   private readonly pulses: PulseSlot[] = [];
@@ -636,9 +700,18 @@ export class ResonatorFieldEngine {
   private readonly hotspots: InternalHotspot[] = [];
   private readonly attUpload = new Float32Array(ATTRACTOR_SLOTS * 4);
   private readonly pulseUpload = new Float32Array(PULSE_SLOTS * 8);
-  private readonly bridgeUpload = new Float32Array(BRIDGE_SLOTS * 12);
-  private readonly uniUpload = new Float32Array(8);
+  private readonly agentBridgeUpload = new Float32Array(BRIDGE_SLOTS * 24);
+  private readonly visualBridgeUpload = new Float32Array(BRIDGE_SLOTS * 24);
+  private readonly uniRaw = new ArrayBuffer(64);
+  private readonly uniF32 = new Float32Array(this.uniRaw);
+  private readonly uniU32 = new Uint32Array(this.uniRaw);
 
+  private activeAttractors = 0;
+  private activePulses = 0;
+  private activeDiffPulses = 0;
+  private activeAgentBridges = 0;
+  private activeVisualBridges = 0;
+  private activeDiffBridges = 0;
   private nextHeroAttractor = 0;
   private nextPulse = 0;
   private nextBridge = 0;
@@ -653,7 +726,11 @@ export class ResonatorFieldEngine {
   private height = MH;
   private simTime = 0;
   private lastNow = 0;
+  private lastSubmittedNow = 0;
   private lastFrameMs = 0;
+  private inFlightFrames = 0;
+  private copySrcEnabled = false;
+  private needsRepaint = true;
   private paused = false;
   private destroyed = false;
   private readonly onLost?: (reason: string) => void;
@@ -669,6 +746,7 @@ export class ResonatorFieldEngine {
     this.canvas = canvas;
     this.device = device;
     this.ctx = ctx;
+    this.format = format;
     this.onLost = onLost;
 
     const agentMod = device.createShaderModule({ code: FIELD_AGENT_WGSL });
@@ -697,7 +775,19 @@ export class ResonatorFieldEngine {
     const trailBytes = MW * MH * 16;
     this.tBufA = device.createBuffer({ size: trailBytes, usage: GPU_BUF_STORAGE | GPU_BUF_COPY_DST });
     this.tBufB = device.createBuffer({ size: trailBytes, usage: GPU_BUF_STORAGE | GPU_BUF_COPY_DST });
-    this.uniBuf = device.createBuffer({ size: 32, usage: GPU_BUF_UNIFORM | GPU_BUF_COPY_DST });
+    this.trailTex = device.createTexture({
+      size: { width: MW, height: MH },
+      format: "rgba16float",
+      usage: GPU_TEX_STORAGE_BINDING | GPU_TEX_TEXTURE_BINDING,
+    });
+    const trailTexView = this.trailTex.createView();
+    this.trailSamp = device.createSampler({
+      magFilter: "linear",
+      minFilter: "linear",
+      addressModeU: "clamp-to-edge",
+      addressModeV: "clamp-to-edge",
+    });
+    this.uniBuf = device.createBuffer({ size: 64, usage: GPU_BUF_UNIFORM | GPU_BUF_COPY_DST });
     this.attBuf = device.createBuffer({
       size: ATTRACTOR_SLOTS * 16,
       usage: GPU_BUF_STORAGE | GPU_BUF_COPY_DST,
@@ -706,8 +796,12 @@ export class ResonatorFieldEngine {
       size: PULSE_SLOTS * 32,
       usage: GPU_BUF_STORAGE | GPU_BUF_COPY_DST,
     });
-    this.bridgeBuf = device.createBuffer({
-      size: BRIDGE_SLOTS * 48,
+    this.agentBridgeBuf = device.createBuffer({
+      size: BRIDGE_SLOTS * 96,
+      usage: GPU_BUF_STORAGE | GPU_BUF_COPY_DST,
+    });
+    this.visualBridgeBuf = device.createBuffer({
+      size: BRIDGE_SLOTS * 96,
       usage: GPU_BUF_STORAGE | GPU_BUF_COPY_DST,
     });
 
@@ -718,7 +812,7 @@ export class ResonatorFieldEngine {
         { binding: 1, resource: { buffer: this.tBufA } },
         { binding: 2, resource: { buffer: this.uniBuf } },
         { binding: 3, resource: { buffer: this.attBuf } },
-        { binding: 4, resource: { buffer: this.bridgeBuf } },
+        { binding: 4, resource: { buffer: this.agentBridgeBuf } },
       ],
     });
     this.bgD_A2B = device.createBindGroup({
@@ -728,7 +822,8 @@ export class ResonatorFieldEngine {
         { binding: 1, resource: { buffer: this.tBufB } },
         { binding: 2, resource: { buffer: this.uniBuf } },
         { binding: 3, resource: { buffer: this.pulseBuf } },
-        { binding: 4, resource: { buffer: this.bridgeBuf } },
+        { binding: 4, resource: { buffer: this.visualBridgeBuf } },
+        { binding: 5, resource: trailTexView },
       ],
     });
     this.bgA_B = device.createBindGroup({
@@ -738,7 +833,7 @@ export class ResonatorFieldEngine {
         { binding: 1, resource: { buffer: this.tBufB } },
         { binding: 2, resource: { buffer: this.uniBuf } },
         { binding: 3, resource: { buffer: this.attBuf } },
-        { binding: 4, resource: { buffer: this.bridgeBuf } },
+        { binding: 4, resource: { buffer: this.agentBridgeBuf } },
       ],
     });
     this.bgD_B2A = device.createBindGroup({
@@ -748,25 +843,18 @@ export class ResonatorFieldEngine {
         { binding: 1, resource: { buffer: this.tBufA } },
         { binding: 2, resource: { buffer: this.uniBuf } },
         { binding: 3, resource: { buffer: this.pulseBuf } },
-        { binding: 4, resource: { buffer: this.bridgeBuf } },
+        { binding: 4, resource: { buffer: this.visualBridgeBuf } },
+        { binding: 5, resource: trailTexView },
       ],
     });
-    this.bgRenA = device.createBindGroup({
+    this.bgRen = device.createBindGroup({
       layout: this.pRen.getBindGroupLayout(0),
       entries: [
-        { binding: 0, resource: { buffer: this.tBufA } },
-        { binding: 1, resource: { buffer: this.uniBuf } },
-        { binding: 2, resource: { buffer: this.pulseBuf } },
-        { binding: 3, resource: { buffer: this.bridgeBuf } },
-      ],
-    });
-    this.bgRenB = device.createBindGroup({
-      layout: this.pRen.getBindGroupLayout(0),
-      entries: [
-        { binding: 0, resource: { buffer: this.tBufB } },
-        { binding: 1, resource: { buffer: this.uniBuf } },
-        { binding: 2, resource: { buffer: this.pulseBuf } },
-        { binding: 3, resource: { buffer: this.bridgeBuf } },
+        { binding: 0, resource: trailTexView },
+        { binding: 1, resource: this.trailSamp },
+        { binding: 2, resource: { buffer: this.uniBuf } },
+        { binding: 3, resource: { buffer: this.pulseBuf } },
+        { binding: 4, resource: { buffer: this.visualBridgeBuf } },
       ],
     });
 
@@ -858,18 +946,37 @@ export class ResonatorFieldEngine {
       throw new Error("Could not acquire a WebGPU canvas context.");
     }
     const format = navigator.gpu.getPreferredCanvasFormat();
+    // Default to RENDER_ATTACHMENT-only so CAMetalLayer keeps framebufferOnly = YES on Apple Silicon.
+    // COPY_SRC is toggled on dynamically only while video recording is active.
     try {
-      // Include COPY_SRC (0x01) alongside RENDER_ATTACHMENT (0x10) so synchronous 2D canvas
-      // capture (video export) can read the swapchain cleanly across WKWebView & Chromium.
-      ctx.configure({ device, format, alphaMode: "opaque", usage: 0x10 | 0x01 });
+      ctx.configure({ device, format, alphaMode: "opaque", usage: GPU_TEX_RENDER_ATTACHMENT });
     } catch {
       ctx.configure({ device, format, alphaMode: "opaque" });
     }
     return new ResonatorFieldEngine(canvas, device, ctx, format, options?.onLost);
   }
 
+  private configureContext(allowCopySrc: boolean): void {
+    const usage = allowCopySrc
+      ? GPU_TEX_RENDER_ATTACHMENT | GPU_TEX_COPY_SRC
+      : GPU_TEX_RENDER_ATTACHMENT;
+    try {
+      this.ctx.configure({ device: this.device, format: this.format, alphaMode: "opaque", usage });
+      this.copySrcEnabled = allowCopySrc;
+    } catch {
+      this.ctx.configure({ device: this.device, format: this.format, alphaMode: "opaque" });
+      this.copySrcEnabled = false;
+    }
+  }
+
   setFrameCallback(cb: ((canvas: HTMLCanvasElement) => void) | null): void {
     this.onFrame = cb;
+    if (this.destroyed) return;
+    const needCopySrc = cb !== null;
+    if (needCopySrc !== this.copySrcEnabled) {
+      this.configureContext(needCopySrc);
+      this.needsRepaint = true;
+    }
   }
 
   resize(cssW: number, cssH: number, dpr: number): void {
@@ -886,7 +993,28 @@ export class ResonatorFieldEngine {
       this.height = h;
       this.canvas.width = w;
       this.canvas.height = h;
+      this.needsRepaint = true;
     }
+  }
+
+  private writeUniforms(dtScale: number): void {
+    this.uniF32[0] = MW;
+    this.uniF32[1] = MH;
+    this.uniF32[2] = this.simTime;
+    this.uniF32[3] = AGENT_COUNT;
+    this.uniF32[4] = dtScale;
+    this.uniF32[5] = this.heroEnergy;
+    this.uniF32[6] = this.hasActiveBridges ? 0.075 : 0;
+    this.uniF32[7] = this.lightMix;
+    this.uniU32[8] = this.activeAttractors;
+    this.uniU32[9] = this.activePulses;
+    this.uniU32[10] = this.activeDiffPulses;
+    this.uniU32[11] = this.activeAgentBridges;
+    this.uniU32[12] = this.activeVisualBridges;
+    this.uniU32[13] = this.activeDiffBridges;
+    this.uniF32[14] = dtScale > 0 ? Math.pow(0.934, dtScale) : 1.0;
+    this.uniF32[15] = 0;
+    this.device.queue.writeBuffer(this.uniBuf, 0, this.uniF32);
   }
 
   reseed(seedInit = 2026): void {
@@ -916,15 +1044,7 @@ export class ResonatorFieldEngine {
     this.uploadBuffers(0);
     for (let s = 0; s < WARMUP_STEPS; s++) {
       this.simTime += 0.01667;
-      this.uniUpload[0] = MW;
-      this.uniUpload[1] = MH;
-      this.uniUpload[2] = this.simTime;
-      this.uniUpload[3] = AGENT_COUNT;
-      this.uniUpload[4] = 1.0;
-      this.uniUpload[5] = 0;
-      this.uniUpload[6] = 0;
-      this.uniUpload[7] = 0;
-      this.device.queue.writeBuffer(this.uniBuf, 0, this.uniUpload);
+      this.writeUniforms(1.0);
 
       const enc = this.device.createCommandEncoder();
       const useA = this.stepParity === 0;
@@ -944,6 +1064,7 @@ export class ResonatorFieldEngine {
 
       this.device.queue.submit([enc.finish()]);
     }
+    this.needsRepaint = true;
   }
 
   private recordHotspot(sig: ClassifiedSignal, sx: number, sy: number, nowWall: number): void {
@@ -1151,6 +1272,8 @@ export class ResonatorFieldEngine {
   }
 
   private uploadBuffers(dt: number): void {
+    // 1. Compact active attractors (skip zero-strength idle slots on GPU)
+    let activeAtt = 0;
     for (let i = 0; i < ATTRACTOR_SLOTS; i++) {
       const a = this.attractors[i];
       if (dt > 0) {
@@ -1161,75 +1284,210 @@ export class ResonatorFieldEngine {
           if (a.str < 0.01) a.str = 0;
         }
       }
-      const o = i * 4;
-      this.attUpload[o] = a.x;
-      this.attUpload[o + 1] = a.y;
-      this.attUpload[o + 2] = a.str;
-      this.attUpload[o + 3] = a.kind;
-    }
-
-    for (let i = 0; i < PULSE_SLOTS; i++) {
-      const p = this.pulses[i];
-      if (dt > 0 && p.age < p.life) {
-        p.age = Math.min(p.life, p.age + dt);
+      if (a.str > 0.01) {
+        const o = activeAtt * 4;
+        this.attUpload[o] = a.x;
+        this.attUpload[o + 1] = a.y;
+        this.attUpload[o + 2] = a.str;
+        this.attUpload[o + 3] = a.kind;
+        activeAtt += 1;
       }
-      const frac = p.life > 0 ? Math.min(1, p.age / p.life) : 1;
-      const easeOut = 1 - Math.pow(1 - frac, 2.0);
-      const curRad = 0.015 + (p.maxRad - 0.015) * easeOut;
-      const env = frac >= 1 ? 0 : Math.sin(Math.min(1, frac * 4.0) * Math.PI * 0.5) * Math.pow(1 - frac, 1.45);
-      const o = i * 8;
-      this.pulseUpload[o] = p.x;
-      this.pulseUpload[o + 1] = p.y;
-      this.pulseUpload[o + 2] = curRad;
-      this.pulseUpload[o + 3] = frac;
-      this.pulseUpload[o + 4] = p.r;
-      this.pulseUpload[o + 5] = p.g;
-      this.pulseUpload[o + 6] = p.b;
-      this.pulseUpload[o + 7] = p.amp * env;
     }
+    this.activeAttractors = activeAtt;
 
-    let anyBridge = false;
-    for (let i = 0; i < BRIDGE_SLOTS; i++) {
-      const b = this.bridges[i];
-      if (dt > 0 && b.age < b.life) {
-        b.age = Math.min(b.life, b.age + dt);
+    // 2. Partition active pulses: fresh diffuse-seeding pulses [0..activeDiffPulses)
+    //    followed by older render-only pulses [activeDiffPulses..activePulses)
+    let diffPulseCount = 0;
+    let totalPulseCount = 0;
+    for (let pass = 0; pass < 2; pass++) {
+      for (let i = 0; i < PULSE_SLOTS; i++) {
+        const p = this.pulses[i];
+        if (pass === 0 && dt > 0 && p.age < p.life) {
+          p.age = Math.min(p.life, p.age + dt);
+        }
+        const frac = p.life > 0 ? Math.min(1, p.age / p.life) : 1;
+        if (frac >= 1) continue;
+        const env = Math.sin(Math.min(1, frac * 4.0) * Math.PI * 0.5) * Math.pow(1 - frac, 1.45);
+        const effAmp = p.amp * env;
+        if (effAmp <= 0.015) continue;
+        const isFresh = frac < 0.22;
+        if ((pass === 0) !== isFresh) continue;
+
+        const easeOut = 1 - Math.pow(1 - frac, 2.0);
+        const curRad = 0.015 + (p.maxRad - 0.015) * easeOut;
+        const o = totalPulseCount * 8;
+        this.pulseUpload[o] = p.x;
+        this.pulseUpload[o + 1] = p.y;
+        this.pulseUpload[o + 2] = curRad;
+        this.pulseUpload[o + 3] = frac;
+        this.pulseUpload[o + 4] = p.r;
+        this.pulseUpload[o + 5] = p.g;
+        this.pulseUpload[o + 6] = p.b;
+        this.pulseUpload[o + 7] = effAmp;
+        totalPulseCount += 1;
       }
-      const frac = b.life > 0 ? Math.min(1, b.age / b.life) : 1;
-      const travel = Math.min(1.3, b.age / 1.85);
-      const env = frac >= 1 ? 0 : Math.sin(Math.min(1, frac * 7.0) * Math.PI * 0.5) * Math.pow(1 - frac, 1.15);
-      const effAmp = b.amp * env;
-      if (effAmp > 0.015) anyBridge = true;
-      const o = i * 12;
-      this.bridgeUpload[o] = b.p0x;
-      this.bridgeUpload[o + 1] = b.p0y;
-      this.bridgeUpload[o + 2] = b.p1x;
-      this.bridgeUpload[o + 3] = b.p1y;
-      this.bridgeUpload[o + 4] = b.cx;
-      this.bridgeUpload[o + 5] = b.cy;
-      this.bridgeUpload[o + 6] = travel;
-      this.bridgeUpload[o + 7] = effAmp;
-      this.bridgeUpload[o + 8] = b.r;
-      this.bridgeUpload[o + 9] = b.g;
-      this.bridgeUpload[o + 10] = b.b;
-      this.bridgeUpload[o + 11] = b.kind;
+      if (pass === 0) diffPulseCount = totalPulseCount;
     }
-    this.hasActiveBridges = anyBridge;
+    this.activeDiffPulses = diffPulseCount;
+    this.activePulses = totalPulseCount;
 
-    this.device.queue.writeBuffer(this.attBuf, 0, this.attUpload);
-    this.device.queue.writeBuffer(this.pulseBuf, 0, this.pulseUpload);
-    this.device.queue.writeBuffer(this.bridgeBuf, 0, this.bridgeUpload);
+    // 3. Precompute Bezier samples, tangents, trailing dots, and bounding circles on CPU
+    //    (eliminates ~35M/frame redundant GPU evalBezier calls).
+    //    Partition visual bridges: [0..activeDiffBridges) have travel <= 1.0 (pheromone head + render);
+    //    [activeDiffBridges..activeVisualBridges) have travel > 1.0 (trailing render dots only).
+    let agentBridgeCount = 0;
+    let diffBridgeCount = 0;
+    let visualBridgeCount = 0;
+    for (let pass = 0; pass < 2; pass++) {
+      for (let i = 0; i < BRIDGE_SLOTS; i++) {
+        const b = this.bridges[i];
+        if (pass === 0 && dt > 0 && b.age < b.life) {
+          b.age = Math.min(b.life, b.age + dt);
+        }
+        const frac = b.life > 0 ? Math.min(1, b.age / b.life) : 1;
+        if (frac >= 1) continue;
+        const env = Math.sin(Math.min(1, frac * 7.0) * Math.PI * 0.5) * Math.pow(1 - frac, 1.15);
+        const effAmp = b.amp * env;
+        if (effAmp <= 0.015) continue;
+
+        const travel = Math.min(1.3, b.age / 1.85);
+        const hasDiffHead = travel <= 1.0;
+
+        // Agent corridor record (populated once in pass 0 for every active bridge)
+        if (pass === 0) {
+          const ao = agentBridgeCount * 24;
+          let sumX = 0;
+          let sumY = 0;
+          for (let s = 0; s < 5; s++) {
+            const t = AGENT_BRIDGE_TS[s];
+            const it = 1 - t;
+            const px = it * it * b.p0x + 2 * it * t * b.cx + t * t * b.p1x;
+            const py = it * it * b.p0y + 2 * it * t * b.cy + t * t * b.p1y;
+            const tx = 2 * it * (b.cx - b.p0x) + 2 * t * (b.p1x - b.cx);
+            const ty = 2 * it * (b.cy - b.p0y) + 2 * t * (b.p1y - b.cy);
+            const so = ao + 4 + s * 4;
+            this.agentBridgeUpload[so] = px;
+            this.agentBridgeUpload[so + 1] = py;
+            this.agentBridgeUpload[so + 2] = Math.atan2(ty * MH, tx * MW);
+            this.agentBridgeUpload[so + 3] = 0;
+            sumX += px;
+            sumY += py;
+          }
+          const bx = sumX * 0.2;
+          const by = sumY * 0.2;
+          let maxD = 0;
+          for (let s = 0; s < 5; s++) {
+            const so = ao + 4 + s * 4;
+            const d = Math.hypot((this.agentBridgeUpload[so] - bx) * ASPECT, this.agentBridgeUpload[so + 1] - by);
+            if (d > maxD) maxD = d;
+          }
+          const boundR = maxD + 0.082;
+          this.agentBridgeUpload[ao] = bx;
+          this.agentBridgeUpload[ao + 1] = by;
+          this.agentBridgeUpload[ao + 2] = boundR * boundR;
+          this.agentBridgeUpload[ao + 3] = effAmp;
+          agentBridgeCount += 1;
+        }
+
+        if ((pass === 0) !== hasDiffHead) continue;
+
+        const vo = visualBridgeCount * 24;
+        this.visualBridgeUpload[vo] = b.r;
+        this.visualBridgeUpload[vo + 1] = b.g;
+        this.visualBridgeUpload[vo + 2] = b.b;
+        this.visualBridgeUpload[vo + 3] = effAmp;
+
+        let dotSumX = 0;
+        let dotSumY = 0;
+        let activeDots = 0;
+        for (let s = 0; s < 4; s++) {
+          const ptT = travel - s * 0.14;
+          const po = vo + 8 + s * 4;
+          if (ptT >= 0 && ptT <= 1.0) {
+            const it = 1 - ptT;
+            const px = it * it * b.p0x + 2 * it * ptT * b.cx + ptT * ptT * b.p1x;
+            const py = it * it * b.p0y + 2 * it * ptT * b.cy + ptT * ptT * b.p1y;
+            this.visualBridgeUpload[po] = px;
+            this.visualBridgeUpload[po + 1] = py;
+            this.visualBridgeUpload[po + 2] = VISUAL_DOT_WEIGHTS[s];
+            this.visualBridgeUpload[po + 3] = VISUAL_DOT_INV_SPREADS[s];
+            dotSumX += px;
+            dotSumY += py;
+            activeDots += 1;
+          } else {
+            this.visualBridgeUpload[po] = 0;
+            this.visualBridgeUpload[po + 1] = 0;
+            this.visualBridgeUpload[po + 2] = 0;
+            this.visualBridgeUpload[po + 3] = 0;
+          }
+        }
+        if (activeDots > 0) {
+          const bx = dotSumX / activeDots;
+          const by = dotSumY / activeDots;
+          let maxR = 0;
+          for (let s = 0; s < 4; s++) {
+            const po = vo + 8 + s * 4;
+            if (this.visualBridgeUpload[po + 2] <= 0) continue;
+            const d =
+              Math.hypot((this.visualBridgeUpload[po] - bx) * ASPECT, this.visualBridgeUpload[po + 1] - by) +
+              VISUAL_DOT_RADII[s];
+            if (d > maxR) maxR = d;
+          }
+          this.visualBridgeUpload[vo + 4] = bx;
+          this.visualBridgeUpload[vo + 5] = by;
+          this.visualBridgeUpload[vo + 6] = maxR * maxR;
+          this.visualBridgeUpload[vo + 7] = 1;
+        } else {
+          this.visualBridgeUpload[vo + 4] = 0;
+          this.visualBridgeUpload[vo + 5] = 0;
+          this.visualBridgeUpload[vo + 6] = 0;
+          this.visualBridgeUpload[vo + 7] = 0;
+        }
+        visualBridgeCount += 1;
+      }
+      if (pass === 0) diffBridgeCount = visualBridgeCount;
+    }
+    this.activeAgentBridges = agentBridgeCount;
+    this.activeDiffBridges = diffBridgeCount;
+    this.activeVisualBridges = visualBridgeCount;
+    this.hasActiveBridges = agentBridgeCount > 0;
+
+    if (activeAtt > 0) {
+      this.device.queue.writeBuffer(this.attBuf, 0, this.attUpload.subarray(0, activeAtt * 4));
+    }
+    if (totalPulseCount > 0) {
+      this.device.queue.writeBuffer(this.pulseBuf, 0, this.pulseUpload.subarray(0, totalPulseCount * 8));
+    }
+    if (agentBridgeCount > 0) {
+      this.device.queue.writeBuffer(
+        this.agentBridgeBuf,
+        0,
+        this.agentBridgeUpload.subarray(0, agentBridgeCount * 24),
+      );
+    }
+    if (visualBridgeCount > 0) {
+      this.device.queue.writeBuffer(
+        this.visualBridgeBuf,
+        0,
+        this.visualBridgeUpload.subarray(0, visualBridgeCount * 24),
+      );
+    }
   }
 
   setLightMode(isLight: boolean, immediate = false): void {
     const target = isLight ? 1 : 0;
     this.lightTarget = target;
     if (immediate) this.lightMix = target;
+    this.needsRepaint = true;
   }
 
   setPaused(paused: boolean): void {
     this.paused = paused;
     if (!paused) {
       this.lastNow = 0;
+      this.lastSubmittedNow = 0;
+    } else {
+      this.needsRepaint = true;
     }
   }
 
@@ -1238,7 +1496,7 @@ export class ResonatorFieldEngine {
   }
 
   isSettledWhilePaused(): boolean {
-    return this.paused && Math.abs(this.lightMix - this.lightTarget) <= 0.001;
+    return this.paused && !this.needsRepaint && Math.abs(this.lightMix - this.lightTarget) <= 0.001;
   }
 
   getLastFrameMs(): number {
@@ -1247,9 +1505,27 @@ export class ResonatorFieldEngine {
 
   renderFrame(nowMs: number): void {
     if (this.destroyed) return;
+
+    // 60 Hz pacing: halves GPU workload on 120 Hz ProMotion displays while never skipping 60 Hz beats.
+    const forceRepaint = this.paused && this.needsRepaint;
+    if (!forceRepaint && this.lastSubmittedNow > 0 && nowMs - this.lastSubmittedNow < MIN_FRAME_INTERVAL_MS) {
+      return;
+    }
+
+    // GPU in-flight backpressure: never pile up command buffers past CAMetalLayer's drawable pool,
+    // which otherwise blocks ctx.getCurrentTexture() for 100-500 ms when the host UI also composites.
+    if (this.inFlightFrames >= MAX_IN_FLIGHT_FRAMES) {
+      if (nowMs - this.lastSubmittedNow < IN_FLIGHT_RECOVERY_MS) {
+        return;
+      }
+      this.inFlightFrames = 0;
+    }
+
     const t0 = performance.now();
     const dt = this.lastNow > 0 ? Math.min(0.045, Math.max(0.004, (nowMs - this.lastNow) / 1000)) : 0.01667;
     this.lastNow = nowMs;
+    this.lastSubmittedNow = nowMs;
+    this.needsRepaint = false;
 
     if (Math.abs(this.lightMix - this.lightTarget) > 0.001) {
       this.lightMix += (this.lightTarget - this.lightMix) * Math.min(1, dt * 6.5);
@@ -1259,37 +1535,18 @@ export class ResonatorFieldEngine {
 
     try {
       const enc = this.device.createCommandEncoder();
-      let renBindGroup: GPUBindGroup;
 
       if (this.paused) {
         // Freeze physics, filaments, pulses & bridges while still repainting the frozen canvas
         // cleanly on resize or dark/light theme transitions.
-        this.uniUpload[0] = MW;
-        this.uniUpload[1] = MH;
-        this.uniUpload[2] = this.simTime;
-        this.uniUpload[3] = AGENT_COUNT;
-        this.uniUpload[4] = 0;
-        this.uniUpload[5] = this.heroEnergy;
-        this.uniUpload[6] = this.hasActiveBridges ? 0.075 : 0;
-        this.uniUpload[7] = this.lightMix;
-        this.device.queue.writeBuffer(this.uniBuf, 0, this.uniUpload);
-        renBindGroup = this.stepParity === 1 ? this.bgRenB : this.bgRenA;
+        this.writeUniforms(0);
       } else {
         const dtScale = Math.min(1.35, Math.max(0.5, dt / 0.01667));
         this.simTime += dt;
         this.heroEnergy *= Math.exp(-dt * 1.1);
 
         this.uploadBuffers(dt);
-
-        this.uniUpload[0] = MW;
-        this.uniUpload[1] = MH;
-        this.uniUpload[2] = this.simTime;
-        this.uniUpload[3] = AGENT_COUNT;
-        this.uniUpload[4] = dtScale;
-        this.uniUpload[5] = this.heroEnergy;
-        this.uniUpload[6] = this.hasActiveBridges ? 0.075 : 0;
-        this.uniUpload[7] = this.lightMix;
-        this.device.queue.writeBuffer(this.uniBuf, 0, this.uniUpload);
+        this.writeUniforms(dtScale);
 
         const useA = this.stepParity === 0;
         this.stepParity = 1 - this.stepParity;
@@ -1305,8 +1562,6 @@ export class ResonatorFieldEngine {
         c2.setBindGroup(0, useA ? this.bgD_A2B : this.bgD_B2A);
         c2.dispatchWorkgroups(Math.ceil(MW / 16), Math.ceil(MH / 16));
         c2.end();
-
-        renBindGroup = useA ? this.bgRenB : this.bgRenA;
       }
 
       const lm = this.lightMix;
@@ -1326,11 +1581,28 @@ export class ResonatorFieldEngine {
         ],
       });
       rp.setPipeline(this.pRen);
-      rp.setBindGroup(0, renBindGroup);
+      rp.setBindGroup(0, this.bgRen);
       rp.draw(3);
       rp.end();
 
       this.device.queue.submit([enc.finish()]);
+      const queueWithDone = this.device.queue as GPUQueue & { onSubmittedWorkDone?: () => Promise<void> };
+      if (typeof queueWithDone.onSubmittedWorkDone === "function") {
+        this.inFlightFrames += 1;
+        const done = queueWithDone.onSubmittedWorkDone();
+        if (done && typeof done.then === "function") {
+          void done.then(
+            () => {
+              this.inFlightFrames = Math.max(0, this.inFlightFrames - 1);
+            },
+            () => {
+              this.inFlightFrames = Math.max(0, this.inFlightFrames - 1);
+            },
+          );
+        } else {
+          this.inFlightFrames = Math.max(0, this.inFlightFrames - 1);
+        }
+      }
       this.onFrame?.(this.canvas);
       this.lastFrameMs = performance.now() - t0;
     } catch (err) {
@@ -1348,10 +1620,12 @@ export class ResonatorFieldEngine {
       this.agentBuf.destroy();
       this.tBufA.destroy();
       this.tBufB.destroy();
+      this.trailTex.destroy();
       this.uniBuf.destroy();
       this.attBuf.destroy();
       this.pulseBuf.destroy();
-      this.bridgeBuf.destroy();
+      this.agentBridgeBuf.destroy();
+      this.visualBridgeBuf.destroy();
       this.ctx.unconfigure();
       this.device.destroy();
     } catch {

@@ -5878,4 +5878,218 @@ describe("xyz.block.buzz-vizz", () => {
       else document.documentElement.removeAttribute("data-theme");
     }
   });
+
+  it("paces Resonator WebGPU frames to 60Hz, enforces in-flight GPU backpressure, toggles COPY_SRC only during capture, and uses shared-memory diffuse + hardware texture sampling", async () => {
+    const { ResonatorFieldEngine } = await import("./art-resonator-field-webgpu");
+    const { mountStyles } = await import("./styles");
+
+    // 1. CSS containment & GPU layer isolation for Resonator canvas + HUD corners
+    const unmountStyles = mountStyles();
+    const cssText = Array.from(document.head.querySelectorAll('style[data-buzz-vizz="true"]'))
+      .map((s) => s.textContent || "")
+      .join("\n");
+    unmountStyles();
+
+    for (const sel of [".bv-res-tl", ".bv-res-tr", ".bv-res-bl", ".bv-res-br"]) {
+      const escaped = sel.replace(".", "\\.");
+      const block = cssText.match(new RegExp(`\\.buzz-vizz ${escaped}\\s*\\{[^}]*\\}`))?.[0] ?? "";
+      expect(block).toContain("contain: layout style;");
+      expect(block).toContain("transform: translateZ(0);");
+    }
+    const rainCanvasBlock = cssText.match(/\.buzz-vizz \.bv-rain-canvas\s*\{[^}]*\}/)?.[0] ?? "";
+    expect(rainCanvasBlock).toContain("contain: strict;");
+
+    // 2. Runtime WebGPU engine pacing, backpressure, framebufferOnly toggle, WGSL invariants & compacted uploads
+    const shaderSources: string[] = [];
+    const configuredUsages: number[] = [];
+    const createdTextures: Array<{ format?: string; size?: unknown; usage?: number }> = [];
+    const workDoneResolvers: Array<() => void> = [];
+    let getCurrentTextureCalls = 0;
+    let submitCalls = 0;
+    const writtenUniforms: Uint32Array[] = [];
+
+    const makePass = () => ({
+      setPipeline: vi.fn(),
+      setBindGroup: vi.fn(),
+      dispatchWorkgroups: vi.fn(),
+      draw: vi.fn(),
+      end: vi.fn(),
+    });
+    const fakeDevice = {
+      limits: {
+        maxStorageBufferBindingSize: 256 * 1024 * 1024,
+        maxBufferSize: 256 * 1024 * 1024,
+        maxComputeWorkgroupSizeX: 256,
+        maxComputeWorkgroupSizeY: 256,
+        maxComputeInvocationsPerWorkgroup: 256,
+        maxComputeWorkgroupsPerDimension: 65535,
+      },
+      createShaderModule: vi.fn((desc: { code: string }) => {
+        shaderSources.push(desc.code);
+        return {};
+      }),
+      createComputePipeline: vi.fn(() => ({ getBindGroupLayout: vi.fn(() => ({})) })),
+      createRenderPipeline: vi.fn(() => ({ getBindGroupLayout: vi.fn(() => ({})) })),
+      createBuffer: vi.fn((desc: { size: number; usage: number }) => ({
+        size: desc.size,
+        usage: desc.usage,
+        destroy: vi.fn(),
+      })),
+      createTexture: vi.fn((desc: { format?: string; size?: unknown; usage?: number }) => {
+        createdTextures.push(desc);
+        return { createView: vi.fn(() => ({})), destroy: vi.fn() };
+      }),
+      createSampler: vi.fn(() => ({})),
+      createBindGroup: vi.fn(() => ({})),
+      createCommandEncoder: vi.fn(() => ({
+        clearBuffer: vi.fn(),
+        beginComputePass: vi.fn(makePass),
+        beginRenderPass: vi.fn(makePass),
+        finish: vi.fn(() => ({})),
+      })),
+      queue: {
+        writeBuffer: vi.fn((buf: { size: number }, _off: number, data: ArrayBufferView) => {
+          if (buf.size === 64 && data.byteLength === 64) {
+            writtenUniforms.push(new Uint32Array(data.buffer.slice(data.byteOffset, data.byteOffset + 64)));
+          }
+        }),
+        submit: vi.fn(() => {
+          submitCalls += 1;
+        }),
+        onSubmittedWorkDone: vi.fn(
+          () =>
+            new Promise<void>((resolve) => {
+              workDoneResolvers.push(resolve);
+            }),
+        ),
+      },
+      destroy: vi.fn(),
+    };
+    const fakeCtx = {
+      configure: vi.fn((cfg: { usage?: number }) => {
+        if (typeof cfg.usage === "number") configuredUsages.push(cfg.usage);
+      }),
+      unconfigure: vi.fn(),
+      getCurrentTexture: vi.fn(() => {
+        getCurrentTextureCalls += 1;
+        return { createView: vi.fn(() => ({})) };
+      }),
+    };
+    const canvas = document.createElement("canvas");
+    const origGetContext = canvas.getContext.bind(canvas);
+    canvas.getContext = ((kind: string) =>
+      kind === "webgpu" ? fakeCtx : origGetContext(kind as "2d")) as typeof canvas.getContext;
+
+    const origGpu = (navigator as unknown as { gpu?: unknown }).gpu;
+    Object.defineProperty(navigator, "gpu", {
+      configurable: true,
+      value: {
+        requestAdapter: vi.fn(async () => ({
+          isFallbackAdapter: false,
+          info: { vendor: "apple", architecture: "metal-3" },
+          requestDevice: vi.fn(async () => fakeDevice),
+        })),
+        getPreferredCanvasFormat: () => "bgra8unorm",
+      },
+    });
+
+    try {
+      const engine = await ResonatorFieldEngine.create(canvas);
+      // Verify WGSL shader invariants passed to createShaderModule
+      const allWgsl = shaderSources.join("\n");
+      expect(shaderSources).toHaveLength(3);
+      expect(allWgsl).toContain("var<workgroup> tile: array<vec4<f32>, 324>;");
+      expect(allWgsl).toContain("workgroupBarrier();");
+      expect(allWgsl).toContain("textureStore(trailTex, vec2<i32>(x, y), val);");
+      expect(allWgsl).toContain("textureSample(trailTex, trailSamp, inp.uv)");
+      expect(allWgsl).toContain("if (energy <= 0.0004 && u.lightMix <= 0.001)");
+      expect(allWgsl).not.toContain("fn evalBezier");
+
+      // Default swapchain usage must omit COPY_SRC (0x01) so CAMetalLayer keeps framebufferOnly = YES
+      expect(configuredUsages).toEqual([0x10]);
+      // Hardware-filterable rgba16float trail texture created at 800x500
+      expect(createdTextures).toContainEqual(
+        expect.objectContaining({ format: "rgba16float", size: { width: 800, height: 500 } }),
+      );
+
+      // Toggling capture callback dynamically enables and disables COPY_SRC (0x11 -> 0x10)
+      const frameCb = vi.fn();
+      engine.setFrameCallback(frameCb);
+      expect(configuredUsages[configuredUsages.length - 1]).toBe(0x11);
+      engine.setFrameCallback(null);
+      expect(configuredUsages[configuredUsages.length - 1]).toBe(0x10);
+
+      // Reset submit counters after warmup
+      submitCalls = 0;
+      getCurrentTextureCalls = 0;
+
+      // Inject a hero signal with a causal bridge to verify compacted GPU active counts
+      engine.injectSignal({
+        kind: 9,
+        lane: "message",
+        priority: "hero",
+        label: "Message",
+        isPrivate: false,
+        isAgent: false,
+        seedX: 0.35,
+        seedY: 0.45,
+        dirX: 0,
+        dirY: 0,
+        dirZ: 1,
+        r: 0.9,
+        g: 0.95,
+        b: 1.0,
+        energy: 0.8,
+        bridges: [
+          {
+            fromX: 0.35,
+            fromY: 0.45,
+            toX: 0.65,
+            toY: 0.55,
+            kind: "reply",
+            strength: 0.9,
+            r: 0.4,
+            g: 0.8,
+            b: 1.0,
+          },
+        ],
+      });
+
+      // Frame 1 at t=1000ms submits (inFlight=1)
+      engine.renderFrame(1000);
+      expect(submitCalls).toBe(1);
+      expect(getCurrentTextureCalls).toBe(1);
+      const latestUni = writtenUniforms[writtenUniforms.length - 1];
+      expect(latestUni[8]).toBeGreaterThanOrEqual(1); // activeAttractors
+      expect(latestUni[9]).toBeGreaterThanOrEqual(1); // activePulses
+      expect(latestUni[11]).toBeGreaterThanOrEqual(1); // activeAgentBridges
+      expect(latestUni[12]).toBeGreaterThanOrEqual(1); // activeVisualBridges
+
+      // 120Hz ProMotion half-beat (+8ms) must be skipped by MIN_FRAME_INTERVAL_MS (13ms)
+      engine.renderFrame(1008);
+      expect(submitCalls).toBe(1);
+      expect(getCurrentTextureCalls).toBe(1);
+
+      // Frame 2 at t=1020ms submits (inFlight=2)
+      engine.renderFrame(1020);
+      expect(submitCalls).toBe(2);
+      expect(getCurrentTextureCalls).toBe(2);
+
+      // Frame 3 at t=1040ms while 2 frames are still in flight must NOT block getCurrentTexture()
+      engine.renderFrame(1040);
+      expect(submitCalls).toBe(2);
+      expect(getCurrentTextureCalls).toBe(2);
+
+      // Completing one GPU frame immediately re-opens the pipeline
+      workDoneResolvers.shift()?.();
+      await Promise.resolve();
+      engine.renderFrame(1060);
+      expect(submitCalls).toBe(3);
+      expect(getCurrentTextureCalls).toBe(3);
+
+      engine.destroy();
+    } finally {
+      Object.defineProperty(navigator, "gpu", { configurable: true, value: origGpu });
+    }
+  });
 });

@@ -854,8 +854,8 @@ export class ResonatorAudioEngine {
     sourceOut: AudioNode,
     space: SpatialCoords,
     wetBoost = 1.0,
-  ): void {
-    if (!this.dryBus || !this.wetBus) return;
+  ): () => void {
+    if (!this.dryBus || !this.wetBus) return () => {};
     const panner = this.createPanner(ctx, space.pan);
     const dry = ctx.createGain();
     dry.gain.setValueAtTime(space.dryGain, ctx.currentTime);
@@ -867,6 +867,62 @@ export class ResonatorAudioEngine {
     panner.connect(wet);
     dry.connect(this.dryBus);
     wet.connect(this.wetBus);
+
+    return () => {
+      try {
+        sourceOut.disconnect();
+      } catch {
+        // ignore
+      }
+      try {
+        panner.disconnect();
+      } catch {
+        // ignore
+      }
+      try {
+        dry.disconnect();
+      } catch {
+        // ignore
+      }
+      try {
+        wet.disconnect();
+      } catch {
+        // ignore
+      }
+    };
+  }
+
+  private detachWhenFinished(
+    sources: AudioScheduledSourceNode[],
+    extraNodes: AudioNode[],
+    cleanup?: () => void,
+  ): void {
+    let remaining = sources.length;
+    if (remaining === 0) {
+      cleanup?.();
+      return;
+    }
+    for (const src of sources) {
+      src.onended = () => {
+        src.onended = null;
+        try {
+          src.disconnect();
+        } catch {
+          // ignore
+        }
+        remaining -= 1;
+        if (remaining <= 0) {
+          for (const node of extraNodes) {
+            try {
+              node.disconnect();
+            } catch {
+              // ignore
+            }
+          }
+          cleanup?.();
+        }
+      };
+    }
   }
 
   private randomNoiseOffset(buf: AudioBuffer | null, padSec: number): number {
@@ -890,7 +946,9 @@ export class ResonatorAudioEngine {
         // Soft parchment/felt fingertip tap + damped hollow wood-glass body resonance
         const out = ctx.createGain();
         out.gain.setValueAtTime(1, t);
-        this.routeSpatial(ctx, out, space, 1.0);
+        const cleanup = this.routeSpatial(ctx, out, space, 1.0);
+        const sources: AudioScheduledSourceNode[] = [];
+        const nodes: AudioNode[] = [];
 
         // 1) Felt/parchment transient brush
         if (this.brownBuf) {
@@ -909,6 +967,8 @@ export class ResonatorAudioEngine {
           bp.connect(env);
           env.connect(out);
           src.start(t, this.randomNoiseOffset(this.brownBuf, 0.08), 0.065);
+          sources.push(src);
+          nodes.push(bp, env);
         }
 
         // 2) Heavily damped low hollow thump (non-melodic pitch drop)
@@ -926,6 +986,9 @@ export class ResonatorAudioEngine {
         bodyEnv.connect(out);
         osc.start(t);
         osc.stop(t + 0.13);
+        sources.push(osc);
+        nodes.push(bodyEnv);
+        this.detachWhenFinished(sources, nodes, cleanup);
         break;
       }
 
@@ -941,7 +1004,7 @@ export class ResonatorAudioEngine {
             dryGain: Math.min(1, space.dryGain * 1.08),
             wetSend: space.wetSend * 0.82,
           };
-          this.routeSpatial(ctx, out, intimateSpace, 1.0);
+          const cleanup = this.routeSpatial(ctx, out, intimateSpace, 1.0);
 
           const src = ctx.createBufferSource();
           src.buffer = this.pinkBuf;
@@ -962,19 +1025,23 @@ export class ResonatorAudioEngine {
           bp.connect(env);
           env.connect(out);
           src.start(t, this.randomNoiseOffset(this.pinkBuf, 0.25), 0.24);
+          this.detachWhenFinished([src], [bp, env], cleanup);
           break;
         }
 
         // Private channel: distant muffled sub-surface knock (interior, behind frosted glass)
         const out = ctx.createGain();
         out.gain.setValueAtTime(1, t);
-        this.routeSpatial(ctx, out, space, 1.38);
+        const cleanup = this.routeSpatial(ctx, out, space, 1.38);
+        const sources: AudioScheduledSourceNode[] = [];
+        const nodes: AudioNode[] = [];
 
         const lp = ctx.createBiquadFilter();
         lp.type = "lowpass";
         lp.frequency.setValueAtTime(240 * jitter(), t);
         lp.Q.setValueAtTime(0.9, t);
         lp.connect(out);
+        nodes.push(lp);
 
         const osc = ctx.createOscillator();
         osc.type = "sine";
@@ -989,6 +1056,8 @@ export class ResonatorAudioEngine {
         env.connect(lp);
         osc.start(t);
         osc.stop(t + 0.17);
+        sources.push(osc);
+        nodes.push(env);
 
         if (this.brownBuf) {
           const n = ctx.createBufferSource();
@@ -1000,7 +1069,10 @@ export class ResonatorAudioEngine {
           n.connect(nEnv);
           nEnv.connect(lp);
           n.start(t, this.randomNoiseOffset(this.brownBuf, 0.12), 0.11);
+          sources.push(n);
+          nodes.push(nEnv);
         }
+        this.detachWhenFinished(sources, nodes, cleanup);
         break;
       }
 
@@ -1009,7 +1081,7 @@ export class ResonatorAudioEngine {
         if (!this.pinkBuf) break;
         const out = ctx.createGain();
         out.gain.setValueAtTime(1, t);
-        this.routeSpatial(ctx, out, space, 1.28);
+        const cleanup = this.routeSpatial(ctx, out, space, 1.28);
 
         const src = ctx.createBufferSource();
         src.buffer = this.pinkBuf;
@@ -1030,6 +1102,7 @@ export class ResonatorAudioEngine {
         bp.connect(env);
         env.connect(out);
         src.start(t, this.randomNoiseOffset(this.pinkBuf, 0.36), 0.34);
+        this.detachWhenFinished([src], [bp, env], cleanup);
         break;
       }
 
@@ -1038,7 +1111,7 @@ export class ResonatorAudioEngine {
         if (!this.pinkBuf) break;
         const out = ctx.createGain();
         out.gain.setValueAtTime(1, t);
-        this.routeSpatial(ctx, out, space, 0.75);
+        const cleanup = this.routeSpatial(ctx, out, space, 0.75);
 
         const src = ctx.createBufferSource();
         src.buffer = this.pinkBuf;
@@ -1056,6 +1129,7 @@ export class ResonatorAudioEngine {
         bp.connect(env);
         env.connect(out);
         src.start(t, this.randomNoiseOffset(this.pinkBuf, 0.05), 0.04);
+        this.detachWhenFinished([src], [bp, env], cleanup);
         break;
       }
 
@@ -1064,7 +1138,9 @@ export class ResonatorAudioEngine {
         if (!this.whiteBuf) break;
         const out = ctx.createGain();
         out.gain.setValueAtTime(1, t);
-        this.routeSpatial(ctx, out, space, 0.92);
+        const cleanup = this.routeSpatial(ctx, out, space, 0.92);
+        const sources: AudioScheduledSourceNode[] = [];
+        const nodes: AudioNode[] = [];
 
         const grains = Math.random() < 0.55 ? 2 : 3;
         let offset = 0;
@@ -1088,6 +1164,8 @@ export class ResonatorAudioEngine {
           bp.connect(env);
           env.connect(out);
           src.start(gt, this.randomNoiseOffset(this.whiteBuf, 0.03), decay + 0.01);
+          sources.push(src);
+          nodes.push(bp, env);
           offset += 0.019 + Math.random() * 0.028;
         }
 
@@ -1105,6 +1183,9 @@ export class ResonatorAudioEngine {
         wEnv.connect(out);
         wire.start(t);
         wire.stop(t + 0.035);
+        sources.push(wire);
+        nodes.push(wEnv);
+        this.detachWhenFinished(sources, nodes, cleanup);
         break;
       }
 
@@ -1112,7 +1193,9 @@ export class ResonatorAudioEngine {
         // Weighted glass/stone settling + slow blooming resonant air wash
         const out = ctx.createGain();
         out.gain.setValueAtTime(1, t);
-        this.routeSpatial(ctx, out, space, 1.3);
+        const cleanup = this.routeSpatial(ctx, out, space, 1.3);
+        const sources: AudioScheduledSourceNode[] = [];
+        const nodes: AudioNode[] = [];
 
         // Low physical settling thump
         const osc = ctx.createOscillator();
@@ -1127,6 +1210,8 @@ export class ResonatorAudioEngine {
         bEnv.connect(out);
         osc.start(t);
         osc.stop(t + 0.26);
+        sources.push(osc);
+        nodes.push(bEnv);
 
         // Blooming filtered air wash
         if (this.pinkBuf) {
@@ -1149,7 +1234,10 @@ export class ResonatorAudioEngine {
           bp.connect(env);
           env.connect(out);
           src.start(t, this.randomNoiseOffset(this.pinkBuf, 0.5), 0.48);
+          sources.push(src);
+          nodes.push(bp, env);
         }
+        this.detachWhenFinished(sources, nodes, cleanup);
         break;
       }
 
@@ -1158,7 +1246,7 @@ export class ResonatorAudioEngine {
         if (!this.whiteBuf) break;
         const out = ctx.createGain();
         out.gain.setValueAtTime(1, t);
-        this.routeSpatial(ctx, out, space, 1.15);
+        const cleanup = this.routeSpatial(ctx, out, space, 1.15);
 
         const src = ctx.createBufferSource();
         src.buffer = this.whiteBuf;
@@ -1176,6 +1264,7 @@ export class ResonatorAudioEngine {
         bp.connect(env);
         env.connect(out);
         src.start(t, this.randomNoiseOffset(this.whiteBuf, 0.04), 0.025);
+        this.detachWhenFinished([src], [bp, env], cleanup);
         break;
       }
     }
@@ -1237,6 +1326,7 @@ export class ResonatorAudioEngine {
     wet.connect(this.wetBus);
 
     src.start(now, this.randomNoiseOffset(this.pinkBuf, dur + 0.05), dur + 0.04);
+    this.detachWhenFinished([src], [bp, env, panNode, dry, wet]);
   }
 
   private bridgeFilterProfile(kind: BridgeKind): [number, number, number, number] {
