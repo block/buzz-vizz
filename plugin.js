@@ -4,7 +4,7 @@ function bindReact(react) {
 	React = react;
 }
 // src/firehose-worker.cjs?raw
-var firehose_worker_default = "// Bundled Node firehose worker for Buzz Vizz (zero external dependencies; uses Node's built-in WebSocket + fetch).\n// Executed by the SHA-256 verified stdin bootstrap; receives `onCommand(fn)` and `emit(obj)` from the bootstrap.\nconst fs = require(\"node:fs\");\nconst path = require(\"node:path\");\nconst os = require(\"node:os\");\n\nconst PROVIDERS_DIR = path.join(os.homedir(), \".buzz-foundation\", \"credential-providers\");\nconst STORE_DIR = path.join(os.homedir(), \".buzz-vizz\");\nconst STORE_PATH = path.join(STORE_DIR, \"pairing.json\");\nconst CHANNELS_CACHE_PATH = path.join(STORE_DIR, \"channels-cache.json\");\nconst CLIENT_NAME = \"Buzz Vizz\";\n\nconst LIVE_CHANNEL_KINDS = [\n  // Chat, threads, reactions, deletions, file metadata, reports\n  9, 7, 5, 1111, 1063, 1984,\n  // Ephemeral channel signals (typing, huddle reaction bursts)\n  20002, 24810,\n  // NIP-29 membership, moderation, solo roles & channel state\n  9000, 9001, 9002, 9005, 9007, 9008, 9009, 9021, 9022,\n  9040, 9041, 9042, 9043, 9044, 9050,\n  39003, 39005, 39008, 39009,\n  // Stream v2, edits, pins, bookmarks, scheduled, reminders, diffs, system, canvas, pin list\n  40002, 40003, 40004, 40005, 40006, 40007, 40008, 40010, 40011, 40099, 40100, 30623,\n  // DM lifecycle\n  41001, 41010, 41011, 41012,\n  // Agent jobs\n  43001, 43002, 43003, 43004, 43005, 43006,\n  // Forum & NIP-AR artifacts (+ removal)\n  45001, 45002, 45003, 45010, 45011,\n  // Workflows\n  30620, 46001, 46002, 46003, 46004, 46005, 46006, 46007,\n  46010, 46011, 46012, 46020, 46030, 46031,\n  // Audit & huddles\n  48001, 48100, 48101, 48102, 48103, 48104, 48106,\n  // NIP-34 Git & multi-repo projects\n  1617, 1618, 1619, 1621, 1630, 1631, 1632, 1633, 30617, 30618, 30621,\n];\n// Public & shared-gated global kinds (explicitly excludes P-gated, engram, and author-only kinds\n// which are subscribed via dedicated self-scoped subscriptions below).\nconst LIVE_GLOBAL_KINDS = [\n  // Profiles, notes, contacts, deletions, reactions, metadata, files, reports\n  0, 1, 3, 5, 7, 41, 1063, 1984,\n  // NIP-43 membership, identity archival & workspace admin\n  8000, 8001, 8002, 8003, 9030, 9031, 9032, 9033, 9035, 9036, 13534, 13535, 28936,\n  // Lists & agent profiles\n  10000, 10001, 10002, 10003, 10030, 10100,\n  // Ephemeral global (presence, agent presence, pairing, operator listener)\n  20001, 20003, 24134, 24245,\n  // Sets, long-form notes, read state, personas/teams/agents, emojis, status, verified profiles\n  30000, 30003, 30023, 30030, 30078,\n  30175, 30176, 30177, 30178, 30180,\n  30315, 30382,\n  // NIP-34 Git, workflows, projects\n  1617, 1618, 1619, 1621, 1630, 1631, 1632, 1633,\n  30617, 30618, 30620, 30621,\n  // NIP-29 channel directory & group state\n  39000, 39001, 39002, 39003, 39005, 39006, 39007, 39008, 39009,\n  // Relay sidecars, DM creation, feedback, jobs, workflows, audit, huddles\n  40901, 40902, 41001, 42000,\n  43001, 43002, 43003, 43004, 43005, 43006,\n  46001, 46002, 46003, 46004, 46005, 46006, 46007, 46010, 46011, 46012,\n  48001, 48100, 48101, 48102, 48103, 48104, 48106,\n];\n// Author-only & private self-authored kinds (subscribed with authors=[self]).\nconst LIVE_AUTHOR_ONLY_KINDS = [30174, 30179, 30300, 30350];\n// Uniform IPC memory bound: keep short events zero-copy and trim oversized payloads (>2 KiB)\n// while preserving exact original `contentLength` and any trailing `buzz://` links for Trace.\nconst MAX_IPC_CONTENT_CHARS = 2048;\nconst BUZZ_LINK_RE = /buzz:\\/\\/[^\\s<>)\"'`\\]]+/g;\nconst LOOPBACK_HOSTS = new Set([\"127.0.0.1\", \"localhost\", \"::1\", \"[::1]\"]);\nconst H_PER_SUB = 2048;\nconst PAGE = 1000;\n\nconst nowSec = () => Math.floor(Date.now() / 1000);\n\nfunction isLoopbackHost(hostname) {\n  return LOOPBACK_HOSTS.has(String(hostname || \"\").toLowerCase());\n}\n\nfunction isAllowedCredentialUrl(rawUrl) {\n  try {\n    const u = new URL(rawUrl);\n    return (u.protocol === \"http:\" || u.protocol === \"https:\") && isLoopbackHost(u.hostname);\n  } catch {\n    return false;\n  }\n}\n\nfunction isAllowedRelayUrl(rawUrl) {\n  try {\n    const u = new URL(rawUrl);\n    if (u.protocol === \"wss:\") return true;\n    return u.protocol === \"ws:\" && isLoopbackHost(u.hostname);\n  } catch {\n    return false;\n  }\n}\n\nfunction trimEventForIpc(e) {\n  if (!e || typeof e.content !== \"string\" || e.content.length <= MAX_IPC_CONTENT_CHARS) {\n    return e;\n  }\n  const origLen = e.content.length;\n  let content = e.content.slice(0, MAX_IPC_CONTENT_CHARS);\n  // Fast native substring check before regex so large ciphertext / canvas blobs never scan via regex.\n  if (e.content.indexOf(\"buzz://\", MAX_IPC_CONTENT_CHARS) !== -1) {\n    const tailLinks = e.content.slice(MAX_IPC_CONTENT_CHARS).match(BUZZ_LINK_RE);\n    if (tailLinks && tailLinks.length) {\n      content = `${content}\\n${tailLinks.join(\" \")}`;\n    }\n  }\n  return { ...e, content, contentLength: origLen };\n}\n\nfunction discoverInstances() {\n  if (!fs.existsSync(PROVIDERS_DIR)) return [];\n  return fs\n    .readdirSync(PROVIDERS_DIR)\n    .filter((f) => f.endsWith(\".json\"))\n    .map((f) => {\n      try {\n        return JSON.parse(fs.readFileSync(path.join(PROVIDERS_DIR, f), \"utf8\"));\n      } catch {\n        return null;\n      }\n    })\n    .filter((x) => x && x.url && x.instance)\n    .sort((a, b) => (a.instance.includes(\".dev\") ? 1 : 0) - (b.instance.includes(\".dev\") ? 1 : 0));\n}\n\nclass Credentials {\n  constructor() {\n    this.n = 0;\n    this.mode = null;\n    this.provider = null;\n    this.pubkey = null;\n    this.relay = null;\n    const env = process.env.BUZZ_CREDENTIAL_PROVIDER;\n    if (env) {\n      try {\n        const p = JSON.parse(env);\n        this.provider = { url: p.url, token: p.token, instance: \"agent-env\" };\n        this.mode = \"agent\";\n        return;\n      } catch {}\n    }\n    this.loadPairing();\n  }\n\n  loadPairing() {\n    if (!fs.existsSync(STORE_PATH)) return;\n    try {\n      const saved = JSON.parse(fs.readFileSync(STORE_PATH, \"utf8\"));\n      if (!saved?.token) return;\n      const live = discoverInstances().find((i) => i.instance === saved.instance);\n      this.provider = { url: live?.url ?? saved.url, token: saved.token, instance: saved.instance };\n      this.pubkey = saved.pubkey ?? null;\n      this.relay = saved.relay ?? null;\n      this.mode = \"paired\";\n    } catch {\n      this.provider = null;\n    }\n  }\n\n  savePairing(saved) {\n    fs.mkdirSync(STORE_DIR, { recursive: true, mode: 0o700 });\n    fs.writeFileSync(STORE_PATH, JSON.stringify(saved), { mode: 0o600 });\n  }\n\n  forget() {\n    if (this.mode === \"paired\") {\n      try {\n        fs.rmSync(STORE_PATH, { force: true });\n      } catch {}\n    }\n    if (this.mode !== \"agent\") {\n      this.provider = null;\n      this.mode = null;\n      this.pubkey = null;\n    }\n  }\n\n  hasToken() {\n    return !!this.provider?.token;\n  }\n\n  async post(url, body, token, timeoutMs) {\n    if (!isAllowedCredentialUrl(url)) {\n      const err = new Error(`Refusing non-loopback credential service URL: ${url}`);\n      err.code = \"invalid_url\";\n      throw err;\n    }\n    const headers = { \"buzz-credential-provider\": \"1\", \"content-type\": \"application/json\" };\n    if (token) headers.authorization = `Bearer ${token}`;\n    let res;\n    try {\n      res = await fetch(url, {\n        method: \"POST\",\n        headers,\n        body: JSON.stringify(body),\n        signal: AbortSignal.timeout(timeoutMs),\n      });\n    } catch (e) {\n      const err = new Error(`Can't reach Buzz credential service at ${url} (${e.message})`);\n      err.code = \"unreachable\";\n      throw err;\n    }\n    let json;\n    try {\n      json = await res.json();\n    } catch {\n      const err = new Error(`Buzz credential service answered ${res.status} with no JSON`);\n      err.code = \"bad_response\";\n      throw err;\n    }\n    if (json.error) {\n      const err = new Error(json.message || json.error);\n      err.code = json.error;\n      throw err;\n    }\n    return json.result;\n  }\n\n  async pair(relayUrl) {\n    const instances = discoverInstances();\n    if (!instances.length) {\n      const err = new Error(\"No running Buzz credential service found.\");\n      err.code = \"unreachable\";\n      throw err;\n    }\n    let lastErr = null;\n    for (const inst of instances) {\n      try {\n        const result = await this.post(\n          inst.url,\n          { id: String(++this.n), method: \"pair\", params: [CLIENT_NAME, relayUrl] },\n          null,\n          150_000,\n        );\n        const r = JSON.parse(result);\n        this.provider = { url: inst.url, token: r.token, instance: r.instance ?? inst.instance };\n        this.pubkey = r.pubkey ?? null;\n        this.relay = relayUrl;\n        this.mode = \"paired\";\n        this.savePairing({ instance: this.provider.instance, url: inst.url, token: r.token, pubkey: this.pubkey, relay: relayUrl });\n        return r;\n      } catch (e) {\n        lastErr = e;\n        // Only fall through to another instance when the current one cannot be reached.\n        if (e?.code !== \"unreachable\" && e?.code !== \"invalid_url\") {\n          throw e;\n        }\n      }\n    }\n    throw lastErr || Object.assign(new Error(\"No reachable Buzz credential service found.\"), { code: \"unreachable\" });\n  }\n\n  async call(method, params = []) {\n    if (!this.provider?.token) {\n      const err = new Error(\"Not paired with Buzz yet\");\n      err.code = \"unpaired\";\n      throw err;\n    }\n    if (this.mode === \"paired\") {\n      const live = discoverInstances().find((i) => i.instance === this.provider.instance);\n      if (live) this.provider.url = live.url;\n    }\n    try {\n      return await this.post(this.provider.url, { id: String(++this.n), method, params }, this.provider.token, 30_000);\n    } catch (e) {\n      if (e.code === \"revoked\" && this.mode === \"paired\") this.forget();\n      throw e;\n    }\n  }\n}\n\nclass Firehose {\n  constructor() {\n    this.credentials = new Credentials();\n    this.url = this.credentials.relay || null;\n    this.ws = null;\n    this.status = \"idle\";\n    this.error = null;\n    this.pubkey = this.credentials.pubkey;\n    this.subs = new Map();\n    this.seq = 0;\n    this.channels = new Set();\n    this.channelsLastSync = 0;\n    this.seen = new Set();\n    this.liveQueue = [];\n    this.flushTimer = null;\n    this.backoff = 1000;\n    this.retryTimer = null;\n    this.stopped = false;\n    this.authId = null;\n    this.activeQueries = new Map();\n  }\n\n  directoryScopeKey() {\n    if (!this.url || !this.pubkey) return null;\n    return `${this.url}::${this.pubkey}`;\n  }\n\n  setStatus(status, error = null) {\n    this.status = status;\n    this.error = error;\n    emit({\n      type: \"status\",\n      status: this.status,\n      error: this.error,\n      relay: this.url,\n      pubkey: this.pubkey,\n      channels: this.channels.size,\n      paired: this.credentials.hasToken(),\n    });\n  }\n\n  async start(relayUrl, viewerPubkey) {\n    const nextUrl = relayUrl || this.url;\n    const relayChanged = Boolean(nextUrl && this.url && nextUrl !== this.url);\n    const viewerChanged = Boolean(viewerPubkey && this.pubkey && viewerPubkey !== this.pubkey);\n    const changed = relayChanged || viewerChanged;\n    if (nextUrl) this.url = nextUrl;\n    if (changed) {\n      this.stop();\n      this.channels.clear();\n      this.channelsLastSync = 0;\n      this.seen.clear();\n      if (viewerChanged) this.pubkey = viewerPubkey;\n    }\n    this.stopped = false;\n    this.backoff = 1000;\n    if (!this.url) {\n      this.setStatus(\"unpaired\");\n      return;\n    }\n    if (!this.credentials.hasToken()) {\n      this.setStatus(\"unpaired\");\n      return;\n    }\n    if (this.credentials.mode === \"paired\" && this.credentials.relay && this.credentials.relay !== this.url) {\n      this.setStatus(\"unpaired\");\n      return;\n    }\n    if (!changed && this.ws && (this.status === \"live\" || this.status === \"connecting\" || this.status === \"authenticating\")) {\n      return;\n    }\n    await this.connect();\n  }\n\n  async pair(relayUrl) {\n    if (relayUrl) this.url = relayUrl;\n    if (!this.url) {\n      this.setStatus(\"unpaired\", \"No active Buzz community relay URL.\");\n      return;\n    }\n    this.stopped = false;\n    this.backoff = 1000;\n    this.channels.clear();\n    this.channelsLastSync = 0;\n    this.seen.clear();\n    this.setStatus(\"pairing\");\n    try {\n      await this.credentials.pair(this.url);\n      if (this.stopped) return;\n      await this.connect();\n    } catch (e) {\n      if (this.stopped) return;\n      this.setStatus(\"unpaired\", `${e.code ?? \"error\"}: ${e.message}`);\n    }\n  }\n\n  unpair() {\n    this.stop();\n    this.credentials.forget();\n    this.channels.clear();\n    this.clearDirectoryCache();\n    this.setStatus(this.credentials.hasToken() ? \"offline\" : \"unpaired\");\n  }\n\n  stop() {\n    this.stopped = true;\n    clearTimeout(this.retryTimer);\n    clearTimeout(this.flushTimer);\n    this.flushTimer = null;\n    if (this.ws) {\n      const ws = this.ws;\n      this.ws = null;\n      try {\n        ws.close();\n      } catch {}\n    }\n    this.failPending(\"stopped\");\n  }\n\n  failPending(reason) {\n    for (const [, q] of this.activeQueries) q.cancel(reason);\n    this.activeQueries.clear();\n    for (const [, s] of this.subs) s.onClosed?.(reason);\n    this.subs.clear();\n  }\n\n  cancelQuery(queryId) {\n    const q = this.activeQueries.get(queryId);\n    if (!q) return;\n    this.activeQueries.delete(queryId);\n    q.cancel(\"Aborted\");\n  }\n\n  scheduleRetry(reason) {\n    if (this.stopped) return;\n    this.setStatus(\"offline\", reason);\n    const wait = this.backoff;\n    this.backoff = Math.min(this.backoff * 2, 30_000);\n    clearTimeout(this.retryTimer);\n    this.retryTimer = setTimeout(() => {\n      void this.connect();\n    }, wait);\n  }\n\n  async connect() {\n    if (this.stopped) return;\n    if (this.ws) {\n      const prev = this.ws;\n      this.ws = null;\n      try {\n        prev.close();\n      } catch {}\n    }\n    this.failPending(\"reconnecting\");\n    if (!isAllowedRelayUrl(this.url)) {\n      this.setStatus(\"error\", `Refusing non-TLS remote relay URL: ${this.url}`);\n      return;\n    }\n    this.setStatus(\"connecting\");\n    let assertion;\n    let authTag;\n    try {\n      this.pubkey = await this.credentials.call(\"get_public_key\");\n      assertion = await this.credentials.call(\"federated_identity\", [this.url]);\n      authTag = await this.credentials.call(\"auth_tag\");\n    } catch (e) {\n      if (this.stopped) return;\n      if (e.code === \"revoked\" || e.code === \"unpaired\") {\n        this.setStatus(\"unpaired\", e.message);\n        return;\n      }\n      this.scheduleRetry(`${e.code ?? \"error\"}: ${e.message}`);\n      return;\n    }\n    if (this.stopped) return;\n\n    const headers = assertion ? { \"Nostr-Federated-Identity\": `Bearer ${assertion}` } : {};\n    let ws;\n    try {\n      ws = new WebSocket(this.url, { headers });\n    } catch (e) {\n      this.scheduleRetry(`WebSocket init failed: ${e.message}`);\n      return;\n    }\n    this.ws = ws;\n    ws.addEventListener(\"open\", () => {\n      if (this.ws !== ws) return;\n      this.setStatus(\"authenticating\");\n    });\n    ws.addEventListener(\"error\", () => {\n      // Close handler schedules retry.\n    });\n    ws.addEventListener(\"close\", (ev) => {\n      if (this.ws !== ws) return;\n      this.ws = null;\n      this.failPending(\"closed\");\n      this.scheduleRetry(`Socket closed ${ev.code ?? \"\"} ${ev.reason ?? \"\"}`.trim());\n    });\n    ws.addEventListener(\"message\", (ev) => {\n      if (this.ws !== ws) return;\n      let msg;\n      try {\n        msg = JSON.parse(typeof ev.data === \"string\" ? ev.data : Buffer.from(ev.data).toString(\"utf8\"));\n      } catch {\n        return;\n      }\n      void this.onMessage(msg, authTag).catch((e) => {\n        this.setStatus(\"error\", e.message);\n      });\n    });\n  }\n\n  send(msg) {\n    if (this.ws && this.ws.readyState === WebSocket.OPEN) {\n      this.ws.send(JSON.stringify(msg));\n    }\n  }\n\n  async onMessage(msg, authTag) {\n    const [type] = msg;\n    if (type === \"AUTH\") {\n      const tags = [\n        [\"relay\", this.url],\n        [\"challenge\", msg[1]],\n      ];\n      if (authTag) tags.push(JSON.parse(authTag));\n      const signed = JSON.parse(\n        await this.credentials.call(\"sign_event\", [\n          JSON.stringify({ kind: 22242, tags, content: \"\", created_at: nowSec() }),\n        ]),\n      );\n      this.authId = signed.id;\n      this.send([\"AUTH\", signed]);\n    } else if (type === \"OK\") {\n      if (msg[1] !== this.authId) return;\n      if (!msg[2]) {\n        this.setStatus(\"error\", `Relay refused sign-in: ${msg[3] ?? \"\"}`);\n        return;\n      }\n      this.backoff = 1000;\n      this.setStatus(\"live\");\n      void this.afterAuth();\n    } else if (type === \"EVENT\") {\n      this.subs.get(msg[1])?.onEvent?.(msg[2]);\n    } else if (type === \"EOSE\") {\n      this.subs.get(msg[1])?.onEose?.();\n    } else if (type === \"CLOSED\") {\n      const s = this.subs.get(msg[1]);\n      this.subs.delete(msg[1]);\n      s?.onClosed?.(msg[2] ?? \"\");\n    }\n  }\n\n  subscribe(prefix, filters, handlers) {\n    const id = `${prefix}-${++this.seq}`;\n    this.subs.set(id, handlers);\n    this.send([\"REQ\", id, ...filters]);\n    return id;\n  }\n\n  unsubscribe(id) {\n    if (this.subs.delete(id)) this.send([\"CLOSE\", id]);\n  }\n\n  async query(filter, { max = PAGE, timeoutMs = 25_000, queryId = null } = {}) {\n    if (this.status !== \"live\") throw new Error(`Firehose not live (${this.status})`);\n    const out = new Map();\n    let until = filter.until;\n    const reqLimit = filter.limit ?? PAGE;\n    const pageSize = Math.min(PAGE, Math.max(1, reqLimit));\n    const hardMax = Math.max(1, max);\n    let cancelledReason = null;\n    let cancelCurrentPage = null;\n\n    if (queryId) {\n      this.activeQueries.set(queryId, {\n        cancel: (reason = \"Aborted\") => {\n          cancelledReason = reason;\n          if (cancelCurrentPage) cancelCurrentPage(reason);\n        },\n      });\n    }\n\n    try {\n      while (out.size < hardMax) {\n        if (cancelledReason) throw new Error(cancelledReason);\n        const remaining = hardMax - out.size;\n        const pageFilter = { ...filter, limit: Math.min(pageSize, remaining) };\n        if (until !== undefined) pageFilter.until = until;\n        const got = await new Promise((resolve, reject) => {\n          const events = [];\n          let settled = false;\n          const finish = (fn, val) => {\n            if (settled) return;\n            settled = true;\n            clearTimeout(timer);\n            cancelCurrentPage = null;\n            fn(val);\n          };\n          const timer = setTimeout(() => {\n            this.unsubscribe(id);\n            finish(reject, new Error(\"Firehose query timed out\"));\n          }, timeoutMs);\n          const id = this.subscribe(\"q\", [pageFilter], {\n            onEvent: (e) => events.push(trimEventForIpc(e)),\n            onEose: () => {\n              this.unsubscribe(id);\n              finish(resolve, events);\n            },\n            onClosed: (reason) => {\n              finish(reason ? reject : resolve, reason ? new Error(reason) : events);\n            },\n          });\n          cancelCurrentPage = (reason) => {\n            this.unsubscribe(id);\n            finish(reject, new Error(reason));\n          };\n        });\n\n        let oldest = Infinity;\n        let fresh = 0;\n        for (const e of got) {\n          if (e.created_at < oldest) oldest = e.created_at;\n          if (!out.has(e.id)) {\n            out.set(e.id, e);\n            fresh++;\n          }\n        }\n        if (got.length < pageFilter.limit || fresh === 0 || !Number.isFinite(oldest) || out.size >= hardMax) break;\n        until = oldest === until ? oldest - 1 : oldest;\n        if (filter.since !== undefined && until < filter.since) break;\n      }\n      return [...out.values()].sort((a, b) => b.created_at - a.created_at);\n    } finally {\n      cancelCurrentPage = null;\n      if (queryId) this.activeQueries.delete(queryId);\n    }\n  }\n\n  async afterAuth() {\n    const seeded = this.loadCachedDirectory();\n    if (seeded && this.channels.size > 0) {\n      // Subscribe immediately from local channel cache (<100ms), then refresh incrementally.\n      this.goLive();\n      this.setStatus(\"live\");\n      try {\n        await this.loadDirectory(Math.max(0, this.channelsLastSync - 60));\n      } catch {}\n      if (this.status === \"live\") this.setStatus(\"live\");\n      return;\n    }\n    try {\n      await this.loadDirectory(0);\n    } catch {}\n    if (this.status !== \"live\") return;\n    this.goLive();\n    this.setStatus(\"live\");\n  }\n\n  loadCachedDirectory() {\n    const scopeKey = this.directoryScopeKey();\n    if (!scopeKey || !fs.existsSync(CHANNELS_CACHE_PATH)) return false;\n    try {\n      const raw = JSON.parse(fs.readFileSync(CHANNELS_CACHE_PATH, \"utf8\"));\n      const entry = raw?.byScope?.[scopeKey];\n      if (!entry || !Array.isArray(entry.channels) || !entry.channels.length) return false;\n      for (const id of entry.channels) {\n        if (typeof id === \"string\" && id) this.channels.add(id);\n      }\n      this.channelsLastSync = typeof entry.syncedAt === \"number\" ? entry.syncedAt : 0;\n      return true;\n    } catch {\n      return false;\n    }\n  }\n\n  saveCachedDirectory() {\n    const scopeKey = this.directoryScopeKey();\n    if (!scopeKey || !this.channels.size) return;\n    try {\n      let existing = { byScope: {} };\n      if (fs.existsSync(CHANNELS_CACHE_PATH)) {\n        try {\n          const parsed = JSON.parse(fs.readFileSync(CHANNELS_CACHE_PATH, \"utf8\"));\n          if (parsed && typeof parsed === \"object\" && parsed.byScope && typeof parsed.byScope === \"object\") {\n            existing = { byScope: parsed.byScope };\n          }\n        } catch {}\n      }\n      existing.byScope[scopeKey] = {\n        syncedAt: this.channelsLastSync || nowSec(),\n        channels: [...this.channels],\n      };\n      fs.mkdirSync(STORE_DIR, { recursive: true, mode: 0o700 });\n      fs.writeFileSync(CHANNELS_CACHE_PATH, JSON.stringify(existing), { mode: 0o600 });\n    } catch {}\n  }\n\n  clearDirectoryCache() {\n    this.channelsLastSync = 0;\n    try {\n      fs.rmSync(CHANNELS_CACHE_PATH, { force: true });\n    } catch {}\n  }\n\n  ingestChannel(ev) {\n    const d = ev.tags.find((t) => t[0] === \"d\")?.[1];\n    if (!d || this.channels.has(d)) return false;\n    this.channels.add(d);\n    return true;\n  }\n\n  async loadDirectory(sinceSec = 0) {\n    let until;\n    let maxCreated = this.channelsLastSync;\n    const newlyAdded = [];\n    for (let page = 0; page < 50; page++) {\n      if (this.status !== \"live\") return;\n      const filter = { kinds: [39000], limit: PAGE };\n      if (sinceSec > 0) filter.since = sinceSec;\n      if (until !== undefined) filter.until = until;\n      let evs = await this.query(filter, { max: PAGE, timeoutMs: 20_000 });\n      for (let retry = 0; page === 0 && sinceSec === 0 && evs.length === 0 && retry < 2; retry++) {\n        evs = await this.query({ kinds: [39000], limit: PAGE }, { max: PAGE, timeoutMs: 12_000 });\n      }\n      for (const e of evs) {\n        if (e.created_at > maxCreated) maxCreated = e.created_at;\n        if (this.ingestChannel(e)) {\n          const d = e.tags.find((t) => t[0] === \"d\")?.[1];\n          if (d) newlyAdded.push(d);\n        }\n      }\n      if (evs.length < PAGE) break;\n      const oldest = Math.min(...evs.map((e) => e.created_at));\n      until = oldest === until ? oldest - 1 : oldest;\n    }\n    this.channelsLastSync = Math.max(maxCreated, nowSec());\n    this.saveCachedDirectory();\n    if (sinceSec > 0 && newlyAdded.length > 0 && this.status === \"live\") {\n      const onEvent = (e) => this.onLive(e);\n      const since = nowSec();\n      for (let i = 0; i < newlyAdded.length; i += H_PER_SUB) {\n        this.subscribe(\"live-ch\", [{ kinds: LIVE_CHANNEL_KINDS, \"#h\": newlyAdded.slice(i, i + H_PER_SUB), since }], { onEvent });\n      }\n    }\n  }\n\n  goLive() {\n    const since = nowSec();\n    const ids = [...this.channels];\n    const onEvent = (e) => this.onLive(e);\n    for (let i = 0; i < ids.length; i += H_PER_SUB) {\n      this.subscribe(\"live-ch\", [{ kinds: LIVE_CHANNEL_KINDS, \"#h\": ids.slice(i, i + H_PER_SUB), since }], { onEvent });\n    }\n    this.subscribe(\"live-global\", [{ kinds: LIVE_GLOBAL_KINDS, since }], { onEvent });\n    if (this.pubkey) {\n      // Kindless #p=[self] subscription with limit: 0 (no historical pull, no `since` cutoff)\n      // catches every live P-gated event addressed to you — including NIP-59 kind:1059 gift wraps\n      // whose created_at timestamps are intentionally fuzzed in the past, plus observer frames\n      // (24200), turn metrics (44200), membership notices (44100/44101), DM visibility (30622),\n      // agent engrams (30174), and any future #p-addressed kind.\n      this.subscribe(\"live-me-p\", [{ \"#p\": [this.pubkey], limit: 0 }], { onEvent });\n      // Author-only & private self-authored kinds (reminders, push leases, private agents, engrams).\n      this.subscribe(\"live-me-author\", [{ kinds: LIVE_AUTHOR_ONLY_KINDS, authors: [this.pubkey], limit: 0 }], { onEvent });\n    }\n  }\n\n  onLive(e) {\n    if (this.seen.has(e.id)) return;\n    this.seen.add(e.id);\n    if (this.seen.size > 50_000) {\n      const oldest = this.seen.values().next().value;\n      if (oldest !== undefined) this.seen.delete(oldest);\n    }\n    if (e.kind === 39000 && this.ingestChannel(e)) {\n      const d = e.tags.find((t) => t[0] === \"d\")?.[1];\n      if (d) {\n        this.subscribe(\"live-ch\", [{ kinds: LIVE_CHANNEL_KINDS, \"#h\": [d], since: nowSec() }], {\n          onEvent: (ev) => this.onLive(ev),\n        });\n      }\n    }\n    this.liveQueue.push(trimEventForIpc(e));\n    if (this.liveQueue.length >= 200) {\n      this.flushLive();\n    } else if (!this.flushTimer) {\n      this.flushTimer = setTimeout(() => this.flushLive(), 60);\n    }\n  }\n\n  flushLive() {\n    if (this.flushTimer) {\n      clearTimeout(this.flushTimer);\n      this.flushTimer = null;\n    }\n    if (!this.liveQueue.length) return;\n    const batch = this.liveQueue.splice(0, this.liveQueue.length);\n    emit({ type: \"events\", events: batch });\n  }\n}\n\nconst firehose = new Firehose();\n\nonCommand(async (msg) => {\n  if (!msg || typeof msg !== \"object\") return;\n  if (msg.cmd === \"start\") {\n    await firehose.start(msg.relay, msg.viewer);\n  } else if (msg.cmd === \"pair\") {\n    await firehose.pair(msg.relay);\n  } else if (msg.cmd === \"unpair\") {\n    firehose.unpair();\n  } else if (msg.cmd === \"clearCache\") {\n    firehose.clearDirectoryCache();\n    emit({ type: \"cacheCleared\" });\n  } else if (msg.cmd === \"cancelQuery\" && typeof msg.id === \"string\") {\n    firehose.cancelQuery(msg.id);\n  } else if (msg.cmd === \"query\") {\n    const id = msg.id;\n    try {\n      const events = await firehose.query(msg.filter || {}, {\n        max: msg.max,\n        timeoutMs: msg.timeoutMs,\n        queryId: id,\n      });\n      emit({ type: \"queryResult\", id, events });\n    } catch (e) {\n      emit({ type: \"queryError\", id, error: e instanceof Error ? e.message : String(e) });\n    }\n  }\n});\n\n// Wait for the host to send `{ cmd: \"start\", relay }` with the active community's relay URL.\n";
+var firehose_worker_default = "// Bundled Node firehose worker for Buzz Vizz (zero external dependencies; uses Node's built-in WebSocket + fetch).\n// Executed by the SHA-256 verified stdin bootstrap; receives `onCommand(fn)` and `emit(obj)` from the bootstrap.\nconst fs = require(\"node:fs\");\nconst path = require(\"node:path\");\nconst os = require(\"node:os\");\n\nconst PROVIDERS_DIR = path.join(os.homedir(), \".buzz-foundation\", \"credential-providers\");\nconst STORE_DIR = path.join(os.homedir(), \".buzz-vizz\");\nconst STORE_PATH = path.join(STORE_DIR, \"pairing.json\");\nconst CHANNELS_CACHE_PATH = path.join(STORE_DIR, \"channels-cache.json\");\nconst CLIENT_NAME = \"Buzz Vizz\";\n\n// Channel-scoped kinds requiring a `#h` filter. Strictly disjoint from LIVE_GLOBAL_KINDS\n// so the relay never sends duplicate WebSocket frames across `live-ch` and `live-global`.\nconst LIVE_CHANNEL_KINDS = [\n  // Chat & threads\n  9, 1111,\n  // Ephemeral channel signals (typing, huddle reaction bursts)\n  20002, 24810,\n  // NIP-29 membership, moderation & solo roles\n  9000, 9001, 9002, 9005, 9007, 9008, 9009, 9021, 9022,\n  9040, 9041, 9042, 9043, 9044, 9050,\n  // Stream v2, edits, pins, bookmarks, scheduled, reminders, diffs, system, canvas, pin list\n  40002, 40003, 40004, 40005, 40006, 40007, 40008, 40010, 40011, 40099, 40100, 30623,\n  // DM channel-scoped events (41001 is subscribed globally below)\n  41010, 41011, 41012,\n  // Forum & NIP-AR artifacts (+ removal)\n  45001, 45002, 45003, 45010, 45011,\n  // Channel-scoped workflow events (30620 and 46001..46012 are subscribed globally below)\n  46020, 46030, 46031,\n];\n// Public & shared-gated global kinds (explicitly excludes P-gated, engram, and author-only kinds\n// which are subscribed via dedicated self-scoped subscriptions below).\nconst LIVE_GLOBAL_KINDS = [\n  // Profiles, notes, contacts, deletions, reactions, metadata, files, reports\n  0, 1, 3, 5, 7, 41, 1063, 1984,\n  // NIP-43 membership, identity archival & workspace admin\n  8000, 8001, 8002, 8003, 9030, 9031, 9032, 9033, 9035, 9036, 13534, 13535, 28936,\n  // Lists & agent profiles\n  10000, 10001, 10002, 10003, 10030, 10100,\n  // Ephemeral global (presence, agent presence, pairing, operator listener)\n  20001, 20003, 24134, 24245,\n  // Sets, long-form notes, read state, personas/teams/agents, emojis, status, verified profiles\n  30000, 30003, 30023, 30030, 30078,\n  30175, 30176, 30177, 30178, 30180,\n  30315, 30382,\n  // NIP-34 Git, workflows, projects\n  1617, 1618, 1619, 1621, 1630, 1631, 1632, 1633,\n  30617, 30618, 30620, 30621,\n  // NIP-29 channel directory & group state\n  39000, 39001, 39002, 39003, 39005, 39006, 39007, 39008, 39009,\n  // Relay sidecars, DM creation, feedback, jobs, workflows, audit, huddles\n  40901, 40902, 41001, 42000,\n  43001, 43002, 43003, 43004, 43005, 43006,\n  46001, 46002, 46003, 46004, 46005, 46006, 46007, 46010, 46011, 46012,\n  48001, 48100, 48101, 48102, 48103, 48104, 48106,\n];\n// Author-only & private self-authored kinds (subscribed with authors=[self]).\nconst LIVE_AUTHOR_ONLY_KINDS = [30174, 30179, 30300, 30350];\n// Uniform IPC memory bound: keep short events zero-copy and trim oversized payloads (>2 KiB)\n// while preserving exact original `contentLength` and any trailing `buzz://` links for Trace.\nconst MAX_IPC_CONTENT_CHARS = 2048;\nconst BUZZ_LINK_RE = /buzz:\\/\\/[^\\s<>)\"'`\\]]+/g;\nconst LOOPBACK_HOSTS = new Set([\"127.0.0.1\", \"localhost\", \"::1\", \"[::1]\"]);\nconst H_PER_SUB = 2048;\nconst PAGE = 1000;\nconst FINE_SLOTS = 288;\nconst DIR_EMIT_CHUNK = 1500;\n\nconst nowSec = () => Math.floor(Date.now() / 1000);\n\nfunction fnv1a32(str) {\n  let h = 0x811c9dc5;\n  for (let i = 0; i < str.length; i++) h = Math.imul(h ^ str.charCodeAt(i), 0x01000193);\n  return h >>> 0;\n}\n\nfunction compileProjection(projection) {\n  if (!projection || typeof projection !== \"object\") return null;\n  const stripContent = Boolean(projection.stripContent);\n  const stripSig = Boolean(projection.stripSig);\n  const keepTags =\n    Array.isArray(projection.keepTags) && projection.keepTags.length > 0\n      ? new Set(projection.keepTags.filter((t) => typeof t === \"string\"))\n      : null;\n  if (!stripContent && !stripSig && !keepTags) return null;\n  return { stripContent, stripSig, keepTags };\n}\n\nfunction projectEventForIpc(e, proj) {\n  if (!proj) return trimEventForIpc(e);\n  if (!e || typeof e !== \"object\") return e;\n  let content = typeof e.content === \"string\" ? e.content : \"\";\n  let contentLength;\n  if (proj.stripContent) {\n    if (content.length > 0) contentLength = content.length;\n    content = \"\";\n  } else if (content.length > MAX_IPC_CONTENT_CHARS) {\n    contentLength = content.length;\n    let trimmed = content.slice(0, MAX_IPC_CONTENT_CHARS);\n    if (content.indexOf(\"buzz://\", MAX_IPC_CONTENT_CHARS) !== -1) {\n      const tailLinks = content.slice(MAX_IPC_CONTENT_CHARS).match(BUZZ_LINK_RE);\n      if (tailLinks && tailLinks.length) trimmed = `${trimmed}\\n${tailLinks.join(\" \")}`;\n    }\n    content = trimmed;\n  }\n  const tags =\n    proj.keepTags && Array.isArray(e.tags)\n      ? e.tags.filter((t) => Array.isArray(t) && proj.keepTags.has(t[0]))\n      : e.tags;\n  const out = {\n    id: e.id,\n    pubkey: e.pubkey,\n    created_at: e.created_at,\n    kind: e.kind,\n    tags,\n    content,\n  };\n  if (contentLength !== undefined) out.contentLength = contentLength;\n  if (!proj.stripSig && e.sig !== undefined) out.sig = e.sig;\n  return out;\n}\n\nfunction extractChannelMeta(ev) {\n  if (!ev || !Array.isArray(ev.tags)) return null;\n  let id = \"\";\n  let name;\n  let channelType;\n  let visibility;\n  let archived = false;\n  for (let i = 0; i < ev.tags.length; i++) {\n    const t = ev.tags[i];\n    if (!Array.isArray(t) || !t[0]) continue;\n    if (t[0] === \"d\" && t[1]) id = t[1];\n    else if (t[0] === \"name\" && t[1]) name = t[1];\n    else if ((t[0] === \"channel_type\" || t[0] === \"type\") && t[1]) {\n      if (t[1] === \"stream\" || t[1] === \"forum\" || t[1] === \"dm\" || t[1] === \"solo\" || t[1] === \"system\") {\n        channelType = t[1];\n      }\n    } else if (t[0] === \"private\") visibility = \"private\";\n    else if (t[0] === \"public\" && !visibility) visibility = \"public\";\n    else if (t[0] === \"archived\") archived = true;\n  }\n  if (!id) return null;\n  const meta = { id };\n  if (name) meta.name = name;\n  if (visibility) meta.visibility = visibility;\n  if (channelType) meta.channelType = channelType;\n  if (archived) meta.archived = true;\n  return meta;\n}\n\nfunction sameChannelMeta(a, b) {\n  if (!a && !b) return true;\n  if (!a || !b) return false;\n  return (\n    a.id === b.id &&\n    a.name === b.name &&\n    a.visibility === b.visibility &&\n    a.channelType === b.channelType &&\n    Boolean(a.archived) === Boolean(b.archived)\n  );\n}\n\nfunction isLoopbackHost(hostname) {\n  return LOOPBACK_HOSTS.has(String(hostname || \"\").toLowerCase());\n}\n\nfunction isAllowedCredentialUrl(rawUrl) {\n  try {\n    const u = new URL(rawUrl);\n    return (u.protocol === \"http:\" || u.protocol === \"https:\") && isLoopbackHost(u.hostname);\n  } catch {\n    return false;\n  }\n}\n\nfunction isAllowedRelayUrl(rawUrl) {\n  try {\n    const u = new URL(rawUrl);\n    if (u.protocol === \"wss:\") return true;\n    return u.protocol === \"ws:\" && isLoopbackHost(u.hostname);\n  } catch {\n    return false;\n  }\n}\n\nfunction trimEventForIpc(e) {\n  if (!e || typeof e.content !== \"string\" || e.content.length <= MAX_IPC_CONTENT_CHARS) {\n    return e;\n  }\n  const origLen = e.content.length;\n  let content = e.content.slice(0, MAX_IPC_CONTENT_CHARS);\n  // Fast native substring check before regex so large ciphertext / canvas blobs never scan via regex.\n  if (e.content.indexOf(\"buzz://\", MAX_IPC_CONTENT_CHARS) !== -1) {\n    const tailLinks = e.content.slice(MAX_IPC_CONTENT_CHARS).match(BUZZ_LINK_RE);\n    if (tailLinks && tailLinks.length) {\n      content = `${content}\\n${tailLinks.join(\" \")}`;\n    }\n  }\n  return { ...e, content, contentLength: origLen };\n}\n\nfunction discoverInstances() {\n  if (!fs.existsSync(PROVIDERS_DIR)) return [];\n  return fs\n    .readdirSync(PROVIDERS_DIR)\n    .filter((f) => f.endsWith(\".json\"))\n    .map((f) => {\n      try {\n        return JSON.parse(fs.readFileSync(path.join(PROVIDERS_DIR, f), \"utf8\"));\n      } catch {\n        return null;\n      }\n    })\n    .filter((x) => x && x.url && x.instance)\n    .sort((a, b) => (a.instance.includes(\".dev\") ? 1 : 0) - (b.instance.includes(\".dev\") ? 1 : 0));\n}\n\nclass Credentials {\n  constructor() {\n    this.n = 0;\n    this.mode = null;\n    this.provider = null;\n    this.pubkey = null;\n    this.relay = null;\n    const env = process.env.BUZZ_CREDENTIAL_PROVIDER;\n    if (env) {\n      try {\n        const p = JSON.parse(env);\n        this.provider = { url: p.url, token: p.token, instance: \"agent-env\" };\n        this.mode = \"agent\";\n        return;\n      } catch {}\n    }\n    this.loadPairing();\n  }\n\n  loadPairing() {\n    if (!fs.existsSync(STORE_PATH)) return;\n    try {\n      const saved = JSON.parse(fs.readFileSync(STORE_PATH, \"utf8\"));\n      if (!saved?.token) return;\n      const live = discoverInstances().find((i) => i.instance === saved.instance);\n      this.provider = { url: live?.url ?? saved.url, token: saved.token, instance: saved.instance };\n      this.pubkey = saved.pubkey ?? null;\n      this.relay = saved.relay ?? null;\n      this.mode = \"paired\";\n    } catch {\n      this.provider = null;\n    }\n  }\n\n  savePairing(saved) {\n    fs.mkdirSync(STORE_DIR, { recursive: true, mode: 0o700 });\n    fs.writeFileSync(STORE_PATH, JSON.stringify(saved), { mode: 0o600 });\n  }\n\n  forget() {\n    if (this.mode === \"paired\") {\n      try {\n        fs.rmSync(STORE_PATH, { force: true });\n      } catch {}\n    }\n    if (this.mode !== \"agent\") {\n      this.provider = null;\n      this.mode = null;\n      this.pubkey = null;\n    }\n  }\n\n  hasToken() {\n    return !!this.provider?.token;\n  }\n\n  async post(url, body, token, timeoutMs) {\n    if (!isAllowedCredentialUrl(url)) {\n      const err = new Error(`Refusing non-loopback credential service URL: ${url}`);\n      err.code = \"invalid_url\";\n      throw err;\n    }\n    const headers = { \"buzz-credential-provider\": \"1\", \"content-type\": \"application/json\" };\n    if (token) headers.authorization = `Bearer ${token}`;\n    let res;\n    try {\n      res = await fetch(url, {\n        method: \"POST\",\n        headers,\n        body: JSON.stringify(body),\n        signal: AbortSignal.timeout(timeoutMs),\n      });\n    } catch (e) {\n      const err = new Error(`Can't reach Buzz credential service at ${url} (${e.message})`);\n      err.code = \"unreachable\";\n      throw err;\n    }\n    let json;\n    try {\n      json = await res.json();\n    } catch {\n      const err = new Error(`Buzz credential service answered ${res.status} with no JSON`);\n      err.code = \"bad_response\";\n      throw err;\n    }\n    if (json.error) {\n      const err = new Error(json.message || json.error);\n      err.code = json.error;\n      throw err;\n    }\n    return json.result;\n  }\n\n  async pair(relayUrl) {\n    const instances = discoverInstances();\n    if (!instances.length) {\n      const err = new Error(\"No running Buzz credential service found.\");\n      err.code = \"unreachable\";\n      throw err;\n    }\n    let lastErr = null;\n    for (const inst of instances) {\n      try {\n        const result = await this.post(\n          inst.url,\n          { id: String(++this.n), method: \"pair\", params: [CLIENT_NAME, relayUrl] },\n          null,\n          150_000,\n        );\n        const r = JSON.parse(result);\n        this.provider = { url: inst.url, token: r.token, instance: r.instance ?? inst.instance };\n        this.pubkey = r.pubkey ?? null;\n        this.relay = relayUrl;\n        this.mode = \"paired\";\n        this.savePairing({ instance: this.provider.instance, url: inst.url, token: r.token, pubkey: this.pubkey, relay: relayUrl });\n        return r;\n      } catch (e) {\n        lastErr = e;\n        // Only fall through to another instance when the current one cannot be reached.\n        if (e?.code !== \"unreachable\" && e?.code !== \"invalid_url\") {\n          throw e;\n        }\n      }\n    }\n    throw lastErr || Object.assign(new Error(\"No reachable Buzz credential service found.\"), { code: \"unreachable\" });\n  }\n\n  async call(method, params = []) {\n    if (!this.provider?.token) {\n      const err = new Error(\"Not paired with Buzz yet\");\n      err.code = \"unpaired\";\n      throw err;\n    }\n    if (this.mode === \"paired\") {\n      const live = discoverInstances().find((i) => i.instance === this.provider.instance);\n      if (live) this.provider.url = live.url;\n    }\n    try {\n      return await this.post(this.provider.url, { id: String(++this.n), method, params }, this.provider.token, 30_000);\n    } catch (e) {\n      if (e.code === \"revoked\" && this.mode === \"paired\") this.forget();\n      throw e;\n    }\n  }\n}\n\nclass Firehose {\n  constructor() {\n    this.credentials = new Credentials();\n    this.url = this.credentials.relay || null;\n    this.ws = null;\n    this.status = \"idle\";\n    this.error = null;\n    this.pubkey = this.credentials.pubkey;\n    this.subs = new Map();\n    this.seq = 0;\n    this.channels = new Set();\n    this.channelMeta = new Map();\n    this.hasCachedMeta = false;\n    this.channelsLastSync = 0;\n    this.botPubkeys = new Set();\n    this.seen = new Set();\n    this.liveQueue = [];\n    this.flushTimer = null;\n    this.backoff = 1000;\n    this.retryTimer = null;\n    this.stopped = false;\n    this.authId = null;\n    this.activeQueries = new Map();\n  }\n\n  directoryScopeKey() {\n    if (!this.url || !this.pubkey) return null;\n    return `${this.url}::${this.pubkey}`;\n  }\n\n  setStatus(status, error = null) {\n    this.status = status;\n    this.error = error;\n    emit({\n      type: \"status\",\n      status: this.status,\n      error: this.error,\n      relay: this.url,\n      pubkey: this.pubkey,\n      channels: this.channels.size,\n      paired: this.credentials.hasToken(),\n    });\n  }\n\n  async start(relayUrl, viewerPubkey) {\n    const nextUrl = relayUrl || this.url;\n    const relayChanged = Boolean(nextUrl && this.url && nextUrl !== this.url);\n    const viewerChanged = Boolean(viewerPubkey && this.pubkey && viewerPubkey !== this.pubkey);\n    const changed = relayChanged || viewerChanged;\n    if (nextUrl) this.url = nextUrl;\n    if (changed) {\n      this.stop();\n      this.channels.clear();\n      this.channelMeta.clear();\n      this.hasCachedMeta = false;\n      this.channelsLastSync = 0;\n      this.seen.clear();\n      if (viewerChanged) this.pubkey = viewerPubkey;\n    }\n    this.stopped = false;\n    this.backoff = 1000;\n    if (!this.url) {\n      this.setStatus(\"unpaired\");\n      return;\n    }\n    if (!this.credentials.hasToken()) {\n      this.setStatus(\"unpaired\");\n      return;\n    }\n    if (this.credentials.mode === \"paired\" && this.credentials.relay && this.credentials.relay !== this.url) {\n      this.setStatus(\"unpaired\");\n      return;\n    }\n    if (!changed && this.ws && (this.status === \"live\" || this.status === \"connecting\" || this.status === \"authenticating\")) {\n      return;\n    }\n    await this.connect();\n  }\n\n  async pair(relayUrl) {\n    if (relayUrl) this.url = relayUrl;\n    if (!this.url) {\n      this.setStatus(\"unpaired\", \"No active Buzz community relay URL.\");\n      return;\n    }\n    this.stopped = false;\n    this.backoff = 1000;\n    this.channels.clear();\n    this.channelMeta.clear();\n    this.hasCachedMeta = false;\n    this.channelsLastSync = 0;\n    this.seen.clear();\n    this.setStatus(\"pairing\");\n    try {\n      await this.credentials.pair(this.url);\n      if (this.stopped) return;\n      await this.connect();\n    } catch (e) {\n      if (this.stopped) return;\n      this.setStatus(\"unpaired\", `${e.code ?? \"error\"}: ${e.message}`);\n    }\n  }\n\n  unpair() {\n    this.stop();\n    this.credentials.forget();\n    this.channels.clear();\n    this.channelMeta.clear();\n    this.hasCachedMeta = false;\n    this.clearDirectoryCache();\n    this.setStatus(this.credentials.hasToken() ? \"offline\" : \"unpaired\");\n  }\n\n  stop() {\n    this.stopped = true;\n    clearTimeout(this.retryTimer);\n    clearTimeout(this.flushTimer);\n    this.flushTimer = null;\n    if (this.ws) {\n      const ws = this.ws;\n      this.ws = null;\n      try {\n        ws.close();\n      } catch {}\n    }\n    this.failPending(\"stopped\");\n  }\n\n  failPending(reason) {\n    for (const [, q] of this.activeQueries) q.cancel(reason);\n    this.activeQueries.clear();\n    for (const [, s] of this.subs) s.onClosed?.(reason);\n    this.subs.clear();\n  }\n\n  cancelQuery(queryId) {\n    const q = this.activeQueries.get(queryId);\n    if (!q) return;\n    this.activeQueries.delete(queryId);\n    q.cancel(\"Aborted\");\n  }\n\n  scheduleRetry(reason) {\n    if (this.stopped) return;\n    this.setStatus(\"offline\", reason);\n    const wait = this.backoff;\n    this.backoff = Math.min(this.backoff * 2, 30_000);\n    clearTimeout(this.retryTimer);\n    this.retryTimer = setTimeout(() => {\n      void this.connect();\n    }, wait);\n  }\n\n  async connect() {\n    if (this.stopped) return;\n    if (this.ws) {\n      const prev = this.ws;\n      this.ws = null;\n      try {\n        prev.close();\n      } catch {}\n    }\n    this.failPending(\"reconnecting\");\n    if (!isAllowedRelayUrl(this.url)) {\n      this.setStatus(\"error\", `Refusing non-TLS remote relay URL: ${this.url}`);\n      return;\n    }\n    this.setStatus(\"connecting\");\n    let assertion;\n    let authTag;\n    try {\n      this.pubkey = await this.credentials.call(\"get_public_key\");\n      assertion = await this.credentials.call(\"federated_identity\", [this.url]);\n      authTag = await this.credentials.call(\"auth_tag\");\n    } catch (e) {\n      if (this.stopped) return;\n      if (e.code === \"revoked\" || e.code === \"unpaired\") {\n        this.setStatus(\"unpaired\", e.message);\n        return;\n      }\n      this.scheduleRetry(`${e.code ?? \"error\"}: ${e.message}`);\n      return;\n    }\n    if (this.stopped) return;\n\n    const headers = assertion ? { \"Nostr-Federated-Identity\": `Bearer ${assertion}` } : {};\n    let ws;\n    try {\n      ws = new WebSocket(this.url, { headers });\n    } catch (e) {\n      this.scheduleRetry(`WebSocket init failed: ${e.message}`);\n      return;\n    }\n    this.ws = ws;\n    ws.addEventListener(\"open\", () => {\n      if (this.ws !== ws) return;\n      this.setStatus(\"authenticating\");\n    });\n    ws.addEventListener(\"error\", () => {\n      // Close handler schedules retry.\n    });\n    ws.addEventListener(\"close\", (ev) => {\n      if (this.ws !== ws) return;\n      this.ws = null;\n      this.failPending(\"closed\");\n      this.scheduleRetry(`Socket closed ${ev.code ?? \"\"} ${ev.reason ?? \"\"}`.trim());\n    });\n    ws.addEventListener(\"message\", (ev) => {\n      if (this.ws !== ws) return;\n      let msg;\n      try {\n        msg = JSON.parse(typeof ev.data === \"string\" ? ev.data : Buffer.from(ev.data).toString(\"utf8\"));\n      } catch {\n        return;\n      }\n      void this.onMessage(msg, authTag).catch((e) => {\n        this.setStatus(\"error\", e.message);\n      });\n    });\n  }\n\n  send(msg) {\n    if (this.ws && this.ws.readyState === WebSocket.OPEN) {\n      this.ws.send(JSON.stringify(msg));\n    }\n  }\n\n  async onMessage(msg, authTag) {\n    const [type] = msg;\n    if (type === \"AUTH\") {\n      const tags = [\n        [\"relay\", this.url],\n        [\"challenge\", msg[1]],\n      ];\n      if (authTag) tags.push(JSON.parse(authTag));\n      const signed = JSON.parse(\n        await this.credentials.call(\"sign_event\", [\n          JSON.stringify({ kind: 22242, tags, content: \"\", created_at: nowSec() }),\n        ]),\n      );\n      this.authId = signed.id;\n      this.send([\"AUTH\", signed]);\n    } else if (type === \"OK\") {\n      if (msg[1] !== this.authId) return;\n      if (!msg[2]) {\n        this.setStatus(\"error\", `Relay refused sign-in: ${msg[3] ?? \"\"}`);\n        return;\n      }\n      this.backoff = 1000;\n      this.setStatus(\"live\");\n      void this.afterAuth();\n    } else if (type === \"EVENT\") {\n      this.subs.get(msg[1])?.onEvent?.(msg[2]);\n    } else if (type === \"EOSE\") {\n      this.subs.get(msg[1])?.onEose?.();\n    } else if (type === \"CLOSED\") {\n      const s = this.subs.get(msg[1]);\n      this.subs.delete(msg[1]);\n      s?.onClosed?.(msg[2] ?? \"\");\n    }\n  }\n\n  subscribe(prefix, filters, handlers) {\n    const id = `${prefix}-${++this.seq}`;\n    this.subs.set(id, handlers);\n    this.send([\"REQ\", id, ...filters]);\n    return id;\n  }\n\n  unsubscribe(id) {\n    if (this.subs.delete(id)) this.send([\"CLOSE\", id]);\n  }\n\n  setBotPubkeys(pubkeys) {\n    this.botPubkeys.clear();\n    if (!Array.isArray(pubkeys)) return;\n    for (let i = 0; i < pubkeys.length; i++) {\n      const pk = pubkeys[i];\n      if (typeof pk === \"string\" && pk) this.botPubkeys.add(pk);\n    }\n  }\n\n  async query(filter, { max = PAGE, timeoutMs = 25_000, queryId = null, projection = null, onPage = null } = {}) {\n    if (this.status !== \"live\") throw new Error(`Firehose not live (${this.status})`);\n    const streaming = typeof onPage === \"function\";\n    const proj = compileProjection(projection);\n    const out = streaming ? null : new Map();\n    const seenIds = streaming ? new Set() : null;\n    let totalSent = 0;\n    let until = filter.until;\n    const reqLimit = filter.limit ?? PAGE;\n    const pageSize = Math.min(PAGE, Math.max(1, reqLimit));\n    const hardMax = Math.max(1, max);\n    let cancelledReason = null;\n    let cancelCurrentPage = null;\n\n    if (queryId) {\n      this.activeQueries.set(queryId, {\n        cancel: (reason = \"Aborted\") => {\n          cancelledReason = reason;\n          if (cancelCurrentPage) cancelCurrentPage(reason);\n        },\n      });\n    }\n\n    try {\n      while ((streaming ? totalSent : out.size) < hardMax) {\n        if (cancelledReason) throw new Error(cancelledReason);\n        const remaining = hardMax - (streaming ? totalSent : out.size);\n        const pageFilter = { ...filter, limit: Math.min(pageSize, remaining) };\n        if (until !== undefined) pageFilter.until = until;\n        const got = await new Promise((resolve, reject) => {\n          const events = [];\n          let settled = false;\n          const finish = (fn, val) => {\n            if (settled) return;\n            settled = true;\n            clearTimeout(timer);\n            cancelCurrentPage = null;\n            fn(val);\n          };\n          const timer = setTimeout(() => {\n            this.unsubscribe(id);\n            finish(reject, new Error(\"Firehose query timed out\"));\n          }, timeoutMs);\n          const id = this.subscribe(\"q\", [pageFilter], {\n            onEvent: (e) => events.push(projectEventForIpc(e, proj)),\n            onEose: () => {\n              this.unsubscribe(id);\n              finish(resolve, events);\n            },\n            onClosed: (reason) => {\n              finish(reason ? reject : resolve, reason ? new Error(reason) : events);\n            },\n          });\n          cancelCurrentPage = (reason) => {\n            this.unsubscribe(id);\n            finish(reject, new Error(reason));\n          };\n        });\n\n        let oldest = Infinity;\n        let fresh = 0;\n        const pageOut = streaming ? [] : null;\n        for (const e of got) {\n          if (e.created_at < oldest) oldest = e.created_at;\n          if (streaming) {\n            if (!seenIds.has(e.id)) {\n              seenIds.add(e.id);\n              pageOut.push(e);\n              totalSent++;\n              fresh++;\n            }\n          } else if (!out.has(e.id)) {\n            out.set(e.id, e);\n            fresh++;\n          }\n        }\n        if (streaming && pageOut.length > 0) {\n          onPage(pageOut);\n        }\n        const collected = streaming ? totalSent : out.size;\n        if (got.length < pageFilter.limit || fresh === 0 || !Number.isFinite(oldest) || collected >= hardMax) break;\n        until = oldest === until ? oldest - 1 : oldest;\n        if (filter.since !== undefined && until < filter.since) break;\n      }\n      if (streaming) return [];\n      return [...out.values()].sort((a, b) => b.created_at - a.created_at);\n    } finally {\n      cancelCurrentPage = null;\n      if (queryId) this.activeQueries.delete(queryId);\n    }\n  }\n\n  async aggregateDays({ queryId, days, salt = \"\", botPubkeys = null, timeoutMs = 15_000 }) {\n    if (this.status !== \"live\") throw new Error(`Firehose not live (${this.status})`);\n    if (!Array.isArray(days) || days.length === 0) return;\n\n    const botSet =\n      Array.isArray(botPubkeys) && botPubkeys.length > 0\n        ? new Set(botPubkeys)\n        : this.botPubkeys;\n\n    // Normalize newest -> oldest to match reverse-chronological pagination.\n    const sorted = [...days]\n      .filter((d) => d && typeof d.start === \"number\" && typeof d.end === \"number\" && d.end > d.start)\n      .sort((a, b) => b.start - a.start);\n    if (!sorted.length) return;\n\n    const subStart = sorted[sorted.length - 1].start;\n    const subEnd = sorted[0].end;\n    const accs = sorted.map((d) => ({\n      start: d.start,\n      end: d.end,\n      span5m: Math.max(1, (d.end - d.start) / FINE_SLOTS),\n      human5m: new Uint16Array(FINE_SLOTS),\n      agent5m: new Uint16Array(FINE_SLOTS),\n      humans: new Set(),\n      agents: new Set(),\n      total: 0,\n      touched: false,\n      finalized: false,\n    }));\n\n    let until = subEnd - 1;\n    let seen = new Set();\n    let cancelledReason = null;\n    let cancelCurrentPage = null;\n\n    if (queryId) {\n      this.activeQueries.set(queryId, {\n        cancel: (reason = \"Aborted\") => {\n          cancelledReason = reason;\n          if (cancelCurrentPage) cancelCurrentPage(reason);\n        },\n      });\n    }\n\n    try {\n      for (;;) {\n        if (cancelledReason) throw new Error(cancelledReason);\n        const pageFilter = { kinds: [9], since: subStart, until, limit: PAGE };\n        const got = await new Promise((resolve, reject) => {\n          const events = [];\n          let settled = false;\n          const finish = (fn, val) => {\n            if (settled) return;\n            settled = true;\n            clearTimeout(timer);\n            cancelCurrentPage = null;\n            fn(val);\n          };\n          const timer = setTimeout(() => {\n            this.unsubscribe(id);\n            finish(reject, new Error(\"Firehose query timed out\"));\n          }, timeoutMs);\n          const id = this.subscribe(\"agg\", [pageFilter], {\n            onEvent: (e) => events.push(e),\n            onEose: () => {\n              this.unsubscribe(id);\n              finish(resolve, events);\n            },\n            onClosed: (reason) => {\n              finish(reason ? reject : resolve, reason ? new Error(reason) : events);\n            },\n          });\n          cancelCurrentPage = (reason) => {\n            this.unsubscribe(id);\n            finish(reject, new Error(reason));\n          };\n        });\n\n        let oldest = Infinity;\n        let fresh = 0;\n        const pageIds = new Set();\n\n        for (let i = 0; i < got.length; i++) {\n          const e = got[i];\n          if (!e || e.kind !== 9) continue;\n          pageIds.add(e.id);\n          if (e.created_at < oldest) oldest = e.created_at;\n          if (seen.has(e.id)) continue;\n          fresh++;\n          if (e.created_at < subStart || e.created_at >= subEnd) continue;\n          for (let k = 0; k < accs.length; k++) {\n            const d = accs[k];\n            if (e.created_at >= d.start && e.created_at < d.end) {\n              const slot5m = Math.min(FINE_SLOTS - 1, Math.max(0, Math.floor((e.created_at - d.start) / d.span5m)));\n              let isAgent = botSet.has(e.pubkey);\n              if (!isAgent && Array.isArray(e.tags)) {\n                for (let ti = 0; ti < e.tags.length; ti++) {\n                  if (e.tags[ti]?.[0] === \"auth\") {\n                    isAgent = true;\n                    break;\n                  }\n                }\n              }\n              const arr = isAgent ? d.agent5m : d.human5m;\n              arr[slot5m] = Math.min(65535, arr[slot5m] + 1);\n              (isAgent ? d.agents : d.humans).add(fnv1a32(salt + e.pubkey));\n              d.total++;\n              d.touched = true;\n              break;\n            }\n          }\n        }\n\n        const isLastPage = got.length < PAGE || fresh === 0 || !Number.isFinite(oldest);\n        const nextUntil = isLastPage ? subStart - 1 : oldest === until ? oldest - 1 : oldest;\n        const cursorSec = isLastPage ? subStart : Math.max(subStart, nextUntil);\n\n        const updates = [];\n        for (let k = 0; k < accs.length; k++) {\n          const d = accs[k];\n          const completedNow = !d.finalized && (isLastPage || nextUntil < d.start);\n          if (d.touched || completedNow) {\n            d.touched = false;\n            if (completedNow) d.finalized = true;\n            if (d.total === 0) {\n              updates.push({ start: d.start, total: 0, empty: true, completed: completedNow });\n            } else {\n              updates.push({\n                start: d.start,\n                human5m: Array.from(d.human5m),\n                agent5m: Array.from(d.agent5m),\n                total: d.total,\n                humans: [...d.humans],\n                agents: [...d.agents],\n                completed: completedNow,\n              });\n            }\n          }\n        }\n\n        emit({\n          type: \"aggregatePage\",\n          id: queryId,\n          cursorSec,\n          eventsFetched: fresh,\n          days: updates,\n        });\n\n        if (isLastPage || nextUntil < subStart) break;\n        seen = pageIds;\n        until = nextUntil;\n      }\n    } finally {\n      cancelCurrentPage = null;\n      if (queryId) this.activeQueries.delete(queryId);\n    }\n  }\n\n  emitDirectory(entries, replace = false) {\n    if (!Array.isArray(entries)) return;\n    if (!entries.length) {\n      if (replace) emit({ type: \"channelDirectory\", replace: true, channels: [] });\n      return;\n    }\n    for (let i = 0; i < entries.length; i += DIR_EMIT_CHUNK) {\n      emit({\n        type: \"channelDirectory\",\n        replace: replace && i === 0,\n        channels: entries.slice(i, i + DIR_EMIT_CHUNK),\n      });\n    }\n  }\n\n  async afterAuth() {\n    const seeded = this.loadCachedDirectory();\n    if (seeded && this.channels.size > 0) {\n      // Subscribe immediately from local channel cache (<100ms), then refresh incrementally\n      // (or full refresh once if migrating a legacy ID-only cache without metadata).\n      this.goLive();\n      this.setStatus(\"live\");\n      try {\n        await this.loadDirectory(this.hasCachedMeta ? Math.max(0, this.channelsLastSync - 60) : 0);\n      } catch {}\n      if (this.status === \"live\") this.setStatus(\"live\");\n      return;\n    }\n    try {\n      await this.loadDirectory(0);\n    } catch {}\n    if (this.status !== \"live\") return;\n    this.goLive();\n    this.setStatus(\"live\");\n  }\n\n  loadCachedDirectory() {\n    const scopeKey = this.directoryScopeKey();\n    if (!scopeKey || !fs.existsSync(CHANNELS_CACHE_PATH)) return false;\n    try {\n      const raw = JSON.parse(fs.readFileSync(CHANNELS_CACHE_PATH, \"utf8\"));\n      const entry = raw?.byScope?.[scopeKey];\n      if (!entry || !Array.isArray(entry.channels) || !entry.channels.length) return false;\n      for (const id of entry.channels) {\n        if (typeof id === \"string\" && id) this.channels.add(id);\n      }\n      this.hasCachedMeta = false;\n      if (Array.isArray(entry.meta) && entry.meta.length > 0) {\n        for (const m of entry.meta) {\n          if (m && typeof m.id === \"string\" && m.id) {\n            this.channels.add(m.id);\n            this.channelMeta.set(m.id, m);\n          }\n        }\n        this.hasCachedMeta = this.channelMeta.size > 0;\n        if (this.hasCachedMeta) {\n          this.emitDirectory([...this.channelMeta.values()], true);\n        }\n      }\n      this.channelsLastSync = typeof entry.syncedAt === \"number\" ? entry.syncedAt : 0;\n      return true;\n    } catch {\n      return false;\n    }\n  }\n\n  saveCachedDirectory() {\n    const scopeKey = this.directoryScopeKey();\n    if (!scopeKey || !this.channels.size) return;\n    try {\n      let existing = { byScope: {} };\n      if (fs.existsSync(CHANNELS_CACHE_PATH)) {\n        try {\n          const parsed = JSON.parse(fs.readFileSync(CHANNELS_CACHE_PATH, \"utf8\"));\n          if (parsed && typeof parsed === \"object\" && parsed.byScope && typeof parsed.byScope === \"object\") {\n            existing = { byScope: parsed.byScope };\n          }\n        } catch {}\n      }\n      existing.byScope[scopeKey] = {\n        syncedAt: this.channelsLastSync || nowSec(),\n        channels: [...this.channels],\n        meta: [...this.channelMeta.values()],\n      };\n      fs.mkdirSync(STORE_DIR, { recursive: true, mode: 0o700 });\n      fs.writeFileSync(CHANNELS_CACHE_PATH, JSON.stringify(existing), { mode: 0o600 });\n    } catch {}\n  }\n\n  clearDirectoryCache() {\n    this.channelsLastSync = 0;\n    this.hasCachedMeta = false;\n    this.channelMeta.clear();\n    try {\n      fs.rmSync(CHANNELS_CACHE_PATH, { force: true });\n    } catch {}\n  }\n\n  ingestChannel(ev) {\n    const meta = extractChannelMeta(ev);\n    if (!meta) return { isNew: false, metaChanged: false, id: null, meta: null };\n    const isNew = !this.channels.has(meta.id);\n    if (isNew) this.channels.add(meta.id);\n    const prev = this.channelMeta.get(meta.id);\n    const merged = prev ? { ...prev, ...meta } : meta;\n    const metaChanged = !sameChannelMeta(prev, merged);\n    if (metaChanged) this.channelMeta.set(meta.id, merged);\n    return { isNew, metaChanged, id: meta.id, meta: merged };\n  }\n\n  async loadDirectory(sinceSec = 0) {\n    let until;\n    let maxCreated = this.channelsLastSync;\n    const newlyAdded = [];\n    const updatedMeta = [];\n    for (let page = 0; page < 50; page++) {\n      if (this.status !== \"live\") return;\n      const filter = { kinds: [39000], limit: PAGE };\n      if (sinceSec > 0) filter.since = sinceSec;\n      if (until !== undefined) filter.until = until;\n      let evs = await this.query(filter, { max: PAGE, timeoutMs: 20_000 });\n      for (let retry = 0; page === 0 && sinceSec === 0 && evs.length === 0 && retry < 2; retry++) {\n        evs = await this.query({ kinds: [39000], limit: PAGE }, { max: PAGE, timeoutMs: 12_000 });\n      }\n      for (const e of evs) {\n        if (e.created_at > maxCreated) maxCreated = e.created_at;\n        const res = this.ingestChannel(e);\n        if (res.isNew && res.id) newlyAdded.push(res.id);\n        if (res.metaChanged && res.meta) updatedMeta.push(res.meta);\n      }\n      if (evs.length < PAGE) break;\n      const oldest = Math.min(...evs.map((e) => e.created_at));\n      until = oldest === until ? oldest - 1 : oldest;\n    }\n    this.channelsLastSync = Math.max(maxCreated, nowSec());\n    this.hasCachedMeta = this.channelMeta.size > 0;\n    this.saveCachedDirectory();\n    if (updatedMeta.length > 0 && this.status === \"live\") {\n      this.emitDirectory(sinceSec === 0 ? [...this.channelMeta.values()] : updatedMeta, sinceSec === 0);\n    }\n    if (sinceSec > 0 && newlyAdded.length > 0 && this.status === \"live\") {\n      const onEvent = (e) => this.onLive(e);\n      const since = nowSec();\n      for (let i = 0; i < newlyAdded.length; i += H_PER_SUB) {\n        this.subscribe(\"live-ch\", [{ kinds: LIVE_CHANNEL_KINDS, \"#h\": newlyAdded.slice(i, i + H_PER_SUB), since }], { onEvent });\n      }\n    }\n  }\n\n  goLive() {\n    const since = nowSec();\n    const ids = [...this.channels];\n    const onEvent = (e) => this.onLive(e);\n    for (let i = 0; i < ids.length; i += H_PER_SUB) {\n      this.subscribe(\"live-ch\", [{ kinds: LIVE_CHANNEL_KINDS, \"#h\": ids.slice(i, i + H_PER_SUB), since }], { onEvent });\n    }\n    this.subscribe(\"live-global\", [{ kinds: LIVE_GLOBAL_KINDS, since }], { onEvent });\n    if (this.pubkey) {\n      // Kindless #p=[self] subscription with limit: 0 (no historical pull, no `since` cutoff)\n      // catches every live P-gated event addressed to you — including NIP-59 kind:1059 gift wraps\n      // whose created_at timestamps are intentionally fuzzed in the past, plus observer frames\n      // (24200), turn metrics (44200), membership notices (44100/44101), DM visibility (30622),\n      // agent engrams (30174), and any future #p-addressed kind.\n      this.subscribe(\"live-me-p\", [{ \"#p\": [this.pubkey], limit: 0 }], { onEvent });\n      // Author-only & private self-authored kinds (reminders, push leases, private agents, engrams).\n      this.subscribe(\"live-me-author\", [{ kinds: LIVE_AUTHOR_ONLY_KINDS, authors: [this.pubkey], limit: 0 }], { onEvent });\n    }\n  }\n\n  onLive(e) {\n    if (this.seen.has(e.id)) return;\n    this.seen.add(e.id);\n    if (this.seen.size > 50_000) {\n      const oldest = this.seen.values().next().value;\n      if (oldest !== undefined) this.seen.delete(oldest);\n    }\n    if (e.kind === 39000) {\n      const res = this.ingestChannel(e);\n      if (res.isNew && res.id) {\n        this.subscribe(\"live-ch\", [{ kinds: LIVE_CHANNEL_KINDS, \"#h\": [res.id], since: nowSec() }], {\n          onEvent: (ev) => this.onLive(ev),\n        });\n      }\n      if (res.metaChanged && res.meta) {\n        this.emitDirectory([res.meta], false);\n      }\n    }\n    this.liveQueue.push(trimEventForIpc(e));\n    if (this.liveQueue.length >= 200) {\n      this.flushLive();\n    } else if (!this.flushTimer) {\n      this.flushTimer = setTimeout(() => this.flushLive(), 60);\n    }\n  }\n\n  flushLive() {\n    if (this.flushTimer) {\n      clearTimeout(this.flushTimer);\n      this.flushTimer = null;\n    }\n    if (!this.liveQueue.length) return;\n    const batch = this.liveQueue.splice(0, this.liveQueue.length);\n    emit({ type: \"events\", events: batch });\n  }\n}\n\nconst firehose = new Firehose();\n\nonCommand(async (msg) => {\n  if (!msg || typeof msg !== \"object\") return;\n  if (msg.cmd === \"start\") {\n    await firehose.start(msg.relay, msg.viewer);\n  } else if (msg.cmd === \"pair\") {\n    await firehose.pair(msg.relay);\n  } else if (msg.cmd === \"unpair\") {\n    firehose.unpair();\n  } else if (msg.cmd === \"clearCache\") {\n    firehose.clearDirectoryCache();\n    emit({ type: \"cacheCleared\" });\n  } else if (msg.cmd === \"setBotPubkeys\") {\n    firehose.setBotPubkeys(msg.pubkeys);\n  } else if (msg.cmd === \"cancelQuery\" && typeof msg.id === \"string\") {\n    firehose.cancelQuery(msg.id);\n  } else if (msg.cmd === \"query\") {\n    const id = msg.id;\n    try {\n      if (msg.stream === true) {\n        await firehose.query(msg.filter || {}, {\n          max: msg.max,\n          timeoutMs: msg.timeoutMs,\n          queryId: id,\n          projection: msg.projection,\n          onPage: (events) => emit({ type: \"queryPage\", id, events }),\n        });\n        emit({ type: \"queryDone\", id });\n      } else {\n        const events = await firehose.query(msg.filter || {}, {\n          max: msg.max,\n          timeoutMs: msg.timeoutMs,\n          queryId: id,\n          projection: msg.projection,\n        });\n        emit({ type: \"queryResult\", id, events });\n      }\n    } catch (e) {\n      emit({ type: \"queryError\", id, error: e instanceof Error ? e.message : String(e) });\n    }\n  } else if (msg.cmd === \"aggregateDays\") {\n    const id = msg.id;\n    try {\n      await firehose.aggregateDays({\n        queryId: id,\n        days: msg.days,\n        salt: typeof msg.salt === \"string\" ? msg.salt : \"\",\n        botPubkeys: Array.isArray(msg.botPubkeys) ? msg.botPubkeys : null,\n        timeoutMs: typeof msg.timeoutMs === \"number\" ? msg.timeoutMs : 15_000,\n      });\n      emit({ type: \"aggregateDone\", id });\n    } catch (e) {\n      emit({ type: \"aggregateError\", id, error: e instanceof Error ? e.message : String(e) });\n    }\n  }\n});\n\n// Wait for the host to send `{ cmd: \"start\", relay }` with the active community's relay URL.\n";
 // src/firehose-client.ts
 var FIREHOSE_READY_MIN_EVENTS = 25;
 var INITIAL_STATE = {
@@ -30,8 +30,33 @@ var lastSentScope = null;
 var activeRunId = 0;
 var spawnPromise = null;
 var querySeq = 0;
+var lastBotPubkeysKey = null;
 var cacheClearedWaiters = /* @__PURE__ */ new Set();
+var firehoseDirectory = /* @__PURE__ */ new Map();
+var directoryListeners = /* @__PURE__ */ new Set();
+function notifyDirectoryListeners() {
+	directoryListeners.forEach((cb) => {
+		try {
+			cb();
+		} catch {}
+	});
+}
+function clearFirehoseDirectory() {
+	if (firehoseDirectory.size === 0) return;
+	firehoseDirectory.clear();
+	notifyDirectoryListeners();
+}
+function getFirehoseChannelMeta(channelId) {
+	return firehoseDirectory.get(channelId);
+}
+function subscribeFirehoseDirectory(cb) {
+	directoryListeners.add(cb);
+	return () => {
+		directoryListeners.delete(cb);
+	};
+}
 var pendingQueries = /* @__PURE__ */ new Map();
+var pendingAggregations = /* @__PURE__ */ new Map();
 function setState(patch) {
 	const next = {
 		...state,
@@ -78,6 +103,12 @@ function rejectAllPending(reason) {
 		p.reject(new Error(reason));
 	}
 	pendingQueries.clear();
+	for (const [, a] of pendingAggregations) {
+		clearTimeout(a.timer);
+		a.reject(new Error(reason));
+	}
+	pendingAggregations.clear();
+	lastBotPubkeysKey = null;
 }
 function sendCmd(obj) {
 	if (!proc) return Promise.reject(/* @__PURE__ */ new Error("Firehose process is not running"));
@@ -89,6 +120,8 @@ function setFirehoseRelay(relayUrl, viewerPubkey) {
 	const scopeKey = `${relayUrl}::${viewer ?? ""}`;
 	if (scopeKey === lastSentScope) return;
 	lastSentScope = scopeKey;
+	lastBotPubkeysKey = null;
+	clearFirehoseDirectory();
 	sendCmd(viewer ? {
 		cmd: "start",
 		relay: relayUrl,
@@ -114,10 +147,12 @@ async function pairFirehose(relayUrl) {
 	} : { cmd: "pair" });
 }
 async function unpairFirehose() {
+	clearFirehoseDirectory();
 	if (!proc) return;
 	await sendCmd({ cmd: "unpair" });
 }
 async function clearFirehoseCache$1(hostOverride) {
+	clearFirehoseDirectory();
 	if (proc) {
 		await new Promise((resolve) => {
 			let done = false;
@@ -184,9 +219,10 @@ function firehoseQuery(filter, opts) {
 	const id = `fh-${++querySeq}`;
 	const timeoutMs = opts?.timeoutMs ?? 25e3;
 	const effectiveMax = opts?.max ?? filter.limit ?? 1e3;
+	const stream = effectiveMax > 1e3 || Boolean(opts?.onPage);
 	const pageSize = Math.max(1, Math.min(1e3, filter.limit ?? 1e3));
 	const estPages = Math.max(1, Math.ceil(effectiveMax / pageSize));
-	const ipcTimeoutMs = Math.min(12e4, timeoutMs * Math.min(4, estPages) + 4e3);
+	const ipcTimeoutMs = stream ? Math.min(12e4, timeoutMs + 6e3) : Math.min(12e4, timeoutMs * Math.min(4, estPages) + 4e3);
 	return new Promise((resolve, reject) => {
 		const onAbort = () => {
 			const entry = pendingQueries.get(id);
@@ -204,7 +240,7 @@ function firehoseQuery(filter, opts) {
 			return;
 		}
 		opts?.signal?.addEventListener("abort", onAbort, { once: true });
-		const timer = setTimeout(() => {
+		const makeTimer = () => setTimeout(() => {
 			opts?.signal?.removeEventListener("abort", onAbort);
 			pendingQueries.delete(id);
 			sendCmd({
@@ -213,7 +249,7 @@ function firehoseQuery(filter, opts) {
 			}).catch(() => {});
 			reject(/* @__PURE__ */ new Error("Firehose query timed out"));
 		}, ipcTimeoutMs);
-		pendingQueries.set(id, {
+		const entry = {
 			resolve: (events) => {
 				opts?.signal?.removeEventListener("abort", onAbort);
 				resolve(events);
@@ -222,20 +258,106 @@ function firehoseQuery(filter, opts) {
 				opts?.signal?.removeEventListener("abort", onAbort);
 				reject(err);
 			},
-			timer
-		});
-		sendCmd({
+			timer: makeTimer(),
+			resetTimer: () => {
+				clearTimeout(entry.timer);
+				entry.timer = makeTimer();
+			},
+			collected: [],
+			onPage: opts?.onPage
+		};
+		pendingQueries.set(id, entry);
+		const cmd = {
 			cmd: "query",
 			id,
 			filter,
 			max: effectiveMax,
 			timeoutMs
-		}).catch((err) => {
-			const entry = pendingQueries.get(id);
-			if (!entry) return;
-			clearTimeout(entry.timer);
+		};
+		if (stream) cmd.stream = true;
+		if (opts?.projection) cmd.projection = opts.projection;
+		sendCmd(cmd).catch((err) => {
+			const cur = pendingQueries.get(id);
+			if (!cur) return;
+			clearTimeout(cur.timer);
 			pendingQueries.delete(id);
 			opts?.signal?.removeEventListener("abort", onAbort);
+			reject(err instanceof Error ? err : new Error(String(err)));
+		});
+	});
+}
+async function firehoseAggregateDays(opts) {
+	if (!isFirehoseLive() || !proc) throw new Error("Firehose is not live");
+	if (!opts.days.length) return;
+	if (opts.signal?.aborted) throw new Error("Aborted");
+	if (opts.botPubkeys) {
+		const key = `${opts.botPubkeys.length}:${opts.botPubkeys[0] ?? ""}:${opts.botPubkeys[opts.botPubkeys.length - 1] ?? ""}`;
+		if (key !== lastBotPubkeysKey) {
+			lastBotPubkeysKey = key;
+			await sendCmd({
+				cmd: "setBotPubkeys",
+				pubkeys: opts.botPubkeys
+			});
+		}
+	}
+	const id = `agg-${++querySeq}`;
+	const timeoutMs = opts.timeoutMs ?? 15e3;
+	const ipcTimeoutMs = Math.min(12e4, timeoutMs + 6e3);
+	await new Promise((resolve, reject) => {
+		const onAbort = () => {
+			const entry = pendingAggregations.get(id);
+			if (!entry) return;
+			clearTimeout(entry.timer);
+			pendingAggregations.delete(id);
+			sendCmd({
+				cmd: "cancelQuery",
+				id
+			}).catch(() => {});
+			reject(/* @__PURE__ */ new Error("Aborted"));
+		};
+		if (opts.signal?.aborted) {
+			reject(/* @__PURE__ */ new Error("Aborted"));
+			return;
+		}
+		opts.signal?.addEventListener("abort", onAbort, { once: true });
+		const makeTimer = () => setTimeout(() => {
+			opts.signal?.removeEventListener("abort", onAbort);
+			pendingAggregations.delete(id);
+			sendCmd({
+				cmd: "cancelQuery",
+				id
+			}).catch(() => {});
+			reject(/* @__PURE__ */ new Error("Firehose query timed out"));
+		}, ipcTimeoutMs);
+		const entry = {
+			resolve: () => {
+				opts.signal?.removeEventListener("abort", onAbort);
+				resolve();
+			},
+			reject: (err) => {
+				opts.signal?.removeEventListener("abort", onAbort);
+				reject(err);
+			},
+			timer: makeTimer(),
+			resetTimer: () => {
+				clearTimeout(entry.timer);
+				entry.timer = makeTimer();
+			},
+			onPage: opts.onPage
+		};
+		pendingAggregations.set(id, entry);
+		sendCmd({
+			cmd: "aggregateDays",
+			id,
+			days: opts.days,
+			salt: opts.salt,
+			timeoutMs
+		}).catch((err) => {
+			const cur = pendingAggregations.get(id);
+			if (!cur) return;
+			clearTimeout(cur.timer);
+			pendingAggregations.delete(id);
+			opts.signal?.removeEventListener("abort", onAbort);
 			reject(err instanceof Error ? err : new Error(String(err)));
 		});
 	});
@@ -284,13 +406,50 @@ function spawnFirehoseProcess(runId, opts) {
 				if (patch.firstEventAt !== void 0 || patch.readyAt !== void 0) setState(patch);
 			}
 			onEvents(evs);
-		} else if (msg.type === "cacheCleared") for (const cb of [...cacheClearedWaiters]) cb();
-		else if (msg.type === "queryResult" && typeof msg.id === "string") {
+		} else if (msg.type === "channelDirectory" && Array.isArray(msg.channels)) {
+			if (msg.replace === true) firehoseDirectory.clear();
+			let changed = msg.replace === true;
+			for (const raw of msg.channels) {
+				if (!raw || typeof raw.id !== "string" || !raw.id) continue;
+				firehoseDirectory.set(raw.id, raw);
+				changed = true;
+			}
+			if (changed) notifyDirectoryListeners();
+		} else if (msg.type === "cacheCleared") {
+			clearFirehoseDirectory();
+			for (const cb of [...cacheClearedWaiters]) cb();
+		} else if (msg.type === "queryPage" && typeof msg.id === "string") {
+			const p = pendingQueries.get(msg.id);
+			if (p) {
+				p.resetTimer();
+				const pageEvents = Array.isArray(msg.events) ? msg.events : [];
+				if (pageEvents.length > 0) {
+					if (p.onPage) try {
+						p.onPage(pageEvents);
+					} catch {}
+					else for (let i = 0; i < pageEvents.length; i++) p.collected.push(pageEvents[i]);
+				}
+			}
+		} else if (msg.type === "queryDone" && typeof msg.id === "string") {
 			const p = pendingQueries.get(msg.id);
 			if (p) {
 				clearTimeout(p.timer);
 				pendingQueries.delete(msg.id);
-				p.resolve(Array.isArray(msg.events) ? msg.events : []);
+				if (!p.onPage && p.collected.length > 1) p.collected.sort((a, b) => b.created_at - a.created_at);
+				p.resolve(p.collected);
+			}
+		} else if (msg.type === "queryResult" && typeof msg.id === "string") {
+			const p = pendingQueries.get(msg.id);
+			if (p) {
+				clearTimeout(p.timer);
+				pendingQueries.delete(msg.id);
+				const evs = Array.isArray(msg.events) ? msg.events : [];
+				if (p.onPage && evs.length > 0) {
+					try {
+						p.onPage(evs);
+					} catch {}
+					p.resolve([]);
+				} else p.resolve(evs);
 			}
 		} else if (msg.type === "queryError" && typeof msg.id === "string") {
 			const p = pendingQueries.get(msg.id);
@@ -298,6 +457,32 @@ function spawnFirehoseProcess(runId, opts) {
 				clearTimeout(p.timer);
 				pendingQueries.delete(msg.id);
 				p.reject(new Error(typeof msg.error === "string" ? msg.error : "Firehose query failed"));
+			}
+		} else if (msg.type === "aggregatePage" && typeof msg.id === "string") {
+			const a = pendingAggregations.get(msg.id);
+			if (a) {
+				a.resetTimer();
+				try {
+					a.onPage({
+						cursorSec: typeof msg.cursorSec === "number" ? msg.cursorSec : 0,
+						eventsFetched: typeof msg.eventsFetched === "number" ? msg.eventsFetched : 0,
+						days: Array.isArray(msg.days) ? msg.days : []
+					});
+				} catch {}
+			}
+		} else if (msg.type === "aggregateDone" && typeof msg.id === "string") {
+			const a = pendingAggregations.get(msg.id);
+			if (a) {
+				clearTimeout(a.timer);
+				pendingAggregations.delete(msg.id);
+				a.resolve();
+			}
+		} else if (msg.type === "aggregateError" && typeof msg.id === "string") {
+			const a = pendingAggregations.get(msg.id);
+			if (a) {
+				clearTimeout(a.timer);
+				pendingAggregations.delete(msg.id);
+				a.reject(new Error(typeof msg.error === "string" ? msg.error : "Firehose aggregation failed"));
 			}
 		}
 	};
@@ -427,6 +612,7 @@ function startFirehose(host, onEvents, getRelayUrl, getViewerPubkey) {
 		lastSentScope = null;
 		firehoseLiveEvents = 0;
 		firehosePresenceSeen = false;
+		clearFirehoseDirectory();
 		rejectAllPending("Firehose stopped");
 		for (const cb of [...cacheClearedWaiters]) cb();
 		const active = proc;
@@ -762,6 +948,19 @@ function createBotClassifier() {
 		return bot;
 	};
 }
+/**
+* Return all pubkeys currently classified as agents/bots from the cached profiles snapshot
+* (used to sync bot classification into the Node firehose worker for worker-side aggregation).
+*/
+function getKnownBotPubkeys() {
+	const session = relayRef?.snapshot().session;
+	if (!session) return [];
+	const profilesMap = session.profiles.snapshot();
+	const ownerFn = session.profiles.owner;
+	const out = [];
+	for (const [pk, profile] of profilesMap.entries()) if (ownerFn?.(pk) || profile && (profile.bot || profile.isAgent || profile.ownerPubkey)) out.push(pk);
+	return out;
+}
 function getProfileSummary(pubkey) {
 	const session = relayRef?.snapshot().session;
 	const short = pubkey.slice(0, 8);
@@ -843,35 +1042,50 @@ function lookupChannelFromList(channelsApi, channelId) {
 }
 function getChannelName(channelId) {
 	const channelsApi = (relayRef?.snapshot().session)?.channels;
-	if (!channelsApi) return void 0;
-	const direct = channelsApi.get?.(channelId);
-	if (direct?.name) return direct.name;
-	return lookupChannelFromList(channelsApi, channelId)?.name;
+	if (channelsApi) {
+		const direct = channelsApi.get?.(channelId);
+		if (direct?.name) return direct.name;
+		const fromList = lookupChannelFromList(channelsApi, channelId)?.name;
+		if (fromList) return fromList;
+	}
+	return getFirehoseChannelMeta(channelId)?.name;
 }
 function getChannelMeta(channelId) {
 	const channelsApi = (relayRef?.snapshot().session)?.channels;
-	if (!channelsApi) return void 0;
-	const raw = channelsApi.get?.(channelId) ?? lookupChannelFromList(channelsApi, channelId);
-	if (!raw) return void 0;
-	const memberCount = raw.members?.length ?? raw.participants?.length;
-	const visibility = raw.visibility ?? (raw.private ? "private" : void 0);
+	const raw = channelsApi ? channelsApi.get?.(channelId) ?? lookupChannelFromList(channelsApi, channelId) : void 0;
+	const fh = getFirehoseChannelMeta(channelId);
+	if (!raw && !fh) return void 0;
+	if (!raw && fh) return {
+		id: fh.id,
+		name: fh.name || fh.id.slice(0, 8),
+		channelType: fh.channelType,
+		visibility: fh.visibility,
+		archived: fh.archived
+	};
+	const r = raw;
+	const memberCount = r.members?.length ?? r.participants?.length;
+	const visibility = r.visibility ?? (r.private ? "private" : fh?.visibility);
 	return {
-		id: raw.id,
-		name: raw.name || raw.id.slice(0, 8),
-		channelType: raw.channelType,
+		id: r.id,
+		name: r.name || fh?.name || r.id.slice(0, 8),
+		channelType: r.channelType ?? fh?.channelType,
 		visibility,
-		description: raw.description,
+		description: r.description,
 		memberCount,
-		archived: raw.archived,
-		huddle: raw.huddle,
-		ttlSeconds: raw.ttlSeconds,
-		labels: raw.labels
+		archived: r.archived ?? fh?.archived,
+		huddle: r.huddle,
+		ttlSeconds: r.ttlSeconds,
+		labels: r.labels
 	};
 }
 function subscribeChannels(cb) {
 	const session = relayRef?.snapshot().session;
-	if (!session?.channels?.subscribeList) return () => {};
-	return session.channels.subscribeList(cb);
+	const offSession = session?.channels?.subscribeList ? session.channels.subscribeList(cb) : null;
+	const offFh = subscribeFirehoseDirectory(cb);
+	return () => {
+		offSession?.();
+		offFh();
+	};
 }
 function getTypingSnapshot() {
 	const session = relayRef?.snapshot().session;
@@ -899,7 +1113,8 @@ async function queryEvents(filter, opts) {
 		}, {
 			max: fhMax,
 			timeoutMs: opts?.timeoutMs ?? 25e3,
-			signal
+			signal,
+			projection: opts?.projection
 		});
 		lastQueryError = null;
 		return events;
@@ -955,7 +1170,8 @@ async function queryEventsPaged(filter, opts) {
 		}, {
 			max: maxEvents,
 			timeoutMs: opts?.timeoutMs ?? 6e4,
-			signal: opts?.signal
+			signal: opts?.signal,
+			projection: opts?.projection
 		})];
 	} catch (err) {
 		if (opts?.signal?.aborted || bridgeController?.signal.aborted) throw err;
@@ -2032,9 +2248,78 @@ var History = class {
 				}
 				for (const rangeDays of subRanges) {
 					if (isStale() || abortedTooManyFailures) return;
-					const subStart = rangeDays[rangeDays.length - 1].start;
-					const subEnd = rangeDays[0].end;
-					const accs = rangeDays.map((day) => ({
+					let fallbackDays = rangeDays;
+					if (isFirehoseLive()) {
+						const subStart = rangeDays[rangeDays.length - 1].start;
+						const dayByStart = /* @__PURE__ */ new Map();
+						for (const d of rangeDays) dayByStart.set(d.start, d);
+						const completedStarts = /* @__PURE__ */ new Set();
+						try {
+							await firehoseAggregateDays({
+								days: rangeDays.map((d) => ({
+									start: d.start,
+									end: d.end
+								})),
+								salt: s,
+								botPubkeys: getKnownBotPubkeys(),
+								timeoutMs: PAGE_TIMEOUT_MS,
+								signal,
+								onPage: (page) => {
+									if (isStale()) return;
+									consecutiveFailed = 0;
+									p.error = null;
+									p.eventsFetched = (p.eventsFetched ?? 0) + page.eventsFetched;
+									for (const u of page.days) {
+										const wantDay = dayByStart.get(u.start);
+										if (!wantDay || completedStarts.has(u.start)) continue;
+										const human5m = u.empty || !u.human5m ? /* @__PURE__ */ new Uint16Array(288) : Uint16Array.from(u.human5m);
+										const agent5m = u.empty || !u.agent5m ? /* @__PURE__ */ new Uint16Array(288) : Uint16Array.from(u.agent5m);
+										const row = {
+											start: u.start,
+											human: downsample5mTo15m(human5m),
+											agent: downsample5mTo15m(agent5m),
+											human5m,
+											agent5m,
+											total: u.total,
+											humans: u.humans ? [...u.humans] : [],
+											agents: u.agents ? [...u.agents] : []
+										};
+										if (u.completed) {
+											completedStarts.add(u.start);
+											recordCompletedDay(wantDay, row);
+										} else this.days.set(u.start, row);
+									}
+									chunk.cursorSec = Math.max(subStart, Math.min(chunk.cursorSec, page.cursorSec));
+									p.frontierSec = computeFrontierSec();
+									maybeSave();
+									this.scheduleEmit();
+								}
+							});
+							if (isStale()) return;
+							for (const d of rangeDays) if (!completedStarts.has(d.start)) {
+								const empty5m = /* @__PURE__ */ new Uint16Array(288);
+								recordCompletedDay(d, {
+									start: d.start,
+									human: /* @__PURE__ */ new Uint16Array(96),
+									agent: /* @__PURE__ */ new Uint16Array(96),
+									human5m: empty5m,
+									agent5m: /* @__PURE__ */ new Uint16Array(288),
+									total: 0,
+									humans: [],
+									agents: []
+								});
+							}
+							continue;
+						} catch (err) {
+							if (isStale()) return;
+							p.error = err instanceof Error ? err.message : String(err);
+							fallbackDays = rangeDays.filter((d) => !completedStarts.has(d.start));
+							if (!fallbackDays.length) continue;
+						}
+					}
+					const subStart = fallbackDays[fallbackDays.length - 1].start;
+					const subEnd = fallbackDays[0].end;
+					const accs = fallbackDays.map((day) => ({
 						start: day.start,
 						end: day.end,
 						settled: day.settled,
@@ -3261,7 +3546,12 @@ async function load() {
 		}, {
 			maxEvents: 2e4,
 			timeoutMs: 12e4,
-			signal: ctrl.signal
+			signal: ctrl.signal,
+			projection: {
+				stripContent: true,
+				stripSig: true,
+				keepTags: ["d", "p"]
+			}
 		});
 		if (epoch !== loadEpoch || ctrl.signal.aborted) return;
 		const lists = [];
@@ -22268,7 +22558,21 @@ function TraceVignette({ observer = relayObserver, channelId, channelName, focus
 				limit: batch.length
 			}, {
 				timeoutMs: 1e4,
-				signal
+				signal,
+				projection: {
+					stripContent: true,
+					stripSig: true,
+					keepTags: [
+						"d",
+						"name",
+						"channel_type",
+						"type",
+						"private",
+						"public",
+						"archived",
+						"about"
+					]
+				}
 			}).catch(() => []);
 			if (!signal?.aborted && meta.length) ingestEvents(meta, false);
 		}

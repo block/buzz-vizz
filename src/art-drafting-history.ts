@@ -4,7 +4,9 @@
 import {
   createBotClassifier,
   FIREHOSE_READ_LIMIT,
+  firehoseAggregateDays,
   getCurrentCommunityScopeKey,
+  getKnownBotPubkeys,
   getRelayState,
   isAgentEvent,
   isFirehoseLive,
@@ -880,9 +882,86 @@ class History {
 
         for (const rangeDays of subRanges) {
           if (isStale() || abortedTooManyFailures) return;
-          const subStart = rangeDays[rangeDays.length - 1].start;
-          const subEnd = rangeDays[0].end;
-          const accs: DayAcc[] = rangeDays.map((day) => ({
+          let fallbackDays: WantDay[] = rangeDays;
+
+          // Fast path: aggregate kind:9 directly inside the Node firehose worker so only ~2 KB
+          // day-bucket snapshots cross stdout IPC instead of megabytes of raw event JSON.
+          if (isFirehoseLive()) {
+            const subStart = rangeDays[rangeDays.length - 1].start;
+            const dayByStart = new Map<number, WantDay>();
+            for (const d of rangeDays) dayByStart.set(d.start, d);
+            const completedStarts = new Set<number>();
+            try {
+              await firehoseAggregateDays({
+                days: rangeDays.map((d) => ({ start: d.start, end: d.end })),
+                salt: s,
+                botPubkeys: getKnownBotPubkeys(),
+                timeoutMs: PAGE_TIMEOUT_MS,
+                signal,
+                onPage: (page) => {
+                  if (isStale()) return;
+                  consecutiveFailed = 0;
+                  p.error = null;
+                  p.eventsFetched = (p.eventsFetched ?? 0) + page.eventsFetched;
+                  for (const u of page.days) {
+                    const wantDay = dayByStart.get(u.start);
+                    if (!wantDay || completedStarts.has(u.start)) continue;
+                    const human5m =
+                      u.empty || !u.human5m ? new Uint16Array(FINE_SLOTS) : Uint16Array.from(u.human5m);
+                    const agent5m =
+                      u.empty || !u.agent5m ? new Uint16Array(FINE_SLOTS) : Uint16Array.from(u.agent5m);
+                    const row: DayRow = {
+                      start: u.start,
+                      human: downsample5mTo15m(human5m),
+                      agent: downsample5mTo15m(agent5m),
+                      human5m,
+                      agent5m,
+                      total: u.total,
+                      humans: u.humans ? [...u.humans] : [],
+                      agents: u.agents ? [...u.agents] : [],
+                    };
+                    if (u.completed) {
+                      completedStarts.add(u.start);
+                      recordCompletedDay(wantDay, row);
+                    } else {
+                      this.days.set(u.start, row);
+                    }
+                  }
+                  chunk.cursorSec = Math.max(subStart, Math.min(chunk.cursorSec, page.cursorSec));
+                  p.frontierSec = computeFrontierSec();
+                  maybeSave();
+                  this.scheduleEmit();
+                },
+              });
+              if (isStale()) return;
+              // Ensure any unemitted day in the range (e.g. if worker completed cleanly with 0 pages) is finalized.
+              for (const d of rangeDays) {
+                if (!completedStarts.has(d.start)) {
+                  const empty5m = new Uint16Array(FINE_SLOTS);
+                  recordCompletedDay(d, {
+                    start: d.start,
+                    human: new Uint16Array(SLOTS),
+                    agent: new Uint16Array(SLOTS),
+                    human5m: empty5m,
+                    agent5m: new Uint16Array(FINE_SLOTS),
+                    total: 0,
+                    humans: [],
+                    agents: [],
+                  });
+                }
+              }
+              continue;
+            } catch (err) {
+              if (isStale()) return;
+              p.error = err instanceof Error ? err.message : String(err);
+              fallbackDays = rangeDays.filter((d) => !completedStarts.has(d.start));
+              if (!fallbackDays.length) continue;
+            }
+          }
+
+          const subStart = fallbackDays[fallbackDays.length - 1].start;
+          const subEnd = fallbackDays[0].end;
+          const accs: DayAcc[] = fallbackDays.map((day) => ({
             start: day.start,
             end: day.end,
             settled: day.settled,

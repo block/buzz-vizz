@@ -5445,4 +5445,335 @@ describe("xyz.block.buzz-vizz", () => {
     expect(storeA.getSnapshot().events.size).toBe(0);
     expect(storeA.getSnapshot().status).toBe("idle");
   });
+
+  it("Batch 4: firehose-worker dedupes live kinds, persists kind:39000 metadata, streams projected queryPage, and aggregates days in Node", async () => {
+    // 1. LIVE_CHANNEL_KINDS and LIVE_GLOBAL_KINDS are strictly disjoint with full kind coverage
+    const parseConstArray = (name: string): number[] => {
+      const m = workerSource.match(new RegExp(`const ${name} = \\[([\\s\\S]*?)\\];`));
+      expect(m, `missing ${name}`).toBeTruthy();
+      const bodyNoComments = m![1].replace(/\/\/.*$/gm, "");
+      return (bodyNoComments.match(/\b\d+\b/g) ?? []).map((n: string) => Number.parseInt(n, 10));
+    };
+    const chKinds = new Set(parseConstArray("LIVE_CHANNEL_KINDS"));
+    const globalKinds = new Set(parseConstArray("LIVE_GLOBAL_KINDS"));
+    const overlap = [...chKinds].filter((k) => globalKinds.has(k));
+    expect(overlap).toEqual([]);
+    const union = new Set([...chKinds, ...globalKinds]);
+    for (const k of [5, 7, 9, 1111, 20001, 20002, 39000, 39002, 43001, 46001, 46020, 48100]) {
+      expect(union.has(k), `missing kind ${k}`).toBe(true);
+    }
+
+    // 2. Execute firehose-worker.cjs in-memory to verify channelDirectory, projection+stream, and aggregateDays
+    const files = new Map<string, string>();
+    const instanceDir = "/tmp/buzz-vizz-b4-home/.buzz-foundation/credential-providers";
+    const channelsCachePath = "/tmp/buzz-vizz-b4-home/.buzz-vizz/channels-cache.json";
+    files.set(
+      `${instanceDir}/inst-live.json`,
+      JSON.stringify({ url: "http://127.0.0.1:41244", instance: "inst-live" }),
+    );
+    const fakeFs = {
+      existsSync: (p: string) => p === instanceDir || files.has(p),
+      readFileSync: (p: string) => {
+        const val = files.get(p);
+        if (val === undefined) throw new Error("ENOENT");
+        return val;
+      },
+      writeFileSync: (p: string, data: string) => {
+        files.set(p, String(data));
+      },
+      mkdirSync: () => {},
+      rmSync: (p: string) => {
+        files.delete(p);
+      },
+      readdirSync: (p: string) => (p === instanceDir ? ["inst-live.json"] : []),
+    };
+    const fakePath = {
+      join: (...parts: string[]) => parts.join("/").replace(/\/+/g, "/"),
+      dirname: (p: string) => p.split("/").slice(0, -1).join("/") || "/",
+    };
+    const fakeOs = {
+      homedir: () => "/tmp/buzz-vizz-b4-home",
+      platform: () => "darwin",
+    };
+    const fakeRequire = (mod: string) => {
+      if (mod === "node:fs" || mod === "fs") return fakeFs;
+      if (mod === "node:path" || mod === "path") return fakePath;
+      if (mod === "node:os" || mod === "os") return fakeOs;
+      throw new Error(`Unexpected require(${mod})`);
+    };
+
+    const emitted: Array<Record<string, unknown>> = [];
+    let cmdHandler: ((msg: Record<string, unknown>) => Promise<void> | void) | undefined;
+
+    const day1Start = 1_700_000_000;
+    const day1End = day1Start + 86_400;
+    const day2Start = day1End;
+    const day2End = day2Start + 86_400;
+    const botPk = "a".repeat(64);
+    const humanPk = "b".repeat(64);
+
+    class FakeWebSocket {
+      static OPEN = 1;
+      readyState = 1;
+      listeners = new Map<string, Array<(ev: unknown) => void>>();
+      constructor() {
+        queueMicrotask(() => {
+          this.dispatch("open", {});
+          this.dispatch("message", { data: JSON.stringify(["AUTH", "ch-b4"]) });
+        });
+      }
+      addEventListener(type: string, fn: (ev: unknown) => void) {
+        const list = this.listeners.get(type) ?? [];
+        list.push(fn);
+        this.listeners.set(type, list);
+      }
+      dispatch(type: string, ev: unknown) {
+        for (const fn of this.listeners.get(type) ?? []) fn(ev);
+      }
+      send(raw: string) {
+        const frame = JSON.parse(raw) as unknown[];
+        if (frame[0] === "AUTH") {
+          const ev = frame[1] as { id: string };
+          queueMicrotask(() => {
+            this.dispatch("message", { data: JSON.stringify(["OK", ev.id, true, ""]) });
+          });
+          return;
+        }
+        if (frame[0] === "REQ") {
+          const subId = String(frame[1]);
+          const flt = (frame[2] ?? {}) as { kinds?: number[] };
+          queueMicrotask(() => {
+            if (flt.kinds?.includes(39000)) {
+              this.dispatch("message", {
+                data: JSON.stringify([
+                  "EVENT",
+                  subId,
+                  {
+                    id: "dir-1",
+                    kind: 39000,
+                    pubkey: "c".repeat(64),
+                    created_at: day2Start,
+                    content: "",
+                    tags: [
+                      ["d", "ch-alpha"],
+                      ["name", "Alpha Room"],
+                      ["public"],
+                      ["channel_type", "stream"],
+                    ],
+                  },
+                ]),
+              });
+              this.dispatch("message", { data: JSON.stringify(["EOSE", subId]) });
+            } else if (flt.kinds?.includes(39002)) {
+              this.dispatch("message", {
+                data: JSON.stringify([
+                  "EVENT",
+                  subId,
+                  {
+                    id: "mem-1",
+                    kind: 39002,
+                    pubkey: "c".repeat(64),
+                    created_at: day2Start,
+                    content: "huge-unused-payload",
+                    sig: "f".repeat(128),
+                    tags: [
+                      ["d", "ch-alpha"],
+                      ["p", humanPk],
+                      ["p", botPk],
+                      ["noise", "drop-me"],
+                    ],
+                  },
+                ]),
+              });
+              this.dispatch("message", { data: JSON.stringify(["EOSE", subId]) });
+            } else if (flt.kinds?.includes(9) && subId.startsWith("agg-")) {
+              // Day 2 has 1 human + 1 bot (via botPubkeys) + 1 auth-tagged agent; Day 1 is empty
+              this.dispatch("message", {
+                data: JSON.stringify([
+                  "EVENT",
+                  subId,
+                  {
+                    id: "m-1",
+                    kind: 9,
+                    pubkey: humanPk,
+                    created_at: day2Start + 120,
+                    content: "human hi",
+                    tags: [["h", "ch-alpha"]],
+                  },
+                ]),
+              });
+              this.dispatch("message", {
+                data: JSON.stringify([
+                  "EVENT",
+                  subId,
+                  {
+                    id: "m-2",
+                    kind: 9,
+                    pubkey: botPk,
+                    created_at: day2Start + 420,
+                    content: "bot hi",
+                    tags: [["h", "ch-alpha"]],
+                  },
+                ]),
+              });
+              this.dispatch("message", {
+                data: JSON.stringify([
+                  "EVENT",
+                  subId,
+                  {
+                    id: "m-3",
+                    kind: 9,
+                    pubkey: "d".repeat(64),
+                    created_at: day2Start + 450,
+                    content: "auth agent hi",
+                    tags: [["h", "ch-alpha"], ["auth", humanPk]],
+                  },
+                ]),
+              });
+              this.dispatch("message", { data: JSON.stringify(["EOSE", subId]) });
+            }
+          });
+        }
+      }
+      close() {
+        this.readyState = 3;
+      }
+    }
+
+    const fakeFetch = async (_url: string, init?: { body?: string }) => {
+      const req = JSON.parse(String(init?.body ?? "{}")) as { id?: string; method?: string; params?: unknown[] };
+      let result: unknown = "";
+      if (req.method === "pair") {
+        result = JSON.stringify({ token: "tok-b4", pubkey: "e".repeat(64), instance: "inst-live" });
+      } else if (req.method === "get_public_key") {
+        result = "e".repeat(64);
+      } else if (req.method === "federated_identity") {
+        result = "jwt-b4";
+      } else if (req.method === "auth_tag") {
+        result = "";
+      } else if (req.method === "sign_event") {
+        const ev = JSON.parse(String((req.params ?? [])[0] ?? "{}")) as Record<string, unknown>;
+        result = JSON.stringify({ ...ev, id: "auth-b4", pubkey: "e".repeat(64), sig: "0".repeat(128) });
+      }
+      return { ok: true, status: 200, json: async () => ({ id: req.id, result }) };
+    };
+
+    try {
+      const fn = new Function(
+        "require",
+        "process",
+        "console",
+        "Buffer",
+        "WebSocket",
+        "fetch",
+        "AbortSignal",
+        "setTimeout",
+        "clearTimeout",
+        "setInterval",
+        "clearInterval",
+        "onCommand",
+        "emit",
+        workerSource,
+      );
+      fn(
+        fakeRequire,
+        { env: {}, stderr: { write: () => true } },
+        console,
+        { byteLength: (s: string) => new TextEncoder().encode(s).byteLength },
+        FakeWebSocket,
+        fakeFetch,
+        AbortSignal,
+        setTimeout,
+        clearTimeout,
+        setInterval,
+        clearInterval,
+        (cb: (msg: Record<string, unknown>) => Promise<void> | void) => {
+          cmdHandler = cb;
+        },
+        (msg: Record<string, unknown>) => emitted.push(msg),
+      );
+      const send = (msg: Record<string, unknown>) => Promise.resolve(cmdHandler?.(msg));
+
+      // Pair -> loads kind:39000 directory, emits channelDirectory, persists meta to channels-cache.json
+      await send({ cmd: "pair", relay: "wss://relay-b4.example.org" });
+      await waitFor(() =>
+        expect(emitted.some((m) => m.type === "channelDirectory")).toBe(true),
+      );
+      const dirMsg = emitted.find((m) => m.type === "channelDirectory") as {
+        channels: Array<{ id: string; name?: string; visibility?: string; channelType?: string }>;
+      };
+      expect(dirMsg.channels).toEqual([
+        { id: "ch-alpha", name: "Alpha Room", visibility: "public", channelType: "stream" },
+      ]);
+      const cachedJson = JSON.parse(files.get(channelsCachePath) ?? "{}") as {
+        byScope?: Record<string, { meta?: Array<{ id: string; name?: string }> }>;
+      };
+      expect(cachedJson.byScope?.["wss://relay-b4.example.org::" + "e".repeat(64)]?.meta?.[0]).toMatchObject({
+        id: "ch-alpha",
+        name: "Alpha Room",
+      });
+
+      // Streamed projected query (kind 39002): emits queryPage + queryDone, strips content/sig/non-matching tags
+      await send({
+        cmd: "query",
+        id: "q-proj-1",
+        stream: true,
+        filter: { kinds: [39002], limit: 100 },
+        max: 5000,
+        projection: { stripContent: true, stripSig: true, keepTags: ["d", "p"] },
+      });
+      const pageMsg = emitted.find((m) => m.type === "queryPage" && m.id === "q-proj-1") as {
+        events: Array<{ content: string; sig?: string; tags: string[][] }>;
+      };
+      expect(pageMsg).toBeDefined();
+      expect(pageMsg.events).toHaveLength(1);
+      expect(pageMsg.events[0].content).toBe("");
+      expect(pageMsg.events[0].sig).toBeUndefined();
+      expect(pageMsg.events[0].tags).toEqual([
+        ["d", "ch-alpha"],
+        ["p", humanPk],
+        ["p", botPk],
+      ]);
+      expect(emitted.some((m) => m.type === "queryDone" && m.id === "q-proj-1")).toBe(true);
+
+      // Worker-side aggregateDays: classifies human vs botPubkeys vs auth-tag in Node and compresses empty day
+      await send({ cmd: "setBotPubkeys", pubkeys: [botPk] });
+      await send({
+        cmd: "aggregateDays",
+        id: "agg-1",
+        salt: "test-salt",
+        days: [
+          { start: day2Start, end: day2End },
+          { start: day1Start, end: day1End },
+        ],
+      });
+      const aggPage = emitted.find((m) => m.type === "aggregatePage" && m.id === "agg-1") as {
+        eventsFetched: number;
+        days: Array<{
+          start: number;
+          total: number;
+          empty?: boolean;
+          human5m?: number[];
+          agent5m?: number[];
+          humans?: number[];
+          agents?: number[];
+          completed: boolean;
+        }>;
+      };
+      expect(aggPage).toBeDefined();
+      expect(aggPage.eventsFetched).toBe(3);
+      const d2 = aggPage.days.find((d) => d.start === day2Start)!;
+      const d1 = aggPage.days.find((d) => d.start === day1Start)!;
+      expect(d2.completed).toBe(true);
+      expect(d2.total).toBe(3);
+      expect(d2.human5m?.[0]).toBe(1); // +120s -> slot 0
+      expect(d2.agent5m?.[1]).toBe(2); // +420s & +450s -> slot 1 (botPk + auth tag)
+      expect(d2.humans).toHaveLength(1);
+      expect(d2.agents).toHaveLength(2);
+      expect(d1).toMatchObject({ start: day1Start, total: 0, empty: true, completed: true });
+      expect(emitted.some((m) => m.type === "aggregateDone" && m.id === "agg-1")).toBe(true);
+    } finally {
+      if (cmdHandler) await Promise.resolve(cmdHandler({ cmd: "unpair" }));
+    }
+  });
 });

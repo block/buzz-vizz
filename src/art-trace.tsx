@@ -742,7 +742,15 @@ export function TraceVignette({
         const batch = missing.slice(i, i + 80);
         const meta = await queryEvents(
           { kinds: [39000], "#d": batch, limit: batch.length },
-          { timeoutMs: 10_000, signal },
+          {
+            timeoutMs: 10_000,
+            signal,
+            projection: {
+              stripContent: true,
+              stripSig: true,
+              keepTags: ["d", "name", "channel_type", "type", "private", "public", "archived", "about"],
+            },
+          },
         ).catch(() => [] as readonly NostrEvent[]);
         if (!signal?.aborted && meta.length) ingestEvents(meta, false);
       }

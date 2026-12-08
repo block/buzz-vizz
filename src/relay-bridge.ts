@@ -4,28 +4,40 @@ import type { Host, RelayData, RelaySnapshot } from "@buzz/author";
 import { React } from "./react";
 import {
   clearFirehoseCache as clearFirehoseCacheClient,
+  firehoseAggregateDays,
   firehoseQuery,
+  getFirehoseChannelMeta,
   getFirehoseState,
   isFirehoseLive,
   pairFirehose,
   setFirehoseRelay,
   startFirehose,
+  subscribeFirehoseDirectory,
   subscribeFirehoseState,
   unpairFirehose,
   useFirehoseState,
+  type AggregateDayRange,
+  type AggregateDayUpdate,
+  type AggregatePagePayload,
   type FirehoseState,
   type FirehoseStatus,
+  type QueryProjection,
 } from "./firehose-client";
 
 export {
+  firehoseAggregateDays,
   getFirehoseState,
   isFirehoseLive,
   pairFirehose,
   subscribeFirehoseState,
   unpairFirehose,
   useFirehoseState,
+  type AggregateDayRange,
+  type AggregateDayUpdate,
+  type AggregatePagePayload,
   type FirehoseState,
   type FirehoseStatus,
+  type QueryProjection,
 };
 
 export function clearFirehoseCache(): Promise<void> {
@@ -505,6 +517,27 @@ export function createBotClassifier(): (pubkey: string) => boolean {
   };
 }
 
+/**
+ * Return all pubkeys currently classified as agents/bots from the cached profiles snapshot
+ * (used to sync bot classification into the Node firehose worker for worker-side aggregation).
+ */
+export function getKnownBotPubkeys(): string[] {
+  const session = relayRef?.snapshot().session;
+  if (!session) return [];
+  const profilesMap = session.profiles.snapshot() as ReadonlyMap<
+    string,
+    { bot?: boolean; isAgent?: boolean; ownerPubkey?: string }
+  >;
+  const ownerFn = session.profiles.owner;
+  const out: string[] = [];
+  for (const [pk, profile] of profilesMap.entries()) {
+    if (ownerFn?.(pk) || (profile && (profile.bot || profile.isAgent || profile.ownerPubkey))) {
+      out.push(pk);
+    }
+  }
+  return out;
+}
+
 export function getProfileSummary(pubkey: string): ProfileSummary {
   const session = relayRef?.snapshot().session;
   const short = pubkey.slice(0, 8);
@@ -631,39 +664,58 @@ function lookupChannelFromList(
 export function getChannelName(channelId: string): string | undefined {
   const session = relayRef?.snapshot().session;
   const channelsApi = session?.channels;
-  if (!channelsApi) return undefined;
-  const direct = channelsApi.get?.(channelId);
-  if (direct?.name) return direct.name;
-  return lookupChannelFromList(channelsApi, channelId)?.name;
+  if (channelsApi) {
+    const direct = channelsApi.get?.(channelId);
+    if (direct?.name) return direct.name;
+    const fromList = lookupChannelFromList(channelsApi, channelId)?.name;
+    if (fromList) return fromList;
+  }
+  return getFirehoseChannelMeta(channelId)?.name;
 }
 
 export function getChannelMeta(channelId: string): ChannelMeta | undefined {
   const session = relayRef?.snapshot().session;
   const channelsApi = session?.channels;
-  if (!channelsApi) return undefined;
-  const raw = ((channelsApi.get?.(channelId) as RawChannelRecord | undefined) ??
-    lookupChannelFromList(channelsApi, channelId)) as RawChannelRecord | undefined;
-  if (!raw) return undefined;
-  const memberCount = raw.members?.length ?? raw.participants?.length;
-  const visibility = raw.visibility ?? (raw.private ? "private" : undefined);
+  const raw = channelsApi
+    ? (((channelsApi.get?.(channelId) as RawChannelRecord | undefined) ??
+        lookupChannelFromList(channelsApi, channelId)) as RawChannelRecord | undefined)
+    : undefined;
+  const fh = getFirehoseChannelMeta(channelId);
+  if (!raw && !fh) return undefined;
+  if (!raw && fh) {
+    return {
+      id: fh.id,
+      name: fh.name || fh.id.slice(0, 8),
+      channelType: fh.channelType,
+      visibility: fh.visibility,
+      archived: fh.archived,
+    };
+  }
+  const r = raw!;
+  const memberCount = r.members?.length ?? r.participants?.length;
+  const visibility = r.visibility ?? (r.private ? "private" : fh?.visibility);
   return {
-    id: raw.id,
-    name: raw.name || raw.id.slice(0, 8),
-    channelType: raw.channelType,
+    id: r.id,
+    name: r.name || fh?.name || r.id.slice(0, 8),
+    channelType: r.channelType ?? fh?.channelType,
     visibility,
-    description: raw.description,
+    description: r.description,
     memberCount,
-    archived: raw.archived,
-    huddle: raw.huddle,
-    ttlSeconds: raw.ttlSeconds,
-    labels: raw.labels,
+    archived: r.archived ?? fh?.archived,
+    huddle: r.huddle,
+    ttlSeconds: r.ttlSeconds,
+    labels: r.labels,
   };
 }
 
 export function subscribeChannels(cb: () => void): () => void {
   const session = relayRef?.snapshot().session;
-  if (!session?.channels?.subscribeList) return () => {};
-  return session.channels.subscribeList(cb);
+  const offSession = session?.channels?.subscribeList ? session.channels.subscribeList(cb) : null;
+  const offFh = subscribeFirehoseDirectory(cb);
+  return () => {
+    offSession?.();
+    offFh();
+  };
 }
 
 export function getTypingSnapshot(): readonly TypingEntry[] {
@@ -683,7 +735,7 @@ export const FIREHOSE_READ_LIMIT = 1000;
 
 export async function queryEvents(
   filter: ReadFilter,
-  opts?: { timeoutMs?: number; signal?: AbortSignal; max?: number },
+  opts?: { timeoutMs?: number; signal?: AbortSignal; max?: number; projection?: QueryProjection },
 ): Promise<readonly NostrEvent[]> {
   const signals: AbortSignal[] = [];
   if (bridgeController) signals.push(bridgeController.signal);
@@ -699,7 +751,7 @@ export async function queryEvents(
       const fhMax = opts?.max !== undefined ? Math.max(fhLimit, opts.max) : fhLimit;
       const events = await firehoseQuery(
         { ...filter, limit: fhLimit },
-        { max: fhMax, timeoutMs: opts?.timeoutMs ?? 25_000, signal },
+        { max: fhMax, timeoutMs: opts?.timeoutMs ?? 25_000, signal, projection: opts?.projection },
       );
       lastQueryError = null;
       return events;
@@ -760,14 +812,14 @@ export async function queryEvents(
  */
 export async function queryEventsPaged(
   filter: ReadFilter,
-  opts?: { maxEvents?: number; timeoutMs?: number; signal?: AbortSignal },
+  opts?: { maxEvents?: number; timeoutMs?: number; signal?: AbortSignal; projection?: QueryProjection },
 ): Promise<NostrEvent[]> {
   const maxEvents = opts?.maxEvents ?? 20_000;
   if (isFirehoseLive()) {
     try {
       const events = await firehoseQuery(
         { ...filter, limit: Math.min(FIREHOSE_READ_LIMIT, maxEvents) },
-        { max: maxEvents, timeoutMs: opts?.timeoutMs ?? 60_000, signal: opts?.signal },
+        { max: maxEvents, timeoutMs: opts?.timeoutMs ?? 60_000, signal: opts?.signal, projection: opts?.projection },
       );
       return [...events];
     } catch (err) {

@@ -18,6 +18,42 @@ export type FirehoseStatus =
   | "offline"
   | "error";
 
+export type FirehoseChannelMeta = {
+  id: string;
+  name?: string;
+  visibility?: "public" | "private";
+  channelType?: "stream" | "forum" | "dm" | "solo" | "system";
+  archived?: boolean;
+};
+
+export type QueryProjection = {
+  stripContent?: boolean;
+  stripSig?: boolean;
+  keepTags?: readonly string[];
+};
+
+export type AggregateDayRange = {
+  start: number;
+  end: number;
+};
+
+export type AggregateDayUpdate = {
+  start: number;
+  total: number;
+  empty?: boolean;
+  human5m?: readonly number[];
+  agent5m?: readonly number[];
+  humans?: readonly number[];
+  agents?: readonly number[];
+  completed: boolean;
+};
+
+export type AggregatePagePayload = {
+  cursorSec: number;
+  eventsFetched: number;
+  days: readonly AggregateDayUpdate[];
+};
+
 export type FirehoseState = {
   available: boolean;
   status: FirehoseStatus;
@@ -57,13 +93,58 @@ let lastSentScope: string | null = null;
 let activeRunId = 0;
 let spawnPromise: Promise<HostProcess | null> | null = null;
 let querySeq = 0;
+let lastBotPubkeysKey: string | null = null;
 const cacheClearedWaiters = new Set<() => void>();
+const firehoseDirectory = new Map<string, FirehoseChannelMeta>();
+const directoryListeners = new Set<() => void>();
+
+function notifyDirectoryListeners(): void {
+  directoryListeners.forEach((cb) => {
+    try {
+      cb();
+    } catch {
+      // isolate
+    }
+  });
+}
+
+function clearFirehoseDirectory(): void {
+  if (firehoseDirectory.size === 0) return;
+  firehoseDirectory.clear();
+  notifyDirectoryListeners();
+}
+
+export function getFirehoseChannelMeta(channelId: string): FirehoseChannelMeta | undefined {
+  return firehoseDirectory.get(channelId);
+}
+
+export function subscribeFirehoseDirectory(cb: () => void): () => void {
+  directoryListeners.add(cb);
+  return () => {
+    directoryListeners.delete(cb);
+  };
+}
+
 const pendingQueries = new Map<
   string,
   {
     resolve: (events: readonly NostrEvent[]) => void;
     reject: (err: Error) => void;
     timer: ReturnType<typeof setTimeout>;
+    resetTimer: () => void;
+    collected: NostrEvent[];
+    onPage?: (page: readonly NostrEvent[]) => void;
+  }
+>();
+
+const pendingAggregations = new Map<
+  string,
+  {
+    resolve: () => void;
+    reject: (err: Error) => void;
+    timer: ReturnType<typeof setTimeout>;
+    resetTimer: () => void;
+    onPage: (page: AggregatePagePayload) => void;
   }
 >();
 
@@ -131,6 +212,12 @@ function rejectAllPending(reason: string) {
     p.reject(new Error(reason));
   }
   pendingQueries.clear();
+  for (const [, a] of pendingAggregations) {
+    clearTimeout(a.timer);
+    a.reject(new Error(reason));
+  }
+  pendingAggregations.clear();
+  lastBotPubkeysKey = null;
 }
 
 function sendCmd(obj: Record<string, unknown>): Promise<void> {
@@ -144,6 +231,8 @@ export function setFirehoseRelay(relayUrl: string | null, viewerPubkey?: string 
   const scopeKey = `${relayUrl}::${viewer ?? ""}`;
   if (scopeKey === lastSentScope) return;
   lastSentScope = scopeKey;
+  lastBotPubkeysKey = null;
+  clearFirehoseDirectory();
   void sendCmd(viewer ? { cmd: "start", relay: relayUrl, viewer } : { cmd: "start", relay: relayUrl }).catch(() => {});
 }
 
@@ -159,11 +248,13 @@ export async function pairFirehose(relayUrl?: string): Promise<void> {
 }
 
 export async function unpairFirehose(): Promise<void> {
+  clearFirehoseDirectory();
   if (!proc) return;
   await sendCmd({ cmd: "unpair" });
 }
 
 export async function clearFirehoseCache(hostOverride?: Host): Promise<void> {
+  clearFirehoseDirectory();
   if (proc) {
     await new Promise<void>((resolve) => {
       let done = false;
@@ -242,7 +333,13 @@ export async function clearFirehoseCache(hostOverride?: Host): Promise<void> {
 
 export function firehoseQuery(
   filter: ReadFilter,
-  opts?: { max?: number; timeoutMs?: number; signal?: AbortSignal },
+  opts?: {
+    max?: number;
+    timeoutMs?: number;
+    signal?: AbortSignal;
+    projection?: QueryProjection;
+    onPage?: (page: readonly NostrEvent[]) => void;
+  },
 ): Promise<readonly NostrEvent[]> {
   if (!isFirehoseLive() || !proc) {
     return Promise.reject(new Error("Firehose is not live"));
@@ -250,9 +347,13 @@ export function firehoseQuery(
   const id = `fh-${++querySeq}`;
   const timeoutMs = opts?.timeoutMs ?? 25_000;
   const effectiveMax = opts?.max ?? filter.limit ?? 1000;
+  const stream = effectiveMax > 1000 || Boolean(opts?.onPage);
   const pageSize = Math.max(1, Math.min(1000, filter.limit ?? 1000));
   const estPages = Math.max(1, Math.ceil(effectiveMax / pageSize));
-  const ipcTimeoutMs = Math.min(120_000, timeoutMs * Math.min(4, estPages) + 4_000);
+  // Streaming queries reset the inactivity timer on each incoming page.
+  const ipcTimeoutMs = stream
+    ? Math.min(120_000, timeoutMs + 6_000)
+    : Math.min(120_000, timeoutMs * Math.min(4, estPages) + 4_000);
   return new Promise<readonly NostrEvent[]>((resolve, reject) => {
     const onAbort = () => {
       const entry = pendingQueries.get(id);
@@ -268,37 +369,136 @@ export function firehoseQuery(
     }
     opts?.signal?.addEventListener("abort", onAbort, { once: true });
 
-    const timer = setTimeout(() => {
-      opts?.signal?.removeEventListener("abort", onAbort);
-      pendingQueries.delete(id);
-      void sendCmd({ cmd: "cancelQuery", id }).catch(() => {});
-      reject(new Error("Firehose query timed out"));
-    }, ipcTimeoutMs);
+    const makeTimer = () =>
+      setTimeout(() => {
+        opts?.signal?.removeEventListener("abort", onAbort);
+        pendingQueries.delete(id);
+        void sendCmd({ cmd: "cancelQuery", id }).catch(() => {});
+        reject(new Error("Firehose query timed out"));
+      }, ipcTimeoutMs);
 
-    pendingQueries.set(id, {
-      resolve: (events) => {
+    const entry = {
+      resolve: (events: readonly NostrEvent[]) => {
         opts?.signal?.removeEventListener("abort", onAbort);
         resolve(events);
       },
-      reject: (err) => {
+      reject: (err: Error) => {
         opts?.signal?.removeEventListener("abort", onAbort);
         reject(err);
       },
-      timer,
-    });
+      timer: makeTimer(),
+      resetTimer: () => {
+        clearTimeout(entry.timer);
+        entry.timer = makeTimer();
+      },
+      collected: [] as NostrEvent[],
+      onPage: opts?.onPage,
+    };
+    pendingQueries.set(id, entry);
 
-    void sendCmd({
+    const cmd: Record<string, unknown> = {
       cmd: "query",
       id,
       filter,
       max: effectiveMax,
       timeoutMs,
-    }).catch((err) => {
-      const entry = pendingQueries.get(id);
-      if (!entry) return;
-      clearTimeout(entry.timer);
+    };
+    if (stream) cmd.stream = true;
+    if (opts?.projection) cmd.projection = opts.projection;
+
+    void sendCmd(cmd).catch((err) => {
+      const cur = pendingQueries.get(id);
+      if (!cur) return;
+      clearTimeout(cur.timer);
       pendingQueries.delete(id);
       opts?.signal?.removeEventListener("abort", onAbort);
+      reject(err instanceof Error ? err : new Error(String(err)));
+    });
+  });
+}
+
+export async function firehoseAggregateDays(opts: {
+  days: readonly AggregateDayRange[];
+  salt: string;
+  botPubkeys?: readonly string[];
+  timeoutMs?: number;
+  signal?: AbortSignal;
+  onPage: (page: AggregatePagePayload) => void;
+}): Promise<void> {
+  if (!isFirehoseLive() || !proc) {
+    throw new Error("Firehose is not live");
+  }
+  if (!opts.days.length) return;
+  if (opts.signal?.aborted) {
+    throw new Error("Aborted");
+  }
+
+  // Sync known bot pubkeys to worker only when the list changes.
+  if (opts.botPubkeys) {
+    const key = `${opts.botPubkeys.length}:${opts.botPubkeys[0] ?? ""}:${opts.botPubkeys[opts.botPubkeys.length - 1] ?? ""}`;
+    if (key !== lastBotPubkeysKey) {
+      lastBotPubkeysKey = key;
+      await sendCmd({ cmd: "setBotPubkeys", pubkeys: opts.botPubkeys });
+    }
+  }
+
+  const id = `agg-${++querySeq}`;
+  const timeoutMs = opts.timeoutMs ?? 15_000;
+  const ipcTimeoutMs = Math.min(120_000, timeoutMs + 6_000);
+
+  await new Promise<void>((resolve, reject) => {
+    const onAbort = () => {
+      const entry = pendingAggregations.get(id);
+      if (!entry) return;
+      clearTimeout(entry.timer);
+      pendingAggregations.delete(id);
+      void sendCmd({ cmd: "cancelQuery", id }).catch(() => {});
+      reject(new Error("Aborted"));
+    };
+    if (opts.signal?.aborted) {
+      reject(new Error("Aborted"));
+      return;
+    }
+    opts.signal?.addEventListener("abort", onAbort, { once: true });
+
+    const makeTimer = () =>
+      setTimeout(() => {
+        opts.signal?.removeEventListener("abort", onAbort);
+        pendingAggregations.delete(id);
+        void sendCmd({ cmd: "cancelQuery", id }).catch(() => {});
+        reject(new Error("Firehose query timed out"));
+      }, ipcTimeoutMs);
+
+    const entry = {
+      resolve: () => {
+        opts.signal?.removeEventListener("abort", onAbort);
+        resolve();
+      },
+      reject: (err: Error) => {
+        opts.signal?.removeEventListener("abort", onAbort);
+        reject(err);
+      },
+      timer: makeTimer(),
+      resetTimer: () => {
+        clearTimeout(entry.timer);
+        entry.timer = makeTimer();
+      },
+      onPage: opts.onPage,
+    };
+    pendingAggregations.set(id, entry);
+
+    void sendCmd({
+      cmd: "aggregateDays",
+      id,
+      days: opts.days,
+      salt: opts.salt,
+      timeoutMs,
+    }).catch((err) => {
+      const cur = pendingAggregations.get(id);
+      if (!cur) return;
+      clearTimeout(cur.timer);
+      pendingAggregations.delete(id);
+      opts.signal?.removeEventListener("abort", onAbort);
       reject(err instanceof Error ? err : new Error(String(err)));
     });
   });
@@ -363,14 +563,63 @@ function spawnFirehoseProcess(
         }
       }
       onEvents(evs);
+    } else if (msg.type === "channelDirectory" && Array.isArray(msg.channels)) {
+      if (msg.replace === true) {
+        firehoseDirectory.clear();
+      }
+      let changed = msg.replace === true;
+      for (const raw of msg.channels as readonly FirehoseChannelMeta[]) {
+        if (!raw || typeof raw.id !== "string" || !raw.id) continue;
+        firehoseDirectory.set(raw.id, raw);
+        changed = true;
+      }
+      if (changed) notifyDirectoryListeners();
     } else if (msg.type === "cacheCleared") {
+      clearFirehoseDirectory();
       for (const cb of [...cacheClearedWaiters]) cb();
+    } else if (msg.type === "queryPage" && typeof msg.id === "string") {
+      const p = pendingQueries.get(msg.id);
+      if (p) {
+        p.resetTimer();
+        const pageEvents = Array.isArray(msg.events) ? (msg.events as readonly NostrEvent[]) : [];
+        if (pageEvents.length > 0) {
+          if (p.onPage) {
+            try {
+              p.onPage(pageEvents);
+            } catch {
+              // isolate callback errors
+            }
+          } else {
+            for (let i = 0; i < pageEvents.length; i++) p.collected.push(pageEvents[i]);
+          }
+        }
+      }
+    } else if (msg.type === "queryDone" && typeof msg.id === "string") {
+      const p = pendingQueries.get(msg.id);
+      if (p) {
+        clearTimeout(p.timer);
+        pendingQueries.delete(msg.id);
+        if (!p.onPage && p.collected.length > 1) {
+          p.collected.sort((a, b) => b.created_at - a.created_at);
+        }
+        p.resolve(p.collected);
+      }
     } else if (msg.type === "queryResult" && typeof msg.id === "string") {
       const p = pendingQueries.get(msg.id);
       if (p) {
         clearTimeout(p.timer);
         pendingQueries.delete(msg.id);
-        p.resolve(Array.isArray(msg.events) ? (msg.events as readonly NostrEvent[]) : []);
+        const evs = Array.isArray(msg.events) ? (msg.events as readonly NostrEvent[]) : [];
+        if (p.onPage && evs.length > 0) {
+          try {
+            p.onPage(evs);
+          } catch {
+            // isolate
+          }
+          p.resolve([]);
+        } else {
+          p.resolve(evs);
+        }
       }
     } else if (msg.type === "queryError" && typeof msg.id === "string") {
       const p = pendingQueries.get(msg.id);
@@ -378,6 +627,34 @@ function spawnFirehoseProcess(
         clearTimeout(p.timer);
         pendingQueries.delete(msg.id);
         p.reject(new Error(typeof msg.error === "string" ? msg.error : "Firehose query failed"));
+      }
+    } else if (msg.type === "aggregatePage" && typeof msg.id === "string") {
+      const a = pendingAggregations.get(msg.id);
+      if (a) {
+        a.resetTimer();
+        try {
+          a.onPage({
+            cursorSec: typeof msg.cursorSec === "number" ? msg.cursorSec : 0,
+            eventsFetched: typeof msg.eventsFetched === "number" ? msg.eventsFetched : 0,
+            days: Array.isArray(msg.days) ? (msg.days as readonly AggregateDayUpdate[]) : [],
+          });
+        } catch {
+          // isolate
+        }
+      }
+    } else if (msg.type === "aggregateDone" && typeof msg.id === "string") {
+      const a = pendingAggregations.get(msg.id);
+      if (a) {
+        clearTimeout(a.timer);
+        pendingAggregations.delete(msg.id);
+        a.resolve();
+      }
+    } else if (msg.type === "aggregateError" && typeof msg.id === "string") {
+      const a = pendingAggregations.get(msg.id);
+      if (a) {
+        clearTimeout(a.timer);
+        pendingAggregations.delete(msg.id);
+        a.reject(new Error(typeof msg.error === "string" ? msg.error : "Firehose aggregation failed"));
       }
     }
   };
@@ -518,6 +795,7 @@ export function startFirehose(
     lastSentScope = null;
     firehoseLiveEvents = 0;
     firehosePresenceSeen = false;
+    clearFirehoseDirectory();
     rejectAllPending("Firehose stopped");
     for (const cb of [...cacheClearedWaiters]) cb();
     const active = proc;

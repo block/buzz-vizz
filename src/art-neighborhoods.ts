@@ -249,10 +249,15 @@ async function load() {
       }
     }
 
-    // 2. Cache miss: fetch kind:39002 and cluster with cooperative main-thread yields.
+    // 2. Cache miss: fetch kind:39002 (projected to d/p tags only) and cluster with cooperative main-thread yields.
     const got = await queryEventsPaged(
       { kinds: [39002], limit: 500 },
-      { maxEvents: 20_000, timeoutMs: 120_000, signal: ctrl.signal },
+      {
+        maxEvents: 20_000,
+        timeoutMs: 120_000,
+        signal: ctrl.signal,
+        projection: { stripContent: true, stripSig: true, keepTags: ["d", "p"] },
+      },
     );
     if (epoch !== loadEpoch || ctrl.signal.aborted) return;
     const lists: string[][] = [];

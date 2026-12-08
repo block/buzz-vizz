@@ -10,30 +10,24 @@ const STORE_PATH = path.join(STORE_DIR, "pairing.json");
 const CHANNELS_CACHE_PATH = path.join(STORE_DIR, "channels-cache.json");
 const CLIENT_NAME = "Buzz Vizz";
 
+// Channel-scoped kinds requiring a `#h` filter. Strictly disjoint from LIVE_GLOBAL_KINDS
+// so the relay never sends duplicate WebSocket frames across `live-ch` and `live-global`.
 const LIVE_CHANNEL_KINDS = [
-  // Chat, threads, reactions, deletions, file metadata, reports
-  9, 7, 5, 1111, 1063, 1984,
+  // Chat & threads
+  9, 1111,
   // Ephemeral channel signals (typing, huddle reaction bursts)
   20002, 24810,
-  // NIP-29 membership, moderation, solo roles & channel state
+  // NIP-29 membership, moderation & solo roles
   9000, 9001, 9002, 9005, 9007, 9008, 9009, 9021, 9022,
   9040, 9041, 9042, 9043, 9044, 9050,
-  39003, 39005, 39008, 39009,
   // Stream v2, edits, pins, bookmarks, scheduled, reminders, diffs, system, canvas, pin list
   40002, 40003, 40004, 40005, 40006, 40007, 40008, 40010, 40011, 40099, 40100, 30623,
-  // DM lifecycle
-  41001, 41010, 41011, 41012,
-  // Agent jobs
-  43001, 43002, 43003, 43004, 43005, 43006,
+  // DM channel-scoped events (41001 is subscribed globally below)
+  41010, 41011, 41012,
   // Forum & NIP-AR artifacts (+ removal)
   45001, 45002, 45003, 45010, 45011,
-  // Workflows
-  30620, 46001, 46002, 46003, 46004, 46005, 46006, 46007,
-  46010, 46011, 46012, 46020, 46030, 46031,
-  // Audit & huddles
-  48001, 48100, 48101, 48102, 48103, 48104, 48106,
-  // NIP-34 Git & multi-repo projects
-  1617, 1618, 1619, 1621, 1630, 1631, 1632, 1633, 30617, 30618, 30621,
+  // Channel-scoped workflow events (30620 and 46001..46012 are subscribed globally below)
+  46020, 46030, 46031,
 ];
 // Public & shared-gated global kinds (explicitly excludes P-gated, engram, and author-only kinds
 // which are subscribed via dedicated self-scoped subscriptions below).
@@ -70,8 +64,103 @@ const BUZZ_LINK_RE = /buzz:\/\/[^\s<>)"'`\]]+/g;
 const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
 const H_PER_SUB = 2048;
 const PAGE = 1000;
+const FINE_SLOTS = 288;
+const DIR_EMIT_CHUNK = 1500;
 
 const nowSec = () => Math.floor(Date.now() / 1000);
+
+function fnv1a32(str) {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < str.length; i++) h = Math.imul(h ^ str.charCodeAt(i), 0x01000193);
+  return h >>> 0;
+}
+
+function compileProjection(projection) {
+  if (!projection || typeof projection !== "object") return null;
+  const stripContent = Boolean(projection.stripContent);
+  const stripSig = Boolean(projection.stripSig);
+  const keepTags =
+    Array.isArray(projection.keepTags) && projection.keepTags.length > 0
+      ? new Set(projection.keepTags.filter((t) => typeof t === "string"))
+      : null;
+  if (!stripContent && !stripSig && !keepTags) return null;
+  return { stripContent, stripSig, keepTags };
+}
+
+function projectEventForIpc(e, proj) {
+  if (!proj) return trimEventForIpc(e);
+  if (!e || typeof e !== "object") return e;
+  let content = typeof e.content === "string" ? e.content : "";
+  let contentLength;
+  if (proj.stripContent) {
+    if (content.length > 0) contentLength = content.length;
+    content = "";
+  } else if (content.length > MAX_IPC_CONTENT_CHARS) {
+    contentLength = content.length;
+    let trimmed = content.slice(0, MAX_IPC_CONTENT_CHARS);
+    if (content.indexOf("buzz://", MAX_IPC_CONTENT_CHARS) !== -1) {
+      const tailLinks = content.slice(MAX_IPC_CONTENT_CHARS).match(BUZZ_LINK_RE);
+      if (tailLinks && tailLinks.length) trimmed = `${trimmed}\n${tailLinks.join(" ")}`;
+    }
+    content = trimmed;
+  }
+  const tags =
+    proj.keepTags && Array.isArray(e.tags)
+      ? e.tags.filter((t) => Array.isArray(t) && proj.keepTags.has(t[0]))
+      : e.tags;
+  const out = {
+    id: e.id,
+    pubkey: e.pubkey,
+    created_at: e.created_at,
+    kind: e.kind,
+    tags,
+    content,
+  };
+  if (contentLength !== undefined) out.contentLength = contentLength;
+  if (!proj.stripSig && e.sig !== undefined) out.sig = e.sig;
+  return out;
+}
+
+function extractChannelMeta(ev) {
+  if (!ev || !Array.isArray(ev.tags)) return null;
+  let id = "";
+  let name;
+  let channelType;
+  let visibility;
+  let archived = false;
+  for (let i = 0; i < ev.tags.length; i++) {
+    const t = ev.tags[i];
+    if (!Array.isArray(t) || !t[0]) continue;
+    if (t[0] === "d" && t[1]) id = t[1];
+    else if (t[0] === "name" && t[1]) name = t[1];
+    else if ((t[0] === "channel_type" || t[0] === "type") && t[1]) {
+      if (t[1] === "stream" || t[1] === "forum" || t[1] === "dm" || t[1] === "solo" || t[1] === "system") {
+        channelType = t[1];
+      }
+    } else if (t[0] === "private") visibility = "private";
+    else if (t[0] === "public" && !visibility) visibility = "public";
+    else if (t[0] === "archived") archived = true;
+  }
+  if (!id) return null;
+  const meta = { id };
+  if (name) meta.name = name;
+  if (visibility) meta.visibility = visibility;
+  if (channelType) meta.channelType = channelType;
+  if (archived) meta.archived = true;
+  return meta;
+}
+
+function sameChannelMeta(a, b) {
+  if (!a && !b) return true;
+  if (!a || !b) return false;
+  return (
+    a.id === b.id &&
+    a.name === b.name &&
+    a.visibility === b.visibility &&
+    a.channelType === b.channelType &&
+    Boolean(a.archived) === Boolean(b.archived)
+  );
+}
 
 function isLoopbackHost(hostname) {
   return LOOPBACK_HOSTS.has(String(hostname || "").toLowerCase());
@@ -285,7 +374,10 @@ class Firehose {
     this.subs = new Map();
     this.seq = 0;
     this.channels = new Set();
+    this.channelMeta = new Map();
+    this.hasCachedMeta = false;
     this.channelsLastSync = 0;
+    this.botPubkeys = new Set();
     this.seen = new Set();
     this.liveQueue = [];
     this.flushTimer = null;
@@ -324,6 +416,8 @@ class Firehose {
     if (changed) {
       this.stop();
       this.channels.clear();
+      this.channelMeta.clear();
+      this.hasCachedMeta = false;
       this.channelsLastSync = 0;
       this.seen.clear();
       if (viewerChanged) this.pubkey = viewerPubkey;
@@ -357,6 +451,8 @@ class Firehose {
     this.stopped = false;
     this.backoff = 1000;
     this.channels.clear();
+    this.channelMeta.clear();
+    this.hasCachedMeta = false;
     this.channelsLastSync = 0;
     this.seen.clear();
     this.setStatus("pairing");
@@ -374,6 +470,8 @@ class Firehose {
     this.stop();
     this.credentials.forget();
     this.channels.clear();
+    this.channelMeta.clear();
+    this.hasCachedMeta = false;
     this.clearDirectoryCache();
     this.setStatus(this.credentials.hasToken() ? "offline" : "unpaired");
   }
@@ -538,9 +636,22 @@ class Firehose {
     if (this.subs.delete(id)) this.send(["CLOSE", id]);
   }
 
-  async query(filter, { max = PAGE, timeoutMs = 25_000, queryId = null } = {}) {
+  setBotPubkeys(pubkeys) {
+    this.botPubkeys.clear();
+    if (!Array.isArray(pubkeys)) return;
+    for (let i = 0; i < pubkeys.length; i++) {
+      const pk = pubkeys[i];
+      if (typeof pk === "string" && pk) this.botPubkeys.add(pk);
+    }
+  }
+
+  async query(filter, { max = PAGE, timeoutMs = 25_000, queryId = null, projection = null, onPage = null } = {}) {
     if (this.status !== "live") throw new Error(`Firehose not live (${this.status})`);
-    const out = new Map();
+    const streaming = typeof onPage === "function";
+    const proj = compileProjection(projection);
+    const out = streaming ? null : new Map();
+    const seenIds = streaming ? new Set() : null;
+    let totalSent = 0;
     let until = filter.until;
     const reqLimit = filter.limit ?? PAGE;
     const pageSize = Math.min(PAGE, Math.max(1, reqLimit));
@@ -558,9 +669,9 @@ class Firehose {
     }
 
     try {
-      while (out.size < hardMax) {
+      while ((streaming ? totalSent : out.size) < hardMax) {
         if (cancelledReason) throw new Error(cancelledReason);
-        const remaining = hardMax - out.size;
+        const remaining = hardMax - (streaming ? totalSent : out.size);
         const pageFilter = { ...filter, limit: Math.min(pageSize, remaining) };
         if (until !== undefined) pageFilter.until = until;
         const got = await new Promise((resolve, reject) => {
@@ -578,7 +689,7 @@ class Firehose {
             finish(reject, new Error("Firehose query timed out"));
           }, timeoutMs);
           const id = this.subscribe("q", [pageFilter], {
-            onEvent: (e) => events.push(trimEventForIpc(e)),
+            onEvent: (e) => events.push(projectEventForIpc(e, proj)),
             onEose: () => {
               this.unsubscribe(id);
               finish(resolve, events);
@@ -595,17 +706,30 @@ class Firehose {
 
         let oldest = Infinity;
         let fresh = 0;
+        const pageOut = streaming ? [] : null;
         for (const e of got) {
           if (e.created_at < oldest) oldest = e.created_at;
-          if (!out.has(e.id)) {
+          if (streaming) {
+            if (!seenIds.has(e.id)) {
+              seenIds.add(e.id);
+              pageOut.push(e);
+              totalSent++;
+              fresh++;
+            }
+          } else if (!out.has(e.id)) {
             out.set(e.id, e);
             fresh++;
           }
         }
-        if (got.length < pageFilter.limit || fresh === 0 || !Number.isFinite(oldest) || out.size >= hardMax) break;
+        if (streaming && pageOut.length > 0) {
+          onPage(pageOut);
+        }
+        const collected = streaming ? totalSent : out.size;
+        if (got.length < pageFilter.limit || fresh === 0 || !Number.isFinite(oldest) || collected >= hardMax) break;
         until = oldest === until ? oldest - 1 : oldest;
         if (filter.since !== undefined && until < filter.since) break;
       }
+      if (streaming) return [];
       return [...out.values()].sort((a, b) => b.created_at - a.created_at);
     } finally {
       cancelCurrentPage = null;
@@ -613,14 +737,188 @@ class Firehose {
     }
   }
 
+  async aggregateDays({ queryId, days, salt = "", botPubkeys = null, timeoutMs = 15_000 }) {
+    if (this.status !== "live") throw new Error(`Firehose not live (${this.status})`);
+    if (!Array.isArray(days) || days.length === 0) return;
+
+    const botSet =
+      Array.isArray(botPubkeys) && botPubkeys.length > 0
+        ? new Set(botPubkeys)
+        : this.botPubkeys;
+
+    // Normalize newest -> oldest to match reverse-chronological pagination.
+    const sorted = [...days]
+      .filter((d) => d && typeof d.start === "number" && typeof d.end === "number" && d.end > d.start)
+      .sort((a, b) => b.start - a.start);
+    if (!sorted.length) return;
+
+    const subStart = sorted[sorted.length - 1].start;
+    const subEnd = sorted[0].end;
+    const accs = sorted.map((d) => ({
+      start: d.start,
+      end: d.end,
+      span5m: Math.max(1, (d.end - d.start) / FINE_SLOTS),
+      human5m: new Uint16Array(FINE_SLOTS),
+      agent5m: new Uint16Array(FINE_SLOTS),
+      humans: new Set(),
+      agents: new Set(),
+      total: 0,
+      touched: false,
+      finalized: false,
+    }));
+
+    let until = subEnd - 1;
+    let seen = new Set();
+    let cancelledReason = null;
+    let cancelCurrentPage = null;
+
+    if (queryId) {
+      this.activeQueries.set(queryId, {
+        cancel: (reason = "Aborted") => {
+          cancelledReason = reason;
+          if (cancelCurrentPage) cancelCurrentPage(reason);
+        },
+      });
+    }
+
+    try {
+      for (;;) {
+        if (cancelledReason) throw new Error(cancelledReason);
+        const pageFilter = { kinds: [9], since: subStart, until, limit: PAGE };
+        const got = await new Promise((resolve, reject) => {
+          const events = [];
+          let settled = false;
+          const finish = (fn, val) => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            cancelCurrentPage = null;
+            fn(val);
+          };
+          const timer = setTimeout(() => {
+            this.unsubscribe(id);
+            finish(reject, new Error("Firehose query timed out"));
+          }, timeoutMs);
+          const id = this.subscribe("agg", [pageFilter], {
+            onEvent: (e) => events.push(e),
+            onEose: () => {
+              this.unsubscribe(id);
+              finish(resolve, events);
+            },
+            onClosed: (reason) => {
+              finish(reason ? reject : resolve, reason ? new Error(reason) : events);
+            },
+          });
+          cancelCurrentPage = (reason) => {
+            this.unsubscribe(id);
+            finish(reject, new Error(reason));
+          };
+        });
+
+        let oldest = Infinity;
+        let fresh = 0;
+        const pageIds = new Set();
+
+        for (let i = 0; i < got.length; i++) {
+          const e = got[i];
+          if (!e || e.kind !== 9) continue;
+          pageIds.add(e.id);
+          if (e.created_at < oldest) oldest = e.created_at;
+          if (seen.has(e.id)) continue;
+          fresh++;
+          if (e.created_at < subStart || e.created_at >= subEnd) continue;
+          for (let k = 0; k < accs.length; k++) {
+            const d = accs[k];
+            if (e.created_at >= d.start && e.created_at < d.end) {
+              const slot5m = Math.min(FINE_SLOTS - 1, Math.max(0, Math.floor((e.created_at - d.start) / d.span5m)));
+              let isAgent = botSet.has(e.pubkey);
+              if (!isAgent && Array.isArray(e.tags)) {
+                for (let ti = 0; ti < e.tags.length; ti++) {
+                  if (e.tags[ti]?.[0] === "auth") {
+                    isAgent = true;
+                    break;
+                  }
+                }
+              }
+              const arr = isAgent ? d.agent5m : d.human5m;
+              arr[slot5m] = Math.min(65535, arr[slot5m] + 1);
+              (isAgent ? d.agents : d.humans).add(fnv1a32(salt + e.pubkey));
+              d.total++;
+              d.touched = true;
+              break;
+            }
+          }
+        }
+
+        const isLastPage = got.length < PAGE || fresh === 0 || !Number.isFinite(oldest);
+        const nextUntil = isLastPage ? subStart - 1 : oldest === until ? oldest - 1 : oldest;
+        const cursorSec = isLastPage ? subStart : Math.max(subStart, nextUntil);
+
+        const updates = [];
+        for (let k = 0; k < accs.length; k++) {
+          const d = accs[k];
+          const completedNow = !d.finalized && (isLastPage || nextUntil < d.start);
+          if (d.touched || completedNow) {
+            d.touched = false;
+            if (completedNow) d.finalized = true;
+            if (d.total === 0) {
+              updates.push({ start: d.start, total: 0, empty: true, completed: completedNow });
+            } else {
+              updates.push({
+                start: d.start,
+                human5m: Array.from(d.human5m),
+                agent5m: Array.from(d.agent5m),
+                total: d.total,
+                humans: [...d.humans],
+                agents: [...d.agents],
+                completed: completedNow,
+              });
+            }
+          }
+        }
+
+        emit({
+          type: "aggregatePage",
+          id: queryId,
+          cursorSec,
+          eventsFetched: fresh,
+          days: updates,
+        });
+
+        if (isLastPage || nextUntil < subStart) break;
+        seen = pageIds;
+        until = nextUntil;
+      }
+    } finally {
+      cancelCurrentPage = null;
+      if (queryId) this.activeQueries.delete(queryId);
+    }
+  }
+
+  emitDirectory(entries, replace = false) {
+    if (!Array.isArray(entries)) return;
+    if (!entries.length) {
+      if (replace) emit({ type: "channelDirectory", replace: true, channels: [] });
+      return;
+    }
+    for (let i = 0; i < entries.length; i += DIR_EMIT_CHUNK) {
+      emit({
+        type: "channelDirectory",
+        replace: replace && i === 0,
+        channels: entries.slice(i, i + DIR_EMIT_CHUNK),
+      });
+    }
+  }
+
   async afterAuth() {
     const seeded = this.loadCachedDirectory();
     if (seeded && this.channels.size > 0) {
-      // Subscribe immediately from local channel cache (<100ms), then refresh incrementally.
+      // Subscribe immediately from local channel cache (<100ms), then refresh incrementally
+      // (or full refresh once if migrating a legacy ID-only cache without metadata).
       this.goLive();
       this.setStatus("live");
       try {
-        await this.loadDirectory(Math.max(0, this.channelsLastSync - 60));
+        await this.loadDirectory(this.hasCachedMeta ? Math.max(0, this.channelsLastSync - 60) : 0);
       } catch {}
       if (this.status === "live") this.setStatus("live");
       return;
@@ -642,6 +940,19 @@ class Firehose {
       if (!entry || !Array.isArray(entry.channels) || !entry.channels.length) return false;
       for (const id of entry.channels) {
         if (typeof id === "string" && id) this.channels.add(id);
+      }
+      this.hasCachedMeta = false;
+      if (Array.isArray(entry.meta) && entry.meta.length > 0) {
+        for (const m of entry.meta) {
+          if (m && typeof m.id === "string" && m.id) {
+            this.channels.add(m.id);
+            this.channelMeta.set(m.id, m);
+          }
+        }
+        this.hasCachedMeta = this.channelMeta.size > 0;
+        if (this.hasCachedMeta) {
+          this.emitDirectory([...this.channelMeta.values()], true);
+        }
       }
       this.channelsLastSync = typeof entry.syncedAt === "number" ? entry.syncedAt : 0;
       return true;
@@ -666,6 +977,7 @@ class Firehose {
       existing.byScope[scopeKey] = {
         syncedAt: this.channelsLastSync || nowSec(),
         channels: [...this.channels],
+        meta: [...this.channelMeta.values()],
       };
       fs.mkdirSync(STORE_DIR, { recursive: true, mode: 0o700 });
       fs.writeFileSync(CHANNELS_CACHE_PATH, JSON.stringify(existing), { mode: 0o600 });
@@ -674,22 +986,30 @@ class Firehose {
 
   clearDirectoryCache() {
     this.channelsLastSync = 0;
+    this.hasCachedMeta = false;
+    this.channelMeta.clear();
     try {
       fs.rmSync(CHANNELS_CACHE_PATH, { force: true });
     } catch {}
   }
 
   ingestChannel(ev) {
-    const d = ev.tags.find((t) => t[0] === "d")?.[1];
-    if (!d || this.channels.has(d)) return false;
-    this.channels.add(d);
-    return true;
+    const meta = extractChannelMeta(ev);
+    if (!meta) return { isNew: false, metaChanged: false, id: null, meta: null };
+    const isNew = !this.channels.has(meta.id);
+    if (isNew) this.channels.add(meta.id);
+    const prev = this.channelMeta.get(meta.id);
+    const merged = prev ? { ...prev, ...meta } : meta;
+    const metaChanged = !sameChannelMeta(prev, merged);
+    if (metaChanged) this.channelMeta.set(meta.id, merged);
+    return { isNew, metaChanged, id: meta.id, meta: merged };
   }
 
   async loadDirectory(sinceSec = 0) {
     let until;
     let maxCreated = this.channelsLastSync;
     const newlyAdded = [];
+    const updatedMeta = [];
     for (let page = 0; page < 50; page++) {
       if (this.status !== "live") return;
       const filter = { kinds: [39000], limit: PAGE };
@@ -701,17 +1021,20 @@ class Firehose {
       }
       for (const e of evs) {
         if (e.created_at > maxCreated) maxCreated = e.created_at;
-        if (this.ingestChannel(e)) {
-          const d = e.tags.find((t) => t[0] === "d")?.[1];
-          if (d) newlyAdded.push(d);
-        }
+        const res = this.ingestChannel(e);
+        if (res.isNew && res.id) newlyAdded.push(res.id);
+        if (res.metaChanged && res.meta) updatedMeta.push(res.meta);
       }
       if (evs.length < PAGE) break;
       const oldest = Math.min(...evs.map((e) => e.created_at));
       until = oldest === until ? oldest - 1 : oldest;
     }
     this.channelsLastSync = Math.max(maxCreated, nowSec());
+    this.hasCachedMeta = this.channelMeta.size > 0;
     this.saveCachedDirectory();
+    if (updatedMeta.length > 0 && this.status === "live") {
+      this.emitDirectory(sinceSec === 0 ? [...this.channelMeta.values()] : updatedMeta, sinceSec === 0);
+    }
     if (sinceSec > 0 && newlyAdded.length > 0 && this.status === "live") {
       const onEvent = (e) => this.onLive(e);
       const since = nowSec();
@@ -748,12 +1071,15 @@ class Firehose {
       const oldest = this.seen.values().next().value;
       if (oldest !== undefined) this.seen.delete(oldest);
     }
-    if (e.kind === 39000 && this.ingestChannel(e)) {
-      const d = e.tags.find((t) => t[0] === "d")?.[1];
-      if (d) {
-        this.subscribe("live-ch", [{ kinds: LIVE_CHANNEL_KINDS, "#h": [d], since: nowSec() }], {
+    if (e.kind === 39000) {
+      const res = this.ingestChannel(e);
+      if (res.isNew && res.id) {
+        this.subscribe("live-ch", [{ kinds: LIVE_CHANNEL_KINDS, "#h": [res.id], since: nowSec() }], {
           onEvent: (ev) => this.onLive(ev),
         });
+      }
+      if (res.metaChanged && res.meta) {
+        this.emitDirectory([res.meta], false);
       }
     }
     this.liveQueue.push(trimEventForIpc(e));
@@ -788,19 +1114,47 @@ onCommand(async (msg) => {
   } else if (msg.cmd === "clearCache") {
     firehose.clearDirectoryCache();
     emit({ type: "cacheCleared" });
+  } else if (msg.cmd === "setBotPubkeys") {
+    firehose.setBotPubkeys(msg.pubkeys);
   } else if (msg.cmd === "cancelQuery" && typeof msg.id === "string") {
     firehose.cancelQuery(msg.id);
   } else if (msg.cmd === "query") {
     const id = msg.id;
     try {
-      const events = await firehose.query(msg.filter || {}, {
-        max: msg.max,
-        timeoutMs: msg.timeoutMs,
-        queryId: id,
-      });
-      emit({ type: "queryResult", id, events });
+      if (msg.stream === true) {
+        await firehose.query(msg.filter || {}, {
+          max: msg.max,
+          timeoutMs: msg.timeoutMs,
+          queryId: id,
+          projection: msg.projection,
+          onPage: (events) => emit({ type: "queryPage", id, events }),
+        });
+        emit({ type: "queryDone", id });
+      } else {
+        const events = await firehose.query(msg.filter || {}, {
+          max: msg.max,
+          timeoutMs: msg.timeoutMs,
+          queryId: id,
+          projection: msg.projection,
+        });
+        emit({ type: "queryResult", id, events });
+      }
     } catch (e) {
       emit({ type: "queryError", id, error: e instanceof Error ? e.message : String(e) });
+    }
+  } else if (msg.cmd === "aggregateDays") {
+    const id = msg.id;
+    try {
+      await firehose.aggregateDays({
+        queryId: id,
+        days: msg.days,
+        salt: typeof msg.salt === "string" ? msg.salt : "",
+        botPubkeys: Array.isArray(msg.botPubkeys) ? msg.botPubkeys : null,
+        timeoutMs: typeof msg.timeoutMs === "number" ? msg.timeoutMs : 15_000,
+      });
+      emit({ type: "aggregateDone", id });
+    } catch (e) {
+      emit({ type: "aggregateError", id, error: e instanceof Error ? e.message : String(e) });
     }
   }
 });
