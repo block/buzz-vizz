@@ -31,11 +31,11 @@ const GPU_TEX_STORAGE_BINDING = 0x08;
 const GPU_TEX_RENDER_ATTACHMENT = 0x10;
 
 const MW = 640;
-const MH = 400;
+const MH = 360;
 const ASPECT = MW / MH;
 const MAX_CANVAS_W = 1024;
-const MAX_CANVAS_H = 640;
-const AGENT_COUNT = 72_000;
+const MAX_CANVAS_H = 576;
+const AGENT_COUNT = 66_000;
 const ATTRACTOR_SLOTS = 14; // 0..11 Hero hubs, 12..13 heavily damped ambient breath
 const PULSE_SLOTS = 8;      // Vein-masked spectral ripples traveling along filaments
 const BRIDGE_SLOTS = 8;     // Curved relational chemotaxis bridges (replies, mentions, citations, handoffs)
@@ -1000,12 +1000,15 @@ export class ResonatorFieldEngine {
   resize(cssW: number, cssH: number, dpr: number): void {
     if (this.destroyed) return;
     const scale = Math.min(Math.max(dpr || 1, 1), 2);
-    let w = Math.max(320, Math.round(cssW * scale));
-    let h = Math.max(200, Math.round(cssH * scale));
-    // Cap backing store at 1280x820 aspect-preserving for locked 60 FPS on Retina displays
-    const clampRatio = Math.min(1, MAX_CANVAS_W / w, MAX_CANVAS_H / h);
-    w = Math.max(320, Math.round(w * clampRatio));
-    h = Math.max(200, Math.round(h * clampRatio));
+    const availW = Math.max(1, cssW * scale);
+    const availH = Math.max(1, cssH * scale);
+    // Maintain exact 16:9 backing store matching the 640x360 trail simulation and 1280x720 video export,
+    // fitted inside the available viewport and clamped to [640x360, 1024x576] for locked 60 FPS on Retina.
+    const fittedW = Math.min(availW, availH * ASPECT);
+    const clampedW = Math.max(MW, Math.min(MAX_CANVAS_W, fittedW));
+    const unit = Math.max(40, Math.min(64, Math.round(clampedW / 16)));
+    const w = unit * 16;
+    const h = unit * 9;
     if (w !== this.width || h !== this.height || this.canvas.width !== w || this.canvas.height !== h) {
       this.width = w;
       this.height = h;

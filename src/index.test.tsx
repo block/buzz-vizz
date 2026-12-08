@@ -4852,8 +4852,8 @@ describe("xyz.block.buzz-vizz", () => {
       supportedTypes = new Set(["video/mp4;codecs=avc1.640028,mp4a.40.2"]);
       let pushFrame: ((c: HTMLCanvasElement) => void) | null = null;
       const unregister = registerActiveCaptureBridge("resonator", {
-        fitMode: "cover",
-        getBackgroundColor: () => "#020305",
+        fitMode: "contain",
+        getBackgroundColor: () => "#000000",
         getLiveTelemetry: () => "14.2 Nostr events/s",
         getAudioStream: () =>
           new MockMediaStream([{ kind: "audio", readyState: "live", stop: audioTrackStop }]) as unknown as MediaStream,
@@ -4867,8 +4867,8 @@ describe("xyz.block.buzz-vizz", () => {
 
       const stageEl = document.createElement("div");
       const srcCanvas = document.createElement("canvas");
-      srcCanvas.width = 1280;
-      srcCanvas.height = 720;
+      srcCanvas.width = 1024;
+      srcCanvas.height = 576;
       stageEl.appendChild(srcCanvas);
 
       const recorder = new ViewVideoRecorder();
@@ -5122,6 +5122,21 @@ describe("xyz.block.buzz-vizz", () => {
     await cmdHandler!({ cmd: "revealFile", id: "rev-1", path: savedPath });
     expect(execCalls[2]).toEqual({ file: "open", args: ["-R", savedPath] });
     expect(emitted.at(-1)).toEqual({ type: "revealFileResult", id: "rev-1", ok: true });
+
+    // 5. Show in Finder / Save MP4 buttons use Buzz native prominent capsule tokens + pre-Finder loading spinner/bar
+    const { mountStyles } = await import("./styles");
+    const unmountStyles = mountStyles();
+    try {
+      const css = document.querySelector('style[data-buzz-vizz="true"]')?.textContent ?? "";
+      const saveBtnBlock = css.match(/\.buzz-vizz \.bv-rec-pop-save\s*\{[\s\S]*?\}/)?.[0] ?? "";
+      expect(saveBtnBlock).toContain("var(--affordance-prominent");
+      expect(saveBtnBlock).toContain("var(--text-on-prominent");
+      expect(saveBtnBlock).toContain("var(--radius-capsule");
+      expect(css).toContain(".buzz-vizz .bv-rec-spinner");
+      expect(css).toContain(".buzz-vizz .bv-rec-progress.is-indeterminate");
+    } finally {
+      unmountStyles();
+    }
   });
 
   it("Batch 1: O(1) channel Map cache invalidates on list updates and createBotClassifier hoists snapshot()", () => {
@@ -6317,10 +6332,20 @@ describe("xyz.block.buzz-vizz", () => {
 
       // Default swapchain usage must omit COPY_SRC (0x01) so CAMetalLayer keeps framebufferOnly = YES
       expect(configuredUsages).toEqual([0x10]);
-      // Hardware-filterable rgba16float trail texture created at 640x400
+      // Hardware-filterable rgba16float trail texture created at exact 16:9 (640x360)
       expect(createdTextures).toContainEqual(
-        expect.objectContaining({ format: "rgba16float", size: { width: 640, height: 400 } }),
+        expect.objectContaining({ format: "rgba16float", size: { width: 640, height: 360 } }),
       );
+
+      // Resize enforces exact 16:9 backing store even inside portrait side panels so recordings never clip
+      engine.resize(520, 1100, 2);
+      expect(canvas.width).toBe(1024);
+      expect(canvas.height).toBe(576);
+      engine.resize(320, 480, 1);
+      expect(canvas.width).toBe(640);
+      expect(canvas.height).toBe(360);
+      engine.resize(800, 600, 1);
+      expect(canvas.width / canvas.height).toBeCloseTo(16 / 9, 5);
 
       // Toggling capture callback dynamically enables and disables COPY_SRC (0x11 -> 0x10)
       const frameCb = vi.fn();

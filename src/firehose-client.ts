@@ -499,7 +499,9 @@ export async function saveNativeFile(opts: {
   startedAt?: number;
   endedAt?: number;
   hostOverride?: Host;
+  onStage?: (stage: "preparing" | "writing", progress?: number) => void;
 }): Promise<NativeSaveResult> {
+  opts.onStage?.("preparing");
   const channel = await openFileWorkerChannel(opts.hostOverride);
   if (!channel) return { status: "unsupported" };
 
@@ -519,6 +521,7 @@ export async function saveNativeFile(opts: {
     const targetPath = picked.path;
 
     // 2. Open atomic staging file beside destination
+    opts.onStage?.("writing", 0);
     const bytes = new Uint8Array(await opts.blob.arrayBuffer());
     await channel.request(
       {
@@ -533,8 +536,10 @@ export async function saveNativeFile(opts: {
     writeStarted = true;
 
     // 3. Stream base64 chunks under the 1 MiB host_process stdin write cap
+    const total = Math.max(1, bytes.length);
     for (let offset = 0; offset < bytes.length; offset += SAVE_CHUNK_RAW_BYTES) {
-      const slice = bytes.subarray(offset, Math.min(offset + SAVE_CHUNK_RAW_BYTES, bytes.length));
+      const end = Math.min(offset + SAVE_CHUNK_RAW_BYTES, bytes.length);
+      const slice = bytes.subarray(offset, end);
       await channel.request(
         {
           cmd: "saveFileChunk",
@@ -543,10 +548,12 @@ export async function saveNativeFile(opts: {
         },
         30_000,
       );
+      opts.onStage?.("writing", end / total);
     }
 
     // 4. Finalize timestamps, atomic rename, and persist last save folder
     const done = await channel.request({ cmd: "saveFileFinish", id: sessionId }, 15_000);
+    opts.onStage?.("writing", 1);
     writeStarted = false;
     return {
       status: "saved",

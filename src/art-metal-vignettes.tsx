@@ -138,6 +138,21 @@ function buildPolylinePoints(
   return out;
 }
 
+const RESONATOR_ASPECT = 16 / 9;
+
+function fit16x9Frame(stageW: number, stageH: number): { width: number; height: number } {
+  const sw = Math.max(1, stageW);
+  const sh = Math.max(1, stageH);
+  if (sw / sh > RESONATOR_ASPECT) {
+    const height = Math.max(1, Math.round(sh));
+    const width = Math.max(1, Math.round(height * RESONATOR_ASPECT));
+    return { width, height };
+  }
+  const width = Math.max(1, Math.round(sw));
+  const height = Math.max(1, Math.round(width / RESONATOR_ASPECT));
+  return { width, height };
+}
+
 export function ResonatorVignette({ observer, compact, publicMode = false, onControls }: VizComponentProps) {
   const [showAbout, setShowAbout] = React.useState<boolean>(false);
   const [soundOn, setSoundOn] = React.useState<boolean>(false);
@@ -148,16 +163,17 @@ export function ResonatorVignette({ observer, compact, publicMode = false, onCon
   const [selectedRegionId, setSelectedRegionId] = React.useState<number | null>(null);
   const [stageSize, setStageSize] = React.useState<{ width: number; height: number }>({
     width: 960,
-    height: 600,
+    height: 540,
   });
 
   const stageRef = React.useRef<HTMLDivElement>(null);
+  const frameRef = React.useRef<HTMLDivElement>(null);
   const isLightRef = React.useRef<boolean>(isLight);
   isLightRef.current = isLight;
   const publicModeRef = React.useRef<boolean>(publicMode);
   publicModeRef.current = publicMode;
   const pausedRef = React.useRef<boolean>(false);
-  const stageSizeRef = React.useRef<{ width: number; height: number }>({ width: 960, height: 600 });
+  const stageSizeRef = React.useRef<{ width: number; height: number }>({ width: 960, height: 540 });
   const canvasRef = React.useRef<HTMLCanvasElement>(null);
   const engineRef = React.useRef<ResonatorFieldEngine | null>(null);
   const requestRenderRef = React.useRef<(() => void) | null>(null);
@@ -234,16 +250,30 @@ export function ResonatorVignette({ observer, compact, publicMode = false, onCon
     let ro: ResizeObserver | null = null;
     let stopVisibility: (() => void) | null = null;
 
-    const updateSize = (eng: ResonatorFieldEngine) => {
+    const syncFrameSize = (): { width: number; height: number } => {
       const rect = stage.getBoundingClientRect();
-      const w = Math.max(1, Math.round(rect.width || 960));
-      const h = Math.max(1, Math.round(rect.height || 600));
-      stageSizeRef.current = { width: w, height: h };
-      if (pausedRef.current) {
-        setStageSize((prev) => (prev.width === w && prev.height === h ? prev : { width: w, height: h }));
+      const sw = rect.width || 960;
+      const sh = rect.height || 540;
+      const frame = fit16x9Frame(sw, sh);
+      if (frameRef.current) {
+        frameRef.current.style.width = `${frame.width}px`;
+        frameRef.current.style.height = `${frame.height}px`;
       }
-      eng.resize(w, h, window.devicePixelRatio || 1);
+      stageSizeRef.current = frame;
+      if (pausedRef.current) {
+        setStageSize((prev) =>
+          prev.width === frame.width && prev.height === frame.height ? prev : frame,
+        );
+      }
+      return frame;
     };
+
+    const updateSize = (eng: ResonatorFieldEngine) => {
+      const frame = syncFrameSize();
+      eng.resize(frame.width, frame.height, window.devicePixelRatio || 1);
+    };
+
+    syncFrameSize();
 
     ResonatorFieldEngine.create(canvas, {
       onLost: (reason) => {
@@ -375,8 +405,8 @@ export function ResonatorVignette({ observer, compact, publicMode = false, onCon
   // Register Resonator's synchronous WebGPU frame & spatial audio capture hooks for video export
   React.useEffect(() => {
     return registerActiveCaptureBridge("resonator", {
-      fitMode: "cover",
-      getBackgroundColor: () => (isLightRef.current ? "#f6f5f0" : "#020305"),
+      fitMode: "contain",
+      getBackgroundColor: () => (isLightRef.current ? "#f6f5f2" : "#000000"),
       getAudioStream: () => audioRef.current?.getMediaStream() ?? null,
       getLiveTelemetry: () => {
         const rate = (statsRef.current.timestamps.length - statsRef.current.tsHead) / 10;
@@ -685,10 +715,16 @@ export function ResonatorVignette({ observer, compact, publicMode = false, onCon
     const stage = stageRef.current;
     if (stage) {
       const rect = stage.getBoundingClientRect();
-      const w = Math.max(1, Math.round(rect.width || stageSizeRef.current.width || 960));
-      const h = Math.max(1, Math.round(rect.height || stageSizeRef.current.height || 600));
-      stageSizeRef.current = { width: w, height: h };
-      setStageSize({ width: w, height: h });
+      const frame = fit16x9Frame(
+        rect.width || stageSizeRef.current.width || 960,
+        rect.height || stageSizeRef.current.height || 540,
+      );
+      if (frameRef.current) {
+        frameRef.current.style.width = `${frame.width}px`;
+        frameRef.current.style.height = `${frame.height}px`;
+      }
+      stageSizeRef.current = frame;
+      setStageSize(frame);
     }
     const snap = buildInterpreterSnapshot({
       regions: neighborhoodRegions(),
@@ -732,10 +768,10 @@ export function ResonatorVignette({ observer, compact, publicMode = false, onCon
         closeInterpreter();
         return;
       }
-      const stage = stageRef.current;
+      const target = canvasRef.current ?? stageRef.current;
       let clickUv: [number, number] | null = null;
-      if (stage) {
-        const rect = stage.getBoundingClientRect();
+      if (target) {
+        const rect = target.getBoundingClientRect();
         if (rect.width > 0 && rect.height > 0) {
           clickUv = [
             Math.max(0, Math.min(1, (ev.clientX - rect.left) / rect.width)),
@@ -830,11 +866,13 @@ export function ResonatorVignette({ observer, compact, publicMode = false, onCon
       tabIndex={0}
       aria-label="Resonator — living abstract field of luminous threads shaped by live Buzz activity"
     >
-      <canvas
-        ref={canvasRef}
-        className="bv-rain-canvas"
-        onClick={onCanvasClick}
-      />
+      <div ref={frameRef} className="bv-res-frame">
+        <canvas
+          ref={canvasRef}
+          className="bv-rain-canvas"
+          onClick={onCanvasClick}
+        />
+      </div>
 
       {gpuError ? (
         <div className="bv-rain-error" role="status">
@@ -996,12 +1034,16 @@ export function ResonatorVignette({ observer, compact, publicMode = false, onCon
           aria-label="Resonator Field Interpreter"
           onClick={closeInterpreter}
         >
-          {/* Architectural Field Plate SVG: delicate optical hairlines, bridges & selected event coordinates */}
-          <svg
-            className="bv-res-interp-svg"
-            viewBox={`0 0 ${stageSize.width} ${stageSize.height}`}
-            aria-hidden="true"
+          <div
+            className="bv-res-interp-plate"
+            style={{ width: stageSize.width, height: stageSize.height }}
           >
+            {/* Architectural Field Plate SVG: delicate optical hairlines, bridges & selected event coordinates */}
+            <svg
+              className="bv-res-interp-svg"
+              viewBox={`0 0 ${stageSize.width} ${stageSize.height}`}
+              aria-hidden="true"
+            >
             {/* 1. Channel-affinity hairlines from selected neighborhood to related neighbors */}
             {selectedRegion &&
               selectedRegion.related.map((relId) => {
@@ -1144,6 +1186,7 @@ export function ResonatorVignette({ observer, compact, publicMode = false, onCon
                 </button>
               );
             })}
+          </div>
           </div>
 
           {/* Bottom-Left HUD Neighborhood Readout (styled identically to the live EQ HUD) */}

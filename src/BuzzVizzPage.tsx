@@ -131,6 +131,9 @@ export function BuzzVizzPage({
   const [recordedClip, setRecordedClip] = React.useState<RecordedClip | null>(null);
   const [recordError, setRecordError] = React.useState<string | null>(null);
   const [clipSaveState, setClipSaveState] = React.useState<"idle" | "saving" | "saved">("idle");
+  const [clipSaveStage, setClipSaveStage] = React.useState<"preparing" | "writing" | null>(null);
+  const [clipSaveProgress, setClipSaveProgress] = React.useState<number>(0);
+  const [revealingFinder, setRevealingFinder] = React.useState<boolean>(false);
   const [savedClipInfo, setSavedClipInfo] = React.useState<{ path?: string; dir?: string; name: string } | null>(null);
   const [clipSaveError, setClipSaveError] = React.useState<string | null>(null);
   const canRecord = isRecordingSupported();
@@ -238,6 +241,9 @@ export function BuzzVizzPage({
     setRecordedClip(null);
     setRecordError(null);
     setClipSaveState("idle");
+    setClipSaveStage(null);
+    setClipSaveProgress(0);
+    setRevealingFinder(false);
     setSavedClipInfo(null);
     setClipSaveError(null);
   }, []);
@@ -250,6 +256,9 @@ export function BuzzVizzPage({
     setRecordMs(0);
     setRecordError(null);
     setClipSaveState("idle");
+    setClipSaveStage(null);
+    setClipSaveProgress(0);
+    setRevealingFinder(false);
     setSavedClipInfo(null);
     setClipSaveError(null);
     setRecordedClip(clip);
@@ -257,10 +266,20 @@ export function BuzzVizzPage({
 
   const onSaveRecordedClip = React.useCallback((clip: RecordedClip) => {
     setClipSaveState("saving");
+    setClipSaveStage("preparing");
+    setClipSaveProgress(0);
     setClipSaveError(null);
-    void saveRecordedClip(clip)
+    void saveRecordedClip(clip, (stage, progress) => {
+      if (recordedClipRef.current !== clip) return;
+      setClipSaveStage(stage);
+      if (typeof progress === "number" && Number.isFinite(progress)) {
+        setClipSaveProgress(Math.max(0, Math.min(1, progress)));
+      }
+    })
       .then((outcome) => {
         if (recordedClipRef.current !== clip) return;
+        setClipSaveStage(null);
+        setClipSaveProgress(0);
         if (outcome.status === "saved") {
           setClipSaveState("saved");
           setSavedClipInfo({ path: outcome.path, dir: outcome.dir, name: outcome.name });
@@ -270,16 +289,23 @@ export function BuzzVizzPage({
       })
       .catch((err) => {
         if (recordedClipRef.current !== clip) return;
-        setClipSaveState("idle");
+        setClipSaveStage(null);
+        setClipSaveProgress(0);
+        setClipSaveState(savedClipInfo ? "saved" : "idle");
         setClipSaveError(err instanceof Error ? err.message : "Could not save recording.");
       });
   }, [savedClipInfo]);
 
   const onRevealSavedClip = React.useCallback((filePath: string) => {
     setClipSaveError(null);
-    void revealSavedClip(filePath).catch((err) => {
-      setClipSaveError(err instanceof Error ? err.message : "Could not open Finder.");
-    });
+    setRevealingFinder(true);
+    void revealSavedClip(filePath)
+      .catch((err) => {
+        setClipSaveError(err instanceof Error ? err.message : "Could not open Finder.");
+      })
+      .finally(() => {
+        setRevealingFinder(false);
+      });
   }, []);
 
   const stopActiveRecording = React.useCallback(() => {
@@ -483,14 +509,18 @@ export function BuzzVizzPage({
                         : "Record a 16:9 HD clip ready for X / Twitter"
                     }
                   >
-                    <span className="bv-rec-dot" aria-hidden="true" />
+                    {recordState === "saving" ? (
+                      <span className="bv-rec-spinner" aria-hidden="true" />
+                    ) : (
+                      <span className="bv-rec-dot" aria-hidden="true" />
+                    )}
                     {recordState === "recording" ? (
                       <>
                         <span className="bv-rec-time">{formatRecordDuration(recordMs)}</span>
                         <span>Stop</span>
                       </>
                     ) : recordState === "saving" ? (
-                      <span>Saving…</span>
+                      <span>Preparing…</span>
                     ) : (
                       <span>Record</span>
                     )}
@@ -528,6 +558,31 @@ export function BuzzVizzPage({
                               </>
                             )}
                           </div>
+                          {clipSaveState === "saving" && (
+                            <div className="bv-rec-pop-loading" role="status" aria-live="polite">
+                              <div className="bv-rec-pop-loading-row">
+                                <span className="bv-rec-spinner" aria-hidden="true" />
+                                <span>
+                                  {clipSaveStage === "writing"
+                                    ? `Saving ${recordedClip.formatLabel}… ${Math.round(clipSaveProgress * 100)}%`
+                                    : "Preparing file & opening Finder…"}
+                                </span>
+                              </div>
+                              <div
+                                className={`bv-rec-progress${clipSaveStage === "writing" ? "" : " is-indeterminate"}`}
+                                aria-hidden="true"
+                              >
+                                <span
+                                  className="bv-rec-progress-bar"
+                                  style={
+                                    clipSaveStage === "writing"
+                                      ? { width: `${Math.max(4, Math.round(clipSaveProgress * 100))}%` }
+                                      : undefined
+                                  }
+                                />
+                              </div>
+                            </div>
+                          )}
                           {clipSaveError && <div className="bv-rec-pop-err">{clipSaveError}</div>}
                           <div className="bv-rec-pop-actions">
                             {savedClipInfo?.path ? (
@@ -535,9 +590,32 @@ export function BuzzVizzPage({
                                 <button
                                   type="button"
                                   className="bv-rec-pop-save"
+                                  disabled={revealingFinder || clipSaveState === "saving"}
                                   onClick={() => onRevealSavedClip(savedClipInfo.path!)}
                                 >
-                                  Show in Finder
+                                  {revealingFinder ? (
+                                    <>
+                                      <span className="bv-rec-spinner" aria-hidden="true" />
+                                      <span>Opening Finder…</span>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <svg
+                                        width="13"
+                                        height="13"
+                                        viewBox="0 0 16 16"
+                                        fill="none"
+                                        stroke="currentColor"
+                                        strokeWidth="1.5"
+                                        strokeLinecap="round"
+                                        strokeLinejoin="round"
+                                        aria-hidden="true"
+                                      >
+                                        <path d="M2.25 4.25A1.25 1.25 0 0 1 3.5 3h3.1l1.3 1.5h4.6a1.25 1.25 0 0 1 1.25 1.25v6A1.25 1.25 0 0 1 12.5 13h-9a1.25 1.25 0 0 1-1.25-1.25v-7.5Z" />
+                                      </svg>
+                                      <span>Show in Finder</span>
+                                    </>
+                                  )}
                                 </button>
                                 <button
                                   type="button"
@@ -545,7 +623,18 @@ export function BuzzVizzPage({
                                   disabled={clipSaveState === "saving"}
                                   onClick={() => onSaveRecordedClip(recordedClip)}
                                 >
-                                  {clipSaveState === "saving" ? "Saving…" : "Save copy…"}
+                                  {clipSaveState === "saving" ? (
+                                    <>
+                                      <span className="bv-rec-spinner" aria-hidden="true" />
+                                      <span>
+                                        {clipSaveStage === "writing"
+                                          ? `Saving ${Math.round(clipSaveProgress * 100)}%`
+                                          : "Opening…"}
+                                      </span>
+                                    </>
+                                  ) : (
+                                    <span>Save copy…</span>
+                                  )}
                                 </button>
                               </>
                             ) : (
@@ -556,7 +645,18 @@ export function BuzzVizzPage({
                                   disabled={clipSaveState === "saving"}
                                   onClick={() => onSaveRecordedClip(recordedClip)}
                                 >
-                                  {clipSaveState === "saving" ? "Saving…" : `Save ${recordedClip.formatLabel}`}
+                                  {clipSaveState === "saving" ? (
+                                    <>
+                                      <span className="bv-rec-spinner" aria-hidden="true" />
+                                      <span>
+                                        {clipSaveStage === "writing"
+                                          ? `Saving ${Math.round(clipSaveProgress * 100)}%`
+                                          : "Opening Finder…"}
+                                      </span>
+                                    </>
+                                  ) : (
+                                    <span>Save {recordedClip.formatLabel}</span>
+                                  )}
                                 </button>
                                 <span className="bv-rec-pop-file" title={recordedClip.filename}>
                                   {recordedClip.filename}

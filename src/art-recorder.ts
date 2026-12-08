@@ -195,13 +195,17 @@ export function triggerClipDownload(clip: RecordedClip): boolean {
   }
 }
 
-export async function saveRecordedClip(clip: RecordedClip): Promise<ClipSaveOutcome> {
+export async function saveRecordedClip(
+  clip: RecordedClip,
+  onStage?: (stage: "preparing" | "writing", progress?: number) => void,
+): Promise<ClipSaveOutcome> {
   const nativeRes = await saveNativeFile({
     blob: clip.blob,
     filename: clip.filename,
     prompt: `Save ${clip.formatLabel} recording`,
     startedAt: clip.startedAt,
     endedAt: clip.endedAt,
+    onStage,
   });
   if (nativeRes.status === "saved") {
     return {
@@ -319,7 +323,11 @@ function drawSourceFitted(
   fitMode: "cover" | "contain",
 ): void {
   if (srcW <= 0 || srcH <= 0) return;
-  const pad = fitMode === "contain" ? 28 : 0;
+  const exportAspect = EXPORT_WIDTH / EXPORT_HEIGHT;
+  const isNear16x9 = Math.abs(srcW / srcH - exportAspect) < 0.03;
+  // Zero-clip containment: 16:9 sources fill 1280x720 edge-to-edge (pad=0);
+  // non-16:9 sources fit cleanly with subtle breathing room and zero cropping.
+  const pad = fitMode === "contain" && !isNear16x9 ? 28 : 0;
   const availW = EXPORT_WIDTH - pad * 2;
   const availH = EXPORT_HEIGHT - pad * 2;
   const scale =
@@ -431,7 +439,7 @@ export class ViewVideoRecorder {
     this.chunks = [];
 
     const bridge = getActiveCaptureBridge(options.vizId);
-    const fitMode = bridge?.fitMode ?? (options.vizId === "resonator" ? "cover" : "contain");
+    const fitMode = bridge?.fitMode ?? "contain";
     const audioStream = bridge?.getAudioStream?.() ?? null;
     const audioTracks = audioStream ? audioStream.getAudioTracks().filter((t) => t.readyState === "live") : [];
     this.hasAudio = audioTracks.length > 0;

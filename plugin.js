@@ -345,6 +345,7 @@ async function openFileWorkerChannel(hostOverride) {
 * can fall back to standard browser downloads.
 */
 async function saveNativeFile(opts) {
+	opts.onStage?.("preparing");
 	const channel = await openFileWorkerChannel(opts.hostOverride);
 	if (!channel) return { status: "unsupported" };
 	const sessionId = `save-${++fileOpSeq}`;
@@ -358,6 +359,7 @@ async function saveNativeFile(opts) {
 		});
 		if (picked.canceled === true || typeof picked.path !== "string" || !picked.path) return { status: "canceled" };
 		const targetPath = picked.path;
+		opts.onStage?.("writing", 0);
 		const bytes = new Uint8Array(await opts.blob.arrayBuffer());
 		await channel.request({
 			cmd: "saveFileStart",
@@ -367,18 +369,22 @@ async function saveNativeFile(opts) {
 			endedAt: opts.endedAt
 		}, 15e3);
 		writeStarted = true;
+		const total = Math.max(1, bytes.length);
 		for (let offset = 0; offset < bytes.length; offset += SAVE_CHUNK_RAW_BYTES) {
-			const slice = bytes.subarray(offset, Math.min(offset + SAVE_CHUNK_RAW_BYTES, bytes.length));
+			const end = Math.min(offset + SAVE_CHUNK_RAW_BYTES, bytes.length);
+			const slice = bytes.subarray(offset, end);
 			await channel.request({
 				cmd: "saveFileChunk",
 				id: sessionId,
 				b64: bytesToBase64(slice)
 			}, 3e4);
+			opts.onStage?.("writing", end / total);
 		}
 		const done = await channel.request({
 			cmd: "saveFileFinish",
 			id: sessionId
 		}, 15e3);
+		opts.onStage?.("writing", 1);
 		writeStarted = false;
 		return {
 			status: "saved",
@@ -5321,6 +5327,70 @@ var SHELL_CSS = `
   line-height: 1.35;
   color: var(--text-metadata, var(--muted));
 }
+.buzz-vizz .bv-rec-pop-loading {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 7px 9px;
+  border-radius: 10px;
+  background: var(--surface-subtle, color-mix(in srgb, var(--text-standard, #eef2f8) 6%, transparent));
+  border: 1px solid var(--border-subtle, var(--border-standard, var(--border)));
+}
+.buzz-vizz .bv-rec-pop-loading-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-standard, var(--text));
+  font-variant-numeric: tabular-nums;
+}
+.buzz-vizz .bv-rec-spinner {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  flex: none;
+  border-radius: 50%;
+  border: 1.75px solid currentColor;
+  border-top-color: transparent;
+  opacity: 0.9;
+  animation: bvRecSpin 0.72s linear infinite;
+}
+@keyframes bvRecSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.buzz-vizz .bv-rec-progress {
+  position: relative;
+  height: 3px;
+  width: 100%;
+  border-radius: 999px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--text-standard, #eef2f8) 14%, transparent);
+}
+.buzz-vizz .bv-rec-progress-bar {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--affordance-prominent, var(--text-standard, #eef2f8));
+  transition: width 120ms ease-out;
+}
+.buzz-vizz .bv-rec-progress.is-indeterminate .bv-rec-progress-bar {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 42%;
+  animation: bvRecIndeterminate 1.15s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+@keyframes bvRecIndeterminate {
+  0% {
+    transform: translateX(-110%);
+  }
+  100% {
+    transform: translateX(260%);
+  }
+}
 .buzz-vizz .bv-rec-pop-actions {
   display: flex;
   align-items: center;
@@ -5329,40 +5399,59 @@ var SHELL_CSS = `
 }
 .buzz-vizz .bv-rec-pop-save {
   appearance: none;
-  border: 0;
-  border-radius: 6px;
-  padding: 5px 10px;
-  background: var(--accent, #2f81f7);
-  color: #ffffff;
-  font-size: 11.5px;
-  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 13px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-capsule, 999px);
+  background: var(--affordance-prominent, var(--text-standard, #eef2f8));
+  color: var(--text-on-prominent, #0b0d12);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
   cursor: pointer;
   white-space: nowrap;
+  transition: background-color 140ms ease, opacity 140ms ease, transform 120ms ease;
 }
 .buzz-vizz .bv-rec-pop-save:hover:not(:disabled) {
-  filter: brightness(1.08);
+  background: var(--affordance-prominent-hover, color-mix(in srgb, var(--affordance-prominent, var(--text-standard, #eef2f8)) 88%, #000));
+}
+.buzz-vizz .bv-rec-pop-save:active:not(:disabled) {
+  transform: scale(0.98);
 }
 .buzz-vizz .bv-rec-pop-save:disabled {
-  opacity: 0.65;
+  opacity: 0.72;
   cursor: default;
 }
 .buzz-vizz .bv-rec-pop-secondary {
   appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 12px;
   border: 1px solid var(--border-standard, var(--border));
-  border-radius: 6px;
-  padding: 5px 10px;
+  border-radius: var(--radius-capsule, 999px);
   background: transparent;
   color: var(--text-standard, var(--text));
-  font-size: 11.5px;
+  font-family: inherit;
+  font-size: 12px;
   font-weight: 500;
+  line-height: 1;
   cursor: pointer;
   white-space: nowrap;
+  transition: background-color 140ms ease, border-color 140ms ease, opacity 140ms ease;
 }
 .buzz-vizz .bv-rec-pop-secondary:hover:not(:disabled) {
-  background: var(--surface-hover, rgba(255, 255, 255, 0.06));
+  background: var(--affordance-row-hover, var(--bg-hover, rgba(255, 255, 255, 0.08)));
 }
 .buzz-vizz .bv-rec-pop-secondary:disabled {
-  opacity: 0.65;
+  opacity: 0.6;
   cursor: default;
 }
 .buzz-vizz .bv-rec-pop-file {
@@ -8092,6 +8181,19 @@ var GALLERY_CSS = `
   touch-action: none;
   contain: strict;
 }
+.buzz-vizz .bv-metal-stage {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #000000;
+}
+.buzz-vizz .bv-res-frame {
+  position: relative;
+  flex: none;
+  max-width: 100%;
+  max-height: 100%;
+  aspect-ratio: 16 / 9;
+}
 .buzz-vizz .bv-metal-stage .bv-rain-canvas {
   cursor: default;
 }
@@ -9052,8 +9154,17 @@ var GALLERY_CSS = `
   position: absolute;
   inset: 0;
   z-index: 9;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   background: rgba(2, 5, 11, 0.18);
   animation: bvInterpIn 180ms ease-out;
+}
+.buzz-vizz .bv-res-interp-plate {
+  position: relative;
+  flex: none;
+  max-width: 100%;
+  max-height: 100%;
 }
 .buzz-vizz .bv-res-interp-svg {
   position: absolute;
@@ -11520,13 +11631,14 @@ function triggerClipDownload(clip) {
 		return false;
 	}
 }
-async function saveRecordedClip(clip) {
+async function saveRecordedClip(clip, onStage) {
 	const nativeRes = await saveNativeFile({
 		blob: clip.blob,
 		filename: clip.filename,
 		prompt: `Save ${clip.formatLabel} recording`,
 		startedAt: clip.startedAt,
-		endedAt: clip.endedAt
+		endedAt: clip.endedAt,
+		onStage
 	});
 	if (nativeRes.status === "saved") return {
 		status: "saved",
@@ -11607,7 +11719,9 @@ function resolveStageBackground(stageEl, isLight) {
 }
 function drawSourceFitted(ctx, source, srcW, srcH, fitMode) {
 	if (srcW <= 0 || srcH <= 0) return;
-	const pad = fitMode === "contain" ? 28 : 0;
+	const exportAspect = EXPORT_WIDTH / 720;
+	const isNear16x9 = Math.abs(srcW / srcH - exportAspect) < .03;
+	const pad = fitMode === "contain" && !isNear16x9 ? 28 : 0;
 	const availW = EXPORT_WIDTH - pad * 2;
 	const availH = 720 - pad * 2;
 	const scale = fitMode === "cover" ? Math.max(availW / srcW, availH / srcH) : Math.min(availW / srcW, availH / srcH);
@@ -11701,7 +11815,7 @@ var ViewVideoRecorder = class {
 		this.stopped = false;
 		this.chunks = [];
 		const bridge = getActiveCaptureBridge(options.vizId);
-		const fitMode = bridge?.fitMode ?? (options.vizId === "resonator" ? "cover" : "contain");
+		const fitMode = bridge?.fitMode ?? "contain";
 		const audioStream = bridge?.getAudioStream?.() ?? null;
 		const audioTracks = audioStream ? audioStream.getAudioTracks().filter((t) => t.readyState === "live") : [];
 		this.hasAudio = audioTracks.length > 0;
@@ -29443,11 +29557,10 @@ function useWebGpuSupport() {
 // src/art-resonator-field-webgpu.ts
 var GPU_TEX_RENDER_ATTACHMENT = 16;
 var MW = 640;
-var MH = 400;
+var MH = 360;
 var ASPECT = MW / MH;
 var MAX_CANVAS_W = 1024;
-var MAX_CANVAS_H = 640;
-var AGENT_COUNT = 72e3;
+var AGENT_COUNT = 66e3;
 var ATTRACTOR_SLOTS = 14;
 var PULSE_SLOTS = 8;
 var BRIDGE_SLOTS = 8;
@@ -30421,11 +30534,12 @@ var ResonatorFieldEngine = class ResonatorFieldEngine {
 	resize(cssW, cssH, dpr) {
 		if (this.destroyed) return;
 		const scale = Math.min(Math.max(dpr || 1, 1), 2);
-		let w = Math.max(320, Math.round(cssW * scale));
-		let h = Math.max(200, Math.round(cssH * scale));
-		const clampRatio = Math.min(1, MAX_CANVAS_W / w, MAX_CANVAS_H / h);
-		w = Math.max(320, Math.round(w * clampRatio));
-		h = Math.max(200, Math.round(h * clampRatio));
+		const availW = Math.max(1, cssW * scale);
+		const availH = Math.max(1, cssH * scale);
+		const fittedW = Math.min(availW, availH * ASPECT);
+		const unit = Math.max(40, Math.min(64, Math.round(Math.max(MW, Math.min(MAX_CANVAS_W, fittedW)) / 16)));
+		const w = unit * 16;
+		const h = unit * 9;
 		if (w !== this.width || h !== this.height || this.canvas.width !== w || this.canvas.height !== h) {
 			this.width = w;
 			this.height = h;
@@ -31283,6 +31397,23 @@ function buildPolylinePoints(samples, width, height, baselineY, scale) {
 	}
 	return out;
 }
+var RESONATOR_ASPECT = 16 / 9;
+function fit16x9Frame(stageW, stageH) {
+	const sw = Math.max(1, stageW);
+	const sh = Math.max(1, stageH);
+	if (sw / sh > RESONATOR_ASPECT) {
+		const height = Math.max(1, Math.round(sh));
+		return {
+			width: Math.max(1, Math.round(height * RESONATOR_ASPECT)),
+			height
+		};
+	}
+	const width = Math.max(1, Math.round(sw));
+	return {
+		width,
+		height: Math.max(1, Math.round(width / RESONATOR_ASPECT))
+	};
+}
 function ResonatorVignette({ observer, compact, publicMode = false, onControls }) {
 	const [showAbout, setShowAbout] = React.useState(false);
 	const [soundOn, setSoundOn] = React.useState(false);
@@ -31293,9 +31424,10 @@ function ResonatorVignette({ observer, compact, publicMode = false, onControls }
 	const [selectedRegionId, setSelectedRegionId] = React.useState(null);
 	const [stageSize, setStageSize] = React.useState({
 		width: 960,
-		height: 600
+		height: 540
 	});
 	const stageRef = React.useRef(null);
+	const frameRef = React.useRef(null);
 	const isLightRef = React.useRef(isLight);
 	isLightRef.current = isLight;
 	const publicModeRef = React.useRef(publicMode);
@@ -31303,7 +31435,7 @@ function ResonatorVignette({ observer, compact, publicMode = false, onControls }
 	const pausedRef = React.useRef(false);
 	const stageSizeRef = React.useRef({
 		width: 960,
-		height: 600
+		height: 540
 	});
 	const canvasRef = React.useRef(null);
 	const engineRef = React.useRef(null);
@@ -31371,20 +31503,22 @@ function ResonatorVignette({ observer, compact, publicMode = false, onControls }
 		let engine = null;
 		let ro = null;
 		let stopVisibility = null;
-		const updateSize = (eng) => {
+		const syncFrameSize = () => {
 			const rect = stage.getBoundingClientRect();
-			const w = Math.max(1, Math.round(rect.width || 960));
-			const h = Math.max(1, Math.round(rect.height || 600));
-			stageSizeRef.current = {
-				width: w,
-				height: h
-			};
-			if (pausedRef.current) setStageSize((prev) => prev.width === w && prev.height === h ? prev : {
-				width: w,
-				height: h
-			});
-			eng.resize(w, h, window.devicePixelRatio || 1);
+			const frame = fit16x9Frame(rect.width || 960, rect.height || 540);
+			if (frameRef.current) {
+				frameRef.current.style.width = `${frame.width}px`;
+				frameRef.current.style.height = `${frame.height}px`;
+			}
+			stageSizeRef.current = frame;
+			if (pausedRef.current) setStageSize((prev) => prev.width === frame.width && prev.height === frame.height ? prev : frame);
+			return frame;
 		};
+		const updateSize = (eng) => {
+			const frame = syncFrameSize();
+			eng.resize(frame.width, frame.height, window.devicePixelRatio || 1);
+		};
+		syncFrameSize();
 		ResonatorFieldEngine.create(canvas, { onLost: (reason) => {
 			if (cancelled) return;
 			if (rafId) {
@@ -31492,8 +31626,8 @@ function ResonatorVignette({ observer, compact, publicMode = false, onControls }
 	}, []);
 	React.useEffect(() => {
 		return registerActiveCaptureBridge("resonator", {
-			fitMode: "cover",
-			getBackgroundColor: () => isLightRef.current ? "#f6f5f0" : "#020305",
+			fitMode: "contain",
+			getBackgroundColor: () => isLightRef.current ? "#f6f5f2" : "#000000",
 			getAudioStream: () => audioRef.current?.getMediaStream() ?? null,
 			getLiveTelemetry: () => {
 				const rate = (statsRef.current.timestamps.length - statsRef.current.tsHead) / 10;
@@ -31737,16 +31871,13 @@ function ResonatorVignette({ observer, compact, publicMode = false, onControls }
 		const stage = stageRef.current;
 		if (stage) {
 			const rect = stage.getBoundingClientRect();
-			const w = Math.max(1, Math.round(rect.width || stageSizeRef.current.width || 960));
-			const h = Math.max(1, Math.round(rect.height || stageSizeRef.current.height || 600));
-			stageSizeRef.current = {
-				width: w,
-				height: h
-			};
-			setStageSize({
-				width: w,
-				height: h
-			});
+			const frame = fit16x9Frame(rect.width || stageSizeRef.current.width || 960, rect.height || stageSizeRef.current.height || 540);
+			if (frameRef.current) {
+				frameRef.current.style.width = `${frame.width}px`;
+				frameRef.current.style.height = `${frame.height}px`;
+			}
+			stageSizeRef.current = frame;
+			setStageSize(frame);
 		}
 		const snap = buildInterpreterSnapshot({
 			regions: neighborhoodRegions(),
@@ -31783,10 +31914,10 @@ function ResonatorVignette({ observer, compact, publicMode = false, onControls }
 			closeInterpreter();
 			return;
 		}
-		const stage = stageRef.current;
+		const target = canvasRef.current ?? stageRef.current;
 		let clickUv = null;
-		if (stage) {
-			const rect = stage.getBoundingClientRect();
+		if (target) {
+			const rect = target.getBoundingClientRect();
 			if (rect.width > 0 && rect.height > 0) clickUv = [Math.max(0, Math.min(1, (ev.clientX - rect.left) / rect.width)), Math.max(0, Math.min(1, (ev.clientY - rect.top) / rect.height))];
 		}
 		openInterpreter(clickUv);
@@ -31869,11 +32000,14 @@ function ResonatorVignette({ observer, compact, publicMode = false, onControls }
 		className: `bv-rain-stage bv-metal-stage${compact ? " is-compact" : ""}${isLight ? " is-light" : ""}${isInterpreting ? " is-interpreting" : ""}`,
 		tabIndex: 0,
 		"aria-label": "Resonator — living abstract field of luminous threads shaped by live Buzz activity"
+	}, /* @__PURE__ */ React.createElement("div", {
+		ref: frameRef,
+		className: "bv-res-frame"
 	}, /* @__PURE__ */ React.createElement("canvas", {
 		ref: canvasRef,
 		className: "bv-rain-canvas",
 		onClick: onCanvasClick
-	}), gpuError ? /* @__PURE__ */ React.createElement("div", {
+	})), gpuError ? /* @__PURE__ */ React.createElement("div", {
 		className: "bv-rain-error",
 		role: "status"
 	}, /* @__PURE__ */ React.createElement("span", { className: "bv-rain-error-kicker" }, "RESONATOR"), /* @__PURE__ */ React.createElement("strong", { className: "bv-rain-error-title" }, "Hardware WebGPU unavailable"), /* @__PURE__ */ React.createElement("p", { className: "bv-rain-error-body" }, gpuError), /* @__PURE__ */ React.createElement("button", {
@@ -31967,6 +32101,12 @@ function ResonatorVignette({ observer, compact, publicMode = false, onControls }
 		role: "region",
 		"aria-label": "Resonator Field Interpreter",
 		onClick: closeInterpreter
+	}, /* @__PURE__ */ React.createElement("div", {
+		className: "bv-res-interp-plate",
+		style: {
+			width: stageSize.width,
+			height: stageSize.height
+		}
 	}, /* @__PURE__ */ React.createElement("svg", {
 		className: "bv-res-interp-svg",
 		viewBox: `0 0 ${stageSize.width} ${stageSize.height}`,
@@ -32086,7 +32226,7 @@ function ResonatorVignette({ observer, compact, publicMode = false, onControls }
 			className: "bv-res-interp-tag-pip",
 			"aria-hidden": "true"
 		}), /* @__PURE__ */ React.createElement("span", { className: "bv-res-interp-tag-idx" }, reg.label), isActive && /* @__PURE__ */ React.createElement("span", { className: "bv-res-interp-tag-num" }, reg.totalEvents));
-	})), /* @__PURE__ */ React.createElement("aside", {
+	}))), /* @__PURE__ */ React.createElement("aside", {
 		className: "bv-res-interp-hud",
 		"aria-label": "Neighborhood details",
 		onClick: (ev) => ev.stopPropagation()
@@ -34137,6 +34277,9 @@ function BuzzVizzPage({ title = "Buzz Vizz", compact = false, initialVizId = nul
 	const [recordedClip, setRecordedClip] = React.useState(null);
 	const [recordError, setRecordError] = React.useState(null);
 	const [clipSaveState, setClipSaveState] = React.useState("idle");
+	const [clipSaveStage, setClipSaveStage] = React.useState(null);
+	const [clipSaveProgress, setClipSaveProgress] = React.useState(0);
+	const [revealingFinder, setRevealingFinder] = React.useState(false);
 	const [savedClipInfo, setSavedClipInfo] = React.useState(null);
 	const [clipSaveError, setClipSaveError] = React.useState(null);
 	const canRecord = isRecordingSupported();
@@ -34219,6 +34362,9 @@ function BuzzVizzPage({ title = "Buzz Vizz", compact = false, initialVizId = nul
 		setRecordedClip(null);
 		setRecordError(null);
 		setClipSaveState("idle");
+		setClipSaveStage(null);
+		setClipSaveProgress(0);
+		setRevealingFinder(false);
 		setSavedClipInfo(null);
 		setClipSaveError(null);
 	}, []);
@@ -34230,15 +34376,26 @@ function BuzzVizzPage({ title = "Buzz Vizz", compact = false, initialVizId = nul
 		setRecordMs(0);
 		setRecordError(null);
 		setClipSaveState("idle");
+		setClipSaveStage(null);
+		setClipSaveProgress(0);
+		setRevealingFinder(false);
 		setSavedClipInfo(null);
 		setClipSaveError(null);
 		setRecordedClip(clip);
 	}, []);
 	const onSaveRecordedClip = React.useCallback((clip) => {
 		setClipSaveState("saving");
+		setClipSaveStage("preparing");
+		setClipSaveProgress(0);
 		setClipSaveError(null);
-		saveRecordedClip(clip).then((outcome) => {
+		saveRecordedClip(clip, (stage, progress) => {
 			if (recordedClipRef.current !== clip) return;
+			setClipSaveStage(stage);
+			if (typeof progress === "number" && Number.isFinite(progress)) setClipSaveProgress(Math.max(0, Math.min(1, progress)));
+		}).then((outcome) => {
+			if (recordedClipRef.current !== clip) return;
+			setClipSaveStage(null);
+			setClipSaveProgress(0);
 			if (outcome.status === "saved") {
 				setClipSaveState("saved");
 				setSavedClipInfo({
@@ -34249,14 +34406,19 @@ function BuzzVizzPage({ title = "Buzz Vizz", compact = false, initialVizId = nul
 			} else setClipSaveState(savedClipInfo ? "saved" : "idle");
 		}).catch((err) => {
 			if (recordedClipRef.current !== clip) return;
-			setClipSaveState("idle");
+			setClipSaveStage(null);
+			setClipSaveProgress(0);
+			setClipSaveState(savedClipInfo ? "saved" : "idle");
 			setClipSaveError(err instanceof Error ? err.message : "Could not save recording.");
 		});
 	}, [savedClipInfo]);
 	const onRevealSavedClip = React.useCallback((filePath) => {
 		setClipSaveError(null);
+		setRevealingFinder(true);
 		revealSavedClip(filePath).catch((err) => {
 			setClipSaveError(err instanceof Error ? err.message : "Could not open Finder.");
+		}).finally(() => {
+			setRevealingFinder(false);
 		});
 	}, []);
 	const stopActiveRecording = React.useCallback(() => {
@@ -34406,10 +34568,13 @@ function BuzzVizzPage({ title = "Buzz Vizz", compact = false, initialVizId = nul
 		"aria-pressed": recordState === "recording",
 		"aria-label": recordState === "recording" ? "Stop recording" : recordState === "saving" ? "Saving recording" : "Record video for sharing",
 		title: recordState === "recording" ? "Stop recording and export 16:9 HD clip" : "Record a 16:9 HD clip ready for X / Twitter"
-	}, /* @__PURE__ */ React.createElement("span", {
+	}, recordState === "saving" ? /* @__PURE__ */ React.createElement("span", {
+		className: "bv-rec-spinner",
+		"aria-hidden": "true"
+	}) : /* @__PURE__ */ React.createElement("span", {
 		className: "bv-rec-dot",
 		"aria-hidden": "true"
-	}), recordState === "recording" ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("span", { className: "bv-rec-time" }, formatRecordDuration(recordMs)), /* @__PURE__ */ React.createElement("span", null, "Stop")) : recordState === "saving" ? /* @__PURE__ */ React.createElement("span", null, "Saving…") : /* @__PURE__ */ React.createElement("span", null, "Record")), (recordedClip || recordError) && recordState === "idle" && /* @__PURE__ */ React.createElement("div", {
+	}), recordState === "recording" ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("span", { className: "bv-rec-time" }, formatRecordDuration(recordMs)), /* @__PURE__ */ React.createElement("span", null, "Stop")) : recordState === "saving" ? /* @__PURE__ */ React.createElement("span", null, "Preparing…") : /* @__PURE__ */ React.createElement("span", null, "Record")), (recordedClip || recordError) && recordState === "idle" && /* @__PURE__ */ React.createElement("div", {
 		className: "bv-rec-pop",
 		role: "status",
 		"aria-live": "polite"
@@ -34418,21 +34583,54 @@ function BuzzVizzPage({ title = "Buzz Vizz", compact = false, initialVizId = nul
 		className: "bv-rec-pop-close",
 		"aria-label": "Dismiss recording notice",
 		onClick: dismissRecordedClip
-	}, "×")), /* @__PURE__ */ React.createElement("div", { className: "bv-rec-pop-sub" }, savedClipInfo ? /* @__PURE__ */ React.createElement("span", { title: savedClipInfo.path || savedClipInfo.name }, "Saved", savedClipInfo.dir ? ` to ${savedClipInfo.dir.split(/[\\/]/).filter(Boolean).pop() || savedClipInfo.dir}` : "", " · ", savedClipInfo.name) : /* @__PURE__ */ React.createElement(React.Fragment, null, "Ready to share on X / Twitter", !publicMode && " · Tip: turn on Anonymous mode to hide names")), clipSaveError && /* @__PURE__ */ React.createElement("div", { className: "bv-rec-pop-err" }, clipSaveError), /* @__PURE__ */ React.createElement("div", { className: "bv-rec-pop-actions" }, savedClipInfo?.path ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("button", {
+	}, "×")), /* @__PURE__ */ React.createElement("div", { className: "bv-rec-pop-sub" }, savedClipInfo ? /* @__PURE__ */ React.createElement("span", { title: savedClipInfo.path || savedClipInfo.name }, "Saved", savedClipInfo.dir ? ` to ${savedClipInfo.dir.split(/[\\/]/).filter(Boolean).pop() || savedClipInfo.dir}` : "", " · ", savedClipInfo.name) : /* @__PURE__ */ React.createElement(React.Fragment, null, "Ready to share on X / Twitter", !publicMode && " · Tip: turn on Anonymous mode to hide names")), clipSaveState === "saving" && /* @__PURE__ */ React.createElement("div", {
+		className: "bv-rec-pop-loading",
+		role: "status",
+		"aria-live": "polite"
+	}, /* @__PURE__ */ React.createElement("div", { className: "bv-rec-pop-loading-row" }, /* @__PURE__ */ React.createElement("span", {
+		className: "bv-rec-spinner",
+		"aria-hidden": "true"
+	}), /* @__PURE__ */ React.createElement("span", null, clipSaveStage === "writing" ? `Saving ${recordedClip.formatLabel}… ${Math.round(clipSaveProgress * 100)}%` : "Preparing file & opening Finder…")), /* @__PURE__ */ React.createElement("div", {
+		className: `bv-rec-progress${clipSaveStage === "writing" ? "" : " is-indeterminate"}`,
+		"aria-hidden": "true"
+	}, /* @__PURE__ */ React.createElement("span", {
+		className: "bv-rec-progress-bar",
+		style: clipSaveStage === "writing" ? { width: `${Math.max(4, Math.round(clipSaveProgress * 100))}%` } : void 0
+	}))), clipSaveError && /* @__PURE__ */ React.createElement("div", { className: "bv-rec-pop-err" }, clipSaveError), /* @__PURE__ */ React.createElement("div", { className: "bv-rec-pop-actions" }, savedClipInfo?.path ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("button", {
 		type: "button",
 		className: "bv-rec-pop-save",
+		disabled: revealingFinder || clipSaveState === "saving",
 		onClick: () => onRevealSavedClip(savedClipInfo.path)
-	}, "Show in Finder"), /* @__PURE__ */ React.createElement("button", {
+	}, revealingFinder ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("span", {
+		className: "bv-rec-spinner",
+		"aria-hidden": "true"
+	}), /* @__PURE__ */ React.createElement("span", null, "Opening Finder…")) : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("svg", {
+		width: "13",
+		height: "13",
+		viewBox: "0 0 16 16",
+		fill: "none",
+		stroke: "currentColor",
+		strokeWidth: "1.5",
+		strokeLinecap: "round",
+		strokeLinejoin: "round",
+		"aria-hidden": "true"
+	}, /* @__PURE__ */ React.createElement("path", { d: "M2.25 4.25A1.25 1.25 0 0 1 3.5 3h3.1l1.3 1.5h4.6a1.25 1.25 0 0 1 1.25 1.25v6A1.25 1.25 0 0 1 12.5 13h-9a1.25 1.25 0 0 1-1.25-1.25v-7.5Z" })), /* @__PURE__ */ React.createElement("span", null, "Show in Finder"))), /* @__PURE__ */ React.createElement("button", {
 		type: "button",
 		className: "bv-rec-pop-secondary",
 		disabled: clipSaveState === "saving",
 		onClick: () => onSaveRecordedClip(recordedClip)
-	}, clipSaveState === "saving" ? "Saving…" : "Save copy…")) : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("button", {
+	}, clipSaveState === "saving" ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("span", {
+		className: "bv-rec-spinner",
+		"aria-hidden": "true"
+	}), /* @__PURE__ */ React.createElement("span", null, clipSaveStage === "writing" ? `Saving ${Math.round(clipSaveProgress * 100)}%` : "Opening…")) : /* @__PURE__ */ React.createElement("span", null, "Save copy…"))) : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("button", {
 		type: "button",
 		className: "bv-rec-pop-save",
 		disabled: clipSaveState === "saving",
 		onClick: () => onSaveRecordedClip(recordedClip)
-	}, clipSaveState === "saving" ? "Saving…" : `Save ${recordedClip.formatLabel}`), /* @__PURE__ */ React.createElement("span", {
+	}, clipSaveState === "saving" ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("span", {
+		className: "bv-rec-spinner",
+		"aria-hidden": "true"
+	}), /* @__PURE__ */ React.createElement("span", null, clipSaveStage === "writing" ? `Saving ${Math.round(clipSaveProgress * 100)}%` : "Opening Finder…")) : /* @__PURE__ */ React.createElement("span", null, "Save ", recordedClip.formatLabel)), /* @__PURE__ */ React.createElement("span", {
 		className: "bv-rec-pop-file",
 		title: recordedClip.filename
 	}, recordedClip.filename)))) : /* @__PURE__ */ React.createElement("div", { className: "bv-rec-pop-head" }, /* @__PURE__ */ React.createElement("span", { className: "bv-rec-pop-err" }, recordError), /* @__PURE__ */ React.createElement("button", {
