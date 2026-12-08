@@ -730,12 +730,21 @@ export function StreamVignette({ observer, compact = false, publicMode = false, 
           if (punches[i].isAgent) agents++;
           else humans++;
         }
-        setStats({
-          perSec: Math.round((ts.length / 5) * 10) / 10,
-          active: humans + agents,
-          humans,
-          agents,
-        });
+        const nextPerSec = Math.round((ts.length / 5) * 10) / 10;
+        const nextActive = humans + agents;
+        setStats((prev) =>
+          prev.perSec === nextPerSec &&
+          prev.active === nextActive &&
+          prev.humans === humans &&
+          prev.agents === agents
+            ? prev
+            : {
+                perSec: nextPerSec,
+                active: nextActive,
+                humans,
+                agents,
+              },
+        );
 
         const nextBehindSec = feedStartedRef.current
           ? Math.max(0, Math.floor((liveTargetMs - paperClockMs) / 1000))
@@ -749,11 +758,21 @@ export function StreamVignette({ observer, compact = false, publicMode = false, 
         if (hc != null) {
           const t = colTalliesRef.current[hc];
           const col = layout.columns[hc];
-          setHoveredHeader({
-            colIndex: hc,
-            anchorX: col.x + col.w * 0.5,
-            tally: { total: t.total, humans: t.humans, agents: t.agents },
-          });
+          const anchorX = col.x + col.w * 0.5;
+          setHoveredHeader((prev) =>
+            prev &&
+            prev.colIndex === hc &&
+            prev.anchorX === anchorX &&
+            prev.tally.total === t.total &&
+            prev.tally.humans === t.humans &&
+            prev.tally.agents === t.agents
+              ? prev
+              : {
+                  colIndex: hc,
+                  anchorX,
+                  tally: { total: t.total, humans: t.humans, agents: t.agents },
+                },
+          );
         }
       }
 

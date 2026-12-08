@@ -152,6 +152,8 @@ export class TypingScene {
   private themeTarget!: Theme;
   private pal!: Palette;
   private dirty = true;
+  private forcePaint = true;
+  private lastPaintAt = -Infinity;
   private reduced = false;
   private keys = new Map<string, Key>();
   private pending: { at: number; s: Strike }[] = [];
@@ -175,6 +177,7 @@ export class TypingScene {
   refreshTheme() {
     this.themeTarget = readTheme(this.canvas);
     this.dirty = true;
+    this.forcePaint = true;
   }
   resize(w: number, h: number, dpr: number) {
     this.w = w;
@@ -183,6 +186,7 @@ export class TypingScene {
     this.canvas.width = Math.max(1, Math.round(w * dpr));
     this.canvas.height = Math.max(1, Math.round(h * dpr));
     this.px = w * h > 1_700_000 ? 3 : 2.25;
+    this.forcePaint = true;
     this.bw = Math.max(1, Math.ceil(w / this.px));
     this.bh = Math.max(1, Math.ceil(h / this.px));
     this.buf.width = this.bw;
@@ -340,15 +344,23 @@ export class TypingScene {
     }
 
     if (needsPaint && this.g && this.b) {
-      this.paint(now);
-      this.dither();
-      this.present();
-      this.dirty =
-        this.keys.size > 0 ||
-        this.ripples.length > 0 ||
-        this.pending.length > 0 ||
-        this.theme !== this.themeTarget ||
-        Math.abs(this.nSmooth - 6) > 0.02;
+      // Cap continuous Bayer-dithered pixel-art repaints to ~30 FPS while active;
+      // immediate resize/theme/first paints always flush immediately.
+      if (this.forcePaint || now - this.lastPaintAt >= 32) {
+        this.forcePaint = false;
+        this.lastPaintAt = now;
+        this.paint(now);
+        this.dither();
+        this.present();
+        this.dirty =
+          this.keys.size > 0 ||
+          this.ripples.length > 0 ||
+          this.pending.length > 0 ||
+          this.theme !== this.themeTarget ||
+          Math.abs(this.nSmooth - 6) > 0.02;
+      } else {
+        this.dirty = true;
+      }
     }
     this.frameMs += (performance.now() - t0 - this.frameMs) * 0.05;
   }

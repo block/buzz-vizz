@@ -55,7 +55,7 @@ export function TypingVignette({ onControls }: { onControls?: (controls: ReactNo
 
     const fit = () => {
       const r = el.getBoundingClientRect();
-      scene.resize(Math.max(1, r.width), Math.max(1, r.height), window.devicePixelRatio || 1);
+      scene.resize(Math.max(1, r.width), Math.max(1, r.height), Math.min(window.devicePixelRatio || 1, 2));
     };
     fit();
     const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(fit) : null;

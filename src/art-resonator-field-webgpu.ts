@@ -1237,6 +1237,10 @@ export class ResonatorFieldEngine {
     return this.paused;
   }
 
+  isSettledWhilePaused(): boolean {
+    return this.paused && Math.abs(this.lightMix - this.lightTarget) <= 0.001;
+  }
+
   getLastFrameMs(): number {
     return this.lastFrameMs;
   }

@@ -5106,4 +5106,227 @@ describe("xyz.block.buzz-vizz", () => {
       for (const stop of cleanups) stop();
     }
   });
+
+  it("Active-panel WKWebView perf: eliminates Presence ctx.filter blurs, uses compositor-only VU scaleY, removes live drop-shadows, and caps active Typing dither to 30fps", async () => {
+    const { mountStyles } = await import("./styles");
+    const { TypingScene } = await import("./art-typing-scene");
+    const presenceSceneSource = (await import("./art-presence-scene.ts?raw")).default;
+
+    // 1. PresenceScene compositeBlur must not invoke ctx.filter blur passes on Retina WKWebView
+    expect(presenceSceneSource).not.toMatch(/\.filter\s*=\s*`?["']?blur\(/);
+
+    // 2. Resonator VU meter bars animate compositor-only transform (not height layout) & no live drop-shadow
+    const unmountStyles = mountStyles();
+    const cssText = Array.from(document.head.querySelectorAll("style"))
+      .map((s) => s.textContent ?? "")
+      .join("\n");
+    unmountStyles();
+    expect(cssText).toMatch(/\.bv-res-eq-fill\s*\{[^}]*transition:\s*transform\s+130ms/);
+    expect(cssText).not.toMatch(/\.bv-res-eq-fill\s*\{[^}]*transition:\s*height/);
+    expect(cssText).not.toMatch(/\.bv-res-brand\s*\{[^}]*drop-shadow\(/);
+
+    // 3. TypingScene caps continuous active Bayer dither repaints to ~30fps (>= 32ms)
+    const getImageDataSpy = vi.fn((_x: number, _y: number, w: number, h: number) => ({
+      data: new Uint8ClampedArray(w * h * 4),
+      width: w,
+      height: h,
+    }));
+    const putImageDataSpy = vi.fn();
+    const fakeCanvas = document.createElement("canvas");
+    const origGetCtx = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = vi.fn(function () {
+      return {
+        setTransform: vi.fn(),
+        clearRect: vi.fn(),
+        fillRect: vi.fn(),
+        drawImage: vi.fn(),
+        beginPath: vi.fn(),
+        arc: vi.fn(),
+        fill: vi.fn(),
+        stroke: vi.fn(),
+        createRadialGradient: () => ({ addColorStop: vi.fn() }),
+        getImageData: getImageDataSpy,
+        putImageData: putImageDataSpy,
+        imageSmoothingEnabled: false,
+        fillStyle: "",
+        strokeStyle: "",
+        lineWidth: 1,
+      };
+    }) as unknown as typeof HTMLCanvasElement.prototype.getContext;
+    try {
+      const scene = new TypingScene(fakeCanvas);
+      scene.resize(300, 200, 1);
+      scene.frame(1000); // Initial clean paint (count = 1)
+      scene.schedule({ channel: "c1", pubkey: "b".repeat(64), agent: false }, 1005, 0);
+      scene.frame(1016); // < 32ms since last paint -> skipped
+      expect(getImageDataSpy).toHaveBeenCalledTimes(1);
+      scene.frame(1035); // >= 32ms since last paint -> paints (count = 2)
+      expect(getImageDataSpy).toHaveBeenCalledTimes(2);
+    } finally {
+      HTMLCanvasElement.prototype.getContext = origGetCtx;
+    }
+  });
+
+  it("Batch 2: binary IndexedDB caches round-trip dayHistory Uint16Arrays and neighborhoods layouts with TTL & clear", async () => {
+    const {
+      buildDayCacheKey,
+      clearDayHistoryDb,
+      loadDayHistoryFromDb,
+      resetDayHistoryDbHandle,
+      saveDayHistoryDeltaToDb,
+    } = await import("./day-history-cache");
+    const {
+      clearNeighborhoodsDb,
+      loadNeighborhoodsFromDb,
+      NEIGHBORHOOD_CACHE_TTL_MS,
+      resetNeighborhoodsDbHandle,
+      saveNeighborhoodsToDb,
+    } = await import("./neighborhoods-cache");
+
+    // Minimal in-memory IndexedDB stub supporting object stores, put/get/getAll/clear, and byScope index
+    const dbs = new Map<string, Map<string, Map<string, unknown>>>();
+    const makeReq = <T,>(run: () => T) => {
+      const req: { result?: T; onsuccess?: () => void; onerror?: () => void } = {};
+      queueMicrotask(() => {
+        req.result = run();
+        req.onsuccess?.();
+      });
+      return req;
+    };
+    const fakeIdb = {
+      open(name: string) {
+        const req: {
+          result?: unknown;
+          onupgradeneeded?: () => void;
+          onsuccess?: () => void;
+          onerror?: () => void;
+        } = {};
+        let stores = dbs.get(name);
+        const isNew = !stores;
+        if (!stores) {
+          stores = new Map();
+          dbs.set(name, stores);
+        }
+        const db = {
+          objectStoreNames: { contains: (s: string) => stores!.has(s) },
+          createObjectStore(s: string) {
+            stores!.set(s, new Map());
+            return { createIndex: () => ({}) };
+          },
+          transaction(names: string | string[]) {
+            const list = Array.isArray(names) ? names : [names];
+            const tx: {
+              objectStore: (s: string) => unknown;
+              oncomplete?: () => void;
+              onerror?: () => void;
+              onabort?: () => void;
+            } = {
+              objectStore(s: string) {
+                if (!list.includes(s)) throw new Error(`Unknown store ${s}`);
+                const map = stores!.get(s)!;
+                return {
+                  put(val: Record<string, unknown>) {
+                    const key = String(val.cacheKey ?? val.scopeKey);
+                    map.set(key, val);
+                  },
+                  get(key: string) {
+                    return makeReq(() => map.get(key));
+                  },
+                  clear() {
+                    map.clear();
+                  },
+                  index() {
+                    return {
+                      getAll(scopeKey: string) {
+                        return makeReq(() =>
+                          [...map.values()].filter((v) => (v as { scopeKey?: string }).scopeKey === scopeKey),
+                        );
+                      },
+                    };
+                  },
+                };
+              },
+            };
+            setTimeout(() => tx.oncomplete?.(), 0);
+            return tx;
+          },
+        };
+        queueMicrotask(() => {
+          req.result = db;
+          if (isNew) req.onupgradeneeded?.();
+          req.onsuccess?.();
+        });
+        return req;
+      },
+    };
+
+    const origIdb = globalThis.indexedDB;
+    (globalThis as unknown as { indexedDB: unknown }).indexedDB = fakeIdb;
+    resetDayHistoryDbHandle();
+    resetNeighborhoodsDbHandle();
+    try {
+      const scope = "wss://relay.example::" + "a".repeat(64);
+      const h5 = new Uint16Array(288);
+      const a5 = new Uint16Array(288);
+      h5[12] = 7;
+      a5[12] = 3;
+
+      const ok = await saveDayHistoryDeltaToDb(scope, 1700000000, [
+        {
+          cacheKey: buildDayCacheKey(scope, 1700086400),
+          scopeKey: scope,
+          start: 1700086400,
+          human5m: h5,
+          agent5m: a5,
+          humans: [101],
+          agents: [202],
+        },
+      ]);
+      expect(ok).toBe(true);
+
+      const loadedDays = await loadDayHistoryFromDb(scope);
+      expect(loadedDays?.first).toBe(1700000000);
+      expect(loadedDays?.days.length).toBe(1);
+      expect(loadedDays?.days[0].human5m).toBeInstanceOf(Uint16Array);
+      expect(loadedDays?.days[0].human5m[12]).toBe(7);
+      expect(loadedDays?.days[0].agent5m[12]).toBe(3);
+
+      await clearDayHistoryDb();
+      const afterClearDays = await loadDayHistoryFromDb(scope);
+      expect(afterClearDays?.days.length).toBe(0);
+
+      const nowMs = 1_750_000_000_000;
+      const savedNb = await saveNeighborhoodsToDb({
+        scopeKey: scope,
+        savedAtMs: nowMs,
+        channels: 42,
+        x: Float64Array.from([0.1, -0.2]),
+        y: Float64Array.from([0.3, -0.4]),
+        r: Float64Array.from([0.25, 0.2]),
+        size: Float64Array.from([120, 40]),
+        loose: 1,
+        label: [1, 0],
+        related: [[], []],
+        groupChannels: [12, 0],
+        spots: [["p".repeat(64), 0.12, 0.28, 0]],
+      });
+      expect(savedNb).toBe(true);
+
+      const freshNb = await loadNeighborhoodsFromDb(scope, nowMs + 60_000);
+      expect(freshNb?.channels).toBe(42);
+      expect(freshNb?.spots).toEqual([["p".repeat(64), 0.12, 0.28, 0]]);
+
+      // Past 12h TTL returns null
+      const staleNb = await loadNeighborhoodsFromDb(scope, nowMs + NEIGHBORHOOD_CACHE_TTL_MS + 1);
+      expect(staleNb).toBeNull();
+
+      await clearNeighborhoodsDb();
+      expect(await loadNeighborhoodsFromDb(scope, nowMs + 60_000)).toBeNull();
+    } finally {
+      resetDayHistoryDbHandle();
+      resetNeighborhoodsDbHandle();
+      if (origIdb === undefined) delete (globalThis as unknown as { indexedDB?: unknown }).indexedDB;
+      else (globalThis as unknown as { indexedDB: unknown }).indexedDB = origIdb;
+    }
+  });
 });

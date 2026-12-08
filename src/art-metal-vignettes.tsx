@@ -160,6 +160,8 @@ export function ResonatorVignette({ observer, compact, publicMode = false, onCon
   const stageSizeRef = React.useRef<{ width: number; height: number }>({ width: 960, height: 600 });
   const canvasRef = React.useRef<HTMLCanvasElement>(null);
   const engineRef = React.useRef<ResonatorFieldEngine | null>(null);
+  const requestRenderRef = React.useRef<(() => void) | null>(null);
+  const visibleRef = React.useRef<boolean>(true);
   const frameCbRef = React.useRef<((canvas: HTMLCanvasElement) => void) | null>(null);
   const audioRef = React.useRef<ResonatorAudioEngine | null>(null);
   if (!audioRef.current) audioRef.current = new ResonatorAudioEngine();
@@ -264,31 +266,46 @@ export function ResonatorVignette({ observer, compact, publicMode = false, onCon
         audioRef.current?.setPaused(pausedRef.current);
         updateSize(created);
 
-        if (typeof ResizeObserver !== "undefined") {
-          ro = new ResizeObserver(() => updateSize(created));
-          ro.observe(stage);
-        }
-
         let visible = typeof document === "undefined" ? true : !document.hidden;
+        visibleRef.current = visible;
         const tick = (now: number) => {
           rafId = 0;
           if (cancelled || !visible) return;
           created.renderFrame(now);
+          // When paused and theme cross-dissolve is settled, stop 60 FPS GPU submissions until
+          // resize, theme change, or resume explicitly requests another frame.
+          if (!created.isSettledWhilePaused()) {
+            rafId = requestAnimationFrame(tick);
+          }
+        };
+        const scheduleRender = () => {
+          if (cancelled || !visible || rafId) return;
           rafId = requestAnimationFrame(tick);
         };
+        requestRenderRef.current = scheduleRender;
+
+        if (typeof ResizeObserver !== "undefined") {
+          ro = new ResizeObserver(() => {
+            updateSize(created);
+            scheduleRender();
+          });
+          ro.observe(stage);
+        }
+
         const offVis = observeElementVisibility(stage, (nextVisible) => {
           visible = nextVisible;
+          visibleRef.current = nextVisible;
           if (!visible) {
             if (rafId) {
               cancelAnimationFrame(rafId);
               rafId = 0;
             }
-          } else if (!cancelled && !rafId) {
-            rafId = requestAnimationFrame(tick);
+          } else {
+            scheduleRender();
           }
         });
         stopVisibility = offVis;
-        if (visible) rafId = requestAnimationFrame(tick);
+        scheduleRender();
       })
       .catch((err) => {
         if (!cancelled) {
@@ -299,6 +316,7 @@ export function ResonatorVignette({ observer, compact, publicMode = false, onCon
 
     return () => {
       cancelled = true;
+      requestRenderRef.current = null;
       stopVisibility?.();
       if (rafId) cancelAnimationFrame(rafId);
       ro?.disconnect();
@@ -313,6 +331,7 @@ export function ResonatorVignette({ observer, compact, publicMode = false, onCon
       const next = isHostLightTheme(stageRef.current);
       setIsLight(next);
       engineRef.current?.setLightMode(next);
+      requestRenderRef.current?.();
       statsRef.current.latestDirty = true;
     };
     sync();
@@ -495,12 +514,14 @@ export function ResonatorVignette({ observer, compact, publicMode = false, onCon
         );
       }
 
+      if (!visibleRef.current) return;
+
       for (const spec of VISIBLE_LANES) {
         const lane = spec.lane;
         st.vuLevel[lane] = Math.max(0.08, st.vuLevel[lane] * 0.85);
         const fillEl = vuFillRefs.current[lane];
         if (fillEl) {
-          fillEl.style.height = `${Math.round(st.vuLevel[lane] * 100)}%`;
+          fillEl.style.transform = `scaleY(${st.vuLevel[lane].toFixed(3)})`;
         }
         const colEl = vuColRefs.current[lane];
         if (colEl) {
@@ -578,6 +599,7 @@ export function ResonatorVignette({ observer, compact, publicMode = false, onCon
   const closeInterpreter = React.useCallback(() => {
     pausedRef.current = false;
     engineRef.current?.setPaused(false);
+    requestRenderRef.current?.();
     audioRef.current?.setPaused(false);
     setInterpreter(null);
     setSelectedRegionId(null);

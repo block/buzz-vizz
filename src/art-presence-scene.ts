@@ -63,11 +63,12 @@ const FOCUS_EASE_S = 0.5; // how fast the lens pulls focus onto the lit cluster
 const HOVER_FADE_MS = 90;
 const HOVER_LEVELS = 64; // fine enough that a slow fade (the tour's closing lift) never shows steps
 /**
- * The blur steps a defocused dot snaps to (px). Capped to 3 steps (6 layers max) at reduced
- * offscreen scale so WKWebView stays smooth without 16 full-canvas ctx.filter blur passes/frame.
+ * The blur steps a defocused dot snaps to (px), rendered onto progressively downscaled offscreen
+ * layers and composited with hardware bilinear upscaling (zero ctx.filter Gaussian passes, which
+ * stall CoreGraphics/WKWebView at 60 FPS on Retina displays).
  */
 const BLUR_STEPS = [1.2, 2.8, 5.2];
-const BLUR_LAYER_SCALE = 0.35;
+const BLUR_LAYER_SCALES = [0.28, 0.14, 0.075];
 /** Below this blur (px) a dot is in focus and drawn sharp on the stage itself. */
 const BLUR_FROM = 0.4;
 /** Past this tilt (radians) the view is "across the planes", and a saved zoom-in is let go. */
@@ -540,18 +541,19 @@ export class PresenceScene {
   private blurLayers: (HTMLCanvasElement | undefined)[] = [];
   private layerUsed: boolean[] = [];
   private layer(i: number) {
+    const scale = BLUR_LAYER_SCALES[i % BLUR_STEPS.length] ?? 0.25;
     let c = this.blurLayers[i];
     if (!c) {
       c = this.blurLayers[i] = document.createElement("canvas");
-      c.width = Math.max(1, Math.round(this.W * this.dpr * BLUR_LAYER_SCALE));
-      c.height = Math.max(1, Math.round(this.H * this.dpr * BLUR_LAYER_SCALE));
+      c.width = Math.max(1, Math.round(this.W * this.dpr * scale));
+      c.height = Math.max(1, Math.round(this.H * this.dpr * scale));
     }
     const g = c.getContext("2d")!;
     if (!this.layerUsed[i]) {
       this.layerUsed[i] = true;
       g.setTransform(1, 0, 0, 1, 0, 0);
       g.clearRect(0, 0, c.width, c.height);
-      g.setTransform(this.dpr * BLUR_LAYER_SCALE, 0, 0, this.dpr * BLUR_LAYER_SCALE, 0, 0);
+      g.setTransform(this.dpr * scale, 0, 0, this.dpr * scale, 0, 0);
     }
     return g;
   }
@@ -571,10 +573,11 @@ export class PresenceScene {
     const n = BLUR_STEPS.length;
     g.save();
     g.setTransform(1, 0, 0, 1, 0, 0);
+    g.imageSmoothingEnabled = true;
+    g.imageSmoothingQuality = "high";
     const lay = (i: number, op: GlobalCompositeOperation) => {
       if (!this.layerUsed[i]) return;
       g.globalCompositeOperation = op;
-      g.filter = `blur(${(BLUR_STEPS[i % n] * this.dpr * 0.75).toFixed(2)}px)`;
       g.drawImage(this.blurLayers[i]!, 0, 0, this.canvas.width, this.canvas.height);
     };
     for (let i = 0; i < n; i++) lay(i, "destination-over"); // each one under the last: the blurriest is deepest

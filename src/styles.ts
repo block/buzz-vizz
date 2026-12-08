@@ -3939,7 +3939,6 @@ const GALLERY_CSS = `
   flex: none;
   display: block;
   opacity: 0.92;
-  filter: drop-shadow(0 0 8px rgba(210, 232, 255, 0.16));
 }
 .buzz-vizz .bv-metal-stage .bv-res-brand .art-logo-fill {
   fill: #eef4ff;
@@ -4135,13 +4134,12 @@ const GALLERY_CSS = `
 }
 .buzz-vizz .bv-res-eq-fill {
   position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: 8%;
+  inset: 0;
   border-radius: 2px;
   background: var(--lane-col, #f0f4ff);
-  transition: height 130ms ease-out;
+  transform-origin: bottom;
+  transform: scaleY(0.08);
+  transition: transform 130ms ease-out;
 }
 .buzz-vizz .bv-res-eq-col.is-lit .bv-res-eq-fill {
   box-shadow: 0 0 10px var(--lane-col, #f0f4ff);
@@ -4180,11 +4178,10 @@ const GALLERY_CSS = `
   justify-content: center;
   color: rgba(204, 220, 246, 0.44);
   cursor: pointer;
-  transition: color 180ms ease, filter 180ms ease;
+  transition: color 180ms ease;
 }
 .buzz-vizz .bv-res-mute-btn.is-on {
   color: rgba(232, 242, 255, 0.78);
-  filter: drop-shadow(0 0 8px rgba(200, 224, 255, 0.2));
 }
 .buzz-vizz .bv-res-mute-btn:hover,
 .buzz-vizz .bv-res-mute-btn:focus-visible {

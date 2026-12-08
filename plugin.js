@@ -1306,10 +1306,123 @@ var sum = (a) => {
 	for (let i = 0; i < a.length; i++) s += a[i];
 	return s;
 };
+// src/day-history-cache.ts
+var DB_NAME$2 = "buzz-vizz-day-history-v8";
+var META_STORE = "meta";
+var DAYS_STORE = "days";
+var SCOPE_INDEX = "byScope";
+var dbPromise$2 = null;
+function isDayHistoryDbAvailable() {
+	return typeof indexedDB !== "undefined";
+}
+function openDb$2() {
+	if (!isDayHistoryDbAvailable()) return Promise.resolve(null);
+	if (dbPromise$2) return dbPromise$2;
+	dbPromise$2 = new Promise((resolve) => {
+		try {
+			const req = indexedDB.open(DB_NAME$2, 1);
+			req.onupgradeneeded = () => {
+				const db = req.result;
+				if (!db.objectStoreNames.contains(META_STORE)) db.createObjectStore(META_STORE, { keyPath: "scopeKey" });
+				if (!db.objectStoreNames.contains(DAYS_STORE)) db.createObjectStore(DAYS_STORE, { keyPath: "cacheKey" }).createIndex(SCOPE_INDEX, "scopeKey", { unique: false });
+			};
+			req.onsuccess = () => resolve(req.result);
+			req.onerror = () => resolve(null);
+		} catch {
+			resolve(null);
+		}
+	});
+	return dbPromise$2;
+}
+function buildDayCacheKey(scopeKey, start) {
+	return `${scopeKey}::${start}`;
+}
+async function loadDayHistoryFromDb(scopeKey) {
+	if (!scopeKey) return null;
+	const db = await openDb$2();
+	if (!db) return null;
+	return new Promise((resolve) => {
+		try {
+			const tx = db.transaction([META_STORE, DAYS_STORE], "readonly");
+			let first = null;
+			const days = [];
+			const metaReq = tx.objectStore(META_STORE).get(scopeKey);
+			metaReq.onsuccess = () => {
+				const rec = metaReq.result;
+				if (rec && typeof rec.first === "number") first = rec.first;
+			};
+			const daysReq = tx.objectStore(DAYS_STORE).index(SCOPE_INDEX).getAll(scopeKey);
+			daysReq.onsuccess = () => {
+				const rows = daysReq.result ?? [];
+				for (const r of rows) {
+					if (!r || !Number.isFinite(r.start)) continue;
+					const human5m = r.human5m instanceof Uint16Array ? r.human5m : new Uint16Array(r.human5m ?? []);
+					const agent5m = r.agent5m instanceof Uint16Array ? r.agent5m : new Uint16Array(r.agent5m ?? []);
+					if (human5m.length === 0 || agent5m.length === 0) continue;
+					days.push({
+						cacheKey: r.cacheKey,
+						scopeKey: r.scopeKey,
+						start: r.start,
+						human5m,
+						agent5m,
+						humans: Array.isArray(r.humans) ? r.humans : [],
+						agents: Array.isArray(r.agents) ? r.agents : []
+					});
+				}
+			};
+			tx.oncomplete = () => resolve({
+				first,
+				days
+			});
+			tx.onerror = () => resolve(null);
+			tx.onabort = () => resolve(null);
+		} catch {
+			resolve(null);
+		}
+	});
+}
+async function saveDayHistoryDeltaToDb(scopeKey, first, dirtyRows) {
+	if (!scopeKey) return false;
+	const db = await openDb$2();
+	if (!db) return false;
+	return new Promise((resolve) => {
+		try {
+			const tx = db.transaction([META_STORE, DAYS_STORE], "readwrite");
+			tx.objectStore(META_STORE).put({
+				scopeKey,
+				first,
+				updatedAtMs: Date.now()
+			});
+			const daysStore = tx.objectStore(DAYS_STORE);
+			for (const row of dirtyRows) daysStore.put(row);
+			tx.oncomplete = () => resolve(true);
+			tx.onerror = () => resolve(false);
+			tx.onabort = () => resolve(false);
+		} catch {
+			resolve(false);
+		}
+	});
+}
+async function clearDayHistoryDb() {
+	const db = await openDb$2();
+	if (!db) return;
+	await new Promise((resolve) => {
+		try {
+			const tx = db.transaction([META_STORE, DAYS_STORE], "readwrite");
+			tx.objectStore(META_STORE).clear();
+			tx.objectStore(DAYS_STORE).clear();
+			tx.oncomplete = () => resolve();
+			tx.onerror = () => resolve();
+			tx.onabort = () => resolve();
+		} catch {
+			resolve();
+		}
+	});
+}
 // src/trace-day-cache.ts
-var DB_NAME = "buzz-vizz-trace-days-v3";
+var DB_NAME$1 = "buzz-vizz-trace-days-v3";
 var LEGACY_DB_NAME = "buzz-vizz-trace-days-v2";
-var STORE_NAME = "days";
+var STORE_NAME$1 = "days";
 var MAX_PERSISTED_DAYS_PER_SCOPE = 30;
 var MAX_PERSISTED_DAYS_TOTAL = 90;
 var MAX_CONTENT_CHARS = 4e3;
@@ -1342,11 +1455,11 @@ function notifyTraceCacheInvalidated() {
 	} catch {}
 }
 async function clearCachedDays() {
-	const db = await openDb();
+	const db = await openDb$1();
 	if (db) await new Promise((resolve) => {
 		try {
-			const tx = db.transaction(STORE_NAME, "readwrite");
-			tx.objectStore(STORE_NAME).clear();
+			const tx = db.transaction(STORE_NAME$1, "readwrite");
+			tx.objectStore(STORE_NAME$1).clear();
 			tx.oncomplete = () => resolve();
 			tx.onerror = () => resolve();
 			tx.onabort = () => resolve();
@@ -1359,16 +1472,16 @@ async function clearCachedDays() {
 	} catch {}
 	notifyTraceCacheInvalidated();
 }
-var dbPromise = null;
-function openDb() {
+var dbPromise$1 = null;
+function openDb$1() {
 	if (typeof indexedDB === "undefined") return Promise.resolve(null);
-	if (dbPromise) return dbPromise;
-	dbPromise = new Promise((resolve) => {
+	if (dbPromise$1) return dbPromise$1;
+	dbPromise$1 = new Promise((resolve) => {
 		try {
-			const req = indexedDB.open(DB_NAME, 1);
+			const req = indexedDB.open(DB_NAME$1, 1);
 			req.onupgradeneeded = () => {
 				const db = req.result;
-				if (!db.objectStoreNames.contains(STORE_NAME)) db.createObjectStore(STORE_NAME, { keyPath: "cacheKey" });
+				if (!db.objectStoreNames.contains(STORE_NAME$1)) db.createObjectStore(STORE_NAME$1, { keyPath: "cacheKey" });
 			};
 			req.onsuccess = () => resolve(req.result);
 			req.onerror = () => resolve(null);
@@ -1376,7 +1489,7 @@ function openDb() {
 			resolve(null);
 		}
 	});
-	return dbPromise;
+	return dbPromise$1;
 }
 function buildCacheKey(scopeKey, dayKey) {
 	return `${scopeKey}::${dayKey}`;
@@ -1403,12 +1516,12 @@ function compactTraceEvent(ev) {
 async function readCachedDay(dayKey, scopeKey) {
 	const resolvedScope = scopeKey ?? getCurrentCommunityScopeKey();
 	if (!resolvedScope) return null;
-	const db = await openDb();
+	const db = await openDb$1();
 	if (!db) return null;
 	const cacheKey = buildCacheKey(resolvedScope, dayKey);
 	return new Promise((resolve) => {
 		try {
-			const req = db.transaction(STORE_NAME, "readonly").objectStore(STORE_NAME).get(cacheKey);
+			const req = db.transaction(STORE_NAME$1, "readonly").objectStore(STORE_NAME$1).get(cacheKey);
 			req.onsuccess = () => {
 				const val = req.result;
 				if (!val || !Array.isArray(val.events) || val.scopeKey !== resolvedScope) {
@@ -1426,7 +1539,7 @@ async function readCachedDay(dayKey, scopeKey) {
 async function writeCachedDay(record, scopeKey) {
 	const resolvedScope = scopeKey ?? record.scopeKey ?? getCurrentCommunityScopeKey();
 	if (!resolvedScope) return;
-	const db = await openDb();
+	const db = await openDb$1();
 	if (!db) return;
 	const compact = {
 		...record,
@@ -1436,8 +1549,8 @@ async function writeCachedDay(record, scopeKey) {
 	};
 	await new Promise((resolve) => {
 		try {
-			const tx = db.transaction(STORE_NAME, "readwrite");
-			tx.objectStore(STORE_NAME).put(compact);
+			const tx = db.transaction(STORE_NAME$1, "readwrite");
+			tx.objectStore(STORE_NAME$1).put(compact);
 			tx.oncomplete = () => resolve();
 			tx.onerror = () => resolve();
 			tx.onabort = () => resolve();
@@ -1451,7 +1564,7 @@ async function pruneOldDays(db) {
 	try {
 		const entries = await new Promise((resolve) => {
 			const out = [];
-			const req = db.transaction(STORE_NAME, "readonly").objectStore(STORE_NAME).openCursor();
+			const req = db.transaction(STORE_NAME$1, "readonly").objectStore(STORE_NAME$1).openCursor();
 			req.onsuccess = () => {
 				const cursor = req.result;
 				if (!cursor) {
@@ -1489,7 +1602,7 @@ async function pruneOldDays(db) {
 			for (const item of remaining.slice(0, remaining.length - MAX_PERSISTED_DAYS_TOTAL)) toDelete.add(item.cacheKey);
 		}
 		if (!toDelete.size) return;
-		const store = db.transaction(STORE_NAME, "readwrite").objectStore(STORE_NAME);
+		const store = db.transaction(STORE_NAME$1, "readwrite").objectStore(STORE_NAME$1);
 		for (const key of toDelete) store.delete(key);
 	} catch {}
 }
@@ -1574,6 +1687,8 @@ var History = class {
 	runEpoch = 0;
 	loaded = false;
 	loadedScopeKey = null;
+	dbHydrationPromise = null;
+	dbHydrationScopeKey = null;
 	emitTimer = null;
 	lastEmitMs = 0;
 	progress = {
@@ -1591,6 +1706,8 @@ var History = class {
 			this.days.clear();
 			this.cached.clear();
 			this.first = null;
+			this.dbHydrationPromise = null;
+			this.dbHydrationScopeKey = null;
 			this.progress = {
 				phase: "idle",
 				daysDone: 0,
@@ -1603,7 +1720,7 @@ var History = class {
 		this.loaded = true;
 		this.loadedScopeKey = scopeKey;
 		const storageKey = cacheKeyForScope(scopeKey, CACHE_PREFIX);
-		if (!storageKey) return;
+		if (!storageKey || !scopeKey) return;
 		const prevKey = cacheKeyForScope(scopeKey, PREV_CACHE_PREFIX);
 		if (prevKey) try {
 			const rawPrev = localStorage.getItem(prevKey);
@@ -1628,6 +1745,7 @@ var History = class {
 				}
 			}
 		} catch {}
+		const legacyV7Rows = [];
 		try {
 			const raw = localStorage.getItem(storageKey);
 			if (raw) {
@@ -1654,12 +1772,89 @@ var History = class {
 					};
 					this.cached.set(start, row);
 					this.days.set(start, row);
+					legacyV7Rows.push({
+						cacheKey: buildDayCacheKey(scopeKey, start),
+						scopeKey,
+						start,
+						human5m,
+						agent5m,
+						humans: row.humans,
+						agents: row.agents
+					});
 				}
 			}
 			this.progress.first = this.first;
 		} catch {}
+		if (isDayHistoryDbAvailable()) {
+			this.dbHydrationScopeKey = scopeKey;
+			this.dbHydrationPromise = this.hydrateFromDb(scopeKey, storageKey, legacyV7Rows);
+		}
 	}
-	save(scopeKey) {
+	async hydrateFromDb(scopeKey, legacyStorageKey, legacyV7Rows) {
+		const loaded = await loadDayHistoryFromDb(scopeKey);
+		if (this.loadedScopeKey !== scopeKey) return;
+		let changed = false;
+		const dbStarts = /* @__PURE__ */ new Set();
+		if (loaded) {
+			if (loaded.first != null && (this.first == null || loaded.first < this.first)) {
+				this.first = loaded.first;
+				this.progress.first = this.first;
+				changed = true;
+			}
+			for (const rec of loaded.days) {
+				dbStarts.add(rec.start);
+				if (this.cached.has(rec.start)) continue;
+				const human = downsample5mTo15m(rec.human5m);
+				const agent = downsample5mTo15m(rec.agent5m);
+				let total = 0;
+				for (let i = 0; i < rec.human5m.length; i++) total += rec.human5m[i] + rec.agent5m[i];
+				const row = {
+					start: rec.start,
+					human,
+					agent,
+					human5m: rec.human5m,
+					agent5m: rec.agent5m,
+					total,
+					humans: rec.humans,
+					agents: rec.agents
+				};
+				this.cached.set(rec.start, row);
+				this.days.set(rec.start, row);
+				changed = true;
+			}
+		}
+		if (legacyV7Rows.length > 0) {
+			const toMigrate = legacyV7Rows.filter((r) => !dbStarts.has(r.start));
+			if (await saveDayHistoryDeltaToDb(scopeKey, this.first, toMigrate) && this.loadedScopeKey === scopeKey) try {
+				localStorage.removeItem(legacyStorageKey);
+			} catch {}
+		}
+		if (changed) this.emit();
+	}
+	async waitForDbHydration(scopeKey) {
+		if (!scopeKey || !this.dbHydrationPromise || this.dbHydrationScopeKey !== scopeKey) return;
+		await this.dbHydrationPromise;
+	}
+	save(scopeKey, dirtyRows) {
+		if (!scopeKey) return;
+		if (isDayHistoryDbAvailable()) {
+			const batch = [];
+			const source = dirtyRows ?? this.cached;
+			for (const [start, row] of source) {
+				if (!row.human5m || !row.agent5m) continue;
+				batch.push({
+					cacheKey: buildDayCacheKey(scopeKey, start),
+					scopeKey,
+					start,
+					human5m: row.human5m,
+					agent5m: row.agent5m,
+					humans: row.humans,
+					agents: row.agents
+				});
+			}
+			saveDayHistoryDeltaToDb(scopeKey, this.first, batch);
+			return;
+		}
 		const storageKey = cacheKeyForScope(scopeKey, CACHE_PREFIX);
 		if (!storageKey) return;
 		try {
@@ -1735,6 +1930,8 @@ var History = class {
 		this.first = null;
 		this.loaded = false;
 		this.loadedScopeKey = null;
+		this.dbHydrationPromise = null;
+		this.dbHydrationScopeKey = null;
 		this.progress = {
 			phase: "idle",
 			daysDone: 0,
@@ -1864,6 +2061,8 @@ var History = class {
 	}
 	async run(epoch, signal, scopeKey) {
 		const isStale = () => epoch !== this.runEpoch || signal.aborted;
+		await this.waitForDbHydration(scopeKey ?? getCurrentCommunityScopeKey());
+		if (isStale()) return;
 		const p = this.progress;
 		const now = Math.floor(Date.now() / 1e3);
 		const today = midnight(now);
@@ -1948,7 +2147,7 @@ var History = class {
 			this.emit();
 		}
 		if (want.length === 0) {
-			this.save(scopeKey ?? getCurrentCommunityScopeKey());
+			this.save(scopeKey ?? getCurrentCommunityScopeKey(), /* @__PURE__ */ new Map());
 			p.frontierSec = this.first ?? today;
 			p.phase = "done";
 			this.emit();
@@ -1996,19 +2195,27 @@ var History = class {
 		let consecutiveFailed = 0;
 		let abortedTooManyFailures = false;
 		let dirtySinceSave = 0;
+		const dirtyRows = /* @__PURE__ */ new Map();
 		let lastSaveMs = Date.now();
 		let consecutiveEmpties = 0;
 		const maybeSave = (force = false) => {
 			const nowMs = Date.now();
 			if (force || dirtySinceSave >= 12 || nowMs - lastSaveMs >= SAVE_INTERVAL_MS) {
-				dirtySinceSave = 0;
-				lastSaveMs = nowMs;
-				this.save(activeScope);
+				if (dirtyRows.size > 0 || force) {
+					const snapshot = new Map(dirtyRows);
+					dirtyRows.clear();
+					dirtySinceSave = 0;
+					lastSaveMs = nowMs;
+					this.save(activeScope, snapshot);
+				}
 			}
 		};
 		const recordCompletedDay = (day, row, cacheable = true) => {
 			this.days.set(day.start, row);
-			if (cacheable && day.settled) this.cached.set(day.start, row);
+			if (cacheable && day.settled) {
+				this.cached.set(day.start, row);
+				dirtyRows.set(day.start, row);
+			}
 			p.daysDone++;
 			dirtySinceSave++;
 			if (this.first == null && row.total === 0 && day.start < today - 86400) {
@@ -2243,6 +2450,9 @@ var History = class {
 		this.first = null;
 		this.loaded = false;
 		this.loadedScopeKey = null;
+		this.dbHydrationPromise = null;
+		this.dbHydrationScopeKey = null;
+		clearDayHistoryDb();
 		this.progress = {
 			phase: "idle",
 			daysDone: 0,
@@ -2256,7 +2466,106 @@ var History = class {
 	}
 };
 var dayHistory = new History();
+// src/neighborhoods-cache.ts
+var DB_NAME = "buzz-vizz-neighborhoods-v1";
+var STORE_NAME = "layouts";
+var dbPromise = null;
+function isNeighborhoodsDbAvailable() {
+	return typeof indexedDB !== "undefined";
+}
+function openDb() {
+	if (!isNeighborhoodsDbAvailable()) return Promise.resolve(null);
+	if (dbPromise) return dbPromise;
+	dbPromise = new Promise((resolve) => {
+		try {
+			const req = indexedDB.open(DB_NAME, 1);
+			req.onupgradeneeded = () => {
+				const db = req.result;
+				if (!db.objectStoreNames.contains(STORE_NAME)) db.createObjectStore(STORE_NAME, { keyPath: "scopeKey" });
+			};
+			req.onsuccess = () => resolve(req.result);
+			req.onerror = () => resolve(null);
+		} catch {
+			resolve(null);
+		}
+	});
+	return dbPromise;
+}
+async function loadNeighborhoodsFromDb(scopeKey, nowMs = Date.now()) {
+	if (!scopeKey) return null;
+	const db = await openDb();
+	if (!db) return null;
+	return new Promise((resolve) => {
+		try {
+			const tx = db.transaction(STORE_NAME, "readonly");
+			const req = tx.objectStore(STORE_NAME).get(scopeKey);
+			req.onsuccess = () => {
+				const rec = req.result;
+				if (!rec || typeof rec.savedAtMs !== "number") {
+					resolve(null);
+					return;
+				}
+				if (nowMs - rec.savedAtMs > 432e5) {
+					resolve(null);
+					return;
+				}
+				resolve({
+					scopeKey: rec.scopeKey,
+					savedAtMs: rec.savedAtMs,
+					channels: rec.channels,
+					x: rec.x instanceof Float64Array ? rec.x : Float64Array.from(rec.x ?? []),
+					y: rec.y instanceof Float64Array ? rec.y : Float64Array.from(rec.y ?? []),
+					r: rec.r instanceof Float64Array ? rec.r : Float64Array.from(rec.r ?? []),
+					size: rec.size instanceof Float64Array ? rec.size : Float64Array.from(rec.size ?? []),
+					loose: rec.loose,
+					label: Array.isArray(rec.label) ? rec.label : [],
+					related: Array.isArray(rec.related) ? rec.related : [],
+					groupChannels: Array.isArray(rec.groupChannels) ? rec.groupChannels : [],
+					spots: Array.isArray(rec.spots) ? rec.spots : []
+				});
+			};
+			req.onerror = () => resolve(null);
+			tx.onabort = () => resolve(null);
+		} catch {
+			resolve(null);
+		}
+	});
+}
+async function saveNeighborhoodsToDb(record) {
+	if (!record.scopeKey) return false;
+	const db = await openDb();
+	if (!db) return false;
+	return new Promise((resolve) => {
+		try {
+			const tx = db.transaction(STORE_NAME, "readwrite");
+			tx.objectStore(STORE_NAME).put(record);
+			tx.oncomplete = () => resolve(true);
+			tx.onerror = () => resolve(false);
+			tx.onabort = () => resolve(false);
+		} catch {
+			resolve(false);
+		}
+	});
+}
+async function clearNeighborhoodsDb() {
+	const db = await openDb();
+	if (!db) return;
+	await new Promise((resolve) => {
+		try {
+			const tx = db.transaction(STORE_NAME, "readwrite");
+			tx.objectStore(STORE_NAME).clear();
+			tx.oncomplete = () => resolve();
+			tx.onerror = () => resolve();
+			tx.onabort = () => resolve();
+		} catch {
+			resolve();
+		}
+	});
+}
 // src/art-neighborhoods.ts
+function yieldToMain() {
+	return new Promise((resolve) => setTimeout(resolve, 0));
+}
 /** Channels bigger than this are company-wide; they say nothing about who works with whom. */
 var MAX_CHANNEL = 400;
 /** How many groups. On the live lists (about 2,900 people here) 16 gives blobs of ~100-300 people. */
@@ -2267,6 +2576,7 @@ var COVER = .62;
 var LEAN = .35;
 /** Each person's channels (as indices into the lists we read, never ids), weighted and unit length. */
 var rows = /* @__PURE__ */ new Map();
+var knownPeople = [];
 var channels = 0;
 var layout = null;
 var spots = /* @__PURE__ */ new Map();
@@ -2334,17 +2644,54 @@ function followNeighborhoods(here, cb) {
 var hex$1 = (pk, at) => parseInt(pk.slice(at, at + 8), 16) / 0xffffffff;
 /** All distinct pubkeys seen across channel member lists (for batched presence polling). */
 function knownNeighborhoodPeople() {
-	return rows ? [...rows.keys()] : [];
+	if (rows.size > 0) return [...rows.keys()];
+	return knownPeople;
+}
+function persistCompactLayout(scopeKey, l) {
+	if (!scopeKey || rows.size === 0) return;
+	const serializedSpots = [];
+	for (const pk of rows.keys()) {
+		let s = spots.get(pk);
+		let k = groupOf.get(pk);
+		if (!s || k === void 0) {
+			const [x, y, grp] = place(l, pk, rows.get(pk));
+			s = [x, y];
+			k = grp;
+			spots.set(pk, s);
+			groupOf.set(pk, k);
+		}
+		serializedSpots.push([
+			pk,
+			s[0],
+			s[1],
+			k
+		]);
+	}
+	saveNeighborhoodsToDb({
+		scopeKey,
+		savedAtMs: Date.now(),
+		channels,
+		x: l.x,
+		y: l.y,
+		r: l.r,
+		size: l.size,
+		loose: l.loose,
+		label: l.label,
+		related: l.related,
+		groupChannels: l.channels,
+		spots: serializedSpots
+	});
 }
 /**
 * Recompute the group layout once the initial presence poll has populated the crowd,
 * so the `loose` blob is sized to its real head count instead of cramming latecomers into a tiny circle.
 */
 function regroupNeighborhoods(here) {
-	if (!loadedAt || !channels) return false;
+	if (!loadedAt || !channels || rows.size === 0) return false;
 	layout = group(here);
 	spots.clear();
 	groupOf.clear();
+	persistCompactLayout(getCurrentCommunityScopeKey(), layout);
 	return true;
 }
 function cancelNeighborhoodsLoad() {
@@ -2363,18 +2710,52 @@ function cancelNeighborhoodsLoad() {
 function clearNeighborhoodsCache() {
 	cancelNeighborhoodsLoad();
 	rows = /* @__PURE__ */ new Map();
+	knownPeople = [];
 	channels = 0;
 	layout = null;
 	spots.clear();
 	groupOf.clear();
 	loadedAt = 0;
+	clearNeighborhoodsDb();
 	listeners$1.forEach((l) => l());
 }
 async function load() {
 	const epoch = ++loadEpoch;
 	const ctrl = new AbortController();
 	loadController = ctrl;
+	const scopeKey = getCurrentCommunityScopeKey();
 	try {
+		if (scopeKey) {
+			const cached = await loadNeighborhoodsFromDb(scopeKey);
+			if (epoch !== loadEpoch || ctrl.signal.aborted) return;
+			if (cached && cached.label.length > 0 && cached.spots.length > 0) {
+				rows = /* @__PURE__ */ new Map();
+				channels = cached.channels;
+				layout = {
+					cen: [],
+					x: cached.x,
+					y: cached.y,
+					r: cached.r,
+					size: cached.size,
+					loose: cached.loose,
+					label: cached.label,
+					related: cached.related,
+					channels: cached.groupChannels
+				};
+				spots.clear();
+				groupOf.clear();
+				knownPeople = new Array(cached.spots.length);
+				for (let i = 0; i < cached.spots.length; i++) {
+					const [pk, x, y, grp] = cached.spots[i];
+					spots.set(pk, [x, y]);
+					groupOf.set(pk, grp);
+					knownPeople[i] = pk;
+				}
+				loadedAt = cached.savedAtMs;
+				listeners$1.forEach((l) => l());
+				return;
+			}
+		}
 		const got = await queryEventsPaged({
 			kinds: [39002],
 			limit: 500
@@ -2385,17 +2766,29 @@ async function load() {
 		});
 		if (epoch !== loadEpoch || ctrl.signal.aborted) return;
 		const lists = [];
-		for (const e of got) {
+		for (let i = 0; i < got.length; i++) {
+			const e = got[i];
 			const m = /* @__PURE__ */ new Set();
 			for (const t of e.tags) if (t[0] === "p" && t[1]) m.add(t[1]);
 			if (m.size >= 2 && m.size <= MAX_CHANNEL) lists.push([...m]);
+			if (i > 0 && (i & 1023) === 0) {
+				await yieldToMain();
+				if (epoch !== loadEpoch || ctrl.signal.aborted) return;
+			}
 		}
-		rows = index(lists);
+		const nextRows = await indexAsync(lists, ctrl.signal);
+		if (epoch !== loadEpoch || ctrl.signal.aborted) return;
+		rows = nextRows;
+		knownPeople = [...nextRows.keys()];
 		channels = lists.length;
-		layout = group(whoIsHere());
+		const here = whoIsHere();
+		const nextLayout = await groupAsync(here.length >= 20 ? here : knownPeople, ctrl.signal);
+		if (epoch !== loadEpoch || ctrl.signal.aborted) return;
+		layout = nextLayout;
 		spots.clear();
 		groupOf.clear();
 		loadedAt = Date.now();
+		persistCompactLayout(scopeKey ?? getCurrentCommunityScopeKey(), nextLayout);
 		listeners$1.forEach((l) => l());
 	} catch {
 		if (epoch !== loadEpoch || ctrl.signal.aborted) return;
@@ -2410,11 +2803,12 @@ async function load() {
 		if (loadController === ctrl) loadController = null;
 	}
 }
-function index(lists) {
+async function indexAsync(lists, signal) {
 	const all = /* @__PURE__ */ new Set();
 	for (const m of lists) for (const p of m) all.add(p);
 	const acc = /* @__PURE__ */ new Map();
-	lists.forEach((m, ci) => {
+	for (let ci = 0; ci < lists.length; ci++) {
+		const m = lists[ci];
 		const idf = Math.log(all.size / m.length);
 		for (const p of m) {
 			let r = acc.get(p);
@@ -2425,16 +2819,27 @@ function index(lists) {
 			r.c.push(ci);
 			r.v.push(idf);
 		}
-	});
+		if (ci > 0 && (ci & 1023) === 0) {
+			await yieldToMain();
+			if (signal.aborted) return /* @__PURE__ */ new Map();
+		}
+	}
 	const out = /* @__PURE__ */ new Map();
+	let idx = 0;
 	for (const [p, r] of acc) {
 		const v = Float64Array.from(r.v);
-		const len = Math.hypot(...v) || 1;
+		let sq = 0;
+		for (let j = 0; j < v.length; j++) sq += v[j] * v[j];
+		const len = Math.sqrt(sq) || 1;
 		for (let j = 0; j < v.length; j++) v[j] /= len;
 		out.set(p, {
 			c: Int32Array.from(r.c),
 			v
 		});
+		if (++idx % 1e3 === 0) {
+			await yieldToMain();
+			if (signal.aborted) return /* @__PURE__ */ new Map();
+		}
 	}
 	return out;
 }
@@ -2585,6 +2990,134 @@ function group(here) {
 		})
 	};
 }
+async function groupAsync(here, signal) {
+	const people = [...new Set(here)].filter((p) => rows.has(p));
+	const loose = new Set(here).size - people.length;
+	const n = people.length;
+	const K = Math.max(1, Math.min(NEIGHBORHOODS, Math.floor(n / 20)));
+	const m = channels;
+	const cen = Array.from({ length: K }, () => new Float64Array(m));
+	const byKey = Array.from({ length: n }, (_, i) => i).sort((a, b) => hex$1(people[a], 16) - hex$1(people[b], 16));
+	if (n) for (let k = 0; k < K; k++) {
+		const r = rows.get(people[byKey[Math.floor((k + .5) / K * n)]]);
+		r.c.forEach((c, j) => cen[k][c] = r.v[j]);
+	}
+	const lab = new Int32Array(n);
+	for (let it = 0; it < 30 && n; it++) {
+		let moved = 0;
+		for (let i = 0; i < n; i++) {
+			const { b } = nearest(cen, rows.get(people[i]));
+			if (lab[i] !== b || !it) moved++;
+			lab[i] = b;
+		}
+		for (const c of cen) c.fill(0);
+		for (let i = 0; i < n; i++) {
+			const r = rows.get(people[i]);
+			r.c.forEach((c, j) => cen[lab[i]][c] += r.v[j]);
+		}
+		for (const c of cen) {
+			let len = 0;
+			for (const v of c) len += v * v;
+			len = Math.sqrt(len) || 1;
+			for (let j = 0; j < m; j++) c[j] /= len;
+		}
+		if (!moved) break;
+		if (it % 4 === 3) {
+			await yieldToMain();
+			if (signal.aborted) break;
+		}
+	}
+	const G = K + 1;
+	const size = new Float64Array(G);
+	for (const l of lab) size[l]++;
+	size[K] = Math.max(loose, 1);
+	const total = size.reduce((a, b) => a + b, 0);
+	const aff = Array.from({ length: G }, () => new Float64Array(G));
+	for (let a = 0; a < K; a++) for (let b = a + 1; b < K; b++) {
+		let sc = 0;
+		for (let j = 0; j < m; j++) sc += cen[a][j] * cen[b][j];
+		aff[a][b] = aff[b][a] = sc;
+	}
+	const R = Float64Array.from(size, (s) => Math.sqrt(COVER * s / total));
+	const px = new Float64Array(G);
+	const py = new Float64Array(G);
+	for (let k = 0; k < G; k++) {
+		const a = k * 2.39996;
+		const r = .6 * Math.sqrt((k + .5) / G);
+		px[k] = Math.cos(a) * r;
+		py[k] = Math.sin(a) * r;
+	}
+	const fx = new Float64Array(G);
+	const fy = new Float64Array(G);
+	for (let step = 0; step < 600; step++) {
+		fx.fill(0);
+		fy.fill(0);
+		for (let a = 0; a < G; a++) for (let b = a + 1; b < G; b++) {
+			const dx = px[b] - px[a];
+			const dy = py[b] - py[a];
+			const d = Math.hypot(dx, dy) || 1e-6;
+			const gap = R[a] + R[b] + .05;
+			let f = aff[a][b] * .05 * (d - gap);
+			if (d < gap) f += (d - gap) * .25;
+			fx[a] += f * dx / d;
+			fy[a] += f * dy / d;
+			fx[b] -= f * dx / d;
+			fy[b] -= f * dy / d;
+		}
+		for (let k = 0; k < G; k++) {
+			px[k] += fx[k] - px[k] * .004;
+			py[k] += fy[k] - py[k] * .004;
+			const d = Math.hypot(px[k], py[k]);
+			const lim = Math.max(0, 1 - R[k]);
+			if (d > lim) {
+				px[k] *= lim / d;
+				py[k] *= lim / d;
+			}
+		}
+		if (step % 150 === 149) {
+			await yieldToMain();
+			if (signal.aborted) break;
+		}
+	}
+	let cx = 0;
+	let cy = 0;
+	for (let k = 0; k < G; k++) {
+		cx += px[k] * size[k];
+		cy += py[k] * size[k];
+	}
+	for (let k = 0; k < G; k++) {
+		px[k] -= cx / total;
+		py[k] -= cy / total;
+	}
+	let reach = 0;
+	for (let k = 0; k < G; k++) reach = Math.max(reach, Math.hypot(px[k], py[k]) + R[k]);
+	const fit = reach > 0 ? .97 / reach : 1;
+	for (let k = 0; k < G; k++) {
+		px[k] *= fit;
+		py[k] *= fit;
+		R[k] *= fit;
+	}
+	const bySize = Array.from({ length: K }, (_, k) => k).sort((a, b) => size[b] - size[a]);
+	const label = new Array(G).fill(0);
+	bySize.forEach((k, i) => label[k] = i + 1);
+	label[K] = 0;
+	return {
+		cen,
+		x: px,
+		y: py,
+		r: R,
+		size,
+		loose: K,
+		label,
+		related: Array.from({ length: G }, (_, a) => a === K ? [] : Array.from({ length: K }, (_, b) => b).filter((b) => b !== a && aff[a][b] > .02).sort((x, y) => aff[a][y] - aff[a][x]).slice(0, 2)),
+		channels: Array.from({ length: G }, (_, k) => {
+			if (k === K) return 0;
+			let count = 0;
+			for (const v of cen[k]) if (v > .02) count++;
+			return count;
+		})
+	};
+}
 /**
 * A soft spot in the person's blob (denser toward the middle, a little past the edge), leaning
 * toward their second group by how strongly they belong to it.
@@ -2622,8 +3155,8 @@ function groupOrder() {
 /**
 * Wipe every local Buzz Vizz cache in one action:
 * - Trace IndexedDB day store
-* - Coronagraph localStorage + in-memory day history
-* - Channel membership neighborhoods graph
+* - Coronagraph & Pulse binary IndexedDB + legacy localStorage day history
+* - Persisted working-neighborhoods IndexedDB + in-memory graph
 * - Live presence/agent/human rolling rosters & event dedup ring
 * - Firehose worker's persisted channel directory cache
 */
@@ -2632,7 +3165,12 @@ async function clearAllCaches() {
 	clearNeighborhoodsCache();
 	resetLiveDedup();
 	resetArtCounters();
-	await Promise.all([clearCachedDays().catch(() => {}), clearFirehoseCache().catch(() => {})]);
+	await Promise.all([
+		clearCachedDays().catch(() => {}),
+		clearDayHistoryDb().catch(() => {}),
+		clearNeighborhoodsDb().catch(() => {}),
+		clearFirehoseCache().catch(() => {})
+	]);
 }
 // src/observer/index.ts
 var IDLE_SUSPEND_MS = 6e4;
@@ -6704,7 +7242,6 @@ var GALLERY_CSS = `
   flex: none;
   display: block;
   opacity: 0.92;
-  filter: drop-shadow(0 0 8px rgba(210, 232, 255, 0.16));
 }
 .buzz-vizz .bv-metal-stage .bv-res-brand .art-logo-fill {
   fill: #eef4ff;
@@ -6900,13 +7437,12 @@ var GALLERY_CSS = `
 }
 .buzz-vizz .bv-res-eq-fill {
   position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
-  height: 8%;
+  inset: 0;
   border-radius: 2px;
   background: var(--lane-col, #f0f4ff);
-  transition: height 130ms ease-out;
+  transform-origin: bottom;
+  transform: scaleY(0.08);
+  transition: transform 130ms ease-out;
 }
 .buzz-vizz .bv-res-eq-col.is-lit .bv-res-eq-fill {
   box-shadow: 0 0 10px var(--lane-col, #f0f4ff);
@@ -6945,11 +7481,10 @@ var GALLERY_CSS = `
   justify-content: center;
   color: rgba(204, 220, 246, 0.44);
   cursor: pointer;
-  transition: color 180ms ease, filter 180ms ease;
+  transition: color 180ms ease;
 }
 .buzz-vizz .bv-res-mute-btn.is-on {
   color: rgba(232, 242, 255, 0.78);
-  filter: drop-shadow(0 0 8px rgba(200, 224, 255, 0.2));
 }
 .buzz-vizz .bv-res-mute-btn:hover,
 .buzz-vizz .bv-res-mute-btn:focus-visible {
@@ -12435,9 +12970,11 @@ function StreamVignette({ observer, compact = false, publicMode = false, onContr
 					if (punches[i].isAgent) agents++;
 					else humans++;
 				}
-				setStats({
-					perSec: Math.round(ts.length / 5 * 10) / 10,
-					active: humans + agents,
+				const nextPerSec = Math.round(ts.length / 5 * 10) / 10;
+				const nextActive = humans + agents;
+				setStats((prev) => prev.perSec === nextPerSec && prev.active === nextActive && prev.humans === humans && prev.agents === agents ? prev : {
+					perSec: nextPerSec,
+					active: nextActive,
 					humans,
 					agents
 				});
@@ -12450,9 +12987,10 @@ function StreamVignette({ observer, compact = false, publicMode = false, onContr
 				if (hc != null) {
 					const t = colTalliesRef.current[hc];
 					const col = layout.columns[hc];
-					setHoveredHeader({
+					const anchorX = col.x + col.w * .5;
+					setHoveredHeader((prev) => prev && prev.colIndex === hc && prev.anchorX === anchorX && prev.tally.total === t.total && prev.tally.humans === t.humans && prev.tally.agents === t.agents ? prev : {
 						colIndex: hc,
-						anchorX: col.x + col.w * .5,
+						anchorX,
 						tally: {
 							total: t.total,
 							humans: t.humans,
@@ -12932,6 +13470,8 @@ var TypingScene = class {
 	themeTarget;
 	pal;
 	dirty = true;
+	forcePaint = true;
+	lastPaintAt = -1e400;
 	reduced = false;
 	keys = /* @__PURE__ */ new Map();
 	pending = [];
@@ -12957,6 +13497,7 @@ var TypingScene = class {
 	refreshTheme() {
 		this.themeTarget = readTheme$1(this.canvas);
 		this.dirty = true;
+		this.forcePaint = true;
 	}
 	resize(w, h, dpr) {
 		this.w = w;
@@ -12965,6 +13506,7 @@ var TypingScene = class {
 		this.canvas.width = Math.max(1, Math.round(w * dpr));
 		this.canvas.height = Math.max(1, Math.round(h * dpr));
 		this.px = w * h > 17e5 ? 3 : 2.25;
+		this.forcePaint = true;
 		this.bw = Math.max(1, Math.ceil(w / this.px));
 		this.bh = Math.max(1, Math.ceil(h / this.px));
 		this.buf.width = this.bw;
@@ -13117,10 +13659,14 @@ var TypingScene = class {
 		while (this.recent.length && this.recent[0].t < from) this.recent.shift();
 		if (this.ripples.length) this.ripples = this.ripples.filter((r) => now - r.t < 1400);
 		if (needsPaint && this.g && this.b) {
-			this.paint(now);
-			this.dither();
-			this.present();
-			this.dirty = this.keys.size > 0 || this.ripples.length > 0 || this.pending.length > 0 || this.theme !== this.themeTarget || Math.abs(this.nSmooth - 6) > .02;
+			if (this.forcePaint || now - this.lastPaintAt >= 32) {
+				this.forcePaint = false;
+				this.lastPaintAt = now;
+				this.paint(now);
+				this.dither();
+				this.present();
+				this.dirty = this.keys.size > 0 || this.ripples.length > 0 || this.pending.length > 0 || this.theme !== this.themeTarget || Math.abs(this.nSmooth - 6) > .02;
+			} else this.dirty = true;
 		}
 		this.frameMs += (performance.now() - t0 - this.frameMs) * .05;
 	}
@@ -13335,7 +13881,7 @@ function TypingVignette({ onControls }) {
 		motion?.addEventListener?.("change", onMotion);
 		const fit = () => {
 			const r = el.getBoundingClientRect();
-			scene.resize(Math.max(1, r.width), Math.max(1, r.height), window.devicePixelRatio || 1);
+			scene.resize(Math.max(1, r.width), Math.max(1, r.height), Math.min(window.devicePixelRatio || 1, 2));
 		};
 		fit();
 		const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(fit) : null;
@@ -15560,15 +16106,20 @@ var FOCUS_EASE_S = .5;
 var HOVER_FADE_MS = 90;
 var HOVER_LEVELS = 64;
 /**
-* The blur steps a defocused dot snaps to (px). Capped to 3 steps (6 layers max) at reduced
-* offscreen scale so WKWebView stays smooth without 16 full-canvas ctx.filter blur passes/frame.
+* The blur steps a defocused dot snaps to (px), rendered onto progressively downscaled offscreen
+* layers and composited with hardware bilinear upscaling (zero ctx.filter Gaussian passes, which
+* stall CoreGraphics/WKWebView at 60 FPS on Retina displays).
 */
 var BLUR_STEPS = [
 	1.2,
 	2.8,
 	5.2
 ];
-var BLUR_LAYER_SCALE = .35;
+var BLUR_LAYER_SCALES = [
+	.28,
+	.14,
+	.075
+];
 /** Below this blur (px) a dot is in focus and drawn sharp on the stage itself. */
 var BLUR_FROM = .4;
 /** Past this tilt (radians) the view is "across the planes", and a saved zoom-in is let go. */
@@ -16046,18 +16597,19 @@ var PresenceScene = class {
 	blurLayers = [];
 	layerUsed = [];
 	layer(i) {
+		const scale = BLUR_LAYER_SCALES[i % BLUR_STEPS.length] ?? .25;
 		let c = this.blurLayers[i];
 		if (!c) {
 			c = this.blurLayers[i] = document.createElement("canvas");
-			c.width = Math.max(1, Math.round(this.W * this.dpr * BLUR_LAYER_SCALE));
-			c.height = Math.max(1, Math.round(this.H * this.dpr * BLUR_LAYER_SCALE));
+			c.width = Math.max(1, Math.round(this.W * this.dpr * scale));
+			c.height = Math.max(1, Math.round(this.H * this.dpr * scale));
 		}
 		const g = c.getContext("2d");
 		if (!this.layerUsed[i]) {
 			this.layerUsed[i] = true;
 			g.setTransform(1, 0, 0, 1, 0, 0);
 			g.clearRect(0, 0, c.width, c.height);
-			g.setTransform(this.dpr * BLUR_LAYER_SCALE, 0, 0, this.dpr * BLUR_LAYER_SCALE, 0, 0);
+			g.setTransform(this.dpr * scale, 0, 0, this.dpr * scale, 0, 0);
 		}
 		return g;
 	}
@@ -16077,10 +16629,11 @@ var PresenceScene = class {
 		const n = BLUR_STEPS.length;
 		g.save();
 		g.setTransform(1, 0, 0, 1, 0, 0);
+		g.imageSmoothingEnabled = true;
+		g.imageSmoothingQuality = "high";
 		const lay = (i, op) => {
 			if (!this.layerUsed[i]) return;
 			g.globalCompositeOperation = op;
-			g.filter = `blur(${(BLUR_STEPS[i % n] * this.dpr * .75).toFixed(2)}px)`;
 			g.drawImage(this.blurLayers[i], 0, 0, this.canvas.width, this.canvas.height);
 		};
 		for (let i = 0; i < n; i++) lay(i, "destination-over");
@@ -17027,9 +17580,10 @@ var KINDS = [
 		wire: "regular"
 	}
 ];
-var STREAM = 80;
+var STREAM = 40;
 var RATE_WINDOW_MS = 6e4;
-var PIP_GAP_MS = 90;
+var PIP_GAP_MS = 180;
+var TELEMETRY_TICK_MS = 500;
 var what = (t) => {
 	if (t.kind === 20001) return t.status || "ping";
 	return KINDS.find((x) => x.kind === t.kind)?.label ?? String(t.kind);
@@ -17043,6 +17597,7 @@ function PresenceTelemetry() {
 	const [rates, setRates] = React.useState({});
 	const [stream, setStream] = React.useState([]);
 	React.useEffect(() => {
+		const pipResetTimers = /* @__PURE__ */ new Map();
 		const off = subscribePresenceTap((t) => {
 			const now = performance.now();
 			const arr = times.current.get(t.kind) ?? [];
@@ -17052,21 +17607,13 @@ function PresenceTelemetry() {
 				firedAt.current.set(t.kind, now);
 				const el = pips.current.get(t.kind);
 				if (el) {
-					const reduced = typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
-					if (typeof el.animate === "function") el.animate([{
-						opacity: 1,
-						transform: "scale(1.35)"
-					}, {
-						opacity: .12,
-						transform: "scale(1)"
-					}], {
-						duration: reduced ? 1 : 600,
-						easing: "ease-out"
-					});
-					else {
+					el.classList.add("on");
+					const prevTimer = pipResetTimers.get(t.kind);
+					if (prevTimer) clearTimeout(prevTimer);
+					pipResetTimers.set(t.kind, setTimeout(() => {
 						el.classList.remove("on");
-						requestAnimationFrame(() => el.classList.add("on"));
-					}
+						pipResetTimers.delete(t.kind);
+					}, 320));
 				}
 			}
 			pending.current.push({
@@ -17079,6 +17626,7 @@ function PresenceTelemetry() {
 			if (pending.current.length > STREAM) pending.current.splice(0, pending.current.length - STREAM);
 		});
 		const tick = setInterval(() => {
+			if (typeof document !== "undefined" && document.hidden) return;
 			const now = performance.now();
 			const next = {};
 			for (const k of KINDS) {
@@ -17086,16 +17634,21 @@ function PresenceTelemetry() {
 				times.current.set(k.kind, arr);
 				next[k.kind] = arr.length;
 			}
-			setRates(next);
+			setRates((prev) => {
+				for (const k of KINDS) if ((prev[k.kind] ?? 0) !== next[k.kind]) return next;
+				return prev;
+			});
 			if (pending.current.length) {
 				const fresh = pending.current;
 				pending.current = [];
-				setStream((s) => [...s, ...fresh].slice(-80));
+				setStream((s) => [...s, ...fresh].slice(-40));
 			}
-		}, 250);
+		}, TELEMETRY_TICK_MS);
 		return () => {
 			off();
 			clearInterval(tick);
+			for (const timer of pipResetTimers.values()) clearTimeout(timer);
+			pipResetTimers.clear();
 		};
 	}, []);
 	return /* @__PURE__ */ React.createElement("div", {
@@ -17274,7 +17827,7 @@ function PresenceVignette({ onControls, publicMode = false }) {
 		motion?.addEventListener?.("change", onMotion);
 		const fit = () => {
 			const r = el.getBoundingClientRect();
-			scene.resize(Math.max(1, r.width), Math.max(1, r.height), window.devicePixelRatio || 1);
+			scene.resize(Math.max(1, r.width), Math.max(1, r.height), Math.min(window.devicePixelRatio || 1, 2));
 		};
 		fit();
 		const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(fit) : null;
@@ -28811,6 +29364,9 @@ var ResonatorFieldEngine = class ResonatorFieldEngine {
 	isPaused() {
 		return this.paused;
 	}
+	isSettledWhilePaused() {
+		return this.paused && Math.abs(this.lightMix - this.lightTarget) <= .001;
+	}
 	getLastFrameMs() {
 		return this.lastFrameMs;
 	}
@@ -29281,6 +29837,8 @@ function ResonatorVignette({ observer, compact, publicMode = false, onControls }
 	});
 	const canvasRef = React.useRef(null);
 	const engineRef = React.useRef(null);
+	const requestRenderRef = React.useRef(null);
+	const visibleRef = React.useRef(true);
 	const frameCbRef = React.useRef(null);
 	const audioRef = React.useRef(null);
 	if (!audioRef.current) audioRef.current = new ResonatorAudioEngine();
@@ -29374,27 +29932,37 @@ function ResonatorVignette({ observer, compact, publicMode = false, onControls }
 			setGpuError(null);
 			audioRef.current?.setPaused(pausedRef.current);
 			updateSize(created);
-			if (typeof ResizeObserver !== "undefined") {
-				ro = new ResizeObserver(() => updateSize(created));
-				ro.observe(stage);
-			}
 			let visible = typeof document === "undefined" ? true : !document.hidden;
+			visibleRef.current = visible;
 			const tick = (now) => {
 				rafId = 0;
 				if (cancelled || !visible) return;
 				created.renderFrame(now);
+				if (!created.isSettledWhilePaused()) rafId = requestAnimationFrame(tick);
+			};
+			const scheduleRender = () => {
+				if (cancelled || !visible || rafId) return;
 				rafId = requestAnimationFrame(tick);
 			};
+			requestRenderRef.current = scheduleRender;
+			if (typeof ResizeObserver !== "undefined") {
+				ro = new ResizeObserver(() => {
+					updateSize(created);
+					scheduleRender();
+				});
+				ro.observe(stage);
+			}
 			stopVisibility = observeElementVisibility(stage, (nextVisible) => {
 				visible = nextVisible;
+				visibleRef.current = nextVisible;
 				if (!visible) {
 					if (rafId) {
 						cancelAnimationFrame(rafId);
 						rafId = 0;
 					}
-				} else if (!cancelled && !rafId) rafId = requestAnimationFrame(tick);
+				} else scheduleRender();
 			});
-			if (visible) rafId = requestAnimationFrame(tick);
+			scheduleRender();
 		}).catch((err) => {
 			if (!cancelled) {
 				audioRef.current?.setPaused(true);
@@ -29403,6 +29971,7 @@ function ResonatorVignette({ observer, compact, publicMode = false, onControls }
 		});
 		return () => {
 			cancelled = true;
+			requestRenderRef.current = null;
 			stopVisibility?.();
 			if (rafId) cancelAnimationFrame(rafId);
 			ro?.disconnect();
@@ -29415,6 +29984,7 @@ function ResonatorVignette({ observer, compact, publicMode = false, onControls }
 			const next = isHostLightTheme(stageRef.current);
 			setIsLight(next);
 			engineRef.current?.setLightMode(next);
+			requestRenderRef.current?.();
 			statsRef.current.latestDirty = true;
 		};
 		sync();
@@ -29558,11 +30128,12 @@ function ResonatorVignette({ observer, compact, publicMode = false, onControls }
 			st.wave.push(Math.min(1, st.heroBucket * .45));
 			st.heroBucket *= .28;
 			if (wavePolyRef.current) wavePolyRef.current.setAttribute("points", buildPolylinePoints(st.wave, 112, 22, 20, 1));
+			if (!visibleRef.current) return;
 			for (const spec of VISIBLE_LANES) {
 				const lane = spec.lane;
 				st.vuLevel[lane] = Math.max(.08, st.vuLevel[lane] * .85);
 				const fillEl = vuFillRefs.current[lane];
-				if (fillEl) fillEl.style.height = `${Math.round(st.vuLevel[lane] * 100)}%`;
+				if (fillEl) fillEl.style.transform = `scaleY(${st.vuLevel[lane].toFixed(3)})`;
 				const colEl = vuColRefs.current[lane];
 				if (colEl) colEl.classList.toggle("is-lit", now - st.lastHitAt[lane] < 1400);
 			}
@@ -29620,6 +30191,7 @@ function ResonatorVignette({ observer, compact, publicMode = false, onControls }
 	const closeInterpreter = React.useCallback(() => {
 		pausedRef.current = false;
 		engineRef.current?.setPaused(false);
+		requestRenderRef.current?.();
 		audioRef.current?.setPaused(false);
 		setInterpreter(null);
 		setSelectedRegionId(null);
