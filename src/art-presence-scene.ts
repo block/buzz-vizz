@@ -51,26 +51,13 @@ const TRAIL_POINTS = 28;
 const RING_R = 1.08;
 /** "Find me": a blue opposite the agents' yellow on the color wheel. */
 const ME: RGB = [72, 136, 255];
-/** Depth of field: blur radius (px) per unit of log-scale away from the focal plane, and its cap. */
-const BOKEH_PX = 10;
-const BOKEH_MAX = 5;
 /** The tour's pull: how far a lit neighborhood draws in toward its middle (0..1 of the way). */
 const TIGHTEN = 0.22;
 const GATHER = 0.4; // how far every cluster draws in for the sequence's gather, so the disc visibly sorts
 const TIGHTEN_LIT = 0.5; // and how far the lit one goes on its beat, from there
-const FOCUS_EASE_S = 0.5; // how fast the lens pulls focus onto the lit cluster
 /** Hover crossfade: time constant, and how many tint levels it steps through. */
 const HOVER_FADE_MS = 90;
 const HOVER_LEVELS = 64; // fine enough that a slow fade (the tour's closing lift) never shows steps
-/**
- * The blur steps a defocused dot snaps to (px), rendered onto progressively downscaled offscreen
- * layers and composited with hardware bilinear upscaling (zero ctx.filter Gaussian passes, which
- * stall CoreGraphics/WKWebView at 60 FPS on Retina displays).
- */
-const BLUR_STEPS = [1.2, 2.8, 5.2];
-const BLUR_LAYER_SCALES = [0.28, 0.14, 0.075];
-/** Below this blur (px) a dot is in focus and drawn sharp on the stage itself. */
-const BLUR_FROM = 0.4;
 /** Past this tilt (radians) the view is "across the planes", and a saved zoom-in is let go. */
 const EDGE_TILT = 1.3;
 /** Room for the widest level label ("humans · online"), plus its gap. */
@@ -138,7 +125,6 @@ type Dot = {
   dx: number; // draw position (projected), with wobble
   dy: number;
   ds: number; // perspective scale
-  bk: number; // bokeh: extra blur radius in px (0 = in focus)
   hv?: number; // hover dimming, 0 (lit) to 1 (sunk), eased so hovering crossfades
   hvAt?: number;
   z: number; // current height above the disc, CSS px (eases toward its layer)
@@ -173,13 +159,6 @@ export class PresenceScene {
   private dirty = true; // layout depends on the head count
   private trailing = new Set<Dot>();
   private arcOnly = location.hash.includes("parc");
-  /** Depth of field: B toggles it; `#art&pdof=0` / `=1` forces it, for snapshots. */
-  private dof = /pdof=([01])/.exec(location.hash)?.[1] ? /pdof=1/.test(location.hash) : artPref.get("presence-dof", "1") === "1";
-  toggleDof() {
-    this.dof = !this.dof;
-    artPref.set("presence-dof", this.dof ? "1" : "0");
-    return this.dof;
-  }
   /** Hover: the pointer (stage px), the person under it, and their neighborhood (-1: none). */
   // `#art&phover=X,Y` parks a pointer there, for snapshots.
   private pointer: { x: number; y: number } | null = ((m) => (m ? { x: +m[1], y: +m[2] } : null))(/phover=(\d+),(\d+)/.exec(location.hash));
@@ -215,11 +194,6 @@ export class PresenceScene {
   private scatter = 0;
   /** Every cluster, for the gather before the tour (the tour itself visits only the biggest). */
   private seqAll: number[] = [];
-  /** Where the lens focuses: the scale of the lit cluster's middle (1: the disc's middle), eased. */
-  private focusPf = 1;
-  private focusSum = 0;
-  private focusN = 0;
-  private focusGroup = -1;
   /** The tour's pull: each lit neighborhood draws in toward its middle, eased with a little snap. */
   private tighten = new Map<number, { x: number; y: number; k: number; n: number }>();
   private seqIndex = new Map<number, number>(); // group key to its place in the pulse order
@@ -269,7 +243,6 @@ export class PresenceScene {
     this.seqCard = 0;
     if (!natural) this.seqGather = 0; // played out, the clusters stay part gathered (eased off on the next touch)
     this.scatter = 0;
-    this.focusGroup = -1;
     this.zs = 1;
     this.tighten.clear();
     this.rate = 1;
@@ -431,18 +404,6 @@ export class PresenceScene {
     }
   }
   /**
-   * Pull focus: during the tour the lens racks onto the lit cluster (the mean scale of its people,
-   * measured last frame), and back to the disc's middle otherwise.
-   */
-  private stepFocus(dt: number) {
-    const target = this.focusN ? this.focusSum / this.focusN : 1;
-    this.focusPf += (target - this.focusPf) * (this.reduced ? 1 : 1 - Math.exp(-dt / FOCUS_EASE_S));
-    this.focusSum = 0;
-    this.focusN = 0;
-    const i = this.seqPulse >= 0 ? pulseLead(this.seqPulse, this.seqPulses) : -1;
-    this.focusGroup = i >= 0 ? (this.seqGroups[i] ?? -1) : -1;
-  }
-  /**
    * Where `d` sits in the opening star field, as an offset from where it really is (scx, scy): a
    * spot spread evenly over the disc, fixed per key so it doesn't jump between frames.
    */
@@ -535,56 +496,6 @@ export class PresenceScene {
       g.stroke();
     }
   }
-  private pf = 1; // the last projection's perspective scale (1 at the focal plane)
-  /** Offscreen layers for out-of-focus dots: drawn sharp, then laid on the stage through a blur. */
-  /** Offscreen layers for out-of-focus dots, half resolution (they're blurred anyway): far steps, then near. */
-  private blurLayers: (HTMLCanvasElement | undefined)[] = [];
-  private layerUsed: boolean[] = [];
-  private layer(i: number) {
-    const scale = BLUR_LAYER_SCALES[i % BLUR_STEPS.length] ?? 0.25;
-    let c = this.blurLayers[i];
-    if (!c) {
-      c = this.blurLayers[i] = document.createElement("canvas");
-      c.width = Math.max(1, Math.round(this.W * this.dpr * scale));
-      c.height = Math.max(1, Math.round(this.H * this.dpr * scale));
-    }
-    const g = c.getContext("2d")!;
-    if (!this.layerUsed[i]) {
-      this.layerUsed[i] = true;
-      g.setTransform(1, 0, 0, 1, 0, 0);
-      g.clearRect(0, 0, c.width, c.height);
-      g.setTransform(this.dpr * scale, 0, 0, this.dpr * scale, 0, 0);
-    }
-    return g;
-  }
-  /**
-   * A thin lens focused on the disc's middle: the blur circle grows with how far a point is from
-   * the focal plane, (D - F) / D, which in this projection is 1 - scale. Signed: positive in front
-   * of the focal plane, negative behind. Top-down every dot is at the same depth, so nothing blurs.
-   */
-  private bokeh() {
-    if (!this.dof && !this.seqAt) return 0; // the sequence is a shot: always with depth of field
-    const c = BOKEH_PX * (this.pf - this.focusPf) * this.zoom * Math.sqrt(this.userZoom);
-    return Math.max(-BOKEH_MAX, Math.min(BOKEH_MAX, c));
-  }
-  /** Lay the blur layers on: behind-focus ones under everything (farthest lowest), in-front ones on top. */
-  private compositeBlur() {
-    const g = this.g;
-    const n = BLUR_STEPS.length;
-    g.save();
-    g.setTransform(1, 0, 0, 1, 0, 0);
-    g.imageSmoothingEnabled = true;
-    g.imageSmoothingQuality = "high";
-    const lay = (i: number, op: GlobalCompositeOperation) => {
-      if (!this.layerUsed[i]) return;
-      g.globalCompositeOperation = op;
-      g.drawImage(this.blurLayers[i]!, 0, 0, this.canvas.width, this.canvas.height);
-    };
-    for (let i = 0; i < n; i++) lay(i, "destination-over"); // each one under the last: the blurriest is deepest
-    for (let i = 0; i < n; i++) lay(n + i, "source-over"); // the blurriest, nearest, last on top
-    g.restore();
-    this.layerUsed.fill(false);
-  }
   private placed = false;
   // layout, CSS px
   private cx = 0;
@@ -643,8 +554,6 @@ export class PresenceScene {
     this.dpr = dpr;
     this.canvas.width = Math.max(1, Math.round(w * dpr));
     this.canvas.height = Math.max(1, Math.round(h * dpr));
-    this.blurLayers = [];
-    this.layerUsed = [];
     this.dirty = true;
   }
 
@@ -822,7 +731,6 @@ export class PresenceScene {
     // Dots keep their size when the stage fits itself; perspective scales them, and the wheel
     // zoom a little (by its square root), so zooming in also opens up the crowd.
     this.ps = s * Math.sqrt(uz);
-    this.pf = s;
   }
 
   // ---- population
@@ -902,7 +810,7 @@ export class PresenceScene {
 
   private make(pk: string, agent: boolean, owner: string, now: number, quiet: boolean): Dot | undefined {
     if (this.dots.size >= MAX_DOTS) return undefined;
-    const d: Dot = { pk, agent, owner, hx: 0, hy: 0, x: 0, y: 0, away: false, activeAt: -Infinity, lastAt: now, leftAt: 0, born: quiet ? now - APPEAR_MS : now, z: 0, zt: 0, zq: quiet, trail: [], trailAt: 0, ringAt: 0, ang: hex(pk, 0) * Math.PI * 2, ph1: hex(pk, 16) * 6.28, ph2: hex(pk, 24) * 6.28, a: 0, vx: 0, vy: 0, r: 0, dx: 0, dy: 0, ds: 1, bk: 0 };
+    const d: Dot = { pk, agent, owner, hx: 0, hy: 0, x: 0, y: 0, away: false, activeAt: -Infinity, lastAt: now, leftAt: 0, born: quiet ? now - APPEAR_MS : now, z: 0, zt: 0, zq: quiet, trail: [], trailAt: 0, ringAt: 0, ang: hex(pk, 0) * Math.PI * 2, ph1: hex(pk, 16) * 6.28, ph2: hex(pk, 24) * 6.28, a: 0, vx: 0, vy: 0, r: 0, dx: 0, dy: 0, ds: 1 };
     if (this.dirty) this.layout();
     if (agent) {
       this.agentHome(d);
@@ -1105,8 +1013,6 @@ export class PresenceScene {
     const t = this.clock; // the scene's own clock: slow motion or a freeze runs it slow or still
     const wob = calm ? 0 : Math.min(2.4, this.d0 * 0.2);
     this.stepTighten(people, dt);
-    this.stepFocus(dt);
-    const fg = this.focusGroup;
     for (const d of people) {
       let wx = d.x + Math.sin(t * 0.31 + d.ph1) * wob;
       let wy = d.y + Math.cos(t * 0.23 + d.ph2) * wob;
@@ -1125,11 +1031,6 @@ export class PresenceScene {
       d.dx = this.px;
       d.dy = this.py;
       d.ds = this.ps;
-      d.bk = this.bokeh();
-      if (fg >= 0 && neighborhoodGroup(d.pk) === fg) {
-        this.focusSum += this.pf;
-        this.focusN++;
-      }
     }
     // Busy agents buzz in small, uneven circles; idle ones bob up and down like on a slow swell.
     const buzz = calm ? 0 : Math.min(3, this.d0 * 0.22);
@@ -1160,7 +1061,6 @@ export class PresenceScene {
       d.dx = this.px;
       d.dy = this.py;
       d.ds = this.ps;
-      d.bk = this.bokeh();
     }
 
     // ---- draw, bottom up: away, online, active people, the tethers, idle then busy agents.
@@ -1215,7 +1115,6 @@ export class PresenceScene {
     this.drawRings(now, th, true);
     this.drawDots(agents, th, now, () => 1); // busy and idle differ by size alone
 
-    this.compositeBlur();
     if (this.me.size) this.drawMe(now);
 
     this.frameMs = this.frameMs * 0.9 + (performance.now() - t0) * 0.1;
@@ -1429,11 +1328,10 @@ export class PresenceScene {
     this.rings.length = w;
   }
 
-  /** Dots, batched: one path per (color, alpha bucket). Fresh heartbeats get a halo on top. */
+  /** Dots, batched: one path per (hover tint, alpha bucket). Fresh heartbeats swell on top. */
   private drawDots(list: Dot[], th: { bg: RGB; human: RGB; agent: RGB }, now: number, level: (d: Dot) => number, hollow = false) {
-    const main = this.g;
-    const n = BLUR_STEPS.length;
-    // Bucket by where it's drawn (the stage, or one blur layer), how it's tinted (hover), and alpha.
+    const g = this.g;
+    // Bucket by how each dot is tinted (hover) and alpha — drawn sharp directly on the stage.
     const buckets = new Map<number, Dot[]>();
     const flashing: Dot[] = [];
     const hg = this.hoverGroup;
@@ -1444,13 +1342,6 @@ export class PresenceScene {
       const al = Math.min(1, d.a * 4) * Math.min(1, level(d));
       if (al < 0.01) continue;
       const step = Math.max(1, Math.round(al * ALPHA_STEPS));
-      const b = Math.abs(d.bk);
-      let li = -1; // -1: sharp, on the stage
-      if (b >= BLUR_FROM) {
-        let s = 0;
-        while (s < n - 1 && Math.abs(BLUR_STEPS[s + 1] - b) < Math.abs(BLUR_STEPS[s] - b)) s++;
-        li = (d.bk > 0 ? n : 0) + s;
-      }
       // Hover dimming eases toward its target, so lighting a neighborhood crossfades.
       // During the sequence's pulses, everyone sinks and each neighborhood flashes in turn, sharply.
       const pulsing = this.seqPulse >= 0;
@@ -1461,9 +1352,9 @@ export class PresenceScene {
       const hv = (d.hv ?? 0) + (target - (d.hv ?? 0)) * (1 - Math.exp(-dt / (pulsing ? 10 : HOVER_FADE_MS)));
       d.hv = Math.abs(hv - target) < 0.004 ? target : hv;
       const tier = Math.round(d.hv * (HOVER_LEVELS - 1));
-      const key = ((li + 1) * HOVER_LEVELS + tier) * 64 + step;
-      const bk = buckets.get(key);
-      if (bk) bk.push(d);
+      const key = tier * 64 + step;
+      const bucket = buckets.get(key);
+      if (bucket) bucket.push(d);
       else buckets.set(key, [d]);
       if (now - d.lastAt < FLASH_MS * 4) flashing.push(d);
     }
@@ -1472,30 +1363,12 @@ export class PresenceScene {
     for (const key of [...buckets.keys()].sort((a, b) => (a % 64) - (b % 64) || a - b)) {
       const step = key % 64;
       const tier = Math.floor(key / 64) % HOVER_LEVELS;
-      const li = Math.floor(key / (64 * HOVER_LEVELS)) - 1;
-      const g = li < 0 ? main : this.layer(li);
-      // Out of focus also sinks toward the background color, smoothly with the blur (solid, so it
-      // holds in light and dark). Hovering a neighborhood sinks everyone outside it the same way.
-      const focus = li < 0 ? 1 : 1 - 0.32 * ((li % n) + 1) / n;
-      const col = mix(th.bg, base, focus * (1 - 0.78 * tier / (HOVER_LEVELS - 1)));
+      const col = mix(th.bg, base, 1 - 0.78 * tier / (HOVER_LEVELS - 1));
       g.beginPath();
       for (const d of buckets.get(key)!) {
         const rr = d.r * d.ds;
-        if (li >= 0) {
-          // Bokeh: the blur disc, a little bigger, squashed a touch along the radius toward the
-          // frame's edges (the cat's-eye a real lens gives off-axis).
-          const big = rr + Math.abs(d.bk) * 0.35;
-          const ox = d.dx - this.W / 2;
-          const oy = d.dy - this.H / 2;
-          const off = Math.min(1, Math.hypot(ox, oy) / (0.5 * Math.hypot(this.W, this.H)));
-          const squash = 1 - 0.25 * off * off;
-          const rot = Math.atan2(oy, ox);
-          g.moveTo(d.dx + Math.cos(rot) * big * squash, d.dy + Math.sin(rot) * big * squash);
-          g.ellipse(d.dx, d.dy, big * squash, big, rot, 0, Math.PI * 2);
-        } else {
-          g.moveTo(d.dx + rr, d.dy);
-          g.arc(d.dx, d.dy, rr, 0, Math.PI * 2);
-        }
+        g.moveTo(d.dx + rr, d.dy);
+        g.arc(d.dx, d.dy, rr, 0, Math.PI * 2);
       }
       if (hollow) {
         g.strokeStyle = rgba(col, step / ALPHA_STEPS);
@@ -1506,12 +1379,11 @@ export class PresenceScene {
         g.fill();
       }
     }
-    const g = main;
     for (const d of flashing) {
       const k = Math.exp(-(now - d.lastAt) / FLASH_MS); // 1 on a heartbeat, then settles
       if (k < 0.02) continue;
-      // A heartbeat: the dot swells for a moment (solid, no glow). Out-of-focus dots skip it.
-      if (Math.abs(d.bk) >= BLUR_FROM || d.a < 0.5 || (d.hv ?? 0) > 0.05) continue;
+      // A heartbeat: the dot swells for a moment (solid, no glow).
+      if (d.a < 0.5 || (d.hv ?? 0) > 0.05) continue;
       const rr = d.r * d.ds;
       g.fillStyle = rgba(base, 1);
       g.beginPath();

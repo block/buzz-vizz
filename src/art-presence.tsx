@@ -192,10 +192,9 @@ export function PresenceVignette({
     const onKey = (e: KeyboardEvent) => {
       if (!isEventInPluginScope(e, stage.current)) return;
       const key = e.key.toLowerCase();
-      if ((key !== "b" && key !== "g" && key !== "m" && key !== "p") || e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
+      if ((key !== "g" && key !== "m" && key !== "p") || e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
       if (isEditableTarget(e.target)) return;
-      if (key === "b") sceneRef.current?.toggleDof();
-      else if (key === "g") applyGrouping(!sceneRef.current?.isGrouped);
+      if (key === "g") applyGrouping(!sceneRef.current?.isGrouped);
       else if (key === "p") playSeq();
       else flipMe();
     };

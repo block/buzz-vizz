@@ -5124,8 +5124,10 @@ describe("xyz.block.buzz-vizz", () => {
     const { TypingScene } = await import("./art-typing-scene");
     const presenceSceneSource = (await import("./art-presence-scene.ts?raw")).default;
 
-    // 1. PresenceScene compositeBlur must not invoke ctx.filter blur passes on Retina WKWebView
+    // 1. PresenceScene must not run ctx.filter blur passes or downscaled offscreen blur layers
     expect(presenceSceneSource).not.toMatch(/\.filter\s*=\s*`?["']?blur\(/);
+    expect(presenceSceneSource).not.toContain("blurLayers");
+    expect(presenceSceneSource).not.toContain("compositeBlur");
 
     // 2. Resonator VU meter bars animate compositor-only transform (not height layout) & no live drop-shadow
     const unmountStyles = mountStyles();
