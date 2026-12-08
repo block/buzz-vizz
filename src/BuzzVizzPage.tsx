@@ -12,8 +12,9 @@ import {
   ViewVideoRecorder,
   type RecordedClip,
 } from "./art-recorder";
-import { GalleryHome, getSupportedVizzes, getVizById, isVizSupported, type VizId } from "./gallery";
+import { GalleryHome, getSupportedVizzes, getVizById, isVizSupported, ObserverMenu, type VizId } from "./gallery";
 import { isHostLightTheme, subscribeHostTheme } from "./host-theme";
+import { observeElementVisibility } from "./visibility";
 import { useWebGpuSupport } from "./webgpu-support";
 import {
   clearAllCaches,
@@ -96,7 +97,6 @@ export function BuzzVizzPage({
   );
   const [controls, setControls] = React.useState<ReactNode>(null);
   const [bannerDismissed, setBannerDismissed] = React.useState(false);
-  const [observerMenuOpen, setObserverMenuOpen] = React.useState(false);
   const [cacheState, setCacheState] = React.useState<"idle" | "clearing" | "cleared">("idle");
   const [cacheEpoch, setCacheEpoch] = React.useState(0);
   const [isLightTheme, setIsLightTheme] = React.useState<boolean>(() => isHostLightTheme());
@@ -120,7 +120,7 @@ export function BuzzVizzPage({
 
   const root = React.useRef<HTMLDivElement>(null);
   const stageRef = React.useRef<HTMLDivElement>(null);
-  const observerMenuRef = React.useRef<HTMLDivElement>(null);
+  const userPausedRef = React.useRef(false);
   const cacheTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const recorderRef = React.useRef<ViewVideoRecorder | null>(null);
   const recordedClipRef = React.useRef<RecordedClip | null>(null);
@@ -136,12 +136,51 @@ export function BuzzVizzPage({
   const webgpuState = useWebGpuSupport();
   const availableVizzes = React.useMemo(() => getSupportedVizzes(webgpuState), [webgpuState]);
 
-  // Track mounted surface so closing Buzz Vizz auto-suspends observation after idle grace.
-  React.useEffect(() => mountObserverSurface(), []);
+  // Visibility-aware surface tracking & auto-observation:
+  // - Starts observing automatically as soon as Buzz Vizz is visible (zero manual "Start observing" click).
+  // - Keeps pre-mounted hidden keepMounted side panels idle until opened.
+  // - Releases the surface when hidden or unmounted so idle auto-suspend cleans up after 60s.
+  React.useEffect(() => {
+    const el = root.current;
+    let releaseSurface: (() => void) | null = null;
+    const setVisible = (visible: boolean) => {
+      if (visible) {
+        if (!releaseSurface) {
+          releaseSurface = mountObserverSurface();
+        }
+        if (!userPausedRef.current) {
+          startObserving();
+        }
+      } else if (releaseSurface) {
+        const rel = releaseSurface;
+        releaseSurface = null;
+        rel();
+      }
+    };
+    const hasLayoutEngine = typeof IntersectionObserver !== "undefined";
+    const rect = el?.getBoundingClientRect();
+    const initiallyHidden =
+      typeof document !== "undefined" &&
+      (document.hidden || (hasLayoutEngine && rect != null && rect.width === 0 && rect.height === 0));
+    if (!initiallyHidden) {
+      setVisible(true);
+    }
+    const stopVis = observeElementVisibility(el, setVisible);
+    return () => {
+      stopVis();
+      if (releaseSurface) {
+        releaseSurface();
+        releaseSurface = null;
+      }
+    };
+  }, []);
 
   // Ensure observation is active when mounting directly into a visualization (e.g. expanded from side panel).
   React.useEffect(() => {
-    if (initialVizId) startObserving();
+    if (initialVizId) {
+      userPausedRef.current = false;
+      startObserving();
+    }
   }, [initialVizId]);
 
   // Clean up cache-cleared toast timer, active recorder, and blob URLs on unmount.
@@ -160,6 +199,7 @@ export function BuzzVizzPage({
   React.useEffect(() => {
     if (focusEventId && focusEventId !== prevFocusRef.current) {
       prevFocusRef.current = focusEventId;
+      userPausedRef.current = false;
       startObserving();
       setActiveVizId((cur) => {
         if (cur !== "trace") setControls(null);
@@ -167,25 +207,6 @@ export function BuzzVizzPage({
       });
     }
   }, [focusEventId]);
-
-  // Close the Observer popover menu on outside click or Escape.
-  React.useEffect(() => {
-    if (!observerMenuOpen) return;
-    const onPointerDown = (e: PointerEvent) => {
-      if (observerMenuRef.current && !observerMenuRef.current.contains(e.target as Node)) {
-        setObserverMenuOpen(false);
-      }
-    };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setObserverMenuOpen(false);
-    };
-    window.addEventListener("pointerdown", onPointerDown);
-    window.addEventListener("keydown", onKeyDown);
-    return () => {
-      window.removeEventListener("pointerdown", onPointerDown);
-      window.removeEventListener("keydown", onKeyDown);
-    };
-  }, [observerMenuOpen]);
 
   // Sync with Buzz host light/dark theme (falling back to OS prefers-color-scheme) and cross-dissolve switches.
   React.useEffect(() => {
@@ -274,6 +295,7 @@ export function BuzzVizzPage({
   }, [recordState, activeViz, isLightTheme, stopActiveRecording, dismissRecordedClip, handleClipReady]);
 
   const openViz = (id: VizId) => {
+    userPausedRef.current = false;
     startObserving();
     if (id !== activeVizId) {
       if (recorderRef.current) stopActiveRecording();
@@ -284,34 +306,32 @@ export function BuzzVizzPage({
 
   const goHome = () => {
     if (recorderRef.current) stopActiveRecording();
-    setObserverMenuOpen(false);
     setControls(null);
     setActiveVizId(null);
   };
 
   const onStartObserving = () => {
+    userPausedRef.current = false;
     setBannerDismissed(false);
     startObserving();
   };
 
   const onPauseObserving = () => {
-    setObserverMenuOpen(false);
+    userPausedRef.current = true;
     pauseObserving();
   };
 
   const onPairDirectStream = () => {
-    setObserverMenuOpen(false);
+    userPausedRef.current = false;
     setBannerDismissed(false);
     void relayObserver.pairDirectStream();
   };
 
   const onUnpairDirectStream = () => {
-    setObserverMenuOpen(false);
     void relayObserver.unpairDirectStream();
   };
 
   const onClearCache = () => {
-    setObserverMenuOpen(false);
     if (cacheTimerRef.current !== null) {
       clearTimeout(cacheTimerRef.current);
       cacheTimerRef.current = null;
@@ -329,7 +349,6 @@ export function BuzzVizzPage({
 
   const handleOpenFullPage = onOpenFullPage
     ? () => {
-        setObserverMenuOpen(false);
         onOpenFullPage({
           activeVizId,
           channelId,
@@ -341,23 +360,9 @@ export function BuzzVizzPage({
 
   const handleCloseFullPage = onCloseFullPage
     ? () => {
-        setObserverMenuOpen(false);
         onCloseFullPage();
       }
     : undefined;
-
-  const isBusy =
-    observerState.active &&
-    (firehose.status === "starting" ||
-      firehose.status === "connecting" ||
-      firehose.status === "authenticating" ||
-      firehose.status === "pairing");
-
-  const canPair =
-    observerState.active &&
-    (firehose.status === "unpaired" ||
-      firehose.status === "offline" ||
-      firehose.status === "error");
 
   const showBanner =
     Boolean(activeViz) &&
@@ -367,24 +372,6 @@ export function BuzzVizzPage({
       firehose.status === "pairing" ||
       firehose.status === "error" ||
       firehose.status === "unavailable");
-
-  const pillTone = !observerState.active
-    ? "idle"
-    : firehose.status === "live"
-      ? "live"
-      : isBusy
-        ? "busy"
-        : "fallback";
-
-  const pillLabel = !observerState.active
-    ? "Standby"
-    : firehose.status === "live"
-      ? `Observing${firehose.channels > 0 ? ` · ${firehose.channels.toLocaleString()} ch` : ""}`
-      : firehose.status === "pairing"
-        ? "Approve in Buzz…"
-        : isBusy
-          ? "Connecting…"
-          : "Buzz reader";
 
   const onShellPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     const target = e.target as HTMLElement | null;
@@ -525,112 +512,17 @@ export function BuzzVizzPage({
                   )}
                 </div>
               )}
-              <div className="bv-obs-wrap" ref={observerMenuRef}>
-                {!observerState.active ? (
-                  <button
-                    type="button"
-                    className="bv-fh-pill cta"
-                    onClick={onStartObserving}
-                    title="Start observing the relay"
-                  >
-                    <span className="bv-fh-dot" aria-hidden />
-                    Start observing
-                  </button>
-                ) : (
-                  <>
-                    <button
-                      type="button"
-                      className={`bv-fh-pill ${pillTone}`}
-                      aria-expanded={observerMenuOpen}
-                      aria-haspopup="menu"
-                      title="Relay observation and cache controls"
-                      onClick={() => setObserverMenuOpen((v) => !v)}
-                    >
-                      <span className="bv-fh-dot" aria-hidden />
-                      <span>{pillLabel}</span>
-                      {publicMode && <span className="bv-fh-pub">Public</span>}
-                      <span className="bv-fh-caret" aria-hidden>
-                        <svg width="10" height="10" viewBox="0 0 10 10" fill="none">
-                          <path
-                            d="M2.25 3.75L5 6.5L7.75 3.75"
-                            stroke="currentColor"
-                            strokeWidth="1.4"
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                          />
-                        </svg>
-                      </span>
-                    </button>
-                    {observerMenuOpen && (
-                      <div className="bv-obs-menu" role="menu" aria-label="Relay observation controls">
-                        <div className="bv-obs-meta">
-                          {firehose.status === "live"
-                            ? `Direct relay stream${firehose.channels > 0 ? ` · ${firehose.channels.toLocaleString()} ch` : ""}`
-                            : isBusy
-                              ? "Connecting to direct stream"
-                              : "Buzz HTTP session reader"}
-                        </div>
-                        <button
-                          type="button"
-                          role="menuitemcheckbox"
-                          aria-checked={publicMode}
-                          className={`bv-obs-item bv-obs-toggle${publicMode ? " on" : ""}`}
-                          onClick={onTogglePublicMode}
-                        >
-                          <span className="bv-obs-toggle-text">
-                            <span className="bv-obs-toggle-title">Public data</span>
-                            <span className="bv-obs-toggle-sub">
-                              {publicMode
-                                ? "Hiding names & message content"
-                                : "Showing channel & actor names"}
-                            </span>
-                          </span>
-                          <span className={`bv-obs-switch${publicMode ? " on" : ""}`} aria-hidden="true">
-                            <span className="bv-obs-switch-thumb" />
-                          </span>
-                        </button>
-                        <div className="bv-obs-sep" role="separator" />
-                        {canPair && (
-                          <button
-                            type="button"
-                            role="menuitem"
-                            className="bv-obs-item"
-                            onClick={onPairDirectStream}
-                          >
-                            Connect direct stream
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          role="menuitem"
-                          className="bv-obs-item"
-                          onClick={onClearCache}
-                        >
-                          Clear all caches
-                        </button>
-                        <button
-                          type="button"
-                          role="menuitem"
-                          className="bv-obs-item"
-                          onClick={onPauseObserving}
-                        >
-                          Pause observing
-                        </button>
-                        {firehose.status === "live" && (
-                          <button
-                            type="button"
-                            role="menuitem"
-                            className="bv-obs-item danger"
-                            onClick={onUnpairDirectStream}
-                          >
-                            Disconnect direct stream
-                          </button>
-                        )}
-                      </div>
-                    )}
-                  </>
-                )}
-              </div>
+              <ObserverMenu
+                observerState={observerState}
+                publicMode={publicMode}
+                cacheState={cacheState}
+                onStartObserving={onStartObserving}
+                onPauseObserving={onPauseObserving}
+                onPairDirectStream={onPairDirectStream}
+                onUnpairDirectStream={onUnpairDirectStream}
+                onTogglePublicMode={onTogglePublicMode}
+                onClearCache={onClearCache}
+              />
               {handleOpenFullPage && (
                 <button
                   type="button"
@@ -670,20 +562,20 @@ export function BuzzVizzPage({
           <div className="bv-banner-copy">
             {firehose.status === "unpaired" && (
               <>
-                <strong>Using Buzz HTTP reader</strong> — Pair once to observe the relay directly across all entitled
-                channels at full WebSocket speed.
+                <strong>Observing your joined channels</strong> — Connect once (read-only) to observe all public
+                channels and load history faster.
               </>
             )}
             {firehose.status === "pairing" && (
               <>
-                <strong>Waiting for Buzz approval…</strong> — Approve the read-only pairing prompt in Buzz to begin
-                direct relay observation.
+                <strong>Waiting for Buzz approval…</strong> — Approve the read-only pairing prompt in Buzz to start the
+                full relay stream.
               </>
             )}
             {firehose.status === "error" && (
               <>
-                <strong>Direct stream paused</strong> — {firehose.error || "Could not reach the relay WebSocket."}{" "}
-                Falling back to Buzz&apos;s HTTP reader.
+                <strong>Full relay stream paused</strong> — {firehose.error || "Could not reach the relay WebSocket."}{" "}
+                Still observing your joined channels via Buzz.
               </>
             )}
             {firehose.status === "unavailable" && (
@@ -696,7 +588,7 @@ export function BuzzVizzPage({
           <div className="bv-banner-actions">
             {(firehose.status === "unpaired" || firehose.status === "error") && (
               <button type="button" className="bv-banner-btn" onClick={onPairDirectStream}>
-                Connect direct stream
+                Connect full relay stream
               </button>
             )}
             <button
@@ -719,12 +611,15 @@ export function BuzzVizzPage({
             compact={compact}
             publicMode={publicMode}
             cacheState={cacheState}
+            bannerDismissed={bannerDismissed}
             vizzes={availableVizzes}
             onOpenViz={openViz}
             onStartObserving={onStartObserving}
             onPauseObserving={onPauseObserving}
             onPairDirectStream={onPairDirectStream}
             onUnpairDirectStream={onUnpairDirectStream}
+            onTogglePublicMode={onTogglePublicMode}
+            onDismissBanner={() => setBannerDismissed(true)}
             onClearCache={onClearCache}
             onOpenFullPage={handleOpenFullPage}
             onCloseFullPage={handleCloseFullPage}

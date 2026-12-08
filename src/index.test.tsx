@@ -231,12 +231,18 @@ describe("xyz.block.buzz-vizz", () => {
     expect(snapshotRead).not.toHaveBeenCalled();
     expect(readRemote).not.toHaveBeenCalled();
 
-    // Render side panel — opens on the Tufte Small Multiples Gallery landing page in standby
+    // Render side panel — opens on the Tufte Small Multiples Gallery and auto-starts observing
     const Panel = panels[0].component;
     render(React.createElement(Panel));
 
-    expect(screen.getByRole("button", { name: "Start observing" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Clear cache" })).toBeTruthy();
+    // Unified ObserverMenu pill is present on Gallery Home (tucking Clear all caches / Pause / Public data inside)
+    const obsMenuBtn = screen.getByRole("button", { name: /Buzz reader|Observing|Connecting/i });
+    expect(obsMenuBtn).toBeTruthy();
+    fireEvent.click(obsMenuBtn);
+    expect(screen.getByRole("menuitem", { name: /Clear all caches/i })).toBeTruthy();
+    expect(screen.getByRole("menuitem", { name: /Pause observing/i })).toBeTruthy();
+    expect(screen.getByRole("menuitemcheckbox", { name: /Public data/i })).toBeTruthy();
+    fireEvent.click(obsMenuBtn);
     expect(screen.getByRole("button", { name: /Presence/i })).toBeTruthy();
     expect(screen.getByRole("button", { name: /Typing/i })).toBeTruthy();
     expect(screen.getByRole("button", { name: /Coronagraph/i })).toBeTruthy();
@@ -282,7 +288,12 @@ describe("xyz.block.buzz-vizz", () => {
     // Return to Gallery home via ← Gallery
     fireEvent.click(screen.getByRole("button", { name: /Gallery/i }));
     expect(screen.getByRole("region", { name: "Relay observer status" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Pause" })).toBeTruthy();
+    const galleryObsPill = screen.getByRole("button", { name: /Buzz reader|Observing|Connecting/i });
+    fireEvent.click(galleryObsPill);
+    fireEvent.click(screen.getByRole("menuitem", { name: /Pause observing/i }));
+    expect(screen.getByRole("button", { name: /Resume observing/i })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /Resume observing/i }));
+    expect(screen.getByRole("button", { name: /Buzz reader|Observing|Connecting/i })).toBeTruthy();
 
     // Teardown removes injected stylesheet
     for (const stop of cleanups) stop();
@@ -562,14 +573,13 @@ describe("xyz.block.buzz-vizz", () => {
       panels: { register: vi.fn() },
     } as never);
 
-    // Demand-driven: firehose worker does NOT spawn on apply(ctx) while Buzz Vizz is idle
+    // Demand-driven: firehose worker does NOT spawn on apply(ctx) while Buzz Vizz is closed
     expect(spawn).not.toHaveBeenCalled();
 
     const Page = pages[0].component;
     render(React.createElement(Page));
 
-    // Click "Start observing" on the landing page to initiate observation
-    fireEvent.click(screen.getByRole("button", { name: "Start observing" }));
+    // Opening Buzz Vizz auto-starts observation with zero manual "Start observing" click
     expect(spawn).toHaveBeenCalledWith("firehose", expect.objectContaining({ onStdout: expect.any(Function) }));
 
     await Promise.resolve();
@@ -577,14 +587,15 @@ describe("xyz.block.buzz-vizz", () => {
     expect(writes.length).toBe(2);
     expect(JSON.parse(writes[1])).toEqual({ cmd: "start", viewer: "a".repeat(64) });
 
-    // Open Presence tile so in-viz banner & observer menu are visible
-    fireEvent.click(screen.getByRole("button", { name: /Presence/i }));
-
+    // When unpaired, Gallery Home shows a single upfront "Connect full relay stream" CTA
     emitStdout?.(`${JSON.stringify({ type: "status", status: "unpaired", channels: 0, paired: false })}\n`);
-    expect(await screen.findByRole("button", { name: /Connect direct stream/i })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: /Connect full relay stream/i })).toBeTruthy();
 
-    fireEvent.click(screen.getByRole("button", { name: /Connect direct stream/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Connect full relay stream/i }));
     expect(writes.some((w) => w.includes('"cmd":"pair"'))).toBe(true);
+
+    // Open Presence tile so in-viz observer menu & live event stream are verified
+    fireEvent.click(screen.getByRole("button", { name: /Presence/i }));
 
     const received: NostrEvent[] = [];
     const off = subscribeLive((batch) => received.push(...batch));
@@ -2444,7 +2455,7 @@ describe("xyz.block.buzz-vizz", () => {
       stopActive();
     }
 
-    // Part D: GalleryHome exposes a Disconnect button when direct stream is live
+    // Part D: GalleryHome exposes Disconnect direct stream inside its unified Observing menu
     const { GalleryHome } = await import("./gallery/GalleryHome");
     const onUnpair = vi.fn();
     render(
@@ -2473,7 +2484,8 @@ describe("xyz.block.buzz-vizz", () => {
         onClearCache: vi.fn(),
       }),
     );
-    const disconnectBtn = screen.getByRole("button", { name: "Disconnect" });
+    fireEvent.click(screen.getByRole("button", { name: /Observing · 12 ch/i }));
+    const disconnectBtn = screen.getByRole("menuitem", { name: /Disconnect direct stream/i });
     fireEvent.click(disconnectBtn);
     expect(onUnpair).toHaveBeenCalledTimes(1);
   });

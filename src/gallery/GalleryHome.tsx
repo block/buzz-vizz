@@ -3,6 +3,7 @@ import type { ObserverState } from "../observer";
 import { getSupportedVizzes, type VizId } from "./registry";
 import type { VizDefinition } from "./types";
 import { useWebGpuSupport } from "../webgpu-support";
+import { ObserverMenu } from "./ObserverMenu";
 
 export type GalleryHomeProps = {
   title?: string;
@@ -10,6 +11,7 @@ export type GalleryHomeProps = {
   compact?: boolean;
   publicMode?: boolean;
   cacheState: "idle" | "clearing" | "cleared";
+  bannerDismissed?: boolean;
   /** Optional pre-filtered list of supported visualizations. */
   vizzes?: readonly VizDefinition<VizId>[];
   onOpenViz: (id: VizId) => void;
@@ -17,6 +19,8 @@ export type GalleryHomeProps = {
   onPauseObserving: () => void;
   onPairDirectStream: () => void;
   onUnpairDirectStream?: () => void;
+  onTogglePublicMode?: () => void;
+  onDismissBanner?: () => void;
   onClearCache: () => void;
   onOpenFullPage?: () => void;
   onCloseFullPage?: () => void;
@@ -128,12 +132,15 @@ export function GalleryHome({
   compact = false,
   publicMode = false,
   cacheState,
+  bannerDismissed = false,
   vizzes,
   onOpenViz,
   onStartObserving,
   onPauseObserving,
   onPairDirectStream,
   onUnpairDirectStream,
+  onTogglePublicMode,
+  onDismissBanner,
   onClearCache,
   onOpenFullPage,
   onCloseFullPage,
@@ -142,11 +149,14 @@ export function GalleryHome({
   const visibleVizzes = vizzes ?? getSupportedVizzes(webgpuState);
   const obs = describeObservation(observerState);
   const relayHost = publicMode ? null : formatRelayHost(observerState.relayUrl);
-  const canPair =
+  const fhStatus = observerState.firehose.status;
+  const showConnectNotice =
     observerState.active &&
-    (observerState.firehose.status === "unpaired" ||
-      observerState.firehose.status === "offline" ||
-      observerState.firehose.status === "error");
+    !bannerDismissed &&
+    (fhStatus === "unpaired" ||
+      fhStatus === "pairing" ||
+      fhStatus === "error" ||
+      fhStatus === "unavailable");
 
   return (
     <div className={`bv-gal${compact ? " compact" : ""}`}>
@@ -157,98 +167,94 @@ export function GalleryHome({
             <p className="bv-gal-lede">Read-only relay visualizations</p>
           </div>
 
-          <div
-            className={`bv-gal-bar tone-${obs.tone}`}
-            role="region"
-            aria-label="Relay observer status"
-          >
-            <span className="bv-gal-status" title={obs.detail}>
-              <span className="bv-gal-dot" aria-hidden />
-              <span className="bv-gal-status-label">{obs.label}</span>
-            </span>
+          <div className="bv-gal-controls" role="region" aria-label="Relay observer status">
+            <ObserverMenu
+              observerState={observerState}
+              publicMode={publicMode}
+              cacheState={cacheState}
+              onStartObserving={onStartObserving}
+              onPauseObserving={onPauseObserving}
+              onPairDirectStream={onPairDirectStream}
+              onUnpairDirectStream={onUnpairDirectStream}
+              onTogglePublicMode={onTogglePublicMode}
+              onClearCache={onClearCache}
+            />
 
-            <span className="bv-gal-bar-sep" aria-hidden />
-
-            <div className="bv-gal-bar-actions">
-              {!observerState.active ? (
-                <button
-                  type="button"
-                  className="bv-cta-primary"
-                  onClick={onStartObserving}
-                >
-                  Start observing
-                </button>
-              ) : (
-                <>
-                  {canPair && (
-                    <button
-                      type="button"
-                      className="bv-cta-primary"
-                      onClick={onPairDirectStream}
-                    >
-                      Connect direct stream
-                    </button>
-                  )}
-                  {observerState.firehose.status === "live" && onUnpairDirectStream && (
-                    <button
-                      type="button"
-                      className="bv-cta-secondary"
-                      onClick={onUnpairDirectStream}
-                      title="Disconnect direct relay stream and forget local pairing"
-                    >
-                      Disconnect
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    className="bv-cta-secondary"
-                    onClick={onPauseObserving}
-                  >
-                    Pause
-                  </button>
-                </>
-              )}
+            {onOpenFullPage && (
               <button
                 type="button"
-                className="bv-cta-link"
-                disabled={cacheState === "clearing"}
-                onClick={onClearCache}
-                title="Clear all local Buzz Vizz caches (IndexedDB days, localStorage, neighborhoods, and Firehose channel directory)"
+                className="bv-view-btn"
+                onClick={onOpenFullPage}
+                aria-label="Open full page view"
+                title="Open full page view"
               >
-                {cacheState === "clearing"
-                  ? "Clearing…"
-                  : cacheState === "cleared"
-                    ? "Cache cleared"
-                    : "Clear cache"}
+                <ExpandIcon />
+                <span>Full page</span>
               </button>
+            )}
+            {onCloseFullPage && (
+              <button
+                type="button"
+                className="bv-view-btn bv-close-btn"
+                onClick={onCloseFullPage}
+                aria-label="Close full page view"
+                title="Close full page view"
+              >
+                <CloseIcon />
+                <span>Close</span>
+              </button>
+            )}
+          </div>
+        </header>
+
+        {showConnectNotice && (
+          <div className={`bv-gal-notice ${fhStatus}`} role="status">
+            <div className="bv-gal-notice-copy">
+              {fhStatus === "unpaired" && (
+                <>
+                  <strong>Observing your joined channels</strong> — Connect once (read-only) to observe all public
+                  channels and load history faster.
+                </>
+              )}
+              {fhStatus === "pairing" && (
+                <>
+                  <strong>Waiting for Buzz approval…</strong> — Approve the read-only pairing prompt in Buzz to start
+                  the full relay stream.
+                </>
+              )}
+              {fhStatus === "error" && (
+                <>
+                  <strong>Full relay stream paused</strong> —{" "}
+                  {observerState.firehose.error || "Could not reach the relay WebSocket."} Still observing your joined
+                  channels via Buzz.
+                </>
+              )}
+              {fhStatus === "unavailable" && (
+                <>
+                  <strong>Direct stream permission needed</strong> — Open{" "}
+                  <strong>Settings → Plugins → {title} → Update</strong> to enable the local relay observer process.
+                </>
+              )}
+            </div>
+            <div className="bv-gal-notice-actions">
+              {(fhStatus === "unpaired" || fhStatus === "error") && (
+                <button type="button" className="bv-banner-btn" onClick={onPairDirectStream}>
+                  Connect full relay stream
+                </button>
+              )}
+              {onDismissBanner && (
+                <button
+                  type="button"
+                  className="bv-banner-dismiss"
+                  aria-label="Dismiss notice"
+                  onClick={onDismissBanner}
+                >
+                  ×
+                </button>
+              )}
             </div>
           </div>
-
-          {onOpenFullPage && (
-            <button
-              type="button"
-              className="bv-view-btn"
-              onClick={onOpenFullPage}
-              aria-label="Open full page view"
-              title="Open full page view"
-            >
-              <ExpandIcon />
-              <span>Full page</span>
-            </button>
-          )}
-          {onCloseFullPage && (
-            <button
-              type="button"
-              className="bv-view-btn bv-close-btn"
-              onClick={onCloseFullPage}
-              aria-label="Close full page view"
-              title="Close full page view"
-            >
-              <CloseIcon />
-              <span>Close</span>
-            </button>
-          )}
-        </header>
+        )}
 
         <main className="bv-gal-wall">
           <section className="bv-gal-grid" aria-label="Visualization gallery">

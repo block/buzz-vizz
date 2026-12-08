@@ -252,13 +252,14 @@ function startActiveBridge(relay: RelayData, host?: Host): () => void {
     const snap = relay.snapshot();
     updateState(snap);
     setFirehoseRelay(extractRelayUrl(snap), extractViewerPubkey(snap));
-    if (snap.session !== boundSession) {
+    const nextSession = snap?.session ?? null;
+    if (nextSession !== boundSession) {
       stopLive?.();
       stopLive = null;
       stopChannelsWatch?.();
       stopChannelsWatch = null;
       invalidateChannelCache();
-      boundSession = snap.session;
+      boundSession = nextSession;
       if (boundSession?.subscribeLive) {
         stopLive = boundSession.subscribeLive((batch) => {
           if (batch.events.length) emitLiveEvents(batch.events as readonly NostrEvent[]);

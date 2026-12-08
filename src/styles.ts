@@ -2735,6 +2735,47 @@ const GALLERY_CSS = `
   color: var(--text-subtle, var(--muted));
 }
 
+.buzz-vizz .bv-gal-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.buzz-vizz .bv-gal-notice {
+  margin-top: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 16px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--border-standard, var(--border));
+  background: var(--surface-elevated, var(--bg-raised));
+  color: var(--text-standard, var(--text));
+  font-size: 12px;
+  line-height: 1.45;
+}
+.buzz-vizz .bv-gal-notice.error {
+  border-color: color-mix(in srgb, var(--warn) 38%, var(--border-standard, var(--border)));
+  background: color-mix(in srgb, var(--warn) 9%, var(--surface-elevated, var(--bg-raised)));
+}
+.buzz-vizz .bv-gal-notice-copy {
+  flex: 1 1 240px;
+  min-width: 0;
+  color: var(--text-subtle, var(--muted));
+}
+.buzz-vizz .bv-gal-notice-copy strong {
+  color: var(--text-standard, var(--text));
+  font-weight: 600;
+}
+.buzz-vizz .bv-gal-notice-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
 .buzz-vizz .bv-gal-bar {
   display: inline-flex;
   align-items: center;
@@ -2978,6 +3019,11 @@ const GALLERY_CSS = `
   .buzz-vizz .bv-gal-masthead > .bv-view-btn {
     order: 2;
     align-self: flex-start;
+  }
+  .buzz-vizz .bv-gal-controls {
+    order: 2;
+    width: 100%;
+    justify-content: space-between;
   }
   .buzz-vizz .bv-gal-bar {
     order: 3;
