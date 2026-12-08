@@ -31739,7 +31739,7 @@ function describeObservation(state) {
 		detail: "Observing active channels via Buzz"
 	};
 }
-function GalleryHome({ observerState, compact = false, publicMode = false, cacheState, vizzes, onOpenViz, onStartObserving, onPauseObserving, onPairDirectStream, onUnpairDirectStream, onClearCache, onOpenFullPage, onCloseFullPage }) {
+function GalleryHome({ title = "Buzz Vizz", observerState, compact = false, publicMode = false, cacheState, vizzes, onOpenViz, onStartObserving, onPauseObserving, onPairDirectStream, onUnpairDirectStream, onClearCache, onOpenFullPage, onCloseFullPage }) {
 	const webgpuState = useWebGpuSupport();
 	const visibleVizzes = vizzes ?? getSupportedVizzes(webgpuState);
 	const obs = describeObservation(observerState);
@@ -31748,7 +31748,7 @@ function GalleryHome({ observerState, compact = false, publicMode = false, cache
 	return /* @__PURE__ */ React.createElement("div", { className: `bv-gal${compact ? " compact" : ""}` }, /* @__PURE__ */ React.createElement("div", { className: "bv-gal-inner" }, /* @__PURE__ */ React.createElement("header", {
 		className: "bv-gal-masthead",
 		"aria-label": "Observation controls"
-	}, /* @__PURE__ */ React.createElement("div", { className: "bv-gal-brand" }, /* @__PURE__ */ React.createElement("h1", { className: "bv-gal-title" }, "Buzz Vizz"), /* @__PURE__ */ React.createElement("p", { className: "bv-gal-lede" }, "Read-only relay visualizations")), /* @__PURE__ */ React.createElement("div", {
+	}, /* @__PURE__ */ React.createElement("div", { className: "bv-gal-brand" }, /* @__PURE__ */ React.createElement("h1", { className: "bv-gal-title" }, title), /* @__PURE__ */ React.createElement("p", { className: "bv-gal-lede" }, "Read-only relay visualizations")), /* @__PURE__ */ React.createElement("div", {
 		className: `bv-gal-bar tone-${obs.tone}`,
 		role: "region",
 		"aria-label": "Relay observer status"
@@ -31848,7 +31848,7 @@ function CloseIcon() {
 		"aria-hidden": "true"
 	}, /* @__PURE__ */ React.createElement("path", { d: "M4 4L12 12" }), /* @__PURE__ */ React.createElement("path", { d: "M12 4L4 12" }));
 }
-function BuzzVizzPage({ compact = false, initialVizId = null, channelId, channelName, focusEventId, onOpenFullPage, onCloseFullPage }) {
+function BuzzVizzPage({ title = "Buzz Vizz", compact = false, initialVizId = null, channelId, channelName, focusEventId, onOpenFullPage, onCloseFullPage }) {
 	const [activeVizId, setActiveVizId] = React.useState(() => initialVizId ?? (focusEventId ? "trace" : null));
 	const [controls, setControls] = React.useState(null);
 	const [bannerDismissed, setBannerDismissed] = React.useState(false);
@@ -32227,7 +32227,7 @@ function BuzzVizzPage({ compact = false, initialVizId = null, channelId, channel
 	}, controls)), showBanner && /* @__PURE__ */ React.createElement("div", {
 		className: `bv-banner ${firehose.status}`,
 		role: "status"
-	}, /* @__PURE__ */ React.createElement("div", { className: "bv-banner-copy" }, firehose.status === "unpaired" && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("strong", null, "Using Buzz HTTP reader"), " — Pair once to observe the relay directly across all entitled channels at full WebSocket speed."), firehose.status === "pairing" && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("strong", null, "Waiting for Buzz approval…"), " — Approve the read-only pairing prompt in Buzz to begin direct relay observation."), firehose.status === "error" && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("strong", null, "Direct stream paused"), " — ", firehose.error || "Could not reach the relay WebSocket.", " ", "Falling back to Buzz's HTTP reader."), firehose.status === "unavailable" && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("strong", null, "Direct stream permission needed"), " — Open", " ", /* @__PURE__ */ React.createElement("strong", null, "Settings → Plugins → Buzz Vizz → Update"), " to enable the local relay observer process.")), /* @__PURE__ */ React.createElement("div", { className: "bv-banner-actions" }, (firehose.status === "unpaired" || firehose.status === "error") && /* @__PURE__ */ React.createElement("button", {
+	}, /* @__PURE__ */ React.createElement("div", { className: "bv-banner-copy" }, firehose.status === "unpaired" && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("strong", null, "Using Buzz HTTP reader"), " — Pair once to observe the relay directly across all entitled channels at full WebSocket speed."), firehose.status === "pairing" && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("strong", null, "Waiting for Buzz approval…"), " — Approve the read-only pairing prompt in Buzz to begin direct relay observation."), firehose.status === "error" && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("strong", null, "Direct stream paused"), " — ", firehose.error || "Could not reach the relay WebSocket.", " ", "Falling back to Buzz's HTTP reader."), firehose.status === "unavailable" && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("strong", null, "Direct stream permission needed"), " — Open", " ", /* @__PURE__ */ React.createElement("strong", null, "Settings → Plugins → ", title, " → Update"), " to enable the local relay observer process.")), /* @__PURE__ */ React.createElement("div", { className: "bv-banner-actions" }, (firehose.status === "unpaired" || firehose.status === "error") && /* @__PURE__ */ React.createElement("button", {
 		type: "button",
 		className: "bv-banner-btn",
 		onClick: onPairDirectStream
@@ -32237,6 +32237,7 @@ function BuzzVizzPage({ compact = false, initialVizId = null, channelId, channel
 		"aria-label": "Dismiss notice",
 		onClick: () => setBannerDismissed(true)
 	}, "×"))), /* @__PURE__ */ React.createElement("div", { className: "bv-stage" }, !activeViz ? /* @__PURE__ */ React.createElement(GalleryHome, {
+		title,
 		observerState,
 		compact,
 		publicMode,
@@ -32275,9 +32276,16 @@ var inject = [
 	"navigation"
 ];
 var DEFAULT_PLUGIN_ID = "xyz.block.buzz-vizz";
+var PLUGIN_NAME = "Buzz Vizz";
 var PAGE_ID = "main";
 var PANEL_TARGET = "buzz-vizz:panel";
 var SCOPED_PANEL_PREFIX = "buzz-vizz-panel:";
+function isDevPluginId(pluginId) {
+	return Boolean(pluginId && /(?:^|[._-])dev(?:$|[._-])/i.test(pluginId));
+}
+function formatPluginTitle(pluginId) {
+	return isDevPluginId(pluginId) ? `${PLUGIN_NAME} (dev)` : PLUGIN_NAME;
+}
 var VIZZ_ICON = "data:image/svg+xml," + encodeURIComponent("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\"><style>svg{color:#525252}@media (prefers-color-scheme:dark){svg{color:#c7c7c7}}</style><circle cx=\"12\" cy=\"12\" r=\"9\" opacity=\"0.45\"/><circle cx=\"12\" cy=\"12\" r=\"4.8\" opacity=\"0.85\"/><circle cx=\"12\" cy=\"12\" r=\"1.8\" fill=\"currentColor\" stroke=\"none\"/></svg>");
 function VizzIcon() {
 	return /* @__PURE__ */ React.createElement("svg", {
@@ -32339,6 +32347,7 @@ function apply(ctx) {
 		redirectToken++;
 	};
 	const resolvePluginId = () => {
+		if (ctx.pluginOwner?.id) return ctx.pluginOwner.id;
 		return ((typeof ctx.pages?.snapshot === "function" ? ctx.pages.snapshot() : void 0)?.find((p) => p.component === BuzzVizzWorkspacePage))?.pluginId ?? DEFAULT_PLUGIN_ID;
 	};
 	const resolvePanelTarget = () => `${SCOPED_PANEL_PREFIX}${resolvePluginId()}`;
@@ -32441,6 +32450,7 @@ function apply(ctx) {
 		if (mountMode.redirectTarget) return null;
 		const handleClose = ctx.navigation ? () => closeFullPage(entryId) : void 0;
 		return /* @__PURE__ */ React.createElement(BuzzVizzPage, {
+			title: formatPluginTitle(resolvePluginId()),
 			initialVizId: mountMode.handoff?.activeVizId ?? null,
 			channelId: mountMode.handoff?.channelId,
 			channelName: mountMode.handoff?.channelName,
@@ -32457,6 +32467,7 @@ function apply(ctx) {
 		const handleOpenFullPage = ctx.navigation && typeof ctx.navigation.open === "function" ? (snapshot) => openFullPage(snapshot, isShellCompanion ? close : void 0) : void 0;
 		return /* @__PURE__ */ React.createElement(BuzzVizzPage, {
 			compact: true,
+			title: formatPluginTitle(resolvePluginId()),
 			channelId,
 			channelName,
 			focusEventId,
@@ -32477,9 +32488,10 @@ function apply(ctx) {
 			explicitFullPageEntryId = null;
 		};
 	});
+	const pluginTitle = formatPluginTitle(resolvePluginId());
 	ctx.pages.register({
 		id: PAGE_ID,
-		title: "Buzz Vizz",
+		title: pluginTitle,
 		icon: VIZZ_ICON,
 		layout: "workspace",
 		primary: true,
@@ -32499,7 +32511,7 @@ function apply(ctx) {
 	});
 	ctx.panels.register({
 		id: "vizz",
-		title: "Buzz Vizz",
+		title: pluginTitle,
 		matches: (target) => target === resolvePanelTarget() || target === PANEL_TARGET || target.startsWith("buzz-vizz:"),
 		channelPlacement: "side",
 		keepOpen: true,
@@ -32507,10 +32519,10 @@ function apply(ctx) {
 	});
 	ctx.conversation?.registerMessageAction({
 		id: "trace-message",
-		title: "Trace in Buzz Vizz",
+		title: `Trace in ${pluginTitle}`,
 		icon: VizzIcon,
 		matches: (message) => Boolean(message?.id),
 		component: TraceMessageAction
 	});
 }
-export { apply, inject };
+export { apply, formatPluginTitle, inject, isDevPluginId };

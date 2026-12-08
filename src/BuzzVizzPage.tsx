@@ -32,6 +32,7 @@ export type BuzzVizzViewSnapshot = {
 };
 
 export type BuzzVizzPageProps = {
+  title?: string;
   compact?: boolean;
   initialVizId?: VizId | null;
   channelId?: string;
@@ -81,6 +82,7 @@ function CloseIcon() {
 }
 
 export function BuzzVizzPage({
+  title = "Buzz Vizz",
   compact = false,
   initialVizId = null,
   channelId,
@@ -687,7 +689,7 @@ export function BuzzVizzPage({
             {firehose.status === "unavailable" && (
               <>
                 <strong>Direct stream permission needed</strong> — Open{" "}
-                <strong>Settings → Plugins → Buzz Vizz → Update</strong> to enable the local relay observer process.
+                <strong>Settings → Plugins → {title} → Update</strong> to enable the local relay observer process.
               </>
             )}
           </div>
@@ -712,6 +714,7 @@ export function BuzzVizzPage({
       <div className="bv-stage">
         {!activeViz ? (
           <GalleryHome
+            title={title}
             observerState={observerState}
             compact={compact}
             publicMode={publicMode}

@@ -5,6 +5,7 @@ import type { VizDefinition } from "./types";
 import { useWebGpuSupport } from "../webgpu-support";
 
 export type GalleryHomeProps = {
+  title?: string;
   observerState: ObserverState;
   compact?: boolean;
   publicMode?: boolean;
@@ -122,6 +123,7 @@ function describeObservation(state: ObserverState): {
 }
 
 export function GalleryHome({
+  title = "Buzz Vizz",
   observerState,
   compact = false,
   publicMode = false,
@@ -151,7 +153,7 @@ export function GalleryHome({
       <div className="bv-gal-inner">
         <header className="bv-gal-masthead" aria-label="Observation controls">
           <div className="bv-gal-brand">
-            <h1 className="bv-gal-title">Buzz Vizz</h1>
+            <h1 className="bv-gal-title">{title}</h1>
             <p className="bv-gal-lede">Read-only relay visualizations</p>
           </div>
 

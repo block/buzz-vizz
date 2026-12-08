@@ -1,7 +1,7 @@
 import * as React from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { apply, inject } from "./index";
+import { apply, formatPluginTitle, inject, isDevPluginId } from "./index";
 import workerSource from "./firehose-worker.cjs?raw";
 import manifestRaw from "../manifest.json?raw";
 import {
@@ -5053,6 +5053,57 @@ describe("xyz.block.buzz-vizz", () => {
     } finally {
       if (origIO === undefined) delete (globalThis as unknown as { IntersectionObserver?: unknown }).IntersectionObserver;
       else globalThis.IntersectionObserver = origIO;
+    }
+  });
+
+  it("appends (dev) to registered sidebar, panel, message action, and Gallery Home titles when running under a dev plugin ID", () => {
+    expect(isDevPluginId("xyz.block.buzz-vizz")).toBe(false);
+    expect(isDevPluginId("xyz.block.device")).toBe(false);
+    expect(isDevPluginId("xyz.block.buzz-vizz.dev")).toBe(true);
+    expect(isDevPluginId("xyz.block.buzz-vizz-dev")).toBe(true);
+    expect(isDevPluginId("xyz.block.buzz-vizz.galaxy-dev")).toBe(true);
+    expect(formatPluginTitle("xyz.block.buzz-vizz")).toBe("Buzz Vizz");
+    expect(formatPluginTitle("xyz.block.buzz-vizz.dev")).toBe("Buzz Vizz (dev)");
+
+    const pages: Array<{ id: string; title: string; component: React.ComponentType }> = [];
+    const panels: Array<{ id: string; title: string; component: React.ComponentType }> = [];
+    const actions: Array<{ id: string; title: string }> = [];
+    const cleanups: Array<() => void> = [];
+
+    const ctx = {
+      react: React,
+      pluginOwner: { id: "xyz.block.buzz-vizz.dev", revision: "rev-dev" },
+      effect: (fn: () => void | (() => void)) => {
+        const stop = fn();
+        if (typeof stop === "function") cleanups.push(stop);
+      },
+      pages: {
+        register: (p: { id: string; title: string; component: React.ComponentType }) => pages.push(p),
+        snapshot: () => pages.map((p) => ({ ...p, pluginId: "xyz.block.buzz-vizz.dev", key: p.id, revision: "rev-dev" })),
+      },
+      panels: {
+        register: (p: { id: string; title: string; component: React.ComponentType }) => panels.push(p),
+        requestOpen: () => true,
+      },
+      conversation: {
+        registerMessageAction: (a: { id: string; title: string }) => actions.push(a),
+      },
+      relay: { snapshot: () => null, subscribe: () => () => {} },
+      host: {},
+      navigation: { snapshot: () => ({ entry: { target: { version: 1, kind: "home" } } }), subscribe: () => () => {} },
+    };
+
+    apply(ctx as unknown as Parameters<typeof apply>[0]);
+    try {
+      expect(pages[0]?.title).toBe("Buzz Vizz (dev)");
+      expect(panels[0]?.title).toBe("Buzz Vizz (dev)");
+      expect(actions[0]?.title).toBe("Trace in Buzz Vizz (dev)");
+
+      const PanelComp = panels[0].component;
+      render(<PanelComp />);
+      expect(screen.getByRole("heading", { name: "Buzz Vizz (dev)" })).toBeTruthy();
+    } finally {
+      for (const stop of cleanups) stop();
     }
   });
 });
