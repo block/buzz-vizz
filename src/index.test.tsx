@@ -4558,6 +4558,7 @@ describe("xyz.block.buzz-vizz", () => {
 
     const { relay } = makeRelayMock();
     const registeredPages: Array<{ component: React.ComponentType<Record<string, unknown>> }> = [];
+    const registeredPanels: Array<{ component: React.ComponentType<Record<string, unknown>> }> = [];
     const cleanups: Array<() => void> = [];
 
     apply({
@@ -4568,7 +4569,11 @@ describe("xyz.block.buzz-vizz", () => {
           registeredPages.push(p);
         },
       },
-      panels: { register: () => {} },
+      panels: {
+        register: (p: { component: React.ComponentType<Record<string, unknown>> }) => {
+          registeredPanels.push(p);
+        },
+      },
       conversation: { registerMessageAction: () => {} },
       navigation: { open: async () => ({ status: "opened" }) },
       effect: (fn: () => void | (() => void)) => {
@@ -4618,6 +4623,19 @@ describe("xyz.block.buzz-vizz", () => {
       fireEvent.click(pubToggle);
       expect(pubToggle.getAttribute("aria-checked")).toBe("false");
       expect(view.container.querySelector(".bv-fh-pub")).toBeNull();
+
+      // Side-panel (compact) Resonator also renders the 6-band event HUD and live spark line
+      view.unmount();
+      const Panel = registeredPanels[0].component;
+      const panelView = render(React.createElement(Panel));
+      fireEvent.click(screen.getByRole("button", { name: /Resonator/i }));
+      await waitFor(() => {
+        expect(panelView.container.querySelector(".bv-metal-stage.is-compact")).not.toBeNull();
+      });
+      expect(panelView.container.querySelector(".bv-res-eq")).not.toBeNull();
+      expect(panelView.container.querySelectorAll(".bv-res-eq-col")).toHaveLength(6);
+      expect(panelView.container.querySelector(".bv-res-latest")).not.toBeNull();
+      panelView.unmount();
     } finally {
       createSpy.mockRestore();
       setWebGpuSupportForTest("unknown");

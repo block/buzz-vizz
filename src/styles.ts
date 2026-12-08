@@ -4017,7 +4017,7 @@ const GALLERY_CSS = `
   );
 }
 .buzz-vizz .bv-metal-stage.is-compact .bv-res-brand-rule {
-  height: 15px;
+  height: 26px;
 }
 .buzz-vizz .bv-res-tl-stack {
   display: flex;
@@ -4459,6 +4459,13 @@ const GALLERY_CSS = `
 .buzz-vizz .bv-metal-stage.is-compact .bv-res-tl {
   top: 12px;
   left: 12px;
+  gap: 10px;
+  width: min(390px, calc(100% - 92px));
+  max-width: min(390px, calc(100% - 92px));
+}
+.buzz-vizz .bv-metal-stage.is-compact .bv-res-latest {
+  font-size: 11px;
+  gap: 6px;
 }
 .buzz-vizz .bv-metal-stage.is-compact .bv-res-tr {
   top: 12px;
@@ -4467,6 +4474,31 @@ const GALLERY_CSS = `
 .buzz-vizz .bv-metal-stage.is-compact .bv-res-bl {
   left: 12px;
   bottom: 12px;
+  max-width: calc(100% - 56px);
+  gap: 8px 10px;
+  flex-wrap: wrap-reverse;
+}
+.buzz-vizz .bv-metal-stage.is-compact .bv-res-eq {
+  gap: 5px;
+  padding: 5px 8px 4px;
+}
+.buzz-vizz .bv-metal-stage.is-compact .bv-res-eq-col {
+  width: 28px;
+  gap: 4px;
+}
+.buzz-vizz .bv-metal-stage.is-compact .bv-res-eq-track {
+  width: 3.5px;
+  height: 20px;
+}
+.buzz-vizz .bv-metal-stage.is-compact .bv-res-eq-label {
+  font-size: 9px;
+}
+.buzz-vizz .bv-metal-stage.is-compact .bv-res-bl-rule {
+  height: 20px;
+}
+.buzz-vizz .bv-metal-stage.is-compact .bv-res-tempo {
+  min-width: 0;
+  gap: 5px;
 }
 .buzz-vizz .bv-metal-stage.is-compact .bv-res-br {
   right: 12px;
@@ -4478,6 +4510,9 @@ const GALLERY_CSS = `
 }
 .buzz-vizz .bv-metal-stage.is-compact .bv-res-rate-num {
   font-size: 20px;
+}
+.buzz-vizz .bv-metal-stage.is-compact .bv-res-rate-unit {
+  font-size: 10.5px;
 }
 
 /* Resonator Light Mode — Archival Sumi-Ink on Gallery Alabaster */

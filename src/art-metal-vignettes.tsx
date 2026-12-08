@@ -877,74 +877,68 @@ export function ResonatorVignette({ observer, compact, publicMode = false, onCon
                   <polyline ref={wavePolyRef} className="bv-res-wave-line" points="0,20 112,20" />
                 </svg>
               </div>
-              {!compact && (
-                <div className="bv-res-latest">
-                  <span
-                    ref={latestPipRef}
-                    className="bv-res-latest-pip"
-                    style={{
-                      ["--lane-col" as string]: isInterpreting
-                        ? isLight
-                          ? "#b57206"
-                          : "#f5be4f"
-                        : isLight
-                          ? "#1b3358"
-                          : "#f0f4ff",
-                    }}
-                  />
-                  <span
-                    ref={latestTextRef}
-                    className="bv-res-latest-text"
-                    style={isInterpreting ? { display: "none" } : undefined}
-                  >
-                    Listening to the live stream…
+              <div className="bv-res-latest">
+                <span
+                  ref={latestPipRef}
+                  className="bv-res-latest-pip"
+                  style={{
+                    ["--lane-col" as string]: isInterpreting
+                      ? isLight
+                        ? "#b57206"
+                        : "#f5be4f"
+                      : isLight
+                        ? "#1b3358"
+                        : "#f0f4ff",
+                  }}
+                />
+                <span
+                  ref={latestTextRef}
+                  className="bv-res-latest-text"
+                  style={isInterpreting ? { display: "none" } : undefined}
+                >
+                  Listening to the live stream…
+                </span>
+                {interpreter && (
+                  <span className="bv-res-latest-text">
+                    {interpreter.usingRealNeighborhoods
+                      ? `${interpreter.regions.filter((r) => !r.loose).length} neighborhoods`
+                      : "Mapping neighborhoods"}
+                    {" · "}
+                    {interpreter.totalEvents} events ({interpreter.windowSec}s)
+                    {interpreter.bridges.length > 0 && ` · ${interpreter.bridges.length} links`}
                   </span>
-                  {interpreter && (
-                    <span className="bv-res-latest-text">
-                      {interpreter.usingRealNeighborhoods
-                        ? `${interpreter.regions.filter((r) => !r.loose).length} neighborhoods`
-                        : "Mapping neighborhoods"}
-                      {" · "}
-                      {interpreter.totalEvents} events ({interpreter.windowSec}s)
-                      {interpreter.bridges.length > 0 && ` · ${interpreter.bridges.length} links`}
-                    </span>
-                  )}
-                </div>
-              )}
+                )}
+              </div>
             </div>
           </div>
 
           {/* Bottom-Left: Live Event Telemetry (6-Band Equalizer + Events/sec Counter) */}
           <div className="bv-res-bl" aria-label="Live activity telemetry">
-            {!compact && (
-              <>
-                <div className="bv-res-eq">
-                  {VISIBLE_LANES.map((spec) => (
+            <div className="bv-res-eq">
+              {VISIBLE_LANES.map((spec) => (
+                <div
+                  key={spec.lane}
+                  className="bv-res-eq-col"
+                  style={{ ["--lane-col" as string]: isLight ? spec.lightColor : spec.color }}
+                  title={`${spec.name} — ${spec.brief}`}
+                  onClick={() => setShowAbout(true)}
+                  ref={(el) => {
+                    vuColRefs.current[spec.lane] = el;
+                  }}
+                >
+                  <div className="bv-res-eq-track">
                     <div
-                      key={spec.lane}
-                      className="bv-res-eq-col"
-                      style={{ ["--lane-col" as string]: isLight ? spec.lightColor : spec.color }}
-                      title={`${spec.name} — ${spec.brief}`}
-                      onClick={() => setShowAbout(true)}
+                      className="bv-res-eq-fill"
                       ref={(el) => {
-                        vuColRefs.current[spec.lane] = el;
+                        vuFillRefs.current[spec.lane] = el;
                       }}
-                    >
-                      <div className="bv-res-eq-track">
-                        <div
-                          className="bv-res-eq-fill"
-                          ref={(el) => {
-                            vuFillRefs.current[spec.lane] = el;
-                          }}
-                        />
-                      </div>
-                      <span className="bv-res-eq-label">{spec.short}</span>
-                    </div>
-                  ))}
+                    />
+                  </div>
+                  <span className="bv-res-eq-label">{spec.short}</span>
                 </div>
-                <span className="bv-res-bl-rule" aria-hidden="true" />
-              </>
-            )}
+              ))}
+            </div>
+            <span className="bv-res-bl-rule" aria-hidden="true" />
             <div className="bv-res-tempo" aria-live="off">
               <span ref={rateNumRef} className="bv-res-rate-num" />
               <span ref={rateUnitRef} className="bv-res-rate-unit">

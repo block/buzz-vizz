@@ -8118,7 +8118,7 @@ var GALLERY_CSS = `
   );
 }
 .buzz-vizz .bv-metal-stage.is-compact .bv-res-brand-rule {
-  height: 15px;
+  height: 26px;
 }
 .buzz-vizz .bv-res-tl-stack {
   display: flex;
@@ -8560,6 +8560,13 @@ var GALLERY_CSS = `
 .buzz-vizz .bv-metal-stage.is-compact .bv-res-tl {
   top: 12px;
   left: 12px;
+  gap: 10px;
+  width: min(390px, calc(100% - 92px));
+  max-width: min(390px, calc(100% - 92px));
+}
+.buzz-vizz .bv-metal-stage.is-compact .bv-res-latest {
+  font-size: 11px;
+  gap: 6px;
 }
 .buzz-vizz .bv-metal-stage.is-compact .bv-res-tr {
   top: 12px;
@@ -8568,6 +8575,31 @@ var GALLERY_CSS = `
 .buzz-vizz .bv-metal-stage.is-compact .bv-res-bl {
   left: 12px;
   bottom: 12px;
+  max-width: calc(100% - 56px);
+  gap: 8px 10px;
+  flex-wrap: wrap-reverse;
+}
+.buzz-vizz .bv-metal-stage.is-compact .bv-res-eq {
+  gap: 5px;
+  padding: 5px 8px 4px;
+}
+.buzz-vizz .bv-metal-stage.is-compact .bv-res-eq-col {
+  width: 28px;
+  gap: 4px;
+}
+.buzz-vizz .bv-metal-stage.is-compact .bv-res-eq-track {
+  width: 3.5px;
+  height: 20px;
+}
+.buzz-vizz .bv-metal-stage.is-compact .bv-res-eq-label {
+  font-size: 9px;
+}
+.buzz-vizz .bv-metal-stage.is-compact .bv-res-bl-rule {
+  height: 20px;
+}
+.buzz-vizz .bv-metal-stage.is-compact .bv-res-tempo {
+  min-width: 0;
+  gap: 5px;
 }
 .buzz-vizz .bv-metal-stage.is-compact .bv-res-br {
   right: 12px;
@@ -8579,6 +8611,9 @@ var GALLERY_CSS = `
 }
 .buzz-vizz .bv-metal-stage.is-compact .bv-res-rate-num {
   font-size: 20px;
+}
+.buzz-vizz .bv-metal-stage.is-compact .bv-res-rate-unit {
+  font-size: 10.5px;
 }
 
 /* Resonator Light Mode — Archival Sumi-Ink on Gallery Alabaster */
@@ -31580,7 +31615,7 @@ function ResonatorVignette({ observer, compact, publicMode = false, onControls }
 		ref: wavePolyRef,
 		className: "bv-res-wave-line",
 		points: "0,20 112,20"
-	}))), !compact && /* @__PURE__ */ React.createElement("div", { className: "bv-res-latest" }, /* @__PURE__ */ React.createElement("span", {
+	}))), /* @__PURE__ */ React.createElement("div", { className: "bv-res-latest" }, /* @__PURE__ */ React.createElement("span", {
 		ref: latestPipRef,
 		className: "bv-res-latest-pip",
 		style: { ["--lane-col"]: isInterpreting ? isLight ? "#b57206" : "#f5be4f" : isLight ? "#1b3358" : "#f0f4ff" }
@@ -31591,7 +31626,7 @@ function ResonatorVignette({ observer, compact, publicMode = false, onControls }
 	}, "Listening to the live stream…"), interpreter && /* @__PURE__ */ React.createElement("span", { className: "bv-res-latest-text" }, interpreter.usingRealNeighborhoods ? `${interpreter.regions.filter((r) => !r.loose).length} neighborhoods` : "Mapping neighborhoods", " · ", interpreter.totalEvents, " events (", interpreter.windowSec, "s)", interpreter.bridges.length > 0 && ` · ${interpreter.bridges.length} links`)))), /* @__PURE__ */ React.createElement("div", {
 		className: "bv-res-bl",
 		"aria-label": "Live activity telemetry"
-	}, !compact && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", { className: "bv-res-eq" }, VISIBLE_LANES.map((spec) => /* @__PURE__ */ React.createElement("div", {
+	}, /* @__PURE__ */ React.createElement("div", { className: "bv-res-eq" }, VISIBLE_LANES.map((spec) => /* @__PURE__ */ React.createElement("div", {
 		key: spec.lane,
 		className: "bv-res-eq-col",
 		style: { ["--lane-col"]: isLight ? spec.lightColor : spec.color },
@@ -31608,7 +31643,7 @@ function ResonatorVignette({ observer, compact, publicMode = false, onControls }
 	})), /* @__PURE__ */ React.createElement("span", { className: "bv-res-eq-label" }, spec.short)))), /* @__PURE__ */ React.createElement("span", {
 		className: "bv-res-bl-rule",
 		"aria-hidden": "true"
-	})), /* @__PURE__ */ React.createElement("div", {
+	}), /* @__PURE__ */ React.createElement("div", {
 		className: "bv-res-tempo",
 		"aria-live": "off"
 	}, /* @__PURE__ */ React.createElement("span", {
