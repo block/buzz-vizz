@@ -7,8 +7,9 @@ import {
   formatFileSize,
   formatRecordDuration,
   isRecordingSupported,
+  revealSavedClip,
   revokeClipUrl,
-  triggerClipDownload,
+  saveRecordedClip,
   ViewVideoRecorder,
   type RecordedClip,
 } from "./art-recorder";
@@ -129,6 +130,9 @@ export function BuzzVizzPage({
   const [recordMs, setRecordMs] = React.useState(0);
   const [recordedClip, setRecordedClip] = React.useState<RecordedClip | null>(null);
   const [recordError, setRecordError] = React.useState<string | null>(null);
+  const [clipSaveState, setClipSaveState] = React.useState<"idle" | "saving" | "saved">("idle");
+  const [savedClipInfo, setSavedClipInfo] = React.useState<{ path?: string; dir?: string; name: string } | null>(null);
+  const [clipSaveError, setClipSaveError] = React.useState<string | null>(null);
   const canRecord = isRecordingSupported();
 
   const observerState = useObserverState();
@@ -233,6 +237,9 @@ export function BuzzVizzPage({
     recordedClipRef.current = null;
     setRecordedClip(null);
     setRecordError(null);
+    setClipSaveState("idle");
+    setSavedClipInfo(null);
+    setClipSaveError(null);
   }, []);
 
   const handleClipReady = React.useCallback((clip: RecordedClip) => {
@@ -242,8 +249,37 @@ export function BuzzVizzPage({
     setRecordState("idle");
     setRecordMs(0);
     setRecordError(null);
+    setClipSaveState("idle");
+    setSavedClipInfo(null);
+    setClipSaveError(null);
     setRecordedClip(clip);
-    triggerClipDownload(clip);
+  }, []);
+
+  const onSaveRecordedClip = React.useCallback((clip: RecordedClip) => {
+    setClipSaveState("saving");
+    setClipSaveError(null);
+    void saveRecordedClip(clip)
+      .then((outcome) => {
+        if (recordedClipRef.current !== clip) return;
+        if (outcome.status === "saved") {
+          setClipSaveState("saved");
+          setSavedClipInfo({ path: outcome.path, dir: outcome.dir, name: outcome.name });
+        } else {
+          setClipSaveState(savedClipInfo ? "saved" : "idle");
+        }
+      })
+      .catch((err) => {
+        if (recordedClipRef.current !== clip) return;
+        setClipSaveState("idle");
+        setClipSaveError(err instanceof Error ? err.message : "Could not save recording.");
+      });
+  }, [savedClipInfo]);
+
+  const onRevealSavedClip = React.useCallback((filePath: string) => {
+    setClipSaveError(null);
+    void revealSavedClip(filePath).catch((err) => {
+      setClipSaveError(err instanceof Error ? err.message : "Could not open Finder.");
+    });
   }, []);
 
   const stopActiveRecording = React.useCallback(() => {
@@ -479,20 +515,54 @@ export function BuzzVizzPage({
                             </button>
                           </div>
                           <div className="bv-rec-pop-sub">
-                            Ready to share on X / Twitter
-                            {!publicMode && " · Tip: turn on Anonymous mode to hide names"}
+                            {savedClipInfo ? (
+                              <span title={savedClipInfo.path || savedClipInfo.name}>
+                                Saved{savedClipInfo.dir ? ` to ${savedClipInfo.dir.split(/[\\/]/).filter(Boolean).pop() || savedClipInfo.dir}` : ""}
+                                {" · "}
+                                {savedClipInfo.name}
+                              </span>
+                            ) : (
+                              <>
+                                Ready to share on X / Twitter
+                                {!publicMode && " · Tip: turn on Anonymous mode to hide names"}
+                              </>
+                            )}
                           </div>
+                          {clipSaveError && <div className="bv-rec-pop-err">{clipSaveError}</div>}
                           <div className="bv-rec-pop-actions">
-                            <button
-                              type="button"
-                              className="bv-rec-pop-save"
-                              onClick={() => triggerClipDownload(recordedClip)}
-                            >
-                              Save {recordedClip.formatLabel}
-                            </button>
-                            <span className="bv-rec-pop-file" title={recordedClip.filename}>
-                              {recordedClip.filename}
-                            </span>
+                            {savedClipInfo?.path ? (
+                              <>
+                                <button
+                                  type="button"
+                                  className="bv-rec-pop-save"
+                                  onClick={() => onRevealSavedClip(savedClipInfo.path!)}
+                                >
+                                  Show in Finder
+                                </button>
+                                <button
+                                  type="button"
+                                  className="bv-rec-pop-secondary"
+                                  disabled={clipSaveState === "saving"}
+                                  onClick={() => onSaveRecordedClip(recordedClip)}
+                                >
+                                  {clipSaveState === "saving" ? "Saving…" : "Save copy…"}
+                                </button>
+                              </>
+                            ) : (
+                              <>
+                                <button
+                                  type="button"
+                                  className="bv-rec-pop-save"
+                                  disabled={clipSaveState === "saving"}
+                                  onClick={() => onSaveRecordedClip(recordedClip)}
+                                >
+                                  {clipSaveState === "saving" ? "Saving…" : `Save ${recordedClip.formatLabel}`}
+                                </button>
+                                <span className="bv-rec-pop-file" title={recordedClip.filename}>
+                                  {recordedClip.filename}
+                                </span>
+                              </>
+                            )}
                           </div>
                         </>
                       ) : (

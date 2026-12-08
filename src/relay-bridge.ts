@@ -10,6 +10,7 @@ import {
   getFirehoseState,
   isFirehoseLive,
   pairFirehose,
+  setFirehoseHost,
   setFirehoseRelay,
   startFirehose,
   subscribeFirehoseDirectory,
@@ -191,6 +192,7 @@ export function configureRelayBridge(relay: RelayData, host?: Host, navigation?:
   lastFirehosePresenceAt = 0;
   relayRef = relay;
   hostRef = host;
+  setFirehoseHost(host);
   navRef = navigation ?? null;
   let lastScopeKey = extractCommunityScopeKey(relay.snapshot());
   let lastSession: RelaySnapshot["session"] | null = relay.snapshot()?.session ?? null;
@@ -214,6 +216,7 @@ export function configureRelayBridge(relay: RelayData, host?: Host, navigation?:
     if (relayRef === relay) {
       relayRef = null;
       hostRef = undefined;
+      setFirehoseHost(undefined);
       navRef = null;
     }
     resetLiveDedup();

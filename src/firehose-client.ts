@@ -85,6 +85,7 @@ let firehoseLiveEvents = 0;
 let firehosePresenceSeen = false;
 const stateListeners = new Set<() => void>();
 let proc: HostProcess | null = null;
+let configuredHost: Host | undefined = undefined;
 let activeHost: Host | undefined = undefined;
 let activeOnEvents: ((events: readonly NostrEvent[]) => void) | null = null;
 let relayUrlGetter: (() => string | null) | null = null;
@@ -93,8 +94,26 @@ let lastSentScope: string | null = null;
 let activeRunId = 0;
 let spawnPromise: Promise<HostProcess | null> | null = null;
 let querySeq = 0;
+let fileOpSeq = 0;
 let lastBotPubkeysKey: string | null = null;
 const cacheClearedWaiters = new Set<() => void>();
+const pendingFileOps = new Map<
+  string,
+  {
+    resolve: (msg: Record<string, unknown>) => void;
+    reject: (err: Error) => void;
+    timer: ReturnType<typeof setTimeout> | null;
+  }
+>();
+
+export type NativeSaveResult =
+  | { status: "unsupported" }
+  | { status: "canceled" }
+  | { status: "saved"; path: string; dir: string; name: string };
+
+export function setFirehoseHost(host: Host | undefined): void {
+  configuredHost = host;
+}
 const firehoseDirectory = new Map<string, FirehoseChannelMeta>();
 const directoryListeners = new Set<() => void>();
 
@@ -196,14 +215,17 @@ export function useFirehoseState(): FirehoseState {
   return s;
 }
 
-function toBase64Utf8(str: string): string {
-  const bytes = new TextEncoder().encode(str);
+function bytesToBase64(bytes: Uint8Array): string {
   let binary = "";
   const chunk = 0x8000;
   for (let i = 0; i < bytes.length; i += chunk) {
     binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
   }
   return btoa(binary);
+}
+
+function toBase64Utf8(str: string): string {
+  return bytesToBase64(new TextEncoder().encode(str));
 }
 
 function rejectAllPending(reason: string) {
@@ -217,6 +239,11 @@ function rejectAllPending(reason: string) {
     a.reject(new Error(reason));
   }
   pendingAggregations.clear();
+  for (const [, f] of pendingFileOps) {
+    if (f.timer) clearTimeout(f.timer);
+    f.reject(new Error(reason));
+  }
+  pendingFileOps.clear();
   lastBotPubkeysKey = null;
 }
 
@@ -328,6 +355,225 @@ export async function clearFirehoseCache(hostOverride?: Host): Promise<void> {
     if (handle) {
       await (handle as HostProcess).kill().catch(() => {});
     }
+  }
+}
+
+const SAVE_CHUNK_RAW_BYTES = 384 * 1024; // 384 KiB -> ~512 KiB base64 JSON, well under 1 MiB host_process stdin cap
+
+function dispatchFileOpMessage(msg: Record<string, unknown>, map: typeof pendingFileOps): boolean {
+  const type = msg.type;
+  const id = typeof msg.id === "string" ? msg.id : "";
+  if (!id) return false;
+  if (
+    type === "saveFilePickResult" ||
+    type === "saveFileAck" ||
+    type === "saveFileDone" ||
+    type === "revealFileResult"
+  ) {
+    const p = map.get(id);
+    if (p) {
+      if (p.timer) clearTimeout(p.timer);
+      map.delete(id);
+      p.resolve(msg);
+    }
+    return true;
+  }
+  if (type === "saveFilePickError" || type === "saveFileError" || type === "revealFileError") {
+    const p = map.get(id);
+    if (p) {
+      if (p.timer) clearTimeout(p.timer);
+      map.delete(id);
+      p.reject(new Error(typeof msg.error === "string" ? msg.error : "Native file operation failed"));
+    }
+    return true;
+  }
+  return false;
+}
+
+interface FileWorkerChannel {
+  request: (cmd: Record<string, unknown>, timeoutMs?: number) => Promise<Record<string, unknown>>;
+  close: () => Promise<void>;
+}
+
+async function openFileWorkerChannel(hostOverride?: Host): Promise<FileWorkerChannel | null> {
+  if (proc) {
+    return {
+      request(cmd, timeoutMs) {
+        const id = typeof cmd.id === "string" ? cmd.id : `f-${++fileOpSeq}`;
+        const payload = { ...cmd, id };
+        return new Promise<Record<string, unknown>>((resolve, reject) => {
+          const timer =
+            timeoutMs && timeoutMs > 0
+              ? setTimeout(() => {
+                  pendingFileOps.delete(id);
+                  reject(new Error("File save timed out."));
+                }, timeoutMs)
+              : null;
+          pendingFileOps.set(id, { resolve, reject, timer });
+          void sendCmd(payload).catch((err) => {
+            if (timer) clearTimeout(timer);
+            pendingFileOps.delete(id);
+            reject(err instanceof Error ? err : new Error(String(err)));
+          });
+        });
+      },
+      async close() {
+        // shared long-lived worker stays alive
+      },
+    };
+  }
+
+  const host = hostOverride ?? activeHost ?? configuredHost;
+  if (!host?.spawn) return null;
+
+  const localPending: typeof pendingFileOps = new Map();
+  let buf = "";
+  let exited = false;
+  const b64 = toBase64Utf8(workerSource);
+  const handle = await host.spawn("firehose", {
+    onStdout(chunk) {
+      if (!chunk) return;
+      buf += chunk;
+      const nl = buf.lastIndexOf("\n");
+      if (nl === -1) return;
+      const lines = buf.slice(0, nl).split("\n");
+      buf = buf.slice(nl + 1);
+      for (const line of lines) {
+        if (!line.trim()) continue;
+        try {
+          const msg = JSON.parse(line) as Record<string, unknown>;
+          dispatchFileOpMessage(msg, localPending);
+        } catch {
+          // ignore non-JSON output
+        }
+      }
+    },
+  });
+  void handle.exited.then(() => {
+    exited = true;
+    for (const [, p] of localPending) {
+      if (p.timer) clearTimeout(p.timer);
+      p.reject(new Error("File export helper exited unexpectedly."));
+    }
+    localPending.clear();
+  });
+  await handle.write(`${b64}\n`);
+
+  return {
+    request(cmd, timeoutMs) {
+      if (exited) return Promise.reject(new Error("File export helper is not running."));
+      const id = typeof cmd.id === "string" ? cmd.id : `f-${++fileOpSeq}`;
+      const payload = { ...cmd, id };
+      return new Promise<Record<string, unknown>>((resolve, reject) => {
+        const timer =
+          timeoutMs && timeoutMs > 0
+            ? setTimeout(() => {
+                localPending.delete(id);
+                reject(new Error("File save timed out."));
+              }, timeoutMs)
+            : null;
+        localPending.set(id, { resolve, reject, timer });
+        void handle.write(`${JSON.stringify(payload)}\n`).catch((err) => {
+          if (timer) clearTimeout(timer);
+          localPending.delete(id);
+          reject(err instanceof Error ? err : new Error(String(err)));
+        });
+      });
+    },
+    async close() {
+      await handle.kill().catch(() => {});
+    },
+  };
+}
+
+/**
+ * Save a Blob via Buzz Vizz's native desktop helper (macOS Finder Save dialog with
+ * remembered last directory, atomic chunked write, and recording start/end mtime).
+ * Returns `{ status: "unsupported" }` when running outside Buzz desktop so callers
+ * can fall back to standard browser downloads.
+ */
+export async function saveNativeFile(opts: {
+  blob: Blob;
+  filename: string;
+  prompt?: string;
+  startedAt?: number;
+  endedAt?: number;
+  hostOverride?: Host;
+}): Promise<NativeSaveResult> {
+  const channel = await openFileWorkerChannel(opts.hostOverride);
+  if (!channel) return { status: "unsupported" };
+
+  const sessionId = `save-${++fileOpSeq}`;
+  let writeStarted = false;
+  try {
+    // 1. Open native Save dialog FIRST (no timeout while user browses Finder; cancel costs 0 bytes)
+    const picked = await channel.request({
+      cmd: "saveFilePick",
+      id: `${sessionId}-pick`,
+      filename: opts.filename,
+      prompt: opts.prompt,
+    });
+    if (picked.canceled === true || typeof picked.path !== "string" || !picked.path) {
+      return { status: "canceled" };
+    }
+    const targetPath = picked.path;
+
+    // 2. Open atomic staging file beside destination
+    const bytes = new Uint8Array(await opts.blob.arrayBuffer());
+    await channel.request(
+      {
+        cmd: "saveFileStart",
+        id: sessionId,
+        path: targetPath,
+        startedAt: opts.startedAt,
+        endedAt: opts.endedAt,
+      },
+      15_000,
+    );
+    writeStarted = true;
+
+    // 3. Stream base64 chunks under the 1 MiB host_process stdin write cap
+    for (let offset = 0; offset < bytes.length; offset += SAVE_CHUNK_RAW_BYTES) {
+      const slice = bytes.subarray(offset, Math.min(offset + SAVE_CHUNK_RAW_BYTES, bytes.length));
+      await channel.request(
+        {
+          cmd: "saveFileChunk",
+          id: sessionId,
+          b64: bytesToBase64(slice),
+        },
+        30_000,
+      );
+    }
+
+    // 4. Finalize timestamps, atomic rename, and persist last save folder
+    const done = await channel.request({ cmd: "saveFileFinish", id: sessionId }, 15_000);
+    writeStarted = false;
+    return {
+      status: "saved",
+      path: typeof done.path === "string" ? done.path : targetPath,
+      dir: typeof done.dir === "string" ? done.dir : "",
+      name: typeof done.name === "string" ? done.name : opts.filename,
+    };
+  } catch (err) {
+    if (writeStarted) {
+      await channel.request({ cmd: "saveFileAbort", id: sessionId }, 5_000).catch(() => {});
+    }
+    throw err;
+  } finally {
+    await channel.close();
+  }
+}
+
+/** Reveal a previously saved file in macOS Finder (or OS file manager). */
+export async function revealNativeFile(filePath: string, hostOverride?: Host): Promise<boolean> {
+  if (!filePath) return false;
+  const channel = await openFileWorkerChannel(hostOverride);
+  if (!channel) return false;
+  try {
+    await channel.request({ cmd: "revealFile", id: `reveal-${++fileOpSeq}`, path: filePath }, 10_000);
+    return true;
+  } finally {
+    await channel.close();
   }
 }
 
@@ -656,6 +902,8 @@ function spawnFirehoseProcess(
         pendingAggregations.delete(msg.id);
         a.reject(new Error(typeof msg.error === "string" ? msg.error : "Firehose aggregation failed"));
       }
+    } else {
+      dispatchFileOpMessage(msg, pendingFileOps);
     }
   };
 

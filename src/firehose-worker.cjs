@@ -8,6 +8,7 @@ const PROVIDERS_DIR = path.join(os.homedir(), ".buzz-foundation", "credential-pr
 const STORE_DIR = path.join(os.homedir(), ".buzz-vizz");
 const STORE_PATH = path.join(STORE_DIR, "pairing.json");
 const CHANNELS_CACHE_PATH = path.join(STORE_DIR, "channels-cache.json");
+const EXPORT_PREFS_PATH = path.join(STORE_DIR, "export-prefs.json");
 const CLIENT_NAME = "Buzz Vizz";
 
 // Channel-scoped kinds requiring a `#h` filter. Strictly disjoint from LIVE_GLOBAL_KINDS
@@ -1103,6 +1104,158 @@ class Firehose {
 
 const firehose = new Firehose();
 
+// Native desktop export helpers (Finder Save dialog, remembered last folder, chunked atomic writes, reveal in Finder)
+const activeSaves = new Map();
+let saveTmpSeq = 0;
+
+function isExistingDir(dirPath) {
+  if (!dirPath || typeof dirPath !== "string") return false;
+  try {
+    return fs.existsSync(dirPath) && fs.statSync(dirPath).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+function loadLastSaveDir() {
+  try {
+    if (fs.existsSync(EXPORT_PREFS_PATH)) {
+      const parsed = JSON.parse(fs.readFileSync(EXPORT_PREFS_PATH, "utf8"));
+      if (isExistingDir(parsed?.lastSaveDir)) {
+        return parsed.lastSaveDir;
+      }
+    }
+  } catch {
+    // ignore corrupt/unreadable prefs
+  }
+  const home = os.homedir();
+  const downloads = path.join(home, "Downloads");
+  if (isExistingDir(downloads)) return downloads;
+  const desktop = path.join(home, "Desktop");
+  if (isExistingDir(desktop)) return desktop;
+  return home;
+}
+
+function saveLastSaveDir(dirPath) {
+  if (!dirPath || typeof dirPath !== "string") return;
+  try {
+    fs.mkdirSync(STORE_DIR, { recursive: true, mode: 0o700 });
+    fs.writeFileSync(EXPORT_PREFS_PATH, JSON.stringify({ lastSaveDir: dirPath }), { mode: 0o600 });
+  } catch {
+    // ignore preference write failure
+  }
+}
+
+function sanitizeExportFilename(raw) {
+  const base = path.basename(String(raw || "buzz-vizz-export.mp4")).replace(/[\u0000-\u001f<>:"/\\|?*]+/g, "-");
+  return base && base !== "." && base !== ".." ? base : "buzz-vizz-export.mp4";
+}
+
+function pickSaveDestination(filename, promptText) {
+  const safeName = sanitizeExportFilename(filename);
+  const defaultDir = loadLastSaveDir();
+  const prompt = typeof promptText === "string" && promptText.trim() ? promptText.trim() : "Save Buzz Vizz export";
+
+  if (process.platform === "darwin") {
+    const { execFile } = require("node:child_process");
+    const script = [
+      "on run argv",
+      "  set defaultName to item 1 of argv",
+      "  set defaultDir to item 2 of argv",
+      "  set promptText to item 3 of argv",
+      "  activate",
+      '  if defaultDir is not "" then',
+      "    set chosenFile to choose file name with prompt promptText default name defaultName default location (POSIX file defaultDir)",
+      "  else",
+      "    set chosenFile to choose file name with prompt promptText default name defaultName",
+      "  end if",
+      "  return POSIX path of chosenFile",
+      "end run",
+    ].join("\n");
+    return new Promise((resolve, reject) => {
+      execFile(
+        "osascript",
+        ["-e", script, "--", safeName, defaultDir, prompt],
+        { maxBuffer: 1024 * 1024 },
+        (err, stdout, stderr) => {
+          if (err) {
+            const errText = `${stderr || ""} ${err.message || ""}`;
+            if (errText.includes("-128") || errText.toLowerCase().includes("user canceled")) {
+              resolve({ canceled: true });
+              return;
+            }
+            reject(new Error((stderr || err.message || "Could not open Finder save dialog").trim()));
+            return;
+          }
+          let chosenPath = String(stdout || "").trim();
+          if (!chosenPath) {
+            resolve({ canceled: true });
+            return;
+          }
+          const wantedExt = path.extname(safeName);
+          if (wantedExt && !path.extname(chosenPath)) {
+            chosenPath += wantedExt;
+          }
+          resolve({ canceled: false, path: chosenPath });
+        },
+      );
+    });
+  }
+
+  // Non-macOS fallback: save into remembered folder with non-colliding filename
+  const ext = path.extname(safeName);
+  const stem = ext ? safeName.slice(0, -ext.length) : safeName;
+  let candidate = path.join(defaultDir, safeName);
+  let suffix = 1;
+  while (fs.existsSync(candidate) && suffix < 1000) {
+    candidate = path.join(defaultDir, `${stem}-${suffix}${ext}`);
+    suffix += 1;
+  }
+  return Promise.resolve({ canceled: false, path: candidate });
+}
+
+function cleanupSaveSession(id) {
+  const s = activeSaves.get(id);
+  if (!s) return;
+  activeSaves.delete(id);
+  try {
+    if (s.fd !== null) fs.closeSync(s.fd);
+  } catch {
+    // ignore close error
+  }
+  s.fd = null;
+  try {
+    if (s.tmpPath && fs.existsSync(s.tmpPath)) fs.unlinkSync(s.tmpPath);
+  } catch {
+    // ignore temp unlink error
+  }
+}
+
+function revealPathInOs(targetPath) {
+  if (!targetPath || typeof targetPath !== "string" || !fs.existsSync(targetPath)) {
+    return Promise.reject(new Error("Saved file no longer exists at that location."));
+  }
+  const { execFile } = require("node:child_process");
+  let cmd = "open";
+  let args = ["-R", targetPath];
+  if (process.platform === "win32") {
+    cmd = "explorer";
+    args = [`/select,${targetPath}`];
+  } else if (process.platform !== "darwin") {
+    cmd = "xdg-open";
+    args = [path.dirname(targetPath)];
+  }
+  return new Promise((resolve, reject) => {
+    execFile(cmd, args, (err) => {
+      if (err) {
+        reject(new Error(err.message || "Could not reveal file."));
+        return;
+      }
+      resolve();
+    });
+  });
+}
+
 onCommand(async (msg) => {
   if (!msg || typeof msg !== "object") return;
   if (msg.cmd === "start") {
@@ -1118,6 +1271,128 @@ onCommand(async (msg) => {
     firehose.setBotPubkeys(msg.pubkeys);
   } else if (msg.cmd === "cancelQuery" && typeof msg.id === "string") {
     firehose.cancelQuery(msg.id);
+  } else if (msg.cmd === "saveFilePick" && typeof msg.id === "string") {
+    try {
+      const picked = await pickSaveDestination(msg.filename, msg.prompt);
+      if (picked.canceled) {
+        emit({ type: "saveFilePickResult", id: msg.id, canceled: true });
+      } else {
+        emit({ type: "saveFilePickResult", id: msg.id, canceled: false, path: picked.path });
+      }
+    } catch (e) {
+      emit({
+        type: "saveFilePickError",
+        id: msg.id,
+        error: e instanceof Error ? e.message : String(e),
+      });
+    }
+  } else if (msg.cmd === "saveFileStart" && typeof msg.id === "string") {
+    try {
+      const finalPath = typeof msg.path === "string" ? msg.path : "";
+      if (!finalPath) throw new Error("Missing destination file path.");
+      const dir = path.dirname(finalPath);
+      fs.mkdirSync(dir, { recursive: true });
+      const tmpPath = path.join(dir, `.${path.basename(finalPath)}.bv-tmp-${process.pid}-${Date.now()}-${++saveTmpSeq}`);
+      const fd = fs.openSync(tmpPath, "w");
+      activeSaves.set(msg.id, {
+        fd,
+        tmpPath,
+        finalPath,
+        startedAt: typeof msg.startedAt === "number" && Number.isFinite(msg.startedAt) ? msg.startedAt : null,
+        endedAt: typeof msg.endedAt === "number" && Number.isFinite(msg.endedAt) ? msg.endedAt : null,
+      });
+      emit({ type: "saveFileAck", id: msg.id });
+    } catch (e) {
+      cleanupSaveSession(msg.id);
+      emit({
+        type: "saveFileError",
+        id: msg.id,
+        error: e instanceof Error ? e.message : String(e),
+      });
+    }
+  } else if (msg.cmd === "saveFileChunk" && typeof msg.id === "string") {
+    const s = activeSaves.get(msg.id);
+    if (!s || s.fd === null) {
+      emit({ type: "saveFileError", id: msg.id, error: "No active save session." });
+      return;
+    }
+    try {
+      const buf = Buffer.from(String(msg.b64 || ""), "base64");
+      let offset = 0;
+      while (offset < buf.length) {
+        const written = fs.writeSync(s.fd, buf, offset, buf.length - offset);
+        if (written <= 0) throw new Error("Short file write.");
+        offset += written;
+      }
+      emit({ type: "saveFileAck", id: msg.id });
+    } catch (e) {
+      cleanupSaveSession(msg.id);
+      emit({
+        type: "saveFileError",
+        id: msg.id,
+        error: e instanceof Error ? e.message : String(e),
+      });
+    }
+  } else if (msg.cmd === "saveFileFinish" && typeof msg.id === "string") {
+    const s = activeSaves.get(msg.id);
+    if (!s || s.fd === null) {
+      emit({ type: "saveFileError", id: msg.id, error: "No active save session." });
+      return;
+    }
+    activeSaves.delete(msg.id);
+    try {
+      fs.closeSync(s.fd);
+      s.fd = null;
+      if (s.endedAt !== null) {
+        const mtime = new Date(s.endedAt);
+        const atime = new Date(s.startedAt !== null ? s.startedAt : s.endedAt);
+        try {
+          fs.utimesSync(s.tmpPath, atime, mtime);
+        } catch {
+          // ignore filesystem timestamp restrictions
+        }
+      }
+      fs.renameSync(s.tmpPath, s.finalPath);
+      const dir = path.dirname(s.finalPath);
+      saveLastSaveDir(dir);
+      emit({
+        type: "saveFileDone",
+        id: msg.id,
+        path: s.finalPath,
+        dir,
+        name: path.basename(s.finalPath),
+      });
+    } catch (e) {
+      try {
+        if (s.fd !== null) fs.closeSync(s.fd);
+      } catch {
+        // ignore
+      }
+      try {
+        if (s.tmpPath && fs.existsSync(s.tmpPath)) fs.unlinkSync(s.tmpPath);
+      } catch {
+        // ignore
+      }
+      emit({
+        type: "saveFileError",
+        id: msg.id,
+        error: e instanceof Error ? e.message : String(e),
+      });
+    }
+  } else if (msg.cmd === "saveFileAbort" && typeof msg.id === "string") {
+    cleanupSaveSession(msg.id);
+    emit({ type: "saveFileAck", id: msg.id });
+  } else if (msg.cmd === "revealFile" && typeof msg.id === "string") {
+    try {
+      await revealPathInOs(msg.path);
+      emit({ type: "revealFileResult", id: msg.id, ok: true });
+    } catch (e) {
+      emit({
+        type: "revealFileError",
+        id: msg.id,
+        error: e instanceof Error ? e.message : String(e),
+      });
+    }
   } else if (msg.cmd === "query") {
     const id = msg.id;
     try {

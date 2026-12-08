@@ -4777,6 +4777,12 @@ describe("xyz.block.buzz-vizz", () => {
     expect(buildExportFilename("resonator", "mp4", new Date(2026, 11, 7, 15, 30, 5))).toBe(
       "buzz-resonator-20261207-153005.mp4",
     );
+    expect(
+      buildExportFilename("resonator", "mp4", new Date(2026, 11, 7, 15, 30, 5), new Date(2026, 11, 7, 15, 30, 36)),
+    ).toBe("buzz-resonator-20261207-153005-to-153036.mp4");
+    expect(
+      buildExportFilename("resonator", "mp4", new Date(2026, 11, 7, 23, 59, 40), new Date(2026, 11, 8, 0, 0, 12)),
+    ).toBe("buzz-resonator-20261207-235940-to-20261208-000012.mp4");
 
     const origMR = (globalThis as unknown as { MediaRecorder?: unknown }).MediaRecorder;
     const origMS = (globalThis as unknown as { MediaStream?: unknown }).MediaStream;
@@ -4884,7 +4890,9 @@ describe("xyz.block.buzz-vizz", () => {
       expect(clip.height).toBe(EXPORT_HEIGHT);
       expect(clip.hasAudio).toBe(true);
       expect(clip.sizeBytes).toBe(2048);
-      expect(clip.filename).toMatch(/^buzz-resonator-\d{8}-\d{6}\.mp4$/);
+      expect(clip.startedAt).toBeGreaterThan(0);
+      expect(clip.endedAt).toBeGreaterThanOrEqual(clip.startedAt);
+      expect(clip.filename).toMatch(/^buzz-resonator-\d{8}-\d{6}(-to-(\d{8}-)?\d{6})?\.mp4$/);
       // Stops compositor video track, leaves shared live Web Audio track running
       expect(videoTrackStop).toHaveBeenCalledTimes(1);
       expect(audioTrackStop).not.toHaveBeenCalled();
@@ -4899,6 +4907,221 @@ describe("xyz.block.buzz-vizz", () => {
       URL.createObjectURL = origCreateUrl;
       URL.revokeObjectURL = origRevokeUrl;
     }
+  });
+
+  it("saves recordings via native Finder Save dialog, recalls last save folder, sets recording timestamps, and reveals in Finder", async () => {
+    const dirs = new Set<string>([
+      "/tmp/buzz-save-home",
+      "/tmp/buzz-save-home/Downloads",
+      "/tmp/buzz-save-home/Movies/BuzzClips",
+    ]);
+    const files = new Map<string, Uint8Array>();
+    const utimesCalls: Array<{ path: string; atime: Date; mtime: Date }> = [];
+    const openFds = new Map<number, { path: string; chunks: Uint8Array[] }>();
+    const encoder = new TextEncoder();
+    const decoder = new TextDecoder();
+    const NodeBuffer = (
+      globalThis as unknown as {
+        Buffer: {
+          from: (input: string | Uint8Array, encoding?: string) => Uint8Array;
+        };
+      }
+    ).Buffer;
+    let nextFd = 10;
+
+    const fakeFs = {
+      existsSync: (p: string) => dirs.has(p) || files.has(p),
+      statSync: (p: string) => ({
+        isDirectory: () => dirs.has(p),
+        mtimeMs: Date.now(),
+      }),
+      mkdirSync: (p: string) => {
+        dirs.add(p);
+      },
+      readFileSync: (p: string, enc?: string) => {
+        const b = files.get(p);
+        if (!b) throw new Error("ENOENT");
+        return enc ? decoder.decode(b) : b;
+      },
+      writeFileSync: (p: string, data: string | Uint8Array) => {
+        files.set(p, typeof data === "string" ? encoder.encode(data) : new Uint8Array(data));
+      },
+      openSync: (p: string) => {
+        const fd = nextFd++;
+        openFds.set(fd, { path: p, chunks: [] });
+        return fd;
+      },
+      writeSync: (fd: number, buf: Uint8Array, offset: number, len: number) => {
+        const entry = openFds.get(fd);
+        if (!entry) throw new Error("EBADF");
+        entry.chunks.push(new Uint8Array(buf.subarray(offset, offset + len)));
+        return len;
+      },
+      closeSync: (fd: number) => {
+        const entry = openFds.get(fd);
+        if (!entry) return;
+        const total = entry.chunks.reduce((acc, c) => acc + c.length, 0);
+        const merged = new Uint8Array(total);
+        let pos = 0;
+        for (const c of entry.chunks) {
+          merged.set(c, pos);
+          pos += c.length;
+        }
+        files.set(entry.path, merged);
+        openFds.delete(fd);
+      },
+      utimesSync: (p: string, atime: Date, mtime: Date) => {
+        utimesCalls.push({ path: p, atime, mtime });
+      },
+      renameSync: (from: string, to: string) => {
+        const b = files.get(from);
+        if (!b) throw new Error("ENOENT");
+        files.set(to, b);
+        files.delete(from);
+      },
+      unlinkSync: (p: string) => {
+        files.delete(p);
+      },
+      readdirSync: () => [],
+    };
+    const fakePath = {
+      join: (...parts: string[]) => parts.join("/").replace(/\/+/g, "/"),
+      dirname: (p: string) => p.split("/").slice(0, -1).join("/") || "/",
+      basename: (p: string) => p.split("/").filter(Boolean).pop() || "",
+      extname: (p: string) => {
+        const base = p.split("/").filter(Boolean).pop() || "";
+        const dot = base.lastIndexOf(".");
+        return dot > 0 ? base.slice(dot) : "";
+      },
+    };
+    const fakeOs = {
+      homedir: () => "/tmp/buzz-save-home",
+      platform: () => "darwin",
+    };
+
+    const execCalls: Array<{ file: string; args: string[] }> = [];
+    let pickBehavior: "choose" | "cancel" = "choose";
+    const fakeChildProcess = {
+      execFile: (
+        file: string,
+        args: string[],
+        optsOrCb: unknown,
+        maybeCb?: (err: Error | null, stdout?: string, stderr?: string) => void,
+      ) => {
+        const cb = typeof optsOrCb === "function" ? (optsOrCb as typeof maybeCb) : maybeCb;
+        execCalls.push({ file, args });
+        if (file === "osascript") {
+          if (pickBehavior === "cancel") {
+            cb?.(new Error("Command failed"), "", "execution error: User canceled. (-128)");
+          } else {
+            cb?.(null, "/tmp/buzz-save-home/Movies/BuzzClips/buzz-resonator-20261208-133334-to-133405\n", "");
+          }
+          return;
+        }
+        cb?.(null, "", "");
+      },
+    };
+
+    const fakeRequire = (mod: string) => {
+      if (mod === "node:fs" || mod === "fs") return fakeFs;
+      if (mod === "node:path" || mod === "path") return fakePath;
+      if (mod === "node:os" || mod === "os") return fakeOs;
+      if (mod === "node:child_process" || mod === "child_process") return fakeChildProcess;
+      throw new Error(`Unexpected require(${mod})`);
+    };
+
+    const emitted: Array<Record<string, unknown>> = [];
+    let cmdHandler: ((msg: Record<string, unknown>) => Promise<void> | void) | undefined;
+
+    const fn = new Function(
+      "require",
+      "process",
+      "console",
+      "Buffer",
+      "WebSocket",
+      "fetch",
+      "AbortSignal",
+      "setTimeout",
+      "clearTimeout",
+      "setInterval",
+      "clearInterval",
+      "onCommand",
+      "emit",
+      workerSource,
+    );
+    fn(
+      fakeRequire,
+      { platform: "darwin", pid: 4242, env: {} },
+      console,
+      NodeBuffer,
+      class {},
+      vi.fn(),
+      AbortSignal,
+      setTimeout,
+      clearTimeout,
+      setInterval,
+      clearInterval,
+      (cb: (msg: Record<string, unknown>) => Promise<void> | void) => {
+        cmdHandler = cb;
+      },
+      (obj: Record<string, unknown>) => {
+        emitted.push(obj);
+      },
+    );
+
+    expect(cmdHandler).toBeDefined();
+
+    // 1. First pick defaults to ~/Downloads, appends .mp4 when user omits extension
+    await cmdHandler!({
+      cmd: "saveFilePick",
+      id: "pick-1",
+      filename: "buzz-resonator-20261208-133334-to-133405.mp4",
+      prompt: "Save MP4 recording",
+    });
+    expect(execCalls[0]?.file).toBe("osascript");
+    expect(execCalls[0]?.args[4]).toBe("/tmp/buzz-save-home/Downloads");
+    expect(emitted.at(-1)).toEqual({
+      type: "saveFilePickResult",
+      id: "pick-1",
+      canceled: false,
+      path: "/tmp/buzz-save-home/Movies/BuzzClips/buzz-resonator-20261208-133334-to-133405.mp4",
+    });
+
+    // 2. Chunked write + atomic rename + utimes within [startedAt, endedAt] + persists lastSaveDir
+    const startedAt = new Date(2026, 11, 8, 13, 33, 34).getTime();
+    const endedAt = new Date(2026, 11, 8, 13, 34, 5).getTime();
+    const savedPath = "/tmp/buzz-save-home/Movies/BuzzClips/buzz-resonator-20261208-133334-to-133405.mp4";
+    await cmdHandler!({ cmd: "saveFileStart", id: "s-1", path: savedPath, startedAt, endedAt });
+    await cmdHandler!({ cmd: "saveFileChunk", id: "s-1", b64: btoa("hello ") });
+    await cmdHandler!({ cmd: "saveFileChunk", id: "s-1", b64: btoa("mp4!") });
+    await cmdHandler!({ cmd: "saveFileFinish", id: "s-1" });
+
+    expect(decoder.decode(files.get(savedPath)!)).toBe("hello mp4!");
+    expect(utimesCalls).toHaveLength(1);
+    expect(utimesCalls[0].atime.getTime()).toBe(startedAt);
+    expect(utimesCalls[0].mtime.getTime()).toBe(endedAt);
+    expect(emitted.at(-1)).toEqual({
+      type: "saveFileDone",
+      id: "s-1",
+      path: savedPath,
+      dir: "/tmp/buzz-save-home/Movies/BuzzClips",
+      name: "buzz-resonator-20261208-133334-to-133405.mp4",
+    });
+
+    // 3. Second pick remembers the last saved folder (/tmp/buzz-save-home/Movies/BuzzClips) and handles Cancel cleanly
+    pickBehavior = "cancel";
+    await cmdHandler!({
+      cmd: "saveFilePick",
+      id: "pick-2",
+      filename: "buzz-resonator-20261208-133500-to-133530.mp4",
+    });
+    expect(execCalls[1]?.args[4]).toBe("/tmp/buzz-save-home/Movies/BuzzClips");
+    expect(emitted.at(-1)).toEqual({ type: "saveFilePickResult", id: "pick-2", canceled: true });
+
+    // 4. Reveal in Finder calls `open -R <savedPath>`
+    await cmdHandler!({ cmd: "revealFile", id: "rev-1", path: savedPath });
+    expect(execCalls[2]).toEqual({ file: "open", args: ["-R", savedPath] });
+    expect(emitted.at(-1)).toEqual({ type: "revealFileResult", id: "rev-1", ok: true });
   });
 
   it("Batch 1: O(1) channel Map cache invalidates on list updates and createBotClassifier hoists snapshot()", () => {

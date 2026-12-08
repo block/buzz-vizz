@@ -2,6 +2,7 @@
 // Renders the current Pulse view (grain, window, scale, relief, order, theme, public mode)
 // onto a print-ready 1800×2400 (300 DPI) monochrome broadside and encodes it as a compact,
 // sharp, size-optimized PNG.
+import { saveNativeFile } from "./firehose-client";
 import {
   normalizeAmplitude,
   type PulsarGrain,
@@ -830,24 +831,38 @@ export async function exportPulsePoster(params: PulsePosterParams): Promise<Puls
   };
 }
 
-/** Trigger a local file download for a generated raster poster blob. */
+/** Trigger a local file save for a generated raster poster blob (native Finder dialog on desktop). */
 export function triggerBlobDownload(blob: Blob, filename: string): void {
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  a.rel = "noopener";
-  a.style.display = "none";
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  window.setTimeout(() => {
-    try {
-      URL.revokeObjectURL(url);
-    } catch {
-      // Ignore revoke errors.
-    }
-  }, 15_000);
+  const now = Date.now();
+  void saveNativeFile({
+    blob,
+    filename,
+    prompt: "Save Pulse poster",
+    startedAt: now,
+    endedAt: now,
+  })
+    .then((res) => {
+      if (res.status !== "unsupported") return;
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      a.rel = "noopener";
+      a.style.display = "none";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.setTimeout(() => {
+        try {
+          URL.revokeObjectURL(url);
+        } catch {
+          // Ignore revoke errors.
+        }
+      }, 15_000);
+    })
+    .catch(() => {
+      // ignore native save failure
+    });
 }
 
 /** Format byte size compactly for button confirmation feedback (e.g. "96 KB"). */

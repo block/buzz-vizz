@@ -1037,8 +1037,31 @@ const SHELL_CSS = `
   cursor: pointer;
   white-space: nowrap;
 }
-.buzz-vizz .bv-rec-pop-save:hover {
+.buzz-vizz .bv-rec-pop-save:hover:not(:disabled) {
   filter: brightness(1.08);
+}
+.buzz-vizz .bv-rec-pop-save:disabled {
+  opacity: 0.65;
+  cursor: default;
+}
+.buzz-vizz .bv-rec-pop-secondary {
+  appearance: none;
+  border: 1px solid var(--border-standard, var(--border));
+  border-radius: 6px;
+  padding: 5px 10px;
+  background: transparent;
+  color: var(--text-standard, var(--text));
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.buzz-vizz .bv-rec-pop-secondary:hover:not(:disabled) {
+  background: var(--surface-hover, rgba(255, 255, 255, 0.06));
+}
+.buzz-vizz .bv-rec-pop-secondary:disabled {
+  opacity: 0.65;
+  cursor: default;
 }
 .buzz-vizz .bv-rec-pop-file {
   font-family: "SF Mono", ui-monospace, Menlo, monospace;

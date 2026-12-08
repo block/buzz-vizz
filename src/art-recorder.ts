@@ -4,6 +4,8 @@
 // when supported by the host runtime (macOS WKWebView / modern Chromium) and falling
 // back cleanly to WebM.
 
+import { revealNativeFile, saveNativeFile } from "./firehose-client";
+
 export const EXPORT_WIDTH = 1280;
 export const EXPORT_HEIGHT = 720;
 export const EXPORT_FPS = 60;
@@ -45,12 +47,18 @@ export interface RecordedClip {
   mimeType: string;
   ext: "mp4" | "webm";
   formatLabel: "MP4" | "WebM";
+  startedAt: number;
+  endedAt: number;
   durationMs: number;
   sizeBytes: number;
   width: number;
   height: number;
   hasAudio: boolean;
 }
+
+export type ClipSaveOutcome =
+  | { status: "saved"; path?: string; dir?: string; name: string }
+  | { status: "canceled" };
 
 export interface MimeSelection {
   mimeType: string;
@@ -139,13 +147,35 @@ export function formatFileSize(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-export function buildExportFilename(vizId: string, ext: "mp4" | "webm", now = new Date()): string {
+function formatStampDate(d: Date): string {
   const pad = (n: number) => (n < 10 ? `0${n}` : String(n));
-  const stamp =
-    `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-` +
-    `${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+  return `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}`;
+}
+
+function formatStampTime(d: Date): string {
+  const pad = (n: number) => (n < 10 ? `0${n}` : String(n));
+  return `${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
+}
+
+export function buildExportFilename(
+  vizId: string,
+  ext: "mp4" | "webm",
+  startedAt = new Date(),
+  endedAt?: Date,
+): string {
   const slug = vizId.toLowerCase().replace(/[^a-z0-9-]+/g, "-") || "vizz";
-  return `buzz-${slug}-${stamp}.${ext}`;
+  const startDate = formatStampDate(startedAt);
+  const startTime = formatStampTime(startedAt);
+  if (!endedAt) {
+    return `buzz-${slug}-${startDate}-${startTime}.${ext}`;
+  }
+  const endDate = formatStampDate(endedAt);
+  const endTime = formatStampTime(endedAt);
+  if (endDate === startDate && endTime === startTime) {
+    return `buzz-${slug}-${startDate}-${startTime}.${ext}`;
+  }
+  const endPart = endDate === startDate ? endTime : `${endDate}-${endTime}`;
+  return `buzz-${slug}-${startDate}-${startTime}-to-${endPart}.${ext}`;
 }
 
 export function triggerClipDownload(clip: RecordedClip): boolean {
@@ -163,6 +193,73 @@ export function triggerClipDownload(clip: RecordedClip): boolean {
   } catch {
     return false;
   }
+}
+
+export async function saveRecordedClip(clip: RecordedClip): Promise<ClipSaveOutcome> {
+  const nativeRes = await saveNativeFile({
+    blob: clip.blob,
+    filename: clip.filename,
+    prompt: `Save ${clip.formatLabel} recording`,
+    startedAt: clip.startedAt,
+    endedAt: clip.endedAt,
+  });
+  if (nativeRes.status === "saved") {
+    return {
+      status: "saved",
+      path: nativeRes.path,
+      dir: nativeRes.dir,
+      name: nativeRes.name,
+    };
+  }
+  if (nativeRes.status === "canceled") {
+    return { status: "canceled" };
+  }
+
+  // Fallback for standard browsers outside Buzz desktop
+  const picker = (
+    typeof window !== "undefined"
+      ? (window as unknown as {
+          showSaveFilePicker?: (opts: {
+            suggestedName?: string;
+            types?: Array<{ description: string; accept: Record<string, string[]> }>;
+          }) => Promise<{
+            name?: string;
+            createWritable: () => Promise<{ write: (data: Blob) => Promise<void>; close: () => Promise<void> }>;
+          }>;
+        }).showSaveFilePicker
+      : undefined
+  );
+  if (typeof picker === "function") {
+    try {
+      const handle = await picker({
+        suggestedName: clip.filename,
+        types: [
+          {
+            description: `${clip.formatLabel} Video`,
+            accept: { [clip.ext === "mp4" ? "video/mp4" : "video/webm"]: [`.${clip.ext}`] },
+          },
+        ],
+      });
+      const writable = await handle.createWritable();
+      await writable.write(clip.blob);
+      await writable.close();
+      return { status: "saved", name: handle.name || clip.filename };
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") {
+        return { status: "canceled" };
+      }
+      throw err;
+    }
+  }
+
+  if (triggerClipDownload(clip)) {
+    return { status: "saved", name: clip.filename };
+  }
+  throw new Error("Could not save recording in this environment.");
+}
+
+export function revealSavedClip(filePath: string): Promise<boolean> {
+  return revealNativeFile(filePath);
 }
 
 export function revokeClipUrl(clip: RecordedClip | null | undefined): void {
@@ -378,7 +475,8 @@ export class ViewVideoRecorder {
     };
 
     recorder.onstop = () => {
-      const durationMs = Math.max(250, Date.now() - this.startedAt);
+      const endedAt = Math.max(this.startedAt, Date.now());
+      const durationMs = Math.max(250, endedAt - this.startedAt);
       const outMime = recorder.mimeType || this.mime.mimeType || (this.mime.ext === "mp4" ? "video/mp4" : "video/webm");
       const outExt: "mp4" | "webm" = outMime.toLowerCase().includes("mp4") ? "mp4" : this.mime.ext;
       const outLabel: "MP4" | "WebM" = outExt === "mp4" ? "MP4" : "WebM";
@@ -387,10 +485,12 @@ export class ViewVideoRecorder {
       const clip: RecordedClip = {
         blob,
         url,
-        filename: buildExportFilename(options.vizId, outExt),
+        filename: buildExportFilename(options.vizId, outExt, new Date(this.startedAt), new Date(endedAt)),
         mimeType: outMime,
         ext: outExt,
         formatLabel: outLabel,
+        startedAt: this.startedAt,
+        endedAt,
         durationMs,
         sizeBytes: blob.size,
         width: EXPORT_WIDTH,
