@@ -6776,8 +6776,6 @@ var GALLERY_CSS = `
   display: flex;
   flex-direction: column;
   overflow-y: auto;
-  container-type: inline-size;
-  container-name: bv-gallery;
   background: var(--surface-panel, var(--bg));
   color: var(--text-standard, var(--text));
 }
@@ -6989,6 +6987,7 @@ var GALLERY_CSS = `
   align-items: center;
   justify-content: center;
   padding: 40px 0 68px;
+  contain: layout style;
 }
 
 /* Watch-Sized Small Multiples Hung with Museum Breathing Room */
@@ -7009,30 +7008,33 @@ var GALLERY_CSS = `
   text-align: left;
   padding: 0;
   border: 0;
+  border-radius: 0;
   background: transparent;
   color: var(--text-standard, var(--text));
   cursor: pointer;
+  contain: layout style;
 }
 .buzz-vizz .bv-gal-tile:hover,
 .buzz-vizz .bv-gal-tile:active {
   background: transparent;
 }
 .buzz-vizz .bv-gal-dial {
-  width: 100%;
-  aspect-ratio: 1 / 1;
-  border-radius: 10px;
+  width: 152px;
+  height: 152px;
+  border-radius: 0;
   border: 1px solid var(--border-standard, var(--border));
   background: var(--gal-face);
   overflow: hidden;
   display: flex;
   align-items: center;
   justify-content: center;
-  transition: border-color 0.16s ease, transform 0.16s ease, box-shadow 0.16s ease;
+  contain: strict;
+  transform: translateZ(0);
+  transition: border-color 0.1s ease;
 }
-.buzz-vizz .bv-gal-tile:hover .bv-gal-dial {
+.buzz-vizz .bv-gal-tile:hover .bv-gal-dial,
+.buzz-vizz .bv-gal-tile:focus-visible .bv-gal-dial {
   border-color: var(--border-prominent, var(--text));
-  transform: translateY(-2px);
-  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.07);
 }
 .buzz-vizz .bv-gal-svg {
   width: 100%;
@@ -7100,7 +7102,7 @@ var GALLERY_CSS = `
   letter-spacing: 0.025em;
   color: var(--text-metadata, var(--muted));
 }
-@container bv-gallery (max-width: 600px) {
+@container bv-shell (max-width: 600px) {
   .buzz-vizz .bv-gal-inner {
     padding: 22px 18px 24px;
   }
@@ -7140,69 +7142,79 @@ var GALLERY_CSS = `
     width: 132px;
     flex: 0 0 132px;
   }
+  .buzz-vizz .bv-gal-dial {
+    width: 132px;
+    height: 132px;
+  }
 }
 
-/* Subtle CSS-only small-multiple watch-face motion for all home thumbnails */
+/* Immediate-start CSS-only small-multiple watch-face motion for all home thumbnails */
 @keyframes bv-gal-pulse-kf {
-  0%, 100% { opacity: 0.68; }
-  50% { opacity: 1; }
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.58; }
 }
 @keyframes bv-gal-rain-kf {
-  0%, 100% { transform: translateY(0); }
-  50% { transform: translateY(2.4px); }
+  0% { transform: translateY(0); }
+  50% { transform: translateY(3.6px); }
+  100% { transform: translateY(0); }
 }
 @keyframes bv-gal-pin-kf {
-  0%, 100% { opacity: 0.35; }
-  50% { opacity: 1; }
+  0% { opacity: 0.72; }
+  35% { opacity: 1; }
+  75% { opacity: 0.25; }
+  100% { opacity: 0.72; }
 }
 @keyframes bv-gal-type-kf {
-  0%, 100% { transform: scale(0.91); opacity: 0.72; }
-  50% { transform: scale(1.09); opacity: 1; }
+  0%, 100% { transform: scale(1); opacity: 0.9; }
+  38% { transform: scale(1.1); opacity: 1; }
+  72% { transform: scale(0.92); opacity: 0.72; }
 }
 @keyframes bv-gal-corona-sweep-kf {
   from { transform: rotate(0deg); }
   to { transform: rotate(360deg); }
 }
 @keyframes bv-gal-corona-inner-kf {
-  0%, 100% { transform: scale(0.96); opacity: 0.78; }
-  50% { transform: scale(1.045); opacity: 1; }
+  0%, 100% { transform: scale(1); opacity: 0.92; }
+  45% { transform: scale(1.06); opacity: 1; }
+  78% { transform: scale(0.96); opacity: 0.8; }
 }
 @keyframes bv-gal-corona-outer-kf {
-  0%, 100% { transform: scale(0.985); }
-  50% { transform: scale(1.028); }
+  0%, 100% { transform: scale(1); }
+  45% { transform: scale(1.036); }
+  78% { transform: scale(0.985); }
 }
 @keyframes bv-gal-bob-kf {
   0%, 100% { transform: translateY(0); }
-  50% { transform: translateY(-2.8px); }
+  45% { transform: translateY(-3.4px); }
 }
 @keyframes bv-gal-tether-kf {
-  0%, 100% { transform: scaleY(1); opacity: 0.38; }
-  50% { transform: scaleY(1.095); opacity: 0.62; }
+  0%, 100% { transform: scaleY(1); opacity: 0.44; }
+  45% { transform: scaleY(1.11); opacity: 0.7; }
 }
 @keyframes bv-gal-ripple-kf {
-  0% { transform: scale(0.58); opacity: 0; }
-  18% { opacity: 0.56; }
-  100% { transform: scale(1.62); opacity: 0; }
+  0% { transform: scale(0.84); opacity: 0.62; }
+  100% { transform: scale(1.72); opacity: 0; }
 }
 @keyframes bv-gal-trace-flow-kf {
-  0% { stroke-dashoffset: 26; }
-  100% { stroke-dashoffset: -100; }
+  0% { stroke-dashoffset: 6; }
+  100% { stroke-dashoffset: -120; }
 }
 @keyframes bv-gal-handoff-flow-kf {
-  0% { stroke-dashoffset: 32; }
-  100% { stroke-dashoffset: -100; }
+  0% { stroke-dashoffset: 6; }
+  100% { stroke-dashoffset: -126; }
 }
 @keyframes bv-gal-node-kf {
-  0%, 40%, 100% { transform: scale(0.94); opacity: 0.78; }
-  15% { transform: scale(1.26); opacity: 1; }
+  0%, 100% { transform: scale(1); opacity: 0.88; }
+  30% { transform: scale(1.28); opacity: 1; }
+  65% { transform: scale(0.92); opacity: 0.74; }
 }
 @keyframes bv-gal-now-scan-kf {
-  0%, 100% { transform: translateX(0); opacity: 0.42; }
-  50% { transform: translateX(1.6px); opacity: 0.84; }
+  0%, 100% { transform: translateX(0); opacity: 0.56; }
+  45% { transform: translateX(2.4px); opacity: 0.92; }
 }
 
 /* Gallery thumbnails are static at rest (zero CPU-rasterized SVG work on WKWebView's
-   shared main thread) and come alive only on the hovered or keyboard-focused tile. */
+   shared main thread) and play immediately on hover/focus with zero delay or card jump. */
 .buzz-vizz .bv-gal-type-a,
 .buzz-vizz .bv-gal-type-b,
 .buzz-vizz .bv-gal-type-c,
@@ -7236,91 +7248,91 @@ var GALLERY_CSS = `
 }
 
 .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-pulse {
-  animation: bv-gal-pulse-kf 3.4s ease-in-out infinite;
+  animation: bv-gal-pulse-kf 1.8s cubic-bezier(0.22, 0.85, 0.36, 1) infinite;
 }
 .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-rain {
-  animation: bv-gal-rain-kf 3.6s ease-in-out infinite;
+  animation: bv-gal-rain-kf 1.8s cubic-bezier(0.25, 0.8, 0.45, 1) infinite;
 }
 .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-rain-slow {
-  animation: bv-gal-rain-kf 4.8s ease-in-out infinite;
+  animation: bv-gal-rain-kf 2.4s cubic-bezier(0.25, 0.8, 0.45, 1) infinite;
 }
 .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-pin-a {
-  animation: bv-gal-pin-kf 3.2s ease-in-out infinite;
+  animation: bv-gal-pin-kf 1.4s ease-out infinite;
 }
 .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-pin-b {
-  animation: bv-gal-pin-kf 4.1s ease-in-out -1.5s infinite;
+  animation: bv-gal-pin-kf 1.7s ease-out -0.65s infinite;
 }
 .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-type-a {
-  animation: bv-gal-type-kf 3.8s ease-in-out infinite;
+  animation: bv-gal-type-kf 1.7s cubic-bezier(0.22, 0.85, 0.36, 1) infinite;
 }
 .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-type-b {
-  animation: bv-gal-type-kf 4.3s ease-in-out -1.8s infinite;
+  animation: bv-gal-type-kf 2.0s cubic-bezier(0.22, 0.85, 0.36, 1) -0.55s infinite;
 }
 .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-type-c {
-  animation: bv-gal-type-kf 3.3s ease-in-out -0.9s infinite;
+  animation: bv-gal-type-kf 1.6s cubic-bezier(0.22, 0.85, 0.36, 1) -0.95s infinite;
 }
 .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-type-d {
-  animation: bv-gal-type-kf 4.7s ease-in-out -2.6s infinite;
+  animation: bv-gal-type-kf 2.2s cubic-bezier(0.22, 0.85, 0.36, 1) -1.3s infinite;
 }
 .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-corona-sweep {
-  animation: bv-gal-corona-sweep-kf 18s linear infinite;
+  animation: bv-gal-corona-sweep-kf 6s linear infinite;
 }
 .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-corona-inner {
-  animation: bv-gal-corona-inner-kf 5s ease-in-out infinite;
+  animation: bv-gal-corona-inner-kf 2.2s cubic-bezier(0.22, 0.85, 0.36, 1) infinite;
 }
 .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-corona-outer {
-  animation: bv-gal-corona-outer-kf 6.6s ease-in-out -2.2s infinite;
+  animation: bv-gal-corona-outer-kf 2.8s cubic-bezier(0.22, 0.85, 0.36, 1) -0.8s infinite;
 }
 .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-bob-a {
-  animation: bv-gal-bob-kf 3.6s ease-in-out infinite;
+  animation: bv-gal-bob-kf 1.8s cubic-bezier(0.22, 0.85, 0.36, 1) infinite;
 }
 .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-bob-b {
-  animation: bv-gal-bob-kf 4.2s ease-in-out -1.3s infinite;
+  animation: bv-gal-bob-kf 2.0s cubic-bezier(0.22, 0.85, 0.36, 1) -0.6s infinite;
 }
 .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-bob-c {
-  animation: bv-gal-bob-kf 4.8s ease-in-out -2.5s infinite;
+  animation: bv-gal-bob-kf 2.2s cubic-bezier(0.22, 0.85, 0.36, 1) -1.2s infinite;
 }
 .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-tether-a {
-  animation: bv-gal-tether-kf 3.6s ease-in-out infinite;
+  animation: bv-gal-tether-kf 1.8s cubic-bezier(0.22, 0.85, 0.36, 1) infinite;
 }
 .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-tether-b {
-  animation: bv-gal-tether-kf 4.2s ease-in-out -1.3s infinite;
+  animation: bv-gal-tether-kf 2.0s cubic-bezier(0.22, 0.85, 0.36, 1) -0.6s infinite;
 }
 .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-tether-c {
-  animation: bv-gal-tether-kf 4.8s ease-in-out -2.5s infinite;
+  animation: bv-gal-tether-kf 2.2s cubic-bezier(0.22, 0.85, 0.36, 1) -1.2s infinite;
 }
 .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-ripple-a {
-  animation: bv-gal-ripple-kf 3.8s ease-out infinite;
+  animation: bv-gal-ripple-kf 1.8s ease-out infinite;
 }
 .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-ripple-b {
-  animation: bv-gal-ripple-kf 3.8s ease-out -1.9s infinite;
+  animation: bv-gal-ripple-kf 1.8s ease-out -0.9s infinite;
 }
 .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-trace-flow {
   stroke-dasharray: 26 100;
-  animation: bv-gal-trace-flow-kf 3.8s ease-in-out infinite;
+  animation: bv-gal-trace-flow-kf 1.8s linear infinite;
 }
 .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-handoff-a {
   stroke-dasharray: 32 100;
-  animation: bv-gal-handoff-flow-kf 4.4s ease-in-out -1.1s infinite;
+  animation: bv-gal-handoff-flow-kf 2.0s linear -0.55s infinite;
 }
 .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-handoff-b {
   stroke-dasharray: 32 100;
-  animation: bv-gal-handoff-flow-kf 5s ease-in-out -2.8s infinite;
+  animation: bv-gal-handoff-flow-kf 2.3s linear -1.25s infinite;
 }
 .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-node-a {
-  animation: bv-gal-node-kf 3.8s ease-in-out infinite;
+  animation: bv-gal-node-kf 1.8s ease-out infinite;
 }
 .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-node-b {
-  animation: bv-gal-node-kf 3.8s ease-in-out -2.4s infinite;
+  animation: bv-gal-node-kf 1.8s ease-out -0.6s infinite;
 }
 .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-node-c {
-  animation: bv-gal-node-kf 3.8s ease-in-out -1.1s infinite;
+  animation: bv-gal-node-kf 1.8s ease-out -1.2s infinite;
 }
 .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-spin-slow {
-  animation: bv-gal-spin-kf 36s linear infinite;
+  animation: bv-gal-spin-kf 12s linear infinite;
 }
 .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-now-scan {
-  animation: bv-gal-now-scan-kf 3.6s ease-in-out infinite;
+  animation: bv-gal-now-scan-kf 1.8s cubic-bezier(0.22, 0.85, 0.36, 1) infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -10603,7 +10615,7 @@ var PULSAR_CSS = `
   50% { opacity: 0.85; transform: scaleX(1.06); }
 }
 
-/* Subtle CSS-only thumbnail motion for PulsarThumbnail (hover/focus only) */
+/* Immediate-start CSS-only thumbnail motion for PulsarThumbnail (hover/focus only) */
 .buzz-vizz .bv-gal-pul-a {
   transform-origin: 60px 70px;
 }
@@ -10614,21 +10626,21 @@ var PULSAR_CSS = `
   transform-origin: center;
 }
 .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-pul-a {
-  animation: bv-gal-pul-wave 5.6s ease-in-out infinite;
+  animation: bv-gal-pul-wave 2.0s cubic-bezier(0.22, 0.85, 0.36, 1) infinite;
 }
 .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-pul-b {
-  animation: bv-gal-pul-wave 4.2s ease-in-out infinite 0.9s;
+  animation: bv-gal-pul-wave 1.8s cubic-bezier(0.22, 0.85, 0.36, 1) -0.55s infinite;
 }
 .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-pul-beacon {
-  animation: bv-gal-pul-pip 2.8s ease-in-out infinite;
+  animation: bv-gal-pul-pip 1.4s ease-out infinite;
 }
 @keyframes bv-gal-pul-wave {
   0%, 100% { transform: scaleY(1); }
-  50% { transform: scaleY(1.06); }
+  45% { transform: scaleY(1.12); }
 }
 @keyframes bv-gal-pul-pip {
-  0%, 100% { opacity: 0.95; }
-  50% { opacity: 0.35; }
+  0%, 100% { opacity: 1; }
+  45% { opacity: 0.28; }
 }
 @media (prefers-reduced-motion: reduce) {
   .buzz-vizz .bv-pul-empty-line,
@@ -11631,38 +11643,130 @@ function isHostLightTheme(el) {
 	if (typeof window !== "undefined" && typeof window.matchMedia === "function") return Boolean(window.matchMedia("(prefers-color-scheme: light)")?.matches);
 	return false;
 }
-/** Subscribe to both Buzz host theme mutations and OS prefers-color-scheme changes. */
-function subscribeHostTheme(cb, el) {
-	let last = isHostLightTheme(el);
-	const check = () => {
-		const next = isHostLightTheme(el);
-		if (next !== last) {
-			last = next;
-			cb(next);
+/** Read only inline theme-relevant style properties (zero style recalc / zero layout flush). */
+function readInlineThemeStyleSignature(el) {
+	const style = el?.style;
+	if (!style) return "";
+	return [
+		style.colorScheme || "",
+		style.backgroundColor || "",
+		style.getPropertyValue("--surface-panel") || "",
+		style.getPropertyValue("--surface-canvas") || "",
+		style.getPropertyValue("--surface-base") || ""
+	].join("|");
+}
+var THEME_ATTRS = [
+	"data-theme",
+	"data-color-scheme",
+	"data-mode",
+	"class"
+];
+var ROOT_THEME_ATTRS = [
+	"data-theme",
+	"data-color-scheme",
+	"data-mode",
+	"class",
+	"style"
+];
+var subscribers = /* @__PURE__ */ new Set();
+var sharedDocObserver = null;
+var sharedMq = null;
+var lastRootInlineSig = "";
+var parentObservers = /* @__PURE__ */ new Map();
+function notifyAllSubscribers() {
+	for (const sub of [...subscribers]) {
+		if (!subscribers.has(sub)) continue;
+		const next = isHostLightTheme(sub.el);
+		if (next !== sub.last) {
+			sub.last = next;
+			try {
+				sub.cb(next);
+			} catch {}
 		}
-	};
-	const mq = typeof window !== "undefined" && typeof window.matchMedia === "function" ? window.matchMedia("(prefers-color-scheme: light)") : null;
-	mq?.addEventListener?.("change", check);
-	let mo = null;
-	if (typeof MutationObserver !== "undefined" && typeof document !== "undefined") {
-		mo = new MutationObserver(check);
-		const opts = {
+	}
+}
+function handleDocMutations(records) {
+	let relevant = false;
+	for (let i = 0; i < records.length; i++) {
+		const rec = records[i];
+		if (rec.attributeName === "style") {
+			if (rec.target === document.documentElement) {
+				const nextSig = readInlineThemeStyleSignature(document.documentElement);
+				if (nextSig !== lastRootInlineSig) {
+					lastRootInlineSig = nextSig;
+					relevant = true;
+				}
+			}
+			continue;
+		}
+		relevant = true;
+	}
+	if (relevant) notifyAllSubscribers();
+}
+function ensureSharedListeners() {
+	if (typeof window !== "undefined" && typeof window.matchMedia === "function" && !sharedMq) {
+		sharedMq = window.matchMedia("(prefers-color-scheme: light)");
+		sharedMq?.addEventListener?.("change", notifyAllSubscribers);
+	}
+	if (typeof MutationObserver !== "undefined" && typeof document !== "undefined" && !sharedDocObserver) {
+		lastRootInlineSig = readInlineThemeStyleSignature(document.documentElement);
+		sharedDocObserver = new MutationObserver(handleDocMutations);
+		if (document.documentElement) sharedDocObserver.observe(document.documentElement, {
 			attributes: true,
-			attributeFilter: [
-				"data-theme",
-				"data-color-scheme",
-				"data-mode",
-				"class",
-				"style"
-			]
-		};
-		if (document.documentElement) mo.observe(document.documentElement, opts);
-		if (document.body) mo.observe(document.body, opts);
-		if (el?.parentElement && el.parentElement !== document.body && el.parentElement !== document.documentElement) mo.observe(el.parentElement, opts);
+			attributeFilter: ROOT_THEME_ATTRS
+		});
+		if (document.body) sharedDocObserver.observe(document.body, {
+			attributes: true,
+			attributeFilter: THEME_ATTRS
+		});
+	}
+}
+function teardownSharedListenersIfEmpty() {
+	if (subscribers.size > 0) return;
+	sharedMq?.removeEventListener?.("change", notifyAllSubscribers);
+	sharedMq = null;
+	sharedDocObserver?.disconnect();
+	sharedDocObserver = null;
+}
+function attachParentObserver(parent) {
+	if (!parent || typeof MutationObserver === "undefined" || typeof document === "undefined" || parent === document.body || parent === document.documentElement) return null;
+	const existing = parentObservers.get(parent);
+	if (existing) existing.count++;
+	else {
+		const mo = new MutationObserver(() => notifyAllSubscribers());
+		mo.observe(parent, {
+			attributes: true,
+			attributeFilter: THEME_ATTRS
+		});
+		parentObservers.set(parent, {
+			count: 1,
+			mo
+		});
 	}
 	return () => {
-		mq?.removeEventListener?.("change", check);
-		mo?.disconnect();
+		const entry = parentObservers.get(parent);
+		if (!entry) return;
+		entry.count--;
+		if (entry.count <= 0) {
+			entry.mo.disconnect();
+			parentObservers.delete(parent);
+		}
+	};
+}
+/** Subscribe to both Buzz host theme mutations and OS prefers-color-scheme changes. */
+function subscribeHostTheme(cb, el) {
+	const sub = {
+		el,
+		last: isHostLightTheme(el),
+		cb
+	};
+	subscribers.add(sub);
+	ensureSharedListeners();
+	const detachParent = attachParentObserver(el?.parentElement);
+	return () => {
+		subscribers.delete(sub);
+		detachParent?.();
+		teardownSharedListenersIfEmpty();
 	};
 }
 // src/keyboard-scope.ts
@@ -13624,9 +13728,24 @@ function StreamVignette({ observer, compact = false, publicMode = false, onContr
 			requestFrameRef.current();
 		};
 		resize();
-		const ro = new ResizeObserver(resize);
+		let resizeRaf = 0;
+		const scheduleResize = () => {
+			if (typeof requestAnimationFrame !== "function") {
+				resize();
+				return;
+			}
+			if (resizeRaf) return;
+			resizeRaf = requestAnimationFrame(() => {
+				resizeRaf = 0;
+				resize();
+			});
+		};
+		const ro = new ResizeObserver(scheduleResize);
 		ro.observe(host);
-		return () => ro.disconnect();
+		return () => {
+			if (resizeRaf && typeof cancelAnimationFrame === "function") cancelAnimationFrame(resizeRaf);
+			ro.disconnect();
+		};
 	}, []);
 	React.useEffect(() => {
 		let raf = 0;
@@ -14725,7 +14844,19 @@ function TypingVignette({ onControls }) {
 			scene.resize(Math.max(1, r.width), Math.max(1, r.height), Math.min(window.devicePixelRatio || 1, 2));
 		};
 		fit();
-		const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(fit) : null;
+		let fitRaf = 0;
+		const scheduleFit = () => {
+			if (typeof requestAnimationFrame !== "function") {
+				fit();
+				return;
+			}
+			if (fitRaf) return;
+			fitRaf = requestAnimationFrame(() => {
+				fitRaf = 0;
+				fit();
+			});
+		};
+		const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(scheduleFit) : null;
 		ro?.observe(el);
 		const agents = /* @__PURE__ */ new Set();
 		const isAgent = (e) => {
@@ -14823,6 +14954,7 @@ function TypingVignette({ onControls }) {
 			unsubLive();
 			unsubTyping();
 			unsubAudio();
+			if (fitRaf && typeof cancelAnimationFrame === "function") cancelAnimationFrame(fitRaf);
 			ro?.disconnect();
 			motion?.removeEventListener?.("change", onMotion);
 			audio.dispose();
@@ -18671,7 +18803,19 @@ function PresenceVignette({ onControls, publicMode = false }) {
 			scene.resize(Math.max(1, r.width), Math.max(1, r.height), Math.min(window.devicePixelRatio || 1, 2));
 		};
 		fit();
-		const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(fit) : null;
+		let fitRaf = 0;
+		const scheduleFit = () => {
+			if (typeof requestAnimationFrame !== "function") {
+				fit();
+				return;
+			}
+			if (fitRaf) return;
+			fitRaf = requestAnimationFrame(() => {
+				fitRaf = 0;
+				fit();
+			});
+		};
+		const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(scheduleFit) : null;
 		ro?.observe(el);
 		if (stage.current) ro?.observe(stage.current);
 		const now = performance.now();
@@ -18769,6 +18913,7 @@ function PresenceVignette({ onControls, publicMode = false }) {
 			offP();
 			offA();
 			offH();
+			if (fitRaf && typeof cancelAnimationFrame === "function") cancelAnimationFrame(fitRaf);
 			ro?.disconnect();
 			motion?.removeEventListener?.("change", onMotion);
 			sceneRef.current = null;
@@ -22455,9 +22600,24 @@ function TraceVignette({ observer = relayObserver, channelId, channelName, focus
 			});
 		};
 		measure();
-		const ro = new ResizeObserver(measure);
+		let resizeRaf = 0;
+		const scheduleMeasure = () => {
+			if (typeof requestAnimationFrame !== "function") {
+				measure();
+				return;
+			}
+			if (resizeRaf) return;
+			resizeRaf = requestAnimationFrame(() => {
+				resizeRaf = 0;
+				measure();
+			});
+		};
+		const ro = new ResizeObserver(scheduleMeasure);
 		ro.observe(el);
-		return () => ro.disconnect();
+		return () => {
+			if (resizeRaf && typeof cancelAnimationFrame === "function") cancelAnimationFrame(resizeRaf);
+			ro.disconnect();
+		};
 	}, []);
 	const switchPlate = React.useCallback((next) => {
 		setPlateMode(next);
@@ -26626,10 +26786,25 @@ function PulsarVignette({ observer, compact = false, publicMode, onControls }) {
 		};
 		update();
 		if (typeof ResizeObserver === "undefined") return;
-		const ro = new ResizeObserver(update);
+		let resizeRaf = 0;
+		const scheduleUpdate = () => {
+			if (typeof requestAnimationFrame !== "function") {
+				update();
+				return;
+			}
+			if (resizeRaf) return;
+			resizeRaf = requestAnimationFrame(() => {
+				resizeRaf = 0;
+				update();
+			});
+		};
+		const ro = new ResizeObserver(scheduleUpdate);
 		if (outer) ro.observe(outer);
 		if (main) ro.observe(main);
-		return () => ro.disconnect();
+		return () => {
+			if (resizeRaf && typeof cancelAnimationFrame === "function") cancelAnimationFrame(resizeRaf);
+			ro.disconnect();
+		};
 	}, []);
 	const series = React.useMemo(() => buildPulsarSeries({
 		historyDays,
@@ -33178,6 +33353,24 @@ function GalleryHome({ title = "Buzz Vizz", observerState, compact = false, publ
 	const relayHost = publicMode ? null : formatRelayHost(observerState.relayUrl);
 	const fhStatus = observerState.firehose.status;
 	const showConnectNotice = observerState.active && !bannerDismissed && (fhStatus === "unpaired" || fhStatus === "pairing" || fhStatus === "error" || fhStatus === "unavailable");
+	const openVizRef = React.useRef(onOpenViz);
+	openVizRef.current = onOpenViz;
+	const tiles = React.useMemo(() => visibleVizzes.map((viz) => {
+		const Thumb = viz.Thumbnail;
+		return /* @__PURE__ */ React.createElement("button", {
+			key: viz.id,
+			type: "button",
+			className: "bv-gal-tile",
+			title: viz.thumbnailSpec.caption,
+			onClick: () => openVizRef.current(viz.id)
+		}, /* @__PURE__ */ React.createElement("div", {
+			className: "bv-gal-dial",
+			"data-motion": viz.thumbnailSpec.motion
+		}, /* @__PURE__ */ React.createElement(Thumb, {
+			active: observerState.active,
+			motion: viz.thumbnailSpec.motion
+		})), /* @__PURE__ */ React.createElement("div", { className: "bv-gal-meta" }, /* @__PURE__ */ React.createElement("div", { className: "bv-gal-tile-title" }, viz.title), /* @__PURE__ */ React.createElement("div", { className: "bv-gal-tile-sub" }, viz.subtitle)));
+	}), [visibleVizzes, observerState.active]);
 	return /* @__PURE__ */ React.createElement("div", { className: `bv-gal${compact ? " compact" : ""}` }, /* @__PURE__ */ React.createElement("div", { className: "bv-gal-inner" }, /* @__PURE__ */ React.createElement("header", {
 		className: "bv-gal-masthead",
 		"aria-label": "Observation controls"
@@ -33222,22 +33415,7 @@ function GalleryHome({ title = "Buzz Vizz", observerState, compact = false, publ
 	}, "×"))), /* @__PURE__ */ React.createElement("main", { className: "bv-gal-wall" }, /* @__PURE__ */ React.createElement("section", {
 		className: "bv-gal-grid",
 		"aria-label": "Visualization gallery"
-	}, visibleVizzes.map((viz) => {
-		const Thumb = viz.Thumbnail;
-		return /* @__PURE__ */ React.createElement("button", {
-			key: viz.id,
-			type: "button",
-			className: "bv-gal-tile",
-			title: viz.thumbnailSpec.caption,
-			onClick: () => onOpenViz(viz.id)
-		}, /* @__PURE__ */ React.createElement("div", {
-			className: "bv-gal-dial",
-			"data-motion": viz.thumbnailSpec.motion
-		}, /* @__PURE__ */ React.createElement(Thumb, {
-			active: observerState.active,
-			motion: viz.thumbnailSpec.motion
-		})), /* @__PURE__ */ React.createElement("div", { className: "bv-gal-meta" }, /* @__PURE__ */ React.createElement("div", { className: "bv-gal-tile-title" }, viz.title), /* @__PURE__ */ React.createElement("div", { className: "bv-gal-tile-sub" }, viz.subtitle)));
-	}))), /* @__PURE__ */ React.createElement("footer", {
+	}, tiles)), /* @__PURE__ */ React.createElement("footer", {
 		className: "bv-gal-colophon",
 		"aria-label": "Observer details"
 	}, /* @__PURE__ */ React.createElement("span", { className: "bv-gal-colophon-left" }, /* @__PURE__ */ React.createElement("span", { className: "bv-gal-colophon-tag" }, visibleVizzes.length, " views · Local"), relayHost && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("span", {

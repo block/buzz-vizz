@@ -120,39 +120,147 @@ export function isHostLightTheme(el?: Element | null): boolean {
   return false;
 }
 
-/** Subscribe to both Buzz host theme mutations and OS prefers-color-scheme changes. */
-export function subscribeHostTheme(cb: (isLight: boolean) => void, el?: Element | null): () => void {
-  let last = isHostLightTheme(el);
-  const check = () => {
-    const next = isHostLightTheme(el);
-    if (next !== last) {
-      last = next;
-      cb(next);
-    }
-  };
+/** Read only inline theme-relevant style properties (zero style recalc / zero layout flush). */
+function readInlineThemeStyleSignature(el: Element | null | undefined): string {
+  const style = (el as HTMLElement | null | undefined)?.style;
+  if (!style) return "";
+  return [
+    style.colorScheme || "",
+    style.backgroundColor || "",
+    style.getPropertyValue("--surface-panel") || "",
+    style.getPropertyValue("--surface-canvas") || "",
+    style.getPropertyValue("--surface-base") || "",
+  ].join("|");
+}
 
-  const mq =
-    typeof window !== "undefined" && typeof window.matchMedia === "function"
-      ? window.matchMedia("(prefers-color-scheme: light)")
-      : null;
-  mq?.addEventListener?.("change", check);
+type ThemeSubscriber = {
+  el: Element | null | undefined;
+  last: boolean;
+  cb: (isLight: boolean) => void;
+};
 
-  let mo: MutationObserver | null = null;
-  if (typeof MutationObserver !== "undefined" && typeof document !== "undefined") {
-    mo = new MutationObserver(check);
-    const opts: MutationObserverInit = {
-      attributes: true,
-      attributeFilter: ["data-theme", "data-color-scheme", "data-mode", "class", "style"],
-    };
-    if (document.documentElement) mo.observe(document.documentElement, opts);
-    if (document.body) mo.observe(document.body, opts);
-    if (el?.parentElement && el.parentElement !== document.body && el.parentElement !== document.documentElement) {
-      mo.observe(el.parentElement, opts);
+const THEME_ATTRS = ["data-theme", "data-color-scheme", "data-mode", "class"];
+const ROOT_THEME_ATTRS = ["data-theme", "data-color-scheme", "data-mode", "class", "style"];
+
+const subscribers = new Set<ThemeSubscriber>();
+let sharedDocObserver: MutationObserver | null = null;
+let sharedMq: MediaQueryList | null = null;
+let lastRootInlineSig = "";
+const parentObservers = new Map<Element, { count: number; mo: MutationObserver }>();
+
+function notifyAllSubscribers() {
+  for (const sub of [...subscribers]) {
+    if (!subscribers.has(sub)) continue;
+    const next = isHostLightTheme(sub.el);
+    if (next !== sub.last) {
+      sub.last = next;
+      try {
+        sub.cb(next);
+      } catch {
+        // isolate subscriber errors
+      }
     }
   }
+}
+
+function handleDocMutations(records: MutationRecord[]) {
+  let relevant = false;
+  for (let i = 0; i < records.length; i++) {
+    const rec = records[i];
+    if (rec.attributeName === "style") {
+      // Ignore layout/drag inline style mutations (width, cursor, --panel-width, etc.)
+      // with zero getComputedStyle() or layout flushes.
+      if (rec.target === document.documentElement) {
+        const nextSig = readInlineThemeStyleSignature(document.documentElement);
+        if (nextSig !== lastRootInlineSig) {
+          lastRootInlineSig = nextSig;
+          relevant = true;
+        }
+      }
+      continue;
+    }
+    relevant = true;
+  }
+  if (relevant) notifyAllSubscribers();
+}
+
+function ensureSharedListeners() {
+  if (typeof window !== "undefined" && typeof window.matchMedia === "function" && !sharedMq) {
+    sharedMq = window.matchMedia("(prefers-color-scheme: light)");
+    sharedMq?.addEventListener?.("change", notifyAllSubscribers);
+  }
+  if (typeof MutationObserver !== "undefined" && typeof document !== "undefined" && !sharedDocObserver) {
+    lastRootInlineSig = readInlineThemeStyleSignature(document.documentElement);
+    sharedDocObserver = new MutationObserver(handleDocMutations);
+    if (document.documentElement) {
+      sharedDocObserver.observe(document.documentElement, {
+        attributes: true,
+        attributeFilter: ROOT_THEME_ATTRS,
+      });
+    }
+    if (document.body) {
+      // Never watch "style" on body (panel drags mutate cursor / user-select every drag).
+      sharedDocObserver.observe(document.body, {
+        attributes: true,
+        attributeFilter: THEME_ATTRS,
+      });
+    }
+  }
+}
+
+function teardownSharedListenersIfEmpty() {
+  if (subscribers.size > 0) return;
+  sharedMq?.removeEventListener?.("change", notifyAllSubscribers);
+  sharedMq = null;
+  sharedDocObserver?.disconnect();
+  sharedDocObserver = null;
+}
+
+function attachParentObserver(parent: Element | null | undefined): (() => void) | null {
+  if (
+    !parent ||
+    typeof MutationObserver === "undefined" ||
+    typeof document === "undefined" ||
+    parent === document.body ||
+    parent === document.documentElement
+  ) {
+    return null;
+  }
+  const existing = parentObservers.get(parent);
+  if (existing) {
+    existing.count++;
+  } else {
+    // Never watch "style" on el.parentElement: side-panel divider drags mutate width/flex-basis
+    // inline styles on every pointermove pixel.
+    const mo = new MutationObserver(() => notifyAllSubscribers());
+    mo.observe(parent, { attributes: true, attributeFilter: THEME_ATTRS });
+    parentObservers.set(parent, { count: 1, mo });
+  }
+  return () => {
+    const entry = parentObservers.get(parent);
+    if (!entry) return;
+    entry.count--;
+    if (entry.count <= 0) {
+      entry.mo.disconnect();
+      parentObservers.delete(parent);
+    }
+  };
+}
+
+/** Subscribe to both Buzz host theme mutations and OS prefers-color-scheme changes. */
+export function subscribeHostTheme(cb: (isLight: boolean) => void, el?: Element | null): () => void {
+  const sub: ThemeSubscriber = {
+    el,
+    last: isHostLightTheme(el),
+    cb,
+  };
+  subscribers.add(sub);
+  ensureSharedListeners();
+  const detachParent = attachParentObserver(el?.parentElement);
 
   return () => {
-    mq?.removeEventListener?.("change", check);
-    mo?.disconnect();
+    subscribers.delete(sub);
+    detachParent?.();
+    teardownSharedListenersIfEmpty();
   };
 }

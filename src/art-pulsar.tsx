@@ -214,10 +214,25 @@ export function PulsarVignette({ observer, compact = false, publicMode, onContro
     };
     update();
     if (typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver(update);
+    let resizeRaf = 0;
+    const scheduleUpdate = () => {
+      if (typeof requestAnimationFrame !== "function") {
+        update();
+        return;
+      }
+      if (resizeRaf) return;
+      resizeRaf = requestAnimationFrame(() => {
+        resizeRaf = 0;
+        update();
+      });
+    };
+    const ro = new ResizeObserver(scheduleUpdate);
     if (outer) ro.observe(outer);
     if (main) ro.observe(main);
-    return () => ro.disconnect();
+    return () => {
+      if (resizeRaf && typeof cancelAnimationFrame === "function") cancelAnimationFrame(resizeRaf);
+      ro.disconnect();
+    };
   }, []);
 
   // Build sorted, windowed Pulsar series (all messages), scaffolding flat baselines back to earliest probed day.

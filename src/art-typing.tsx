@@ -58,7 +58,19 @@ export function TypingVignette({ onControls }: { onControls?: (controls: ReactNo
       scene.resize(Math.max(1, r.width), Math.max(1, r.height), Math.min(window.devicePixelRatio || 1, 2));
     };
     fit();
-    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(fit) : null;
+    let fitRaf = 0;
+    const scheduleFit = () => {
+      if (typeof requestAnimationFrame !== "function") {
+        fit();
+        return;
+      }
+      if (fitRaf) return;
+      fitRaf = requestAnimationFrame(() => {
+        fitRaf = 0;
+        fit();
+      });
+    };
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(scheduleFit) : null;
     ro?.observe(el);
 
     // Agents sign typing with an `auth` tag; the rest are told apart by profile.
@@ -154,6 +166,7 @@ export function TypingVignette({ onControls }: { onControls?: (controls: ReactNo
       unsubLive();
       unsubTyping();
       unsubAudio();
+      if (fitRaf && typeof cancelAnimationFrame === "function") cancelAnimationFrame(fitRaf);
       ro?.disconnect();
       motion?.removeEventListener?.("change", onMotion);
       audio.dispose();

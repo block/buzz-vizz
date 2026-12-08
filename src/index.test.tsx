@@ -5788,4 +5788,92 @@ describe("xyz.block.buzz-vizz", () => {
       if (cmdHandler) await Promise.resolve(cmdHandler({ cmd: "unpair" }));
     }
   });
+
+  it("Panel-drag & Gallery Home polish: avoids getComputedStyle on drag style mutations, removes nested size-container, uses sharp corners and immediate non-jumping hover animations", async () => {
+    const { subscribeHostTheme } = await import("./host-theme");
+    const { mountStyles } = await import("./styles");
+
+    // 1. CSS invariants: no nested container-type on .bv-gal, sharp corners (border-radius: 0),
+    //    strict containment, no vertical jump or blurred shadow on hover, and zero positive delays.
+    const unmountStyles = mountStyles();
+    const cssText = Array.from(document.head.querySelectorAll('style[data-buzz-vizz="true"]'))
+      .map((s) => s.textContent || "")
+      .join("\n");
+    unmountStyles();
+
+    const bvGalBlock = cssText.match(/\.buzz-vizz \.bv-gal\s*\{[^}]*\}/)?.[0] ?? "";
+    expect(bvGalBlock).not.toContain("container-type");
+    expect(cssText).not.toContain("@container bv-gallery");
+    expect(cssText).toContain("@container bv-shell (max-width: 600px)");
+
+    const dialBlock = cssText.match(/\.buzz-vizz \.bv-gal-dial\s*\{[^}]*\}/)?.[0] ?? "";
+    expect(dialBlock).toMatch(/border-radius:\s*0;/);
+    expect(dialBlock).toMatch(/contain:\s*strict;/);
+    expect(dialBlock).not.toContain("aspect-ratio");
+
+    const dialHoverBlock =
+      cssText.match(
+        /\.buzz-vizz \.bv-gal-tile:hover \.bv-gal-dial,\s*\.buzz-vizz \.bv-gal-tile:focus-visible \.bv-gal-dial\s*\{[^}]*\}/,
+      )?.[0] ?? "";
+    expect(dialHoverBlock).toContain("border-color:");
+    expect(dialHoverBlock).not.toContain("translateY");
+    expect(dialHoverBlock).not.toContain("box-shadow");
+
+    // Verify zero positive animation delays across all gallery thumbnail hover rules (only 0 or negative phase offsets).
+    const hoverAnimRules = cssText.match(
+      /\.buzz-vizz \.bv-gal-tile:is\(:hover, :focus-visible\)[^{]+\{[^}]*animation:[^;}]+/g,
+    );
+    expect(hoverAnimRules && hoverAnimRules.length).toBeGreaterThan(10);
+    for (const rule of hoverAnimRules ?? []) {
+      const animDecl = (rule.match(/animation:\s*([^;]+)/)?.[1] ?? "").trim();
+      if (animDecl === "none") continue;
+      // All time tokens after the first (duration) must be negative phase offsets, never positive delays.
+      const times = animDecl.match(/-?\d*\.?\d+m?s/g) ?? [];
+      expect(times.length).toBeGreaterThanOrEqual(1);
+      for (const delay of times.slice(1)) {
+        expect(delay.startsWith("-")).toBe(true);
+      }
+    }
+
+    // 2. host-theme.ts: panel-drag inline style mutations on parent/body/root must NOT invoke getComputedStyle.
+    const parent = document.createElement("div");
+    const child = document.createElement("div");
+    parent.appendChild(child);
+    document.body.appendChild(parent);
+
+    const changes: boolean[] = [];
+    const origTheme = document.documentElement.getAttribute("data-theme");
+    document.documentElement.removeAttribute("data-theme");
+
+    const stop = subscribeHostTheme((isLight) => changes.push(isLight), child);
+    const getComputedStyleSpy = vi.spyOn(window, "getComputedStyle");
+
+    try {
+      // Simulate 10 panel-drag frames mutating width, cursor, user-select, and --panel-width
+      for (let i = 0; i < 10; i++) {
+        parent.style.width = `${360 + i * 4}px`;
+        document.body.style.cursor = "col-resize";
+        document.body.style.userSelect = "none";
+        document.documentElement.style.setProperty("--panel-width", `${360 + i * 4}px`);
+      }
+      await new Promise((r) => setTimeout(r, 20));
+      expect(getComputedStyleSpy).not.toHaveBeenCalled();
+      expect(changes).toEqual([]);
+
+      // Genuine host theme attribute switch still propagates immediately
+      document.documentElement.setAttribute("data-theme", "light");
+      await waitFor(() => {
+        expect(changes).toContain(true);
+      });
+    } finally {
+      stop();
+      getComputedStyleSpy.mockRestore();
+      parent.remove();
+      document.body.style.cursor = "";
+      document.body.style.userSelect = "";
+      document.documentElement.style.removeProperty("--panel-width");
+      if (origTheme !== null) document.documentElement.setAttribute("data-theme", origTheme);
+      else document.documentElement.removeAttribute("data-theme");
+    }
+  });
 });

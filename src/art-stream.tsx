@@ -474,9 +474,24 @@ export function StreamVignette({ observer, compact = false, publicMode = false, 
       requestFrameRef.current();
     };
     resize();
-    const ro = new ResizeObserver(resize);
+    let resizeRaf = 0;
+    const scheduleResize = () => {
+      if (typeof requestAnimationFrame !== "function") {
+        resize();
+        return;
+      }
+      if (resizeRaf) return;
+      resizeRaf = requestAnimationFrame(() => {
+        resizeRaf = 0;
+        resize();
+      });
+    };
+    const ro = new ResizeObserver(scheduleResize);
     ro.observe(host);
-    return () => ro.disconnect();
+    return () => {
+      if (resizeRaf && typeof cancelAnimationFrame === "function") cancelAnimationFrame(resizeRaf);
+      ro.disconnect();
+    };
   }, []);
 
   // Main continuous printout feed loop (strictly timestamp-driven so stalls or hover never compress spacing).

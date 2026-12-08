@@ -158,6 +158,33 @@ export function GalleryHome({
       fhStatus === "error" ||
       fhStatus === "unavailable");
 
+  const openVizRef = React.useRef(onOpenViz);
+  openVizRef.current = onOpenViz;
+  const tiles = React.useMemo(
+    () =>
+      visibleVizzes.map((viz) => {
+        const Thumb = viz.Thumbnail;
+        return (
+          <button
+            key={viz.id}
+            type="button"
+            className="bv-gal-tile"
+            title={viz.thumbnailSpec.caption}
+            onClick={() => openVizRef.current(viz.id)}
+          >
+            <div className="bv-gal-dial" data-motion={viz.thumbnailSpec.motion}>
+              <Thumb active={observerState.active} motion={viz.thumbnailSpec.motion} />
+            </div>
+            <div className="bv-gal-meta">
+              <div className="bv-gal-tile-title">{viz.title}</div>
+              <div className="bv-gal-tile-sub">{viz.subtitle}</div>
+            </div>
+          </button>
+        );
+      }),
+    [visibleVizzes, observerState.active],
+  );
+
   return (
     <div className={`bv-gal${compact ? " compact" : ""}`}>
       <div className="bv-gal-inner">
@@ -258,26 +285,7 @@ export function GalleryHome({
 
         <main className="bv-gal-wall">
           <section className="bv-gal-grid" aria-label="Visualization gallery">
-            {visibleVizzes.map((viz) => {
-              const Thumb = viz.Thumbnail;
-              return (
-                <button
-                  key={viz.id}
-                  type="button"
-                  className="bv-gal-tile"
-                  title={viz.thumbnailSpec.caption}
-                  onClick={() => onOpenViz(viz.id)}
-                >
-                  <div className="bv-gal-dial" data-motion={viz.thumbnailSpec.motion}>
-                    <Thumb active={observerState.active} motion={viz.thumbnailSpec.motion} />
-                  </div>
-                  <div className="bv-gal-meta">
-                    <div className="bv-gal-tile-title">{viz.title}</div>
-                    <div className="bv-gal-tile-sub">{viz.subtitle}</div>
-                  </div>
-                </button>
-              );
-            })}
+            {tiles}
           </section>
         </main>
 

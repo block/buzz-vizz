@@ -567,9 +567,24 @@ export function TraceVignette({
       }
     };
     measure();
-    const ro = new ResizeObserver(measure);
+    let resizeRaf = 0;
+    const scheduleMeasure = () => {
+      if (typeof requestAnimationFrame !== "function") {
+        measure();
+        return;
+      }
+      if (resizeRaf) return;
+      resizeRaf = requestAnimationFrame(() => {
+        resizeRaf = 0;
+        measure();
+      });
+    };
+    const ro = new ResizeObserver(scheduleMeasure);
     ro.observe(el);
-    return () => ro.disconnect();
+    return () => {
+      if (resizeRaf && typeof cancelAnimationFrame === "function") cancelAnimationFrame(resizeRaf);
+      ro.disconnect();
+    };
   }, []);
 
   const switchPlate = React.useCallback((next: TracePlateMode) => {
