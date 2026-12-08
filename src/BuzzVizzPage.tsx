@@ -530,10 +530,24 @@ export function BuzzVizzPage({
                       {recordedClip ? (
                         <>
                           <div className="bv-rec-pop-head">
-                            <span className="bv-rec-pop-title">
-                              {recordedClip.formatLabel} · 16:9 HD · {formatRecordDuration(recordedClip.durationMs)} ·{" "}
-                              {formatFileSize(recordedClip.sizeBytes)}
-                              {recordedClip.hasAudio ? " · audio" : ""}
+                            <span
+                              className="bv-rec-pop-title"
+                              title={savedClipInfo ? savedClipInfo.path || savedClipInfo.name : recordedClip.filename}
+                            >
+                              {savedClipInfo ? (
+                                <>
+                                  Saved
+                                  {savedClipInfo.dir
+                                    ? ` to ${savedClipInfo.dir.split(/[\\/]/).filter(Boolean).pop() || savedClipInfo.dir}`
+                                    : ""}
+                                </>
+                              ) : (
+                                <>
+                                  {recordedClip.formatLabel} · {formatRecordDuration(recordedClip.durationMs)} ·{" "}
+                                  {formatFileSize(recordedClip.sizeBytes)}
+                                  {recordedClip.hasAudio ? " · audio" : ""}
+                                </>
+                              )}
                             </span>
                             <button
                               type="button"
@@ -544,45 +558,6 @@ export function BuzzVizzPage({
                               ×
                             </button>
                           </div>
-                          <div className="bv-rec-pop-sub">
-                            {savedClipInfo ? (
-                              <span title={savedClipInfo.path || savedClipInfo.name}>
-                                Saved{savedClipInfo.dir ? ` to ${savedClipInfo.dir.split(/[\\/]/).filter(Boolean).pop() || savedClipInfo.dir}` : ""}
-                                {" · "}
-                                {savedClipInfo.name}
-                              </span>
-                            ) : (
-                              <>
-                                Ready to share on X / Twitter
-                                {!publicMode && " · Tip: turn on Anonymous mode to hide names"}
-                              </>
-                            )}
-                          </div>
-                          {clipSaveState === "saving" && (
-                            <div className="bv-rec-pop-loading" role="status" aria-live="polite">
-                              <div className="bv-rec-pop-loading-row">
-                                <span className="bv-rec-spinner" aria-hidden="true" />
-                                <span>
-                                  {clipSaveStage === "writing"
-                                    ? `Saving ${recordedClip.formatLabel}… ${Math.round(clipSaveProgress * 100)}%`
-                                    : "Preparing file & opening Finder…"}
-                                </span>
-                              </div>
-                              <div
-                                className={`bv-rec-progress${clipSaveStage === "writing" ? "" : " is-indeterminate"}`}
-                                aria-hidden="true"
-                              >
-                                <span
-                                  className="bv-rec-progress-bar"
-                                  style={
-                                    clipSaveStage === "writing"
-                                      ? { width: `${Math.max(4, Math.round(clipSaveProgress * 100))}%` }
-                                      : undefined
-                                  }
-                                />
-                              </div>
-                            </div>
-                          )}
                           {clipSaveError && <div className="bv-rec-pop-err">{clipSaveError}</div>}
                           <div className="bv-rec-pop-actions">
                             {savedClipInfo?.path ? (
@@ -596,7 +571,7 @@ export function BuzzVizzPage({
                                   {revealingFinder ? (
                                     <>
                                       <span className="bv-rec-spinner" aria-hidden="true" />
-                                      <span>Opening Finder…</span>
+                                      <span>Opening…</span>
                                     </>
                                   ) : (
                                     <>
@@ -629,41 +604,51 @@ export function BuzzVizzPage({
                                       <span>
                                         {clipSaveStage === "writing"
                                           ? `Saving ${Math.round(clipSaveProgress * 100)}%`
-                                          : "Opening…"}
+                                          : "Preparing…"}
                                       </span>
                                     </>
                                   ) : (
-                                    <span>Save copy…</span>
+                                    <span>Save copy</span>
                                   )}
                                 </button>
                               </>
                             ) : (
-                              <>
-                                <button
-                                  type="button"
-                                  className="bv-rec-pop-save"
-                                  disabled={clipSaveState === "saving"}
-                                  onClick={() => onSaveRecordedClip(recordedClip)}
-                                >
-                                  {clipSaveState === "saving" ? (
-                                    <>
-                                      <span className="bv-rec-spinner" aria-hidden="true" />
-                                      <span>
-                                        {clipSaveStage === "writing"
-                                          ? `Saving ${Math.round(clipSaveProgress * 100)}%`
-                                          : "Opening Finder…"}
-                                      </span>
-                                    </>
-                                  ) : (
-                                    <span>Save {recordedClip.formatLabel}</span>
-                                  )}
-                                </button>
-                                <span className="bv-rec-pop-file" title={recordedClip.filename}>
-                                  {recordedClip.filename}
-                                </span>
-                              </>
+                              <button
+                                type="button"
+                                className="bv-rec-pop-save"
+                                disabled={clipSaveState === "saving"}
+                                onClick={() => onSaveRecordedClip(recordedClip)}
+                              >
+                                {clipSaveState === "saving" ? (
+                                  <>
+                                    <span className="bv-rec-spinner" aria-hidden="true" />
+                                    <span>
+                                      {clipSaveStage === "writing"
+                                        ? `Saving ${Math.round(clipSaveProgress * 100)}%`
+                                        : "Preparing…"}
+                                    </span>
+                                  </>
+                                ) : (
+                                  <span>Save {recordedClip.formatLabel}</span>
+                                )}
+                              </button>
                             )}
                           </div>
+                          {clipSaveState === "saving" && (
+                            <div
+                              className={`bv-rec-progress${clipSaveStage === "writing" ? "" : " is-indeterminate"}`}
+                              aria-hidden="true"
+                            >
+                              <span
+                                className="bv-rec-progress-bar"
+                                style={
+                                  clipSaveStage === "writing"
+                                    ? { width: `${Math.max(4, Math.round(clipSaveProgress * 100))}%` }
+                                    : undefined
+                                }
+                              />
+                            </div>
+                          )}
                         </>
                       ) : (
                         <div className="bv-rec-pop-head">
