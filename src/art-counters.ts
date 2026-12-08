@@ -15,6 +15,7 @@ import {
   tag,
   type NostrEvent,
 } from "./relay-bridge";
+import { getPrimaryTodayStore } from "./observer/today-store";
 
 export const PRESENCE_KIND = 20001;
 /** Redis keeps a presence for 180 s on the relay, so that is "here" too. */
@@ -96,13 +97,33 @@ export function requestCountersBackfill(windowMs = AGENT_WINDOW_MS, maxEvents = 
 
 async function backfillAgents(signal: AbortSignal, windowMs = AGENT_WINDOW_MS, maxEvents = 5000) {
   try {
-    const since = Math.floor((Date.now() - windowMs) / 1000);
+    const nowMs = Date.now();
+    const since = Math.floor((nowMs - windowMs) / 1000);
+    const isBot = createBotClassifier();
+
+    // Seed immediately from the shared TodayStore if already populated, avoiding duplicate
+    // kind 9 & 1111 fetches when Pulse or Trace has already loaded Today.
+    let skipChatKinds = false;
+    const todaySnap = getPrimaryTodayStore()?.getSnapshot();
+    if (todaySnap && todaySnap.events.size > 0) {
+      for (const e of todaySnap.events.values()) {
+        if (e.created_at >= since) noteAgent(e, e.created_at * 1000, true, isBot);
+      }
+      if (
+        todaySnap.status === "ready" &&
+        todaySnap.source === "firehose" &&
+        todaySnap.dayStartSec <= since
+      ) {
+        skipChatKinds = true;
+      }
+    }
+
+    const kinds = skipChatKinds ? [7, 40002] : [9, 7, 1111, 40002];
     const got = await queryEventsPaged(
-      { kinds: [9, 7, 1111, 40002], since, limit: 500 },
+      { kinds, since, limit: 500 },
       { maxEvents, timeoutMs: 30_000, signal },
     );
     if (signal.aborted) return;
-    const isBot = createBotClassifier();
     for (const e of got) noteAgent(e, e.created_at * 1000, true, isBot);
   } catch {
     // Offline or refused: agents then appear as they act.

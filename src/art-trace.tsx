@@ -69,9 +69,11 @@ import {
 } from "./relay-bridge";
 import { isHostLightTheme, subscribeHostTheme } from "./host-theme";
 import { isEditableTarget, isEventInPluginScope } from "./keyboard-scope";
+import { getTodayStore, relayObserver, type RelayObserver, type TodayStoreSnapshot } from "./observer";
 import { readCachedDay, subscribeCacheCleared, writeCachedDay } from "./trace-day-cache";
 
 export type TraceVignetteProps = {
+  observer?: RelayObserver;
   channelId?: string;
   channelName?: string;
   focusEventId?: string;
@@ -410,6 +412,7 @@ function TraceDateControl({
 }
 
 export function TraceVignette({
+  observer = relayObserver,
   channelId,
   channelName,
   focusEventId,
@@ -417,6 +420,7 @@ export function TraceVignette({
   publicMode,
   onControls,
 }: TraceVignetteProps) {
+  const todayStore = React.useMemo(() => getTodayStore(observer), [observer]);
   const relayState = useRelayState();
   const firehose = useFirehoseState();
   const viewerPk = relayState.pubkey ?? null;
@@ -803,6 +807,7 @@ export function TraceVignette({
   }, [ingestEvents, resolveMissingChannelNames]);
 
   // Pure-loading-step calendar-day loader:
+  // 0) Today -> shared observer TodayStore (0ms when Pulse/Trace already loaded Today)
   // 1) In-memory day cache hit -> instant (0ms)
   // 2) Persistent IndexedDB hit for completed past days -> instant (~25ms)
   // 3) Parallel time-slice fetch across [00:00, 24:00) -> ZERO mid-load graph/canvas redraws -> single crisp draw when done
@@ -810,6 +815,74 @@ export function TraceVignette({
     if (relayState.status !== "live" && firehose.status !== "live") return;
     const ctrl = new AbortController();
     let active = true;
+
+    if (isToday) {
+      const loadScopeKey = getCurrentCommunityScopeKey();
+      const bucket = getOrCreateBucket(selectedDayStartMs);
+      bucket.lastAccessedMs = Date.now();
+      const firehoseOn = isFirehoseLive();
+      const sourceKind: "firehose" | "http" = firehoseOn ? "firehose" : "http";
+
+      const syncFromTodayStore = (snap: TodayStoreSnapshot) => {
+        if (!active || ctrl.signal.aborted || getCurrentCommunityScopeKey() !== loadScopeKey) return;
+        if (snap.status === "loading") {
+          if (bucket.events.size === 0) setLoading(true);
+          setLoadError(null);
+          setLoadProgress({
+            active: true,
+            source: snap.source ?? sourceKind,
+            slices: snap.slices.map((s, idx) => {
+              const h0 = new Date(s.sinceSec * 1000).getHours();
+              const hoursPerSlice = Math.max(1, Math.round((s.untilSec - s.sinceSec) / 3600));
+              const shortLabel = hoursPerSlice <= 1 ? (idx % 3 === 0 ? String(h0).padStart(2, "0") : "") : s.label;
+              return { ...s, shortLabel };
+            }),
+            doneCount: snap.doneCount,
+            totalCount: snap.totalCount,
+            messageCount: snap.messageCount,
+          });
+          return;
+        }
+        if (snap.status === "error" && snap.events.size === 0) {
+          setLoading(false);
+          setLoadProgress(IDLE_LOAD_PROGRESS);
+          setLoadError(snap.error ?? "Failed to load Today's events");
+          return;
+        }
+        if (snap.status === "ready" || snap.events.size > 0) {
+          const freshEvents: NostrEvent[] = [];
+          const pks: string[] = [];
+          for (const ev of snap.events.values()) {
+            if (bucket.events.has(ev.id)) continue;
+            bucket.events.set(ev.id, ev);
+            freshEvents.push(ev);
+            pks.push(ev.pubkey);
+            for (const t of ev.tags) {
+              if ((t[0] === "p" || t[0] === "auth") && t[1] && HEX64.test(t[1])) pks.push(t[1]);
+            }
+          }
+          if (pks.length) ensureProfiles(pks);
+          if (freshEvents.length) void resolveMissingChannelNames(freshEvents, ctrl.signal);
+          bucket.complete = snap.status === "ready";
+          bucket.source = snap.source ?? sourceKind;
+          setLoading(false);
+          setLoadError(null);
+          setLoadProgress(IDLE_LOAD_PROGRESS);
+          if (freshEvents.length > 0 || !bucket.complete || snap.status === "ready") {
+            setDataRev((v) => v + 1);
+          }
+        }
+      };
+
+      const off = todayStore.subscribe(() => syncFromTodayStore(todayStore.getSnapshot()));
+      syncFromTodayStore(todayStore.getSnapshot());
+      void todayStore.ensure();
+      return () => {
+        active = false;
+        ctrl.abort();
+        off();
+      };
+    }
 
     const loadDay = async () => {
       const loadScopeKey = getCurrentCommunityScopeKey();
@@ -1084,6 +1157,7 @@ export function TraceVignette({
       ctrl.abort();
     };
   }, [
+    todayStore,
     selectedDayStartMs,
     selectedDayEndMs,
     isToday,

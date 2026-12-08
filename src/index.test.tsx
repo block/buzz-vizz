@@ -5329,4 +5329,120 @@ describe("xyz.block.buzz-vizz", () => {
       else (globalThis as unknown as { indexedDB: unknown }).indexedDB = origIdb;
     }
   });
+
+  it("Batch 3: shared TodayStore deduplicates Today backfills across views, folds live events incrementally, and resets cleanly", async () => {
+    const { getTodayStore } = await import("./observer");
+    const nowSec = Math.floor(Date.now() / 1000);
+    const liveListeners = new Set<(batch: readonly NostrEvent[]) => void>();
+    const queryEventsPaged = vi.fn(async (filter: { since?: number; until?: number }) => {
+      const evs: NostrEvent[] = [
+        {
+          id: "today-msg-1",
+          kind: 9,
+          pubkey: "1".repeat(64),
+          created_at: nowSec - 120,
+          content: "hello",
+          tags: [["h", "ch-1"]],
+        },
+        {
+          id: "today-reply-1",
+          kind: 1111,
+          pubkey: "2".repeat(64),
+          created_at: nowSec - 60,
+          content: "reply",
+          tags: [["h", "ch-1"], ["auth", "agent-1"]],
+        },
+      ];
+      return evs.filter(
+        (e) =>
+          (filter.since === undefined || e.created_at >= filter.since) &&
+          (filter.until === undefined || e.created_at <= filter.until),
+      );
+    });
+
+    const mockObserver = {
+      getState: () => ({
+        active: true,
+        relay: { status: "live" as const, pubkey: "1".repeat(64) },
+        firehose: { status: "live" as const, available: true, channels: 10, pubkey: "1".repeat(64), error: null, paired: true, firstEventAt: Date.now(), readyAt: Date.now() },
+        relayUrl: "wss://relay.example.org",
+      }),
+      subscribeState: () => () => {},
+      start: vi.fn(),
+      pause: vi.fn(),
+      pairDirectStream: vi.fn().mockResolvedValue(undefined),
+      unpairDirectStream: vi.fn().mockResolvedValue(undefined),
+      clearAllCaches: vi.fn().mockResolvedValue(undefined),
+      subscribeLive: (cb: (batch: readonly NostrEvent[]) => void) => {
+        liveListeners.add(cb);
+        return () => void liveListeners.delete(cb);
+      },
+      queryEvents: vi.fn().mockResolvedValue([]),
+      queryEventsPaged,
+      pollPresenceForAuthors: vi.fn().mockResolvedValue(0),
+      getProfileSummary: (pk: string) => ({ pubkey: pk, name: pk, isAgent: false }),
+      ensureProfiles: vi.fn(),
+      subscribeProfiles: () => () => {},
+      listChannels: () => [],
+      getChannelName: () => "general",
+      getChannelMeta: () => undefined,
+      subscribeChannels: () => () => {},
+      getTypingSnapshot: () => [],
+      subscribeTyping: () => () => {},
+      canNavigate: () => true,
+      navigateToConversation: vi.fn(),
+    } as unknown as import("./observer").RelayObserver;
+
+    const storeA = getTodayStore(mockObserver);
+    const storeB = getTodayStore(mockObserver);
+    expect(storeA).toBe(storeB);
+
+    // Concurrent ensure() calls share a single backfill
+    await Promise.all([storeA.ensure(), storeB.ensure()]);
+    const callsAfterFirstLoad = queryEventsPaged.mock.calls.length;
+    expect(callsAfterFirstLoad).toBeGreaterThan(0);
+
+    const snap1 = storeA.getSnapshot();
+    expect(snap1.status).toBe("ready");
+    expect(snap1.events.size).toBe(2); // kind 9 + kind 1111
+    expect(snap1.dayRow.total).toBe(1); // kind 9 only for Pulse DayRow
+
+    // Switching views (second ensure within 30s) performs ZERO additional queries
+    await storeB.ensure();
+    expect(queryEventsPaged.mock.calls.length).toBe(callsAfterFirstLoad);
+
+    // Live tail folds new kind 9 events incrementally and deduplicates repeats
+    const prevLiveSeq = snap1.liveSeq;
+    for (const cb of liveListeners) {
+      cb([
+        {
+          id: "today-msg-1", // duplicate -> ignored
+          kind: 9,
+          pubkey: "1".repeat(64),
+          created_at: nowSec - 120,
+          content: "hello",
+          tags: [["h", "ch-1"]],
+        },
+        {
+          id: "today-live-2",
+          kind: 9,
+          pubkey: "3".repeat(64),
+          created_at: nowSec,
+          content: "live",
+          tags: [["h", "ch-1"], ["auth", "agent-owner"]],
+        },
+      ]);
+    }
+    const snap2 = storeA.getSnapshot();
+    expect(snap2.events.size).toBe(3);
+    expect(snap2.dayRow.total).toBe(2);
+    expect(snap2.liveSeq).toBe(prevLiveSeq + 1);
+
+    // abort() keeps collected data; reset() wipes everything
+    storeA.abort();
+    expect(storeA.getSnapshot().events.size).toBe(3);
+    storeA.reset();
+    expect(storeA.getSnapshot().events.size).toBe(0);
+    expect(storeA.getSnapshot().status).toBe("idle");
+  });
 });
