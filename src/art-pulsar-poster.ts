@@ -295,7 +295,7 @@ export function buildPosterFilename(params: {
   const reliefTag = `${Number(params.relief).toFixed(1)}x`;
   const sortTag = params.order === "oldest-front" ? "oldest" : "newest";
   const parts = ["buzz-pulse", params.grain, win || "all"];
-  if (params.redact) parts.push("public");
+  if (params.redact) parts.push("anon");
   if (params.light) parts.push("light");
   parts.push(`${yyyy}-${mm}-${dd}`, params.scale, reliefTag, sortTag);
   return `${parts.join("-")}.png`;

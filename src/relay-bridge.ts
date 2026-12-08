@@ -624,7 +624,7 @@ type RawChannelRecord = {
   labels?: readonly string[];
 };
 
-const CHANNEL_INDEX_TTL_MS = 5_000;
+const CHANNEL_INDEX_TTL_MS = 30_000;
 let cachedChannelsApi: unknown = null;
 let cachedChannelsListRef: readonly unknown[] | null = null;
 let cachedChannelsBuiltAt = 0;
@@ -647,7 +647,6 @@ function lookupChannelFromList(
   if (
     channelsApi !== cachedChannelsApi ||
     arr !== cachedChannelsListRef ||
-    cachedChannelById.size !== arr.length ||
     now - cachedChannelsBuiltAt > CHANNEL_INDEX_TTL_MS
   ) {
     cachedChannelById = new Map<string, RawChannelRecord>();
@@ -668,20 +667,24 @@ export function getChannelName(channelId: string): string | undefined {
   if (channelsApi) {
     const direct = channelsApi.get?.(channelId);
     if (direct?.name) return direct.name;
+  }
+  const fhName = getFirehoseChannelMeta(channelId)?.name;
+  if (fhName) return fhName;
+  if (channelsApi) {
     const fromList = lookupChannelFromList(channelsApi, channelId)?.name;
     if (fromList) return fromList;
   }
-  return getFirehoseChannelMeta(channelId)?.name;
+  return undefined;
 }
 
 export function getChannelMeta(channelId: string): ChannelMeta | undefined {
   const session = relayRef?.snapshot().session;
   const channelsApi = session?.channels;
-  const raw = channelsApi
-    ? (((channelsApi.get?.(channelId) as RawChannelRecord | undefined) ??
-        lookupChannelFromList(channelsApi, channelId)) as RawChannelRecord | undefined)
-    : undefined;
   const fh = getFirehoseChannelMeta(channelId);
+  const direct = channelsApi?.get?.(channelId) as RawChannelRecord | undefined;
+  // Avoid scanning channelsApi.list() (thousands of channels) on every unjoined firehose event
+  // when O(1) direct lookup missed and the Firehose directory already has the channel metadata.
+  const raw = direct ?? (!fh && channelsApi ? lookupChannelFromList(channelsApi, channelId) : undefined);
   if (!raw && !fh) return undefined;
   if (!raw && fh) {
     return {

@@ -838,7 +838,7 @@ export function PulsarVignette({ observer, compact = false, publicMode, onContro
             <span className="bv-pul-meta">
               <strong>{series.summary.totalMessages.toLocaleString()}</strong> msgs
             </span>
-            {redact && <span className="bv-pul-redact-badge">Public mode · redacted</span>}
+            {redact && <span className="bv-pul-redact-badge">Anonymous · redacted</span>}
             {isLoadingHistory && (
               <span className="bv-pul-status">
                 {progress.probing

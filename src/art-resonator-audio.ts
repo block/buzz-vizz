@@ -213,7 +213,7 @@ export class ResonatorAudioEngine {
   private pinkBuf: AudioBuffer | null = null;
   private brownBuf: AudioBuffer | null = null;
 
-  private eventGate = new RateGate(14, 5, 2, 14);
+  private eventGate = new RateGate(8, 3, 1.5, 10);
   private bridgeGate = new RateGate(2.4, 2, 0, 4);
 
   private _enabled = false;
@@ -228,6 +228,7 @@ export class ResonatorAudioEngine {
 
   // Smoothly tracked activity level for HUD meter & room-tone modulation
   private activityEnergy = 0;
+  private lastAppliedActivity = -1;
 
   constructor() {
     if (typeof document !== "undefined") {
@@ -788,6 +789,8 @@ export class ResonatorAudioEngine {
     const norm = clamp(Math.log1p(Math.max(0, ratePerSec)) / Math.log1p(90), 0, 1);
     this.activityEnergy = this.activityEnergy * 0.78 + norm * 0.22;
     if (!this.ready || !this.ctx || !this.bed) return;
+    if (Math.abs(this.activityEnergy - this.lastAppliedActivity) < 0.004) return;
+    this.lastAppliedActivity = this.activityEnergy;
     const now = this.ctx.currentTime;
     const e = this.activityEnergy;
     // Quiet room: 165 Hz warm dark hum; busy stream: opens softly up to ~310 Hz

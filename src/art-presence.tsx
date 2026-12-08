@@ -167,7 +167,7 @@ export function PresenceVignette({
           aria-pressed={effectiveFindMe}
           disabled={!myKey || publicMode}
           onClick={flipMe}
-          title={publicMode ? "Hidden in Public data mode" : "Mark your own dot in blue (M)"}
+          title={publicMode ? "Hidden in Anonymous mode" : "Mark your own dot in blue (M)"}
         >
           Find me
         </button>

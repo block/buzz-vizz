@@ -480,7 +480,7 @@ export function BuzzVizzPage({
                           </div>
                           <div className="bv-rec-pop-sub">
                             Ready to share on X / Twitter
-                            {!publicMode && " · Tip: turn on Public data to hide names"}
+                            {!publicMode && " · Tip: turn on Anonymous mode to hide names"}
                           </div>
                           <div className="bv-rec-pop-actions">
                             <button

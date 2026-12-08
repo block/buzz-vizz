@@ -235,13 +235,13 @@ describe("xyz.block.buzz-vizz", () => {
     const Panel = panels[0].component;
     render(React.createElement(Panel));
 
-    // Unified ObserverMenu pill is present on Gallery Home (tucking Clear all caches / Pause / Public data inside)
+    // Unified ObserverMenu pill is present on Gallery Home (tucking Clear all caches / Pause / Anonymous mode inside)
     const obsMenuBtn = screen.getByRole("button", { name: /Buzz reader|Observing|Connecting/i });
     expect(obsMenuBtn).toBeTruthy();
     fireEvent.click(obsMenuBtn);
     expect(screen.getByRole("menuitem", { name: /Clear all caches/i })).toBeTruthy();
     expect(screen.getByRole("menuitem", { name: /Pause observing/i })).toBeTruthy();
-    expect(screen.getByRole("menuitemcheckbox", { name: /Public data/i })).toBeTruthy();
+    expect(screen.getByRole("menuitemcheckbox", { name: /Anonymous mode/i })).toBeTruthy();
     fireEvent.click(obsMenuBtn);
     expect(screen.getByRole("button", { name: /Presence/i })).toBeTruthy();
     expect(screen.getByRole("button", { name: /Typing/i })).toBeTruthy();
@@ -851,18 +851,18 @@ describe("xyz.block.buzz-vizz", () => {
     fireEvent.click(crossFilterBtn);
     expect(crossFilterBtn.getAttribute("aria-pressed")).toBe("false");
 
-    // Public data toggle in the Observing dropdown pseudonymizes names, hides Peek & Open in Buzz, and stamps PUBLIC
+    // Anonymous mode toggle in the Observing dropdown pseudonymizes names, hides Peek & Open in Buzz, and stamps ANON
     fireEvent.click(screen.getByRole("button", { name: /Buzz reader|Observing/i }));
-    const publicToggle = screen.getByRole("menuitemcheckbox", { name: /Public data/i });
+    const publicToggle = screen.getByRole("menuitemcheckbox", { name: /Anonymous mode/i });
     expect(publicToggle.getAttribute("aria-checked")).toBe("false");
     fireEvent.click(publicToggle);
     expect(publicToggle.getAttribute("aria-checked")).toBe("true");
     expect(screen.queryByRole("button", { name: "Peek" })).toBeNull();
     expect(screen.queryByRole("button", { name: /Open in Buzz/i })).toBeNull();
-    expect(screen.getByText("PUBLIC")).toBeTruthy();
+    expect(screen.getByText("ANON")).toBeTruthy();
     expect(screen.getAllByText(/#ch-01/i).length).toBeGreaterThanOrEqual(1);
     expect(screen.queryByText(/#design-sync/i)).toBeNull();
-    // Turn Public data mode back off
+    // Turn Anonymous mode back off
     fireEvent.click(publicToggle);
     expect(publicToggle.getAttribute("aria-checked")).toBe("false");
     expect(screen.getByRole("button", { name: "Peek" })).toBeTruthy();
@@ -3354,13 +3354,13 @@ describe("xyz.block.buzz-vizz", () => {
       fireEvent.click(chBar);
       expect(navigateSpy).toHaveBeenCalledWith("ch-design");
 
-      // Public mode (driven by Observing dropdown's Public data toggle) pseudonymizes channels & voices, stamps PUBLIC, and disables Buzz navigation
+      // Anonymous mode (driven by Observing dropdown's Anonymous mode toggle) pseudonymizes channels & voices, stamps ANON, and disables Buzz navigation
       expect(
         Array.from(view.container.querySelectorAll("button")).find((b) => b.textContent?.trim() === "Public"),
       ).toBeUndefined();
       view.rerender(React.createElement(Harness, { publicMode: true }));
-      await waitFor(() => expect(view.container.textContent).toContain("Public mode · redacted"));
-      expect(view.container.textContent).toContain("PUBLIC");
+      await waitFor(() => expect(view.container.textContent).toContain("Anonymous · redacted"));
+      expect(view.container.textContent).toContain("ANON");
       expect(view.container.textContent).toContain("#ch-01");
       expect(view.container.textContent).toContain("Agent 01");
       expect(view.container.textContent).toContain("Human 01");
@@ -3671,7 +3671,7 @@ describe("xyz.block.buzz-vizz", () => {
     expect(texts.join("")).toContain("PULSE");
     expect(texts.some((t) => t.includes("BUZZ COMMUNITY RELAY MESSAGES") && t.includes("5-MIN INTERVALS"))).toBe(true);
     expect(texts.some((t) => t === "LINEAR SCALE")).toBe(true);
-    expect(texts.some((t) => t.includes("PUBLIC"))).toBe(false);
+    expect(texts.some((t) => t.includes("PUBLIC") || t.includes("ANON"))).toBe(false);
     expect(texts.some((t) => t.includes("SECRET-RELAY"))).toBe(false);
     expect(texts.some((t) => t.includes("RELIEF"))).toBe(false);
     expect(texts.some((t) => t.includes("This wk") || t.includes("Today"))).toBe(false);
@@ -3726,7 +3726,7 @@ describe("xyz.block.buzz-vizz", () => {
         light: false,
         nowSec: Math.floor(new Date(2026, 11, 7, 12, 0, 0).getTime() / 1000),
       }),
-    ).toBe("buzz-pulse-day-60d-public-2026-12-07-sqrt-5.2x-oldest.png");
+    ).toBe("buzz-pulse-day-60d-anon-2026-12-07-sqrt-5.2x-oldest.png");
 
     // 4. Clicking Export in PulsarVignette encodes & triggers a local PNG download
     const origGetContext = HTMLCanvasElement.prototype.getContext;
@@ -4550,14 +4550,14 @@ describe("xyz.block.buzz-vizz", () => {
       });
       expect(setPaused).toHaveBeenCalledWith(false);
 
-      // Observing dropdown exposes the global Public data toggle on Resonator as well
+      // Observing dropdown exposes the global Anonymous mode toggle on Resonator as well
       const obsPill = screen.getByRole("button", { name: /Buzz reader|Observing/i });
       fireEvent.click(obsPill);
-      const pubToggle = screen.getByRole("menuitemcheckbox", { name: /Public data/i });
+      const pubToggle = screen.getByRole("menuitemcheckbox", { name: /Anonymous mode/i });
       expect(pubToggle.getAttribute("aria-checked")).toBe("false");
       fireEvent.click(pubToggle);
       expect(pubToggle.getAttribute("aria-checked")).toBe("true");
-      expect(view.container.querySelector(".bv-fh-pub")?.textContent).toBe("Public");
+      expect(view.container.querySelector(".bv-fh-pub")?.textContent).toBe("Anon");
       fireEvent.click(pubToggle);
       expect(pubToggle.getAttribute("aria-checked")).toBe("false");
       expect(view.container.querySelector(".bv-fh-pub")).toBeNull();
@@ -5896,6 +5896,15 @@ describe("xyz.block.buzz-vizz", () => {
       expect(block).toContain("contain: layout style;");
       expect(block).toContain("transform: translateZ(0);");
     }
+    const resTlBlock = cssText.match(/\.buzz-vizz \.bv-res-tl\s*\{[^}]*\}/)?.[0] ?? "";
+    expect(resTlBlock).toContain("width: min(390px, calc(100% - 140px));");
+    const resWaveBlock = cssText.match(/\.buzz-vizz \.bv-res-wave\s*\{[^}]*\}/)?.[0] ?? "";
+    expect(resWaveBlock).toContain("contain: strict;");
+    expect(resWaveBlock).toContain("transform: translateZ(0);");
+    const resTempoBlock = cssText.match(/\.buzz-vizz \.bv-res-tempo\s*\{[^}]*\}/)?.[0] ?? "";
+    expect(resTempoBlock).toContain("min-width: 175px;");
+    const eqLitFillBlock = cssText.match(/\.buzz-vizz \.bv-res-eq-col\.is-lit \.bv-res-eq-fill\s*\{[^}]*\}/)?.[0] ?? "";
+    expect(eqLitFillBlock).not.toContain("box-shadow");
     const rainCanvasBlock = cssText.match(/\.buzz-vizz \.bv-rain-canvas\s*\{[^}]*\}/)?.[0] ?? "";
     expect(rainCanvasBlock).toContain("contain: strict;");
 
@@ -6065,7 +6074,7 @@ describe("xyz.block.buzz-vizz", () => {
       expect(latestUni[11]).toBeGreaterThanOrEqual(1); // activeAgentBridges
       expect(latestUni[12]).toBeGreaterThanOrEqual(1); // activeVisualBridges
 
-      // 120Hz ProMotion half-beat (+8ms) must be skipped by MIN_FRAME_INTERVAL_MS (13ms)
+      // 120Hz ProMotion half-beat (+8ms) must be skipped by MIN_FRAME_INTERVAL_MS (11.5ms)
       engine.renderFrame(1008);
       expect(submitCalls).toBe(1);
       expect(getCurrentTextureCalls).toBe(1);
@@ -6075,17 +6084,22 @@ describe("xyz.block.buzz-vizz", () => {
       expect(submitCalls).toBe(2);
       expect(getCurrentTextureCalls).toBe(2);
 
-      // Frame 3 at t=1040ms while 2 frames are still in flight must NOT block getCurrentTexture()
+      // Frame 3 at t=1040ms submits (inFlight=3, matching CAMetalLayer's triple-buffered pool)
       engine.renderFrame(1040);
-      expect(submitCalls).toBe(2);
-      expect(getCurrentTextureCalls).toBe(2);
+      expect(submitCalls).toBe(3);
+      expect(getCurrentTextureCalls).toBe(3);
+
+      // Frame 4 at t=1060ms while 3 frames are still in flight must NOT block getCurrentTexture()
+      engine.renderFrame(1060);
+      expect(submitCalls).toBe(3);
+      expect(getCurrentTextureCalls).toBe(3);
 
       // Completing one GPU frame immediately re-opens the pipeline
       workDoneResolvers.shift()?.();
       await Promise.resolve();
-      engine.renderFrame(1060);
-      expect(submitCalls).toBe(3);
-      expect(getCurrentTextureCalls).toBe(3);
+      engine.renderFrame(1080);
+      expect(submitCalls).toBe(4);
+      expect(getCurrentTextureCalls).toBe(4);
 
       engine.destroy();
     } finally {

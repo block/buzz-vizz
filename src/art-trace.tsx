@@ -2094,7 +2094,7 @@ export function TraceVignette({
               );
             })}
           </div>
-          {redact && <span className="bv-type-bar-redact">Public mode · redacted</span>}
+          {redact && <span className="bv-type-bar-redact">Anonymous · redacted</span>}
         </div>
 
         <div className="bv-plate-stage" ref={stageRef}>

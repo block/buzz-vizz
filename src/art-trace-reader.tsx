@@ -403,7 +403,7 @@ export function TraceReader({
                 · {TRACE_TYPE_META[t].shortLabel}
               </span>
             ))}
-            {redact && <span className="bv-ls-redact-mark">PUBLIC</span>}
+            {redact && <span className="bv-ls-redact-mark">ANON</span>}
           </div>
 
           <div className="bv-ls-head-actions">
@@ -448,7 +448,7 @@ export function TraceReader({
                 className={`bv-ls-btn${peekEnabled ? " on" : ""}`}
                 onClick={() => setPeek((v) => !v)}
                 aria-pressed={peekEnabled}
-                title="Local-only opt-in preview of event text (hidden in Public mode)"
+                title="Local-only opt-in preview of event text (hidden in Anonymous mode)"
               >
                 {peekEnabled ? "Hide text" : "Peek"}
               </button>

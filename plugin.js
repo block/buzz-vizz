@@ -1014,7 +1014,7 @@ function listChannels() {
 		lastActivityAt: c.lastActivityAt
 	}));
 }
-var CHANNEL_INDEX_TTL_MS = 5e3;
+var CHANNEL_INDEX_TTL_MS = 3e4;
 var cachedChannelsApi = null;
 var cachedChannelsListRef = null;
 var cachedChannelsBuiltAt = 0;
@@ -1029,7 +1029,7 @@ function lookupChannelFromList(channelsApi, channelId) {
 	const arr = channelsApi.list?.().channels;
 	if (!arr?.length) return void 0;
 	const now = Date.now();
-	if (channelsApi !== cachedChannelsApi || arr !== cachedChannelsListRef || cachedChannelById.size !== arr.length || now - cachedChannelsBuiltAt > CHANNEL_INDEX_TTL_MS) {
+	if (channelsApi !== cachedChannelsApi || arr !== cachedChannelsListRef || now - cachedChannelsBuiltAt > CHANNEL_INDEX_TTL_MS) {
 		cachedChannelById = /* @__PURE__ */ new Map();
 		for (let i = 0; i < arr.length; i++) {
 			const ch = arr[i];
@@ -1046,15 +1046,18 @@ function getChannelName(channelId) {
 	if (channelsApi) {
 		const direct = channelsApi.get?.(channelId);
 		if (direct?.name) return direct.name;
+	}
+	const fhName = getFirehoseChannelMeta(channelId)?.name;
+	if (fhName) return fhName;
+	if (channelsApi) {
 		const fromList = lookupChannelFromList(channelsApi, channelId)?.name;
 		if (fromList) return fromList;
 	}
-	return getFirehoseChannelMeta(channelId)?.name;
 }
 function getChannelMeta(channelId) {
 	const channelsApi = (relayRef?.snapshot().session)?.channels;
-	const raw = channelsApi ? channelsApi.get?.(channelId) ?? lookupChannelFromList(channelsApi, channelId) : void 0;
 	const fh = getFirehoseChannelMeta(channelId);
+	const raw = channelsApi?.get?.(channelId) ?? (!fh && channelsApi ? lookupChannelFromList(channelsApi, channelId) : void 0);
 	if (!raw && !fh) return void 0;
 	if (!raw && fh) return {
 		id: fh.id,
@@ -8088,7 +8091,8 @@ var GALLERY_CSS = `
   flex-direction: row;
   align-items: center;
   gap: 13px;
-  max-width: min(410px, calc(100% - 140px));
+  width: min(390px, calc(100% - 140px));
+  max-width: min(390px, calc(100% - 140px));
   pointer-events: none;
   z-index: 4;
   contain: layout style;
@@ -8148,6 +8152,8 @@ var GALLERY_CSS = `
   height: 22px;
   overflow: visible;
   opacity: 0.85;
+  contain: strict;
+  transform: translateZ(0);
 }
 .buzz-vizz .bv-res-wave-base {
   stroke: rgba(210, 228, 255, 0.12);
@@ -8300,12 +8306,13 @@ var GALLERY_CSS = `
   inset: 0;
   border-radius: 2px;
   background: var(--lane-col, #f0f4ff);
+  opacity: 0.72;
   transform-origin: bottom;
   transform: scaleY(0.08);
   transition: transform 130ms ease-out;
 }
 .buzz-vizz .bv-res-eq-col.is-lit .bv-res-eq-fill {
-  box-shadow: 0 0 10px var(--lane-col, #f0f4ff);
+  opacity: 1;
 }
 .buzz-vizz .bv-res-eq-label {
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
@@ -8357,6 +8364,8 @@ var GALLERY_CSS = `
   display: inline-flex;
   align-items: baseline;
   gap: 6px;
+  min-width: 175px;
+  font-variant-numeric: tabular-nums;
   pointer-events: none;
   white-space: nowrap;
 }
@@ -8636,7 +8645,7 @@ var GALLERY_CSS = `
   background: rgba(22, 32, 48, 0.10);
 }
 .buzz-vizz .bv-metal-stage.is-light .bv-res-eq-col.is-lit .bv-res-eq-fill {
-  box-shadow: 0 0 6px color-mix(in srgb, var(--lane-col, #1b3358) 45%, transparent);
+  opacity: 1;
 }
 .buzz-vizz .bv-metal-stage.is-light .bv-res-eq-label {
   color: rgba(28, 38, 54, 0.66);
@@ -14261,7 +14270,7 @@ function StreamVignette({ observer, compact = false, publicMode = false, onContr
 		className: "bv-str-card-close",
 		"aria-label": "Close event details and resume",
 		onClick: () => dismissSelection(true)
-	}, "×")), !publicMode && inspectedContent && /* @__PURE__ */ React.createElement("div", { className: `bv-str-body${isPinned ? " full" : ""}` }, inspectedContent), isPinned && /* @__PURE__ */ React.createElement("div", { className: "bv-str-card-meta-row" }, publicMode ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("span", null, "kind ", inspected.event.kind), inspected.bytes > 0 && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("span", null, "·"), /* @__PURE__ */ React.createElement("span", null, inspected.bytes, " B")), /* @__PURE__ */ React.createElement("span", null, "·"), /* @__PURE__ */ React.createElement("span", null, "Public mode (names & content hidden)")) : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("span", null, "id ", inspected.event.id.slice(0, 12)), /* @__PURE__ */ React.createElement("span", null, "·"), /* @__PURE__ */ React.createElement("span", null, "pubkey ", inspected.event.pubkey.slice(0, 10)), inspected.bytes > 0 && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("span", null, "·"), /* @__PURE__ */ React.createElement("span", null, inspected.bytes, " B")), inspectedTags.length > 0 && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("span", null, "·"), /* @__PURE__ */ React.createElement("span", null, inspectedTags.join(" "))))), isPinned ? /* @__PURE__ */ React.createElement("div", { className: "bv-str-card-actions" }, !publicMode && canOpenInBuzz && inspected.channelId && /* @__PURE__ */ React.createElement("button", {
+	}, "×")), !publicMode && inspectedContent && /* @__PURE__ */ React.createElement("div", { className: `bv-str-body${isPinned ? " full" : ""}` }, inspectedContent), isPinned && /* @__PURE__ */ React.createElement("div", { className: "bv-str-card-meta-row" }, publicMode ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("span", null, "kind ", inspected.event.kind), inspected.bytes > 0 && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("span", null, "·"), /* @__PURE__ */ React.createElement("span", null, inspected.bytes, " B")), /* @__PURE__ */ React.createElement("span", null, "·"), /* @__PURE__ */ React.createElement("span", null, "Anonymous mode (names & content hidden)")) : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("span", null, "id ", inspected.event.id.slice(0, 12)), /* @__PURE__ */ React.createElement("span", null, "·"), /* @__PURE__ */ React.createElement("span", null, "pubkey ", inspected.event.pubkey.slice(0, 10)), inspected.bytes > 0 && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("span", null, "·"), /* @__PURE__ */ React.createElement("span", null, inspected.bytes, " B")), inspectedTags.length > 0 && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("span", null, "·"), /* @__PURE__ */ React.createElement("span", null, inspectedTags.join(" "))))), isPinned ? /* @__PURE__ */ React.createElement("div", { className: "bv-str-card-actions" }, !publicMode && canOpenInBuzz && inspected.channelId && /* @__PURE__ */ React.createElement("button", {
 		type: "button",
 		className: "bv-str-card-btn primary",
 		onClick: () => {
@@ -18624,7 +18633,7 @@ function PresenceVignette({ onControls, publicMode = false }) {
 			"aria-pressed": effectiveFindMe,
 			disabled: !myKey || publicMode,
 			onClick: flipMe,
-			title: publicMode ? "Hidden in Public data mode" : "Mark your own dot in blue (M)"
+			title: publicMode ? "Hidden in Anonymous mode" : "Mark your own dot in blue (M)"
 		}, "Find me"), /* @__PURE__ */ React.createElement("button", {
 			type: "button",
 			className: `bv-btn${seq ? " on" : ""}`,
@@ -21934,7 +21943,7 @@ function TraceReader({ pathway, graph, focusedEventId, hoveredEventId, mindFocus
 	}, /* @__PURE__ */ React.createElement("header", { className: "bv-ls-head" }, /* @__PURE__ */ React.createElement("div", { className: "bv-ls-head-row" }, /* @__PURE__ */ React.createElement("div", { className: "bv-ls-title" }, /* @__PURE__ */ React.createElement("span", { className: `bv-ls-arch type-${archetype.primary}` }, TRACE_TYPE_META[archetype.primary].label), secondaryTags.map((t) => /* @__PURE__ */ React.createElement("span", {
 		key: t,
 		className: "bv-ls-arch-sub"
-	}, "· ", TRACE_TYPE_META[t].shortLabel)), redact && /* @__PURE__ */ React.createElement("span", { className: "bv-ls-redact-mark" }, "PUBLIC")), /* @__PURE__ */ React.createElement("div", { className: "bv-ls-head-actions" }, canStep && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("button", {
+	}, "· ", TRACE_TYPE_META[t].shortLabel)), redact && /* @__PURE__ */ React.createElement("span", { className: "bv-ls-redact-mark" }, "ANON")), /* @__PURE__ */ React.createElement("div", { className: "bv-ls-head-actions" }, canStep && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("button", {
 		type: "button",
 		className: "bv-ls-btn",
 		disabled: focusedIdx <= 0,
@@ -21958,7 +21967,7 @@ function TraceReader({ pathway, graph, focusedEventId, hoveredEventId, mindFocus
 		className: `bv-ls-btn${peekEnabled ? " on" : ""}`,
 		onClick: () => setPeek((v) => !v),
 		"aria-pressed": peekEnabled,
-		title: "Local-only opt-in preview of event text (hidden in Public mode)"
+		title: "Local-only opt-in preview of event text (hidden in Anonymous mode)"
 	}, peekEnabled ? "Hide text" : "Peek"), /* @__PURE__ */ React.createElement("button", {
 		type: "button",
 		className: `bv-ls-btn${showGuide ? " on" : ""}`,
@@ -23866,7 +23875,7 @@ function TraceVignette({ observer = relayObserver, channelId, channelName, focus
 			title: meta.description,
 			onClick: () => setTraceTypeFilter((cur) => cur === key && key !== "all" ? "all" : key)
 		}, /* @__PURE__ */ React.createElement("span", { className: "bv-type-btn-name" }, meta.shortLabel), /* @__PURE__ */ React.createElement("span", { className: "bv-type-btn-count" }, count.toLocaleString()));
-	})), redact && /* @__PURE__ */ React.createElement("span", { className: "bv-type-bar-redact" }, "Public mode · redacted")), /* @__PURE__ */ React.createElement("div", {
+	})), redact && /* @__PURE__ */ React.createElement("span", { className: "bv-type-bar-redact" }, "Anonymous · redacted")), /* @__PURE__ */ React.createElement("div", {
 		className: "bv-plate-stage",
 		ref: stageRef
 	}, /* @__PURE__ */ React.createElement("canvas", {
@@ -24964,7 +24973,7 @@ function PulsarInspector({ row, rowIndex, allRows, activeSlot, grain, scale, cei
 	return /* @__PURE__ */ React.createElement("aside", {
 		className: `bv-pul-inspector${docked ? " docked" : ""}${isPinned ? " pinned" : ""}`,
 		"aria-label": grain === "week" ? "Selected week details" : "Selected day details"
-	}, /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-top" }, /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-title-group" }, /* @__PURE__ */ React.createElement("strong", { className: "bv-pul-insp-date" }, row.labelFull), !row.isPending && row.rank > 0 && loadedRowCount > 1 && /* @__PURE__ */ React.createElement("span", { className: "bv-pul-insp-rank" }, "#", row.rank, " of ", loadedRowCount, row.vsAvgPct !== null && /* @__PURE__ */ React.createElement("span", { className: `bv-pul-insp-delta${row.vsAvgPct >= 0 ? " up" : " dn"}` }, " ", row.vsAvgPct >= 0 ? `+${row.vsAvgPct}%` : `${row.vsAvgPct}%`, " avg"))), isPinned && /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-actions" }, redact && /* @__PURE__ */ React.createElement("span", { className: "bv-pul-insp-public" }, "PUBLIC"), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-insp-pin" }, "PINNED"), /* @__PURE__ */ React.createElement("button", {
+	}, /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-top" }, /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-title-group" }, /* @__PURE__ */ React.createElement("strong", { className: "bv-pul-insp-date" }, row.labelFull), !row.isPending && row.rank > 0 && loadedRowCount > 1 && /* @__PURE__ */ React.createElement("span", { className: "bv-pul-insp-rank" }, "#", row.rank, " of ", loadedRowCount, row.vsAvgPct !== null && /* @__PURE__ */ React.createElement("span", { className: `bv-pul-insp-delta${row.vsAvgPct >= 0 ? " up" : " dn"}` }, " ", row.vsAvgPct >= 0 ? `+${row.vsAvgPct}%` : `${row.vsAvgPct}%`, " avg"))), isPinned && /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-actions" }, redact && /* @__PURE__ */ React.createElement("span", { className: "bv-pul-insp-public" }, "ANON"), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-insp-pin" }, "PINNED"), /* @__PURE__ */ React.createElement("button", {
 		type: "button",
 		className: "bv-pul-insp-close",
 		"aria-label": "Unpin ridge",
@@ -25998,7 +26007,7 @@ function buildPosterFilename(params) {
 		params.grain,
 		win || "all"
 	];
-	if (params.redact) parts.push("public");
+	if (params.redact) parts.push("anon");
 	if (params.light) parts.push("light");
 	parts.push(`${yyyy}-${mm}-${dd}`, params.scale, reliefTag, sortTag);
 	return `${parts.join("-")}.png`;
@@ -27163,7 +27172,7 @@ function PulsarVignette({ observer, compact = false, publicMode, onControls }) {
 	}), /* @__PURE__ */ React.createElement("div", {
 		className: "bv-pul-header",
 		"aria-live": "off"
-	}, /* @__PURE__ */ React.createElement("div", { className: "bv-pul-title-row" }, /* @__PURE__ */ React.createElement("span", { className: "bv-pul-kicker" }, "PULSE"), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-meta" }, series.summary.dateRangeLabel), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-meta" }, /* @__PURE__ */ React.createElement("strong", null, series.summary.rowCount), " ", unitLabel), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-meta" }, /* @__PURE__ */ React.createElement("strong", null, series.summary.totalMessages.toLocaleString()), " msgs"), redact && /* @__PURE__ */ React.createElement("span", { className: "bv-pul-redact-badge" }, "Public mode · redacted"), isLoadingHistory && /* @__PURE__ */ React.createElement("span", { className: "bv-pul-status" }, progress.probing ? "probing history…" : (() => {
+	}, /* @__PURE__ */ React.createElement("div", { className: "bv-pul-title-row" }, /* @__PURE__ */ React.createElement("span", { className: "bv-pul-kicker" }, "PULSE"), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-meta" }, series.summary.dateRangeLabel), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-meta" }, /* @__PURE__ */ React.createElement("strong", null, series.summary.rowCount), " ", unitLabel), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-meta" }, /* @__PURE__ */ React.createElement("strong", null, series.summary.totalMessages.toLocaleString()), " msgs"), redact && /* @__PURE__ */ React.createElement("span", { className: "bv-pul-redact-badge" }, "Anonymous · redacted"), isLoadingHistory && /* @__PURE__ */ React.createElement("span", { className: "bv-pul-status" }, progress.probing ? "probing history…" : (() => {
 		const frontierLabel = progress.frontierSec != null ? (/* @__PURE__ */ new Date(progress.frontierSec * 1e3)).toLocaleDateString("en-US", {
 			month: "short",
 			day: "numeric"
@@ -27416,24 +27425,17 @@ function extractChannelId(e) {
 	for (const tag of e.tags) if (tag[0] === "h" && tag[1]) return tag[1];
 	return null;
 }
-function isPrivateEvent(e, observer) {
-	if (PRIVATE_ONLY_KINDS.has(e.kind)) return true;
-	const ch = extractChannelId(e);
-	if (ch) {
-		if (observer.getChannelMeta(ch)?.visibility === "private") return true;
-	}
-	return false;
-}
 /**
 * Map any live Nostr event on the relay firehose to a normalized GPU signal.
 * Labels are always redacted for public viewing — channel names, private/DM
 * identities, and message contents are never exposed.
 */
-function classifyLiveSignal(e, observer, jitterFn = Math.random) {
-	const ch = extractChannelId(e);
-	const profile = e.pubkey ? observer.getProfileSummary(e.pubkey) : void 0;
+function classifyLiveSignal(e, observer, jitterFn = Math.random, preResolved) {
+	const ch = preResolved && "ch" in preResolved ? preResolved.ch ?? null : extractChannelId(e);
+	const profile = preResolved && "profile" in preResolved ? preResolved.profile : e.pubkey ? observer.getProfileSummary(e.pubkey) : void 0;
 	const isAgent = Boolean(profile?.isAgent) || isAgentEvent(e) || e.kind === 20003 || AGENT_TELEMETRY_KINDS.has(e.kind);
-	const priv = isPrivateEvent(e, observer);
+	const chMeta = !PRIVATE_ONLY_KINDS.has(e.kind) && ch ? observer.getChannelMeta(ch) : void 0;
+	const priv = PRIVATE_ONLY_KINDS.has(e.kind) || chMeta?.visibility === "private";
 	let lane = "pulse";
 	let priority = "ambient";
 	if (priv) {
@@ -27555,7 +27557,7 @@ function classifyLiveSignal(e, observer, jitterFn = Math.random) {
 	} else {
 		const named = KIND_LABELS[e.kind];
 		label = named ? e.kind === 9 && isAgent ? "Agent message" : e.kind === 45010 && isAgent ? "Agent artifact" : named : lane === "message" ? isAgent ? "Agent message" : "Message" : lane === "artifact" ? isAgent ? "Agent artifact" : "Artifact" : lane === "reaction" ? "Reaction" : lane === "status" ? "Status update" : lane === "agent" ? "Agent activity" : "Live activity";
-		const chNameRaw = ch ? observer.getChannelName(ch) : null;
+		const chNameRaw = chMeta?.name || (ch ? observer.getChannelName(ch) : null);
 		if (chNameRaw && chNameRaw.trim()) channelName = chNameRaw.trim().replace(/^#/, "");
 		const actorRaw = profile?.name?.trim();
 		const actorName = actorRaw && actorRaw.length > 0 ? actorRaw : void 0;
@@ -27618,14 +27620,14 @@ var RelationalTracker = class {
 		this.lookupNeighborhood = lookupNeighborhood;
 		this.lookupGroup = lookupGroup;
 	}
-	resolvePersonField(pk, observer) {
+	resolvePersonField(pk, observer, knownProfile) {
 		if (!pk) return null;
 		const spot = this.lookupNeighborhood(pk);
 		if (spot) return {
 			pos: mapDiscToField(spot[0], spot[1]),
 			group: this.lookupGroup(pk)
 		};
-		const prof = observer.getProfileSummary(pk);
+		const prof = knownProfile !== void 0 ? knownProfile : observer.getProfileSummary(pk);
 		if (prof?.owner) {
 			const ownerSpot = this.lookupNeighborhood(prof.owner);
 			if (ownerSpot) return {
@@ -27641,10 +27643,14 @@ var RelationalTracker = class {
 		return null;
 	}
 	resolve(e, observer, jitterFn = Math.random, nowMs = Date.now()) {
-		const sig = classifyLiveSignal(e, observer, jitterFn);
 		const ch = extractChannelId(e);
-		const ownerPk = ownerOf(e) || (e.pubkey ? observer.getProfileSummary(e.pubkey)?.owner : void 0) || null;
-		let resolved = this.resolvePersonField(e.pubkey, observer);
+		const authorProfile = e.pubkey ? observer.getProfileSummary(e.pubkey) : void 0;
+		const sig = classifyLiveSignal(e, observer, jitterFn, {
+			ch,
+			profile: authorProfile
+		});
+		const ownerPk = ownerOf(e) || authorProfile?.owner || null;
+		let resolved = this.resolvePersonField(e.pubkey, observer, authorProfile);
 		if (!resolved && ownerPk) resolved = this.resolvePersonField(ownerPk, observer);
 		if (!resolved && e.kind === 1059) {
 			for (const t of e.tags) if (t[0] === "p" && t[1]) {
@@ -27955,7 +27961,7 @@ var ResonatorAudioEngine = class {
 	whiteBuf = null;
 	pinkBuf = null;
 	brownBuf = null;
-	eventGate = new RateGate(14, 5, 2, 14);
+	eventGate = new RateGate(8, 3, 1.5, 10);
 	bridgeGate = new RateGate(2.4, 2, 0, 4);
 	_enabled = false;
 	_paused = false;
@@ -27967,6 +27973,7 @@ var ResonatorAudioEngine = class {
 	unlockCleanup = null;
 	subs = /* @__PURE__ */ new Set();
 	activityEnergy = 0;
+	lastAppliedActivity = -1;
 	constructor() {
 		if (typeof document !== "undefined") document.addEventListener("visibilitychange", this.onVisibility);
 	}
@@ -28407,6 +28414,8 @@ var ResonatorAudioEngine = class {
 		const norm = clamp(Math.log1p(Math.max(0, ratePerSec)) / Math.log1p(90), 0, 1);
 		this.activityEnergy = this.activityEnergy * .78 + norm * .22;
 		if (!this.ready || !this.ctx || !this.bed) return;
+		if (Math.abs(this.activityEnergy - this.lastAppliedActivity) < .004) return;
+		this.lastAppliedActivity = this.activityEnergy;
 		const now = this.ctx.currentTime;
 		const e = this.activityEnergy;
 		this.bed.bedLp.frequency.setTargetAtTime(165 + e * 145, now, .45);
@@ -29105,8 +29114,8 @@ var BRIDGE_SLOTS = 16;
 var HOTSPOT_SLOTS = 18;
 var HOTSPOT_TTL_MS = 28e3;
 var WARMUP_STEPS = 105;
-var MIN_FRAME_INTERVAL_MS = 13;
-var MAX_IN_FLIGHT_FRAMES = 2;
+var MIN_FRAME_INTERVAL_MS = 11.5;
+var MAX_IN_FLIGHT_FRAMES = 3;
 var IN_FLIGHT_RECOVERY_MS = 250;
 var LANE_HEX = {
 	message: "#f0f4ff",
@@ -30983,7 +30992,8 @@ function ResonatorVignette({ observer, compact, publicMode = false, onControls }
 		latestLabel: "Listening to the live stream…",
 		latestDetailLabel: void 0,
 		latestLane: "message",
-		latestDirty: false
+		latestDirty: false,
+		latestPaintedAt: 0
 	});
 	const wavePolyRef = React.useRef(null);
 	const latestPipRef = React.useRef(null);
@@ -31153,6 +31163,8 @@ function ResonatorVignette({ observer, compact, publicMode = false, onControls }
 			const tracker = trackerRef.current;
 			const st = statsRef.current;
 			const now = Date.now();
+			let heroInjected = 0;
+			let ambientInjected = 0;
 			for (const e of batch) {
 				if ((e.kind === 20001 || e.kind === 20003) && now - st.lastPresenceResolveAt < 140) {
 					if (!pausedRef.current) {
@@ -31197,8 +31209,17 @@ function ResonatorVignette({ observer, compact, publicMode = false, onControls }
 					lane: sig.lane
 				});
 				if (!pausedRef.current) {
-					eng?.injectSignal(sig);
-					audio?.triggerSignal(sig);
+					if (sig.priority === "hero") {
+						if (heroInjected < 8) {
+							heroInjected += 1;
+							eng?.injectSignal(sig);
+							audio?.triggerSignal(sig);
+						}
+					} else if (ambientInjected < 6) {
+						ambientInjected += 1;
+						eng?.injectSignal(sig);
+						audio?.triggerSignal(sig);
+					}
 					st.lastHitAt[sig.lane] = now;
 					st.timestamps.push(now);
 					const kick = sig.priority === "hero" ? .58 + sig.energy * .22 : .1;
@@ -31296,13 +31317,14 @@ function ResonatorVignette({ observer, compact, publicMode = false, onControls }
 					}
 				}
 			}
-			if (st.latestDirty) {
+			if (st.latestDirty && now - st.latestPaintedAt >= 300) {
 				if (latestPipRef.current) {
 					const palette = isLightRef.current ? LANE_COLOR_MAP_LIGHT : LANE_COLOR_MAP;
 					latestPipRef.current.style.setProperty("--lane-col", palette[st.latestLane]);
 				}
 				if (latestTextRef.current) latestTextRef.current.textContent = !publicModeRef.current && st.latestDetailLabel ? st.latestDetailLabel : st.latestLabel;
 				st.latestDirty = false;
+				st.latestPaintedAt = now;
 			}
 			if (rateNumRef.current) {
 				const nextNum = ratePerSec >= 10 ? ratePerSec.toFixed(0) : ratePerSec > 0 ? ratePerSec.toFixed(1) : "";
@@ -31326,6 +31348,7 @@ function ResonatorVignette({ observer, compact, publicMode = false, onControls }
 	React.useEffect(() => {
 		const st = statsRef.current;
 		st.latestDirty = true;
+		st.latestPaintedAt = 0;
 		if (latestTextRef.current) latestTextRef.current.textContent = !publicMode && st.latestDetailLabel ? st.latestDetailLabel : st.latestLabel;
 	}, [publicMode]);
 	const openInterpreter = React.useCallback((clickUv = null) => {
@@ -33468,7 +33491,7 @@ function ObserverMenu({ observerState, publicMode = false, cacheState, onStartOb
 	}, /* @__PURE__ */ React.createElement("span", {
 		className: "bv-fh-dot",
 		"aria-hidden": true
-	}), /* @__PURE__ */ React.createElement("span", null, pillLabel), publicMode && /* @__PURE__ */ React.createElement("span", { className: "bv-fh-pub" }, "Public"), /* @__PURE__ */ React.createElement("span", {
+	}), /* @__PURE__ */ React.createElement("span", null, pillLabel), publicMode && /* @__PURE__ */ React.createElement("span", { className: "bv-fh-pub" }, "Anon"), /* @__PURE__ */ React.createElement("span", {
 		className: "bv-fh-caret",
 		"aria-hidden": true
 	}, /* @__PURE__ */ React.createElement("svg", {
@@ -33492,7 +33515,7 @@ function ObserverMenu({ observerState, publicMode = false, cacheState, onStartOb
 		"aria-checked": publicMode,
 		className: `bv-obs-item bv-obs-toggle${publicMode ? " on" : ""}`,
 		onClick: onTogglePublicMode
-	}, /* @__PURE__ */ React.createElement("span", { className: "bv-obs-toggle-text" }, /* @__PURE__ */ React.createElement("span", { className: "bv-obs-toggle-title" }, "Public data"), /* @__PURE__ */ React.createElement("span", { className: "bv-obs-toggle-sub" }, publicMode ? "Hiding names & message content" : "Showing channel & actor names")), /* @__PURE__ */ React.createElement("span", {
+	}, /* @__PURE__ */ React.createElement("span", { className: "bv-obs-toggle-text" }, /* @__PURE__ */ React.createElement("span", { className: "bv-obs-toggle-title" }, "Anonymous mode"), /* @__PURE__ */ React.createElement("span", { className: "bv-obs-toggle-sub" }, publicMode ? "Hiding names & message content" : "Showing channel & actor names")), /* @__PURE__ */ React.createElement("span", {
 		className: `bv-obs-switch${publicMode ? " on" : ""}`,
 		"aria-hidden": "true"
 	}, /* @__PURE__ */ React.createElement("span", { className: "bv-obs-switch-thumb" }))), /* @__PURE__ */ React.createElement("div", {
@@ -33980,7 +34003,7 @@ function BuzzVizzPage({ title = "Buzz Vizz", compact = false, initialVizId = nul
 		className: "bv-rec-pop-close",
 		"aria-label": "Dismiss recording notice",
 		onClick: dismissRecordedClip
-	}, "×")), /* @__PURE__ */ React.createElement("div", { className: "bv-rec-pop-sub" }, "Ready to share on X / Twitter", !publicMode && " · Tip: turn on Public data to hide names"), /* @__PURE__ */ React.createElement("div", { className: "bv-rec-pop-actions" }, /* @__PURE__ */ React.createElement("button", {
+	}, "×")), /* @__PURE__ */ React.createElement("div", { className: "bv-rec-pop-sub" }, "Ready to share on X / Twitter", !publicMode && " · Tip: turn on Anonymous mode to hide names"), /* @__PURE__ */ React.createElement("div", { className: "bv-rec-pop-actions" }, /* @__PURE__ */ React.createElement("button", {
 		type: "button",
 		className: "bv-rec-pop-save",
 		onClick: () => triggerClipDownload(recordedClip)

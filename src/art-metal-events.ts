@@ -196,15 +196,25 @@ export function classifyLiveSignal(
   e: NostrEvent,
   observer: RelayObserver,
   jitterFn: () => number = Math.random,
+  preResolved?: {
+    ch?: string | null;
+    profile?: ReturnType<RelayObserver["getProfileSummary"]>;
+  },
 ): ClassifiedSignal {
-  const ch = extractChannelId(e);
-  const profile = e.pubkey ? observer.getProfileSummary(e.pubkey) : undefined;
+  const ch = preResolved && "ch" in preResolved ? (preResolved.ch ?? null) : extractChannelId(e);
+  const profile =
+    preResolved && "profile" in preResolved
+      ? preResolved.profile
+      : e.pubkey
+        ? observer.getProfileSummary(e.pubkey)
+        : undefined;
   const isAgent =
     Boolean(profile?.isAgent) ||
     isAgentEvent(e) ||
     e.kind === 20003 ||
     AGENT_TELEMETRY_KINDS.has(e.kind);
-  const priv = isPrivateEvent(e, observer);
+  const chMeta = !PRIVATE_ONLY_KINDS.has(e.kind) && ch ? observer.getChannelMeta(ch) : undefined;
+  const priv = PRIVATE_ONLY_KINDS.has(e.kind) || chMeta?.visibility === "private";
 
   let lane: SignalLane = "pulse";
   let priority: SignalPriority = "ambient";
@@ -350,7 +360,7 @@ export function classifyLiveSignal(
                 ? "Agent activity"
                 : "Live activity";
 
-    const chNameRaw = ch ? observer.getChannelName(ch) : null;
+    const chNameRaw = chMeta?.name || (ch ? observer.getChannelName(ch) : null);
     if (chNameRaw && chNameRaw.trim()) {
       channelName = chNameRaw.trim().replace(/^#/, "");
     }
@@ -458,12 +468,13 @@ export class RelationalTracker {
   private resolvePersonField(
     pk: string | null | undefined,
     observer: RelayObserver,
+    knownProfile?: ReturnType<RelayObserver["getProfileSummary"]>,
   ): { pos: [number, number]; group: number } | null {
     if (!pk) return null;
     const spot = this.lookupNeighborhood(pk);
     if (spot) return { pos: mapDiscToField(spot[0], spot[1]), group: this.lookupGroup(pk) };
     // For agents without their own neighborhood row, anchor beside their owner's neighborhood
-    const prof = observer.getProfileSummary(pk);
+    const prof = knownProfile !== undefined ? knownProfile : observer.getProfileSummary(pk);
     if (prof?.owner) {
       const ownerSpot = this.lookupNeighborhood(prof.owner);
       if (ownerSpot) return { pos: mapDiscToField(ownerSpot[0], ownerSpot[1]), group: this.lookupGroup(prof.owner) };
@@ -479,12 +490,13 @@ export class RelationalTracker {
     jitterFn: () => number = Math.random,
     nowMs: number = Date.now(),
   ): ClassifiedSignal {
-    const sig = classifyLiveSignal(e, observer, jitterFn);
     const ch = extractChannelId(e);
-    const ownerPk = ownerOf(e) || (e.pubkey ? observer.getProfileSummary(e.pubkey)?.owner : undefined) || null;
+    const authorProfile = e.pubkey ? observer.getProfileSummary(e.pubkey) : undefined;
+    const sig = classifyLiveSignal(e, observer, jitterFn, { ch, profile: authorProfile });
+    const ownerPk = ownerOf(e) || authorProfile?.owner || null;
 
     // 1. Place event in real community neighborhood topography when available
-    let resolved = this.resolvePersonField(e.pubkey, observer);
+    let resolved = this.resolvePersonField(e.pubkey, observer, authorProfile);
     if (!resolved && ownerPk) {
       resolved = this.resolvePersonField(ownerPk, observer);
     }

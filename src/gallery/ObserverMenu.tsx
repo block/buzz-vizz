@@ -111,7 +111,7 @@ export function ObserverMenu({
           >
             <span className="bv-fh-dot" aria-hidden />
             <span>{pillLabel}</span>
-            {publicMode && <span className="bv-fh-pub">Public</span>}
+            {publicMode && <span className="bv-fh-pub">Anon</span>}
             <span className="bv-fh-caret" aria-hidden>
               <svg width="10" height="10" viewBox="0 0 10 10" fill="none">
                 <path
@@ -143,7 +143,7 @@ export function ObserverMenu({
                     onClick={onTogglePublicMode}
                   >
                     <span className="bv-obs-toggle-text">
-                      <span className="bv-obs-toggle-title">Public data</span>
+                      <span className="bv-obs-toggle-title">Anonymous mode</span>
                       <span className="bv-obs-toggle-sub">
                         {publicMode
                           ? "Hiding names & message content"

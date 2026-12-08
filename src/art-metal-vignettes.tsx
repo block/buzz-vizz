@@ -207,6 +207,7 @@ export function ResonatorVignette({ observer, compact, publicMode = false, onCon
     latestDetailLabel: undefined as string | undefined,
     latestLane: "message" as SignalLane,
     latestDirty: false,
+    latestPaintedAt: 0,
   });
 
   // Direct DOM refs for zero-re-render HUD
@@ -405,6 +406,8 @@ export function ResonatorVignette({ observer, compact, publicMode = false, onCon
       const tracker = trackerRef.current;
       const st = statsRef.current;
       const now = Date.now();
+      let heroInjected = 0;
+      let ambientInjected = 0;
 
       for (const e of batch) {
         // Fast-path high-frequency ambient presence heartbeats (kinds 20001/20003) that are
@@ -464,8 +467,19 @@ export function ResonatorVignette({ observer, compact, publicMode = false, onCon
         }
 
         if (!pausedRef.current) {
-          eng?.injectSignal(sig);
-          audio?.triggerSignal(sig);
+          // Cap GPU/audio injections per 60 ms batch (8 hero = PULSE_SLOTS; 6 ambient) so burst
+          // floods never overwrite slots or spike Web Audio while telemetry stays 100% exact.
+          if (sig.priority === "hero") {
+            if (heroInjected < 8) {
+              heroInjected += 1;
+              eng?.injectSignal(sig);
+              audio?.triggerSignal(sig);
+            }
+          } else if (ambientInjected < 6) {
+            ambientInjected += 1;
+            eng?.injectSignal(sig);
+            audio?.triggerSignal(sig);
+          }
 
           st.lastHitAt[sig.lane] = now;
           st.timestamps.push(now);
@@ -585,7 +599,7 @@ export function ResonatorVignette({ observer, compact, publicMode = false, onCon
         }
       }
 
-      if (st.latestDirty) {
+      if (st.latestDirty && now - st.latestPaintedAt >= 300) {
         if (latestPipRef.current) {
           const palette = isLightRef.current ? LANE_COLOR_MAP_LIGHT : LANE_COLOR_MAP;
           latestPipRef.current.style.setProperty("--lane-col", palette[st.latestLane]);
@@ -595,6 +609,7 @@ export function ResonatorVignette({ observer, compact, publicMode = false, onCon
             !publicModeRef.current && st.latestDetailLabel ? st.latestDetailLabel : st.latestLabel;
         }
         st.latestDirty = false;
+        st.latestPaintedAt = now;
       }
 
       if (rateNumRef.current) {
@@ -623,10 +638,11 @@ export function ResonatorVignette({ observer, compact, publicMode = false, onCon
     return () => window.clearInterval(timer);
   }, []);
 
-  // Immediately flip live ticker between redacted & open-channel detail when Public data toggles
+  // Immediately flip live ticker between redacted & open-channel detail when Anonymous mode toggles
   React.useEffect(() => {
     const st = statsRef.current;
     st.latestDirty = true;
+    st.latestPaintedAt = 0;
     if (latestTextRef.current) {
       latestTextRef.current.textContent =
         !publicMode && st.latestDetailLabel ? st.latestDetailLabel : st.latestLabel;

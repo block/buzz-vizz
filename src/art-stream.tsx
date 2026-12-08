@@ -1227,7 +1227,7 @@ export function StreamVignette({ observer, compact = false, publicMode = false, 
                     </>
                   )}
                   <span>·</span>
-                  <span>Public mode (names &amp; content hidden)</span>
+                  <span>Anonymous mode (names &amp; content hidden)</span>
                 </>
               ) : (
                 <>

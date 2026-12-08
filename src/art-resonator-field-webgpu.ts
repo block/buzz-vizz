@@ -43,9 +43,10 @@ const HOTSPOT_SLOTS = 18;   // CPU-side spatial hotspots for soft hover tooltips
 const HOTSPOT_TTL_MS = 28_000;
 const WARMUP_STEPS = 105;   // Opens straight into the mature luminous web
 // Pace continuous rendering to ~60 Hz (halves GPU work on 120 Hz ProMotion displays without
-// dropping 60 Hz frames) and cap GPU frames in flight so Metal's swapchain never stalls.
-const MIN_FRAME_INTERVAL_MS = 13.0;
-const MAX_IN_FLIGHT_FRAMES = 2;
+// dropping jittery 60 Hz frames) and cap GPU frames in flight at 3 (matching CAMetalLayer's
+// triple-buffered drawable pool so WKWebView IPC latency on onSubmittedWorkDone() never stalls).
+const MIN_FRAME_INTERVAL_MS = 11.5;
+const MAX_IN_FLIGHT_FRAMES = 3;
 const IN_FLIGHT_RECOVERY_MS = 250;
 
 const LANE_HEX: Record<SignalLane, string> = {
