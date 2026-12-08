@@ -4953,4 +4953,106 @@ describe("xyz.block.buzz-vizz", () => {
       resetArtCounters();
     }
   });
+
+  it("WKWebView perf: isolates .bv-shell with contain: layout paint, removes backdrop-filter blur, gates gallery thumbnail animations to hover/focus, and skips idle Typing getImageData readbacks", async () => {
+    const { mountStyles } = await import("./styles");
+    const { TypingScene } = await import("./art-typing-scene");
+    const { observeElementVisibility } = await import("./visibility");
+
+    // 1. Layout & paint containment + zero backdrop-filter blur on live layers
+    const unmountStyles = mountStyles();
+    const cssText = Array.from(document.head.querySelectorAll("style"))
+      .map((s) => s.textContent ?? "")
+      .join("\n");
+    unmountStyles();
+    expect(cssText).toMatch(/\.buzz-vizz\.bv-shell\s*\{[^}]*contain:\s*layout paint;/);
+    expect(cssText).not.toMatch(/backdrop-filter:\s*blur\(/);
+
+    // 2. Gallery thumbnail animations scoped to hover/focus-visible (zero CPU rasterization at rest)
+    expect(cssText).toContain(".buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-pulse");
+    expect(cssText).toContain(".buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-trace-flow");
+    expect(cssText).toContain(".buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-pul-a");
+    expect(cssText).not.toMatch(/\n\.buzz-vizz \.bv-gal-pulse\s*\{/);
+
+    // 3. TypingScene skips getImageData/putImageData when idle after its first clean paint
+    const origCreate = document.createElement.bind(document);
+    const getImageDataSpy = vi.fn((_x: number, _y: number, w: number, h: number) => ({
+      data: new Uint8ClampedArray(w * h * 4),
+      width: w,
+      height: h,
+    }));
+    const putImageDataSpy = vi.fn();
+    const fakeCanvas = origCreate("canvas");
+    const origGetCtx = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = (function () {
+      return {
+        setTransform: vi.fn(),
+        clearRect: vi.fn(),
+        fillRect: vi.fn(),
+        beginPath: vi.fn(),
+        arc: vi.fn(),
+        fill: vi.fn(),
+        stroke: vi.fn(),
+        moveTo: vi.fn(),
+        lineTo: vi.fn(),
+        drawImage: vi.fn(),
+        createRadialGradient: () => ({ addColorStop: vi.fn() }),
+        getImageData: getImageDataSpy,
+        putImageData: putImageDataSpy,
+        imageSmoothingEnabled: false,
+        fillStyle: "",
+        strokeStyle: "",
+        lineWidth: 1,
+      };
+    }) as unknown as typeof HTMLCanvasElement.prototype.getContext;
+    try {
+      const scene = new TypingScene(fakeCanvas);
+      scene.resize(300, 200, 1);
+      scene.frame(1000); // First clean paint
+      expect(getImageDataSpy).toHaveBeenCalledTimes(1);
+      expect(putImageDataSpy).toHaveBeenCalledTimes(1);
+      // Subsequent idle frames with 0 typers must skip GPU->CPU readback completely
+      scene.frame(1016);
+      scene.frame(1032);
+      scene.frame(1048);
+      expect(getImageDataSpy).toHaveBeenCalledTimes(1);
+      expect(putImageDataSpy).toHaveBeenCalledTimes(1);
+      // Scheduling a keystroke wakes painting back up
+      scene.schedule({ channel: "c1", pubkey: "a".repeat(64), agent: false }, 1050, 0);
+      scene.frame(1064);
+      expect(getImageDataSpy).toHaveBeenCalledTimes(2);
+    } finally {
+      HTMLCanvasElement.prototype.getContext = origGetCtx;
+    }
+
+    // 4. observeElementVisibility detects keepMounted hidden panels via IntersectionObserver
+    const origIO = globalThis.IntersectionObserver;
+    const ioCbs: IntersectionObserverCallback[] = [];
+    globalThis.IntersectionObserver = class {
+      constructor(cb: IntersectionObserverCallback) {
+        ioCbs.push(cb);
+      }
+      observe() {}
+      disconnect() {}
+    } as unknown as typeof IntersectionObserver;
+    try {
+      const el = document.createElement("div");
+      const states: boolean[] = [];
+      const stop = observeElementVisibility(el, (v) => states.push(v));
+      expect(ioCbs.length).toBe(1);
+      ioCbs[0](
+        [{ isIntersecting: false, boundingClientRect: { width: 0, height: 0 } } as IntersectionObserverEntry],
+        {} as IntersectionObserver,
+      );
+      ioCbs[0](
+        [{ isIntersecting: true, boundingClientRect: { width: 800, height: 600 } } as IntersectionObserverEntry],
+        {} as IntersectionObserver,
+      );
+      expect(states).toEqual([false, true]);
+      stop();
+    } finally {
+      if (origIO === undefined) delete (globalThis as unknown as { IntersectionObserver?: unknown }).IntersectionObserver;
+      else globalThis.IntersectionObserver = origIO;
+    }
+  });
 });

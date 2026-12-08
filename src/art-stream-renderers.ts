@@ -248,27 +248,36 @@ function drawCardBodyAndShadows(
   ctx.rect(0, headH, w, h - headH);
   ctx.clip();
 
-  // Soft ambient elevation shadow following the exact card silhouette
-  ctx.save();
-  ctx.shadowColor = pal.light ? "rgba(24, 24, 22, 0.14)" : "rgba(0, 0, 0, 0.78)";
-  ctx.shadowBlur = 18;
-  ctx.shadowOffsetX = 0;
-  ctx.shadowOffsetY = pal.light ? 4 : 5;
-  cardSilhouettePath(ctx, cardX, cardW, headH - 24, cardBottomY, hasLeadingEdge);
-  ctx.fillStyle = pal.card;
-  ctx.fill();
-  ctx.restore();
+  // Lightweight layered perimeter drop shadow (zero shadowBlur so Retina WKWebView avoids
+  // full-canvas software Gaussian blurs at 60fps while preserving archival card elevation).
+  const shadowColor = pal.light ? "24, 24, 22" : "0, 0, 0";
+  const layers: readonly [number, number, number][] = pal.light
+    ? [
+        [10, 4, 0.045],
+        [5, 2, 0.07],
+        [2, 1, 0.095],
+      ]
+    : [
+        [12, 5, 0.24],
+        [6, 3, 0.34],
+        [2, 1.5, 0.44],
+      ];
+  for (let i = 0; i < layers.length; i++) {
+    const [lw, oy, alpha] = layers[i];
+    ctx.save();
+    ctx.translate(0, oy);
+    cardSilhouettePath(ctx, cardX, cardW, headH - 24, cardBottomY, hasLeadingEdge);
+    ctx.strokeStyle = `rgba(${shadowColor}, ${alpha})`;
+    ctx.lineWidth = lw;
+    ctx.lineJoin = "round";
+    ctx.stroke();
+    ctx.restore();
+  }
 
-  // Crisp close contact shadow along the card perimeter & chamfer cut
-  ctx.save();
-  ctx.shadowColor = pal.light ? "rgba(24, 24, 22, 0.10)" : "rgba(0, 0, 0, 0.62)";
-  ctx.shadowBlur = pal.light ? 3 : 4;
-  ctx.shadowOffsetX = 0;
-  ctx.shadowOffsetY = pal.light ? 1 : 1.5;
+  // Primary card stock fill
   cardSilhouettePath(ctx, cardX, cardW, headH - 24, cardBottomY, hasLeadingEdge);
   ctx.fillStyle = pal.card;
   ctx.fill();
-  ctx.restore();
 
   // Subtle archival paper edge highlight
   cardSilhouettePath(ctx, cardX, cardW, headH, cardBottomY, hasLeadingEdge);

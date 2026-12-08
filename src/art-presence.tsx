@@ -15,6 +15,7 @@ import { followNeighborhoods, knownNeighborhoodPeople, neighborhoodsReady, regro
 import { PresenceScene, type HoverInfo, type PresenceStats } from "./art-presence-scene";
 import { PresenceTelemetry } from "./art-presence-telemetry";
 import { artPref } from "./art-audio";
+import { subscribeHostTheme } from "./host-theme";
 import { isEditableTarget, isEventInPluginScope } from "./keyboard-scope";
 import {
   getLastFirehosePresenceAt,
@@ -24,6 +25,7 @@ import {
   pollPresenceForAuthors,
   useRelayState,
 } from "./relay-bridge";
+import { observeElementVisibility } from "./visibility";
 
 const PRESENCE_EMPTY: PresenceStats = { online: 0, away: 0, active: 0, humans: 0, agents: 0, busy: 0 };
 const PRESENCE_POLL_MS = 45_000;
@@ -41,6 +43,7 @@ export function PresenceVignette({
   const body = React.useRef<HTMLDivElement>(null);
   const canvas = React.useRef<HTMLCanvasElement>(null);
   const sceneRef = React.useRef<PresenceScene | null>(null);
+  const visibleRef = React.useRef(typeof document === "undefined" ? true : !document.hidden);
   const [stats, setStats] = React.useState<PresenceStats>(PRESENCE_EMPTY);
   const [ms, setMs] = React.useState(0);
 
@@ -58,15 +61,34 @@ export function PresenceVignette({
   const [caption, setCaption] = React.useState<ReturnType<PresenceScene["seqCaption"]>>(null);
 
   React.useEffect(() => {
+    const sameHover = (a: HoverInfo | null, b: HoverInfo | null) =>
+      a === b ||
+      (a !== null &&
+        b !== null &&
+        a.label === b.label &&
+        a.loose === b.loose &&
+        a.here === b.here &&
+        a.active === b.active &&
+        a.online === b.online &&
+        a.away === b.away &&
+        a.agents === b.agents &&
+        a.busy === b.busy &&
+        a.channels === b.channels &&
+        Math.abs(a.x - b.x) < 1 &&
+        Math.abs(a.y - b.y) < 1);
     const t = setInterval(() => {
+      if (!visibleRef.current) return;
       const sc = sceneRef.current;
-      const h = sc?.hoverInfo(performance.now()) ?? null;
-      setHover((cur) => (!h && !cur ? cur : h));
-      setSeq(!!sc?.sequencing);
-      if (sc) setGrouped(sc.isGrouped);
-      const cap = sc?.seqCaption() ?? null;
+      if (!sc) return;
+      const h = sc.hoverInfo(performance.now());
+      setHover((cur) => (sameHover(cur, h) ? cur : h));
+      const nextSeq = !!sc.sequencing;
+      setSeq((cur) => (cur === nextSeq ? cur : nextSeq));
+      const nextGrouped = sc.isGrouped;
+      setGrouped((cur) => (cur === nextGrouped ? cur : nextGrouped));
+      const cap = sc.seqCaption();
       setCaption((cur) => (cur?.card === cap?.card && cur?.clusters === cap?.clusters ? cur : cap));
-    }, 50);
+    }, 150);
     return () => clearInterval(t);
   }, []);
 
@@ -75,9 +97,11 @@ export function PresenceVignette({
     if (!caption?.card) return;
     let raf = 0;
     const tick = () => {
-      const at = sceneRef.current?.titleAt;
-      const el = title.current;
-      if (at && el) el.style.transform = `translate(${at.x.toFixed(1)}px, ${((72 + at.y) / 2).toFixed(1)}px) translate(-50%, -50%)`;
+      if (visibleRef.current) {
+        const at = sceneRef.current?.titleAt;
+        const el = title.current;
+        if (at && el) el.style.transform = `translate(${at.x.toFixed(1)}px, ${((72 + at.y) / 2).toFixed(1)}px) translate(-50%, -50%)`;
+      }
       raf = requestAnimationFrame(tick);
     };
     tick();
@@ -256,32 +280,41 @@ export function PresenceVignette({
       runPresencePoll();
     }
     const presenceTimer = setInterval(() => {
-      if (document.hidden) return;
+      if (!visibleRef.current) return;
       // Skip redundant batched HTTP presence sweeps when Firehose is live and actively delivering kind:20001.
       if (isFirehoseLive() && Date.now() - getLastFirehosePresenceAt() < FIREHOSE_PRESENCE_FRESH_MS) return;
       runPresencePoll();
     }, PRESENCE_POLL_MS);
 
+    const offTheme = subscribeHostTheme(() => scene.refreshTheme(), cv);
     let raf = 0;
     const loop = (t: number) => {
+      if (!visibleRef.current) {
+        raf = 0;
+        return;
+      }
       scene.frame(t);
       raf = requestAnimationFrame(loop);
     };
     const start = () => {
       scene.setActive(true);
-      if (!raf && !document.hidden) raf = requestAnimationFrame(loop);
+      if (!raf && visibleRef.current) raf = requestAnimationFrame(loop);
     };
     const stop = () => {
       scene.setActive(false);
       if (raf) cancelAnimationFrame(raf);
       raf = 0;
     };
-    const onVis = () => (document.hidden ? stop() : start());
-    document.addEventListener("visibilitychange", onVis);
-    start();
+    const offVis = observeElementVisibility(stage.current ?? el, (nextVisible) => {
+      visibleRef.current = nextVisible;
+      if (nextVisible) start();
+      else stop();
+    });
+    visibleRef.current = typeof document === "undefined" ? true : !document.hidden;
+    if (visibleRef.current) start();
 
     const tick = () => {
-      if (document.hidden) return;
+      if (!visibleRef.current) return;
       setStats(scene.stats(performance.now()));
       setMs(scene.frameMs);
     };
@@ -292,6 +325,8 @@ export function PresenceVignette({
       pollController.abort();
       clearInterval(presenceTimer);
       stop();
+      offVis();
+      offTheme();
       clearInterval(poll);
       offN();
       offP();
@@ -299,7 +334,6 @@ export function PresenceVignette({
       offH();
       ro?.disconnect();
       motion?.removeEventListener?.("change", onMotion);
-      document.removeEventListener("visibilitychange", onVis);
       sceneRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps

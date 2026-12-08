@@ -31,6 +31,7 @@ import {
   type RecordedSignal,
 } from "./art-resonator-interpreter";
 import { isHostLightTheme, subscribeHostTheme } from "./host-theme";
+import { observeElementVisibility } from "./visibility";
 import { isEditableTarget, isEventInPluginScope } from "./keyboard-scope";
 
 interface VisualLaneMeta {
@@ -223,6 +224,7 @@ export function ResonatorVignette({ observer, compact, publicMode = false, onCon
     let rafId = 0;
     let engine: ResonatorFieldEngine | null = null;
     let ro: ResizeObserver | null = null;
+    let stopVisibility: (() => void) | null = null;
 
     const updateSize = (eng: ResonatorFieldEngine) => {
       const rect = stage.getBoundingClientRect();
@@ -267,12 +269,26 @@ export function ResonatorVignette({ observer, compact, publicMode = false, onCon
           ro.observe(stage);
         }
 
+        let visible = typeof document === "undefined" ? true : !document.hidden;
         const tick = (now: number) => {
-          if (cancelled) return;
+          rafId = 0;
+          if (cancelled || !visible) return;
           created.renderFrame(now);
           rafId = requestAnimationFrame(tick);
         };
-        rafId = requestAnimationFrame(tick);
+        const offVis = observeElementVisibility(stage, (nextVisible) => {
+          visible = nextVisible;
+          if (!visible) {
+            if (rafId) {
+              cancelAnimationFrame(rafId);
+              rafId = 0;
+            }
+          } else if (!cancelled && !rafId) {
+            rafId = requestAnimationFrame(tick);
+          }
+        });
+        stopVisibility = offVis;
+        if (visible) rafId = requestAnimationFrame(tick);
       })
       .catch((err) => {
         if (!cancelled) {
@@ -283,6 +299,7 @@ export function ResonatorVignette({ observer, compact, publicMode = false, onCon
 
     return () => {
       cancelled = true;
+      stopVisibility?.();
       if (rafId) cancelAnimationFrame(rafId);
       ro?.disconnect();
       engineRef.current = null;

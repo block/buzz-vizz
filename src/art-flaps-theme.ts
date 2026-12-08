@@ -42,18 +42,17 @@ const apart = (a: Theme, b: Theme) => Math.max(...KEYS.flatMap((n) => a[n].map((
 export class ThemeEase {
   theme: Theme;
   private target: Theme;
-  private at = 0;
   constructor(private el: Element) {
     this.theme = readTheme(el);
     this.target = this.theme;
   }
+  /** Re-read computed CSS variables on host theme change (never polled inside rAF). */
+  refresh(): void {
+    const t = readTheme(this.el);
+    if (apart(this.theme, t) > 0.5 || apart(this.target, t) > 0.5) this.target = t;
+  }
   /** Returns true while the palette is still moving (callers rebuild anything derived from it). */
-  step(now: number, dt: number): boolean {
-    if (now - this.at > 150) {
-      const t = readTheme(this.el);
-      if (apart(this.theme, t) > 0.5 || apart(this.target, t) > 0.5) this.target = t;
-      this.at = now;
-    }
+  step(_now: number, dt: number): boolean {
     if (this.theme === this.target) return false;
     const a = this.theme;
     const b = this.target;

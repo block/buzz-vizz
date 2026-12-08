@@ -151,7 +151,7 @@ export class TypingScene {
   private theme!: Theme;
   private themeTarget!: Theme;
   private pal!: Palette;
-  private themeAt = 0;
+  private dirty = true;
   private reduced = false;
   private keys = new Map<string, Key>();
   private pending: { at: number; s: Strike }[] = [];
@@ -172,6 +172,10 @@ export class TypingScene {
   setReducedMotion(v: boolean) {
     this.reduced = v;
   }
+  refreshTheme() {
+    this.themeTarget = readTheme(this.canvas);
+    this.dirty = true;
+  }
   resize(w: number, h: number, dpr: number) {
     this.w = w;
     this.h = h;
@@ -183,11 +187,13 @@ export class TypingScene {
     this.bh = Math.max(1, Math.ceil(h / this.px));
     this.buf.width = this.bw;
     this.buf.height = this.bh;
+    this.dirty = true;
   }
 
   /** Queue a keystroke to land `delayMs` from `now` (the batch's jitter). */
   schedule(s: Strike, now: number, delayMs: number) {
     this.pending.push({ at: now + delayMs, s });
+    this.dirty = true;
   }
 
   stats(now: number): TypingStats {
@@ -265,11 +271,9 @@ export class TypingScene {
     const t0 = performance.now();
     const dt = this.last ? Math.min(0.1, (now - this.last) / 1000) : 0.016;
     this.last = now;
-    if (now - this.themeAt > 150) {
-      this.themeTarget = readTheme(this.canvas);
-      this.themeAt = now;
-    }
+    let needsPaint = this.dirty;
     if (this.theme !== this.themeTarget) {
+      needsPaint = true;
       const k = 1 - Math.exp(-dt / 0.35);
       const a = this.theme;
       const b = this.themeTarget;
@@ -291,6 +295,7 @@ export class TypingScene {
     }
 
     if (this.pending.length) {
+      needsPaint = true;
       const due = this.pending.filter((p) => p.at <= now);
       if (due.length) {
         this.pending = this.pending.filter((p) => p.at > now);
@@ -298,37 +303,52 @@ export class TypingScene {
       }
     }
 
-    const scoreDecay = Math.exp(-dt / SCORE_TAU);
-    const heatDecay = Math.exp(-dt / HEAT_TAU);
-    const pressDecay = Math.exp(-dt / (this.reduced ? PRESS_TAU * 2.2 : PRESS_TAU));
-    for (const k of [...this.keys.values()]) {
-      const quiet = now - k.lastAt;
-      if (quiet > RETIRE_MS) {
-        this.drop(k);
-        continue;
+    const hadActivity = this.keys.size > 0 || this.ripples.length > 0 || Math.abs(this.nSmooth - 6) > 0.02;
+    if (hadActivity) {
+      needsPaint = true;
+      const scoreDecay = Math.exp(-dt / SCORE_TAU);
+      const heatDecay = Math.exp(-dt / HEAT_TAU);
+      const pressDecay = Math.exp(-dt / (this.reduced ? PRESS_TAU * 2.2 : PRESS_TAU));
+      for (const k of [...this.keys.values()]) {
+        const quiet = now - k.lastAt;
+        if (quiet > RETIRE_MS) {
+          this.drop(k);
+          continue;
+        }
+        if (k.run >= 2 && quiet > SEND_GAP_MS) {
+          k.run = 0;
+          k.heat = Math.min(1, k.heat + 0.5);
+          if (!this.reduced) this.ripples.push({ x: k.x, y: k.y, t: now, agent: k.agent });
+          this.onSend?.(k.channel, k.agent);
+        } else if (k.run > 0 && quiet > SEND_GAP_MS) k.run = 0;
+        k.score *= scoreDecay;
+        k.heat *= heatDecay;
+        k.press *= pressDecay;
+        k.vis = quiet < ACTIVE_MS ? 1 : 1 - smooth(ACTIVE_MS, RETIRE_MS - 5000, quiet);
       }
-      if (k.run >= 2 && quiet > SEND_GAP_MS) {
-        k.run = 0;
-        k.heat = Math.min(1, k.heat + 0.5);
-        if (!this.reduced) this.ripples.push({ x: k.x, y: k.y, t: now, agent: k.agent });
-        this.onSend?.(k.channel, k.agent);
-      } else if (k.run > 0 && quiet > SEND_GAP_MS) k.run = 0;
-      k.score *= scoreDecay;
-      k.heat *= heatDecay;
-      k.press *= pressDecay;
-      k.vis = quiet < ACTIVE_MS ? 1 : 1 - smooth(ACTIVE_MS, RETIRE_MS - 5000, quiet);
-    }
 
-    this.layout(dt, now);
+      this.layout(dt, now);
+      if (this.keys.size === 0 && Math.abs(this.nSmooth - 6) <= 0.02) {
+        this.nSmooth = 6;
+      }
+    }
 
     const from = now - WINDOW_MS - 1000;
     while (this.recent.length && this.recent[0].t < from) this.recent.shift();
-    this.ripples = this.ripples.filter((r) => now - r.t < 1400);
+    if (this.ripples.length) {
+      this.ripples = this.ripples.filter((r) => now - r.t < 1400);
+    }
 
-    if (this.g && this.b) {
+    if (needsPaint && this.g && this.b) {
       this.paint(now);
       this.dither();
       this.present();
+      this.dirty =
+        this.keys.size > 0 ||
+        this.ripples.length > 0 ||
+        this.pending.length > 0 ||
+        this.theme !== this.themeTarget ||
+        Math.abs(this.nSmooth - 6) > 0.02;
     }
     this.frameMs += (performance.now() - t0 - this.frameMs) * 0.05;
   }

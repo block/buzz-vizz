@@ -397,6 +397,7 @@ const SHELL_CSS = `
   min-height: 100%;
   width: 100%;
   min-width: 0;
+  contain: layout paint;
   background: var(--surface-panel, var(--bg));
   color: var(--text-standard, var(--text));
   font-family: var(--bv-font-display);
@@ -3056,22 +3057,8 @@ const GALLERY_CSS = `
   50% { transform: translateX(1.6px); opacity: 0.84; }
 }
 
-.buzz-vizz .bv-gal-pulse {
-  animation: bv-gal-pulse-kf 3.4s ease-in-out infinite;
-}
-.buzz-vizz .bv-gal-rain {
-  animation: bv-gal-rain-kf 3.6s ease-in-out infinite;
-}
-.buzz-vizz .bv-gal-rain-slow {
-  animation: bv-gal-rain-kf 4.8s ease-in-out infinite;
-}
-.buzz-vizz .bv-gal-pin-a {
-  animation: bv-gal-pin-kf 3.2s ease-in-out infinite;
-}
-.buzz-vizz .bv-gal-pin-b {
-  animation: bv-gal-pin-kf 4.1s ease-in-out -1.5s infinite;
-}
-
+/* Gallery thumbnails are static at rest (zero CPU-rasterized SVG work on WKWebView's
+   shared main thread) and come alive only on the hovered or keyboard-focused tile. */
 .buzz-vizz .bv-gal-type-a,
 .buzz-vizz .bv-gal-type-b,
 .buzz-vizz .bv-gal-type-c,
@@ -3079,43 +3066,11 @@ const GALLERY_CSS = `
   transform-box: fill-box;
   transform-origin: center;
 }
-.buzz-vizz .bv-gal-type-a {
-  animation: bv-gal-type-kf 3.8s ease-in-out infinite;
-}
-.buzz-vizz .bv-gal-type-b {
-  animation: bv-gal-type-kf 4.3s ease-in-out -1.8s infinite;
-}
-.buzz-vizz .bv-gal-type-c {
-  animation: bv-gal-type-kf 3.3s ease-in-out -0.9s infinite;
-}
-.buzz-vizz .bv-gal-type-d {
-  animation: bv-gal-type-kf 4.7s ease-in-out -2.6s infinite;
-}
-
 .buzz-vizz .bv-gal-corona-sweep,
 .buzz-vizz .bv-gal-corona-inner,
 .buzz-vizz .bv-gal-corona-outer {
   transform-box: view-box;
   transform-origin: 60px 60px;
-}
-.buzz-vizz .bv-gal-corona-sweep {
-  animation: bv-gal-corona-sweep-kf 18s linear infinite;
-}
-.buzz-vizz .bv-gal-corona-inner {
-  animation: bv-gal-corona-inner-kf 5s ease-in-out infinite;
-}
-.buzz-vizz .bv-gal-corona-outer {
-  animation: bv-gal-corona-outer-kf 6.6s ease-in-out -2.2s infinite;
-}
-
-.buzz-vizz .bv-gal-bob-a {
-  animation: bv-gal-bob-kf 3.6s ease-in-out infinite;
-}
-.buzz-vizz .bv-gal-bob-b {
-  animation: bv-gal-bob-kf 4.2s ease-in-out -1.3s infinite;
-}
-.buzz-vizz .bv-gal-bob-c {
-  animation: bv-gal-bob-kf 4.8s ease-in-out -2.5s infinite;
 }
 .buzz-vizz .bv-gal-tether-a,
 .buzz-vizz .bv-gal-tether-b,
@@ -3123,99 +3078,141 @@ const GALLERY_CSS = `
   transform-box: fill-box;
   transform-origin: 50% 100%;
 }
-.buzz-vizz .bv-gal-tether-a {
-  animation: bv-gal-tether-kf 3.6s ease-in-out infinite;
-}
-.buzz-vizz .bv-gal-tether-b {
-  animation: bv-gal-tether-kf 4.2s ease-in-out -1.3s infinite;
-}
-.buzz-vizz .bv-gal-tether-c {
-  animation: bv-gal-tether-kf 4.8s ease-in-out -2.5s infinite;
-}
 .buzz-vizz .bv-gal-ripple-a,
-.buzz-vizz .bv-gal-ripple-b {
-  transform-box: fill-box;
-  transform-origin: center;
-}
-.buzz-vizz .bv-gal-ripple-a {
-  animation: bv-gal-ripple-kf 3.8s ease-out infinite;
-}
-.buzz-vizz .bv-gal-ripple-b {
-  animation: bv-gal-ripple-kf 3.8s ease-out -1.9s infinite;
-}
-
-.buzz-vizz .bv-gal-trace-flow {
-  stroke-dasharray: 26 100;
-  animation: bv-gal-trace-flow-kf 3.8s ease-in-out infinite;
-}
-.buzz-vizz .bv-gal-handoff-a {
-  stroke-dasharray: 32 100;
-  animation: bv-gal-handoff-flow-kf 4.4s ease-in-out -1.1s infinite;
-}
-.buzz-vizz .bv-gal-handoff-b {
-  stroke-dasharray: 32 100;
-  animation: bv-gal-handoff-flow-kf 5s ease-in-out -2.8s infinite;
-}
+.buzz-vizz .bv-gal-ripple-b,
 .buzz-vizz .bv-gal-node-a,
 .buzz-vizz .bv-gal-node-b,
 .buzz-vizz .bv-gal-node-c {
   transform-box: fill-box;
   transform-origin: center;
 }
-.buzz-vizz .bv-gal-node-a {
-  animation: bv-gal-node-kf 3.8s ease-in-out infinite;
-}
-.buzz-vizz .bv-gal-node-b {
-  animation: bv-gal-node-kf 3.8s ease-in-out -2.4s infinite;
-}
-.buzz-vizz .bv-gal-node-c {
-  animation: bv-gal-node-kf 3.8s ease-in-out -1.1s infinite;
-}
 @keyframes bv-gal-spin-kf {
   from { transform: rotate(0deg); }
   to { transform: rotate(360deg); }
 }
-.buzz-vizz .bv-gal-spin-slow {
+
+.buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-pulse {
+  animation: bv-gal-pulse-kf 3.4s ease-in-out infinite;
+}
+.buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-rain {
+  animation: bv-gal-rain-kf 3.6s ease-in-out infinite;
+}
+.buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-rain-slow {
+  animation: bv-gal-rain-kf 4.8s ease-in-out infinite;
+}
+.buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-pin-a {
+  animation: bv-gal-pin-kf 3.2s ease-in-out infinite;
+}
+.buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-pin-b {
+  animation: bv-gal-pin-kf 4.1s ease-in-out -1.5s infinite;
+}
+.buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-type-a {
+  animation: bv-gal-type-kf 3.8s ease-in-out infinite;
+}
+.buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-type-b {
+  animation: bv-gal-type-kf 4.3s ease-in-out -1.8s infinite;
+}
+.buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-type-c {
+  animation: bv-gal-type-kf 3.3s ease-in-out -0.9s infinite;
+}
+.buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-type-d {
+  animation: bv-gal-type-kf 4.7s ease-in-out -2.6s infinite;
+}
+.buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-corona-sweep {
+  animation: bv-gal-corona-sweep-kf 18s linear infinite;
+}
+.buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-corona-inner {
+  animation: bv-gal-corona-inner-kf 5s ease-in-out infinite;
+}
+.buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-corona-outer {
+  animation: bv-gal-corona-outer-kf 6.6s ease-in-out -2.2s infinite;
+}
+.buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-bob-a {
+  animation: bv-gal-bob-kf 3.6s ease-in-out infinite;
+}
+.buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-bob-b {
+  animation: bv-gal-bob-kf 4.2s ease-in-out -1.3s infinite;
+}
+.buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-bob-c {
+  animation: bv-gal-bob-kf 4.8s ease-in-out -2.5s infinite;
+}
+.buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-tether-a {
+  animation: bv-gal-tether-kf 3.6s ease-in-out infinite;
+}
+.buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-tether-b {
+  animation: bv-gal-tether-kf 4.2s ease-in-out -1.3s infinite;
+}
+.buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-tether-c {
+  animation: bv-gal-tether-kf 4.8s ease-in-out -2.5s infinite;
+}
+.buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-ripple-a {
+  animation: bv-gal-ripple-kf 3.8s ease-out infinite;
+}
+.buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-ripple-b {
+  animation: bv-gal-ripple-kf 3.8s ease-out -1.9s infinite;
+}
+.buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-trace-flow {
+  stroke-dasharray: 26 100;
+  animation: bv-gal-trace-flow-kf 3.8s ease-in-out infinite;
+}
+.buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-handoff-a {
+  stroke-dasharray: 32 100;
+  animation: bv-gal-handoff-flow-kf 4.4s ease-in-out -1.1s infinite;
+}
+.buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-handoff-b {
+  stroke-dasharray: 32 100;
+  animation: bv-gal-handoff-flow-kf 5s ease-in-out -2.8s infinite;
+}
+.buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-node-a {
+  animation: bv-gal-node-kf 3.8s ease-in-out infinite;
+}
+.buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-node-b {
+  animation: bv-gal-node-kf 3.8s ease-in-out -2.4s infinite;
+}
+.buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-node-c {
+  animation: bv-gal-node-kf 3.8s ease-in-out -1.1s infinite;
+}
+.buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-spin-slow {
   animation: bv-gal-spin-kf 36s linear infinite;
 }
-.buzz-vizz .bv-gal-now-scan {
+.buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-now-scan {
   animation: bv-gal-now-scan-kf 3.6s ease-in-out infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .buzz-vizz .bv-gal-spin-slow,
-  .buzz-vizz .bv-gal-pulse,
-  .buzz-vizz .bv-gal-rain,
-  .buzz-vizz .bv-gal-rain-slow,
-  .buzz-vizz .bv-gal-pin-a,
-  .buzz-vizz .bv-gal-pin-b,
-  .buzz-vizz .bv-gal-type-a,
-  .buzz-vizz .bv-gal-type-b,
-  .buzz-vizz .bv-gal-type-c,
-  .buzz-vizz .bv-gal-type-d,
-  .buzz-vizz .bv-gal-corona-sweep,
-  .buzz-vizz .bv-gal-corona-inner,
-  .buzz-vizz .bv-gal-corona-outer,
-  .buzz-vizz .bv-gal-bob-a,
-  .buzz-vizz .bv-gal-bob-b,
-  .buzz-vizz .bv-gal-bob-c,
-  .buzz-vizz .bv-gal-tether-a,
-  .buzz-vizz .bv-gal-tether-b,
-  .buzz-vizz .bv-gal-tether-c,
-  .buzz-vizz .bv-gal-ripple-a,
-  .buzz-vizz .bv-gal-ripple-b,
-  .buzz-vizz .bv-gal-trace-flow,
-  .buzz-vizz .bv-gal-handoff-a,
-  .buzz-vizz .bv-gal-handoff-b,
-  .buzz-vizz .bv-gal-node-a,
-  .buzz-vizz .bv-gal-node-b,
-  .buzz-vizz .bv-gal-node-c,
-  .buzz-vizz .bv-gal-now-scan {
+  .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-spin-slow,
+  .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-pulse,
+  .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-rain,
+  .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-rain-slow,
+  .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-pin-a,
+  .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-pin-b,
+  .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-type-a,
+  .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-type-b,
+  .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-type-c,
+  .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-type-d,
+  .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-corona-sweep,
+  .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-corona-inner,
+  .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-corona-outer,
+  .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-bob-a,
+  .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-bob-b,
+  .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-bob-c,
+  .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-tether-a,
+  .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-tether-b,
+  .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-tether-c,
+  .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-ripple-a,
+  .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-ripple-b,
+  .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-trace-flow,
+  .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-handoff-a,
+  .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-handoff-b,
+  .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-node-a,
+  .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-node-b,
+  .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-node-c,
+  .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-now-scan {
     animation: none;
   }
-  .buzz-vizz .bv-gal-trace-flow,
-  .buzz-vizz .bv-gal-handoff-a,
-  .buzz-vizz .bv-gal-handoff-b {
+  .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-trace-flow,
+  .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-handoff-a,
+  .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-handoff-b {
     stroke-dasharray: none;
     stroke-dashoffset: 0;
   }
@@ -3277,7 +3274,6 @@ const GALLERY_CSS = `
   border-radius: 3px;
   border: 1px solid var(--str-hairline);
   background: var(--str-surface);
-  backdrop-filter: blur(10px);
   box-shadow: 0 12px 30px rgba(0, 0, 0, 0.34);
   color: var(--str-ink);
   pointer-events: none;
@@ -3359,7 +3355,6 @@ const GALLERY_CSS = `
   border-radius: 3px;
   border: 1px solid var(--str-hairline);
   background: var(--str-surface);
-  backdrop-filter: blur(8px);
   text-align: center;
   pointer-events: none;
   user-select: none;
@@ -3431,7 +3426,6 @@ const GALLERY_CSS = `
   border-radius: 3px;
   border: 1px solid var(--str-hairline);
   background: var(--str-surface);
-  backdrop-filter: blur(8px);
   font-family: var(--bv-font-tech);
   font-size: 10.5px;
   font-variant-numeric: tabular-nums;
@@ -3542,7 +3536,6 @@ const GALLERY_CSS = `
   border-radius: 3px;
   border: 1px solid var(--str-hairline);
   background: var(--str-surface);
-  backdrop-filter: blur(10px);
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.34);
   font-family: var(--bv-font-tech);
   font-size: 11px;
@@ -3841,10 +3834,8 @@ const GALLERY_CSS = `
   bottom: 14px;
   padding: 6px 11px;
   border-radius: 10px;
-  background: rgba(7, 11, 20, 0.62);
+  background: rgba(7, 11, 20, 0.84);
   border: 1px solid rgba(180, 210, 255, 0.14);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
 }
 .buzz-vizz .bv-rain-whisper,
 .buzz-vizz .bv-rain-meta {
@@ -3854,10 +3845,8 @@ const GALLERY_CSS = `
   gap: 10px;
   padding: 6px 11px;
   border-radius: 10px;
-  background: rgba(7, 11, 20, 0.62);
+  background: rgba(7, 11, 20, 0.84);
   border: 1px solid rgba(180, 210, 255, 0.14);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
   color: rgba(230, 238, 252, 0.88);
   max-width: min(640px, 100%);
   white-space: nowrap;
@@ -3871,10 +3860,8 @@ const GALLERY_CSS = `
   gap: 12px;
   padding: 5px 10px;
   border-radius: 9px;
-  background: rgba(7, 11, 20, 0.54);
+  background: rgba(7, 11, 20, 0.82);
   border: 1px solid rgba(180, 210, 255, 0.11);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
   color: rgba(215, 226, 245, 0.80);
   font-size: 10px;
 }
@@ -4812,9 +4799,7 @@ const GALLERY_CSS = `
   padding: 12px 14px 11px;
   border-radius: 6px;
   border: 1px solid rgba(215, 232, 255, 0.12);
-  background: rgba(6, 9, 16, 0.78);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
+  background: rgba(6, 9, 16, 0.90);
   color: #eaf1ff;
   overflow: hidden;
 }
@@ -5441,8 +5426,6 @@ const PULSAR_CSS = `
   line-height: 1.45;
   color: var(--pul-muted);
   font-variant-numeric: tabular-nums;
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28);
   display: flex;
   flex-direction: column;
@@ -6480,17 +6463,23 @@ const PULSAR_CSS = `
   50% { opacity: 0.85; transform: scaleX(1.06); }
 }
 
-/* Subtle CSS-only thumbnail motion for PulsarThumbnail */
+/* Subtle CSS-only thumbnail motion for PulsarThumbnail (hover/focus only) */
 .buzz-vizz .bv-gal-pul-a {
   transform-origin: 60px 70px;
-  animation: bv-gal-pul-wave 5.6s ease-in-out infinite;
 }
 .buzz-vizz .bv-gal-pul-b {
   transform-origin: 60px 98px;
-  animation: bv-gal-pul-wave 4.2s ease-in-out infinite 0.9s;
 }
 .buzz-vizz .bv-gal-pul-beacon {
   transform-origin: center;
+}
+.buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-pul-a {
+  animation: bv-gal-pul-wave 5.6s ease-in-out infinite;
+}
+.buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-pul-b {
+  animation: bv-gal-pul-wave 4.2s ease-in-out infinite 0.9s;
+}
+.buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-pul-beacon {
   animation: bv-gal-pul-pip 2.8s ease-in-out infinite;
 }
 @keyframes bv-gal-pul-wave {
@@ -6505,9 +6494,9 @@ const PULSAR_CSS = `
   .buzz-vizz .bv-pul-empty-line,
   .buzz-vizz .bv-pul-rail-inner,
   .buzz-vizz .bv-pul-inspector:not(.docked),
-  .buzz-vizz .bv-gal-pul-a,
-  .buzz-vizz .bv-gal-pul-b,
-  .buzz-vizz .bv-gal-pul-beacon {
+  .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-pul-a,
+  .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-pul-b,
+  .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-pul-beacon {
     animation: none;
   }
   .buzz-vizz .bv-pul-rail {

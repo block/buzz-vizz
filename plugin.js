@@ -3163,6 +3163,7 @@ var SHELL_CSS = `
   min-height: 100%;
   width: 100%;
   min-width: 0;
+  contain: layout paint;
   background: var(--surface-panel, var(--bg));
   color: var(--text-standard, var(--text));
   font-family: var(--bv-font-display);
@@ -5821,22 +5822,8 @@ var GALLERY_CSS = `
   50% { transform: translateX(1.6px); opacity: 0.84; }
 }
 
-.buzz-vizz .bv-gal-pulse {
-  animation: bv-gal-pulse-kf 3.4s ease-in-out infinite;
-}
-.buzz-vizz .bv-gal-rain {
-  animation: bv-gal-rain-kf 3.6s ease-in-out infinite;
-}
-.buzz-vizz .bv-gal-rain-slow {
-  animation: bv-gal-rain-kf 4.8s ease-in-out infinite;
-}
-.buzz-vizz .bv-gal-pin-a {
-  animation: bv-gal-pin-kf 3.2s ease-in-out infinite;
-}
-.buzz-vizz .bv-gal-pin-b {
-  animation: bv-gal-pin-kf 4.1s ease-in-out -1.5s infinite;
-}
-
+/* Gallery thumbnails are static at rest (zero CPU-rasterized SVG work on WKWebView's
+   shared main thread) and come alive only on the hovered or keyboard-focused tile. */
 .buzz-vizz .bv-gal-type-a,
 .buzz-vizz .bv-gal-type-b,
 .buzz-vizz .bv-gal-type-c,
@@ -5844,43 +5831,11 @@ var GALLERY_CSS = `
   transform-box: fill-box;
   transform-origin: center;
 }
-.buzz-vizz .bv-gal-type-a {
-  animation: bv-gal-type-kf 3.8s ease-in-out infinite;
-}
-.buzz-vizz .bv-gal-type-b {
-  animation: bv-gal-type-kf 4.3s ease-in-out -1.8s infinite;
-}
-.buzz-vizz .bv-gal-type-c {
-  animation: bv-gal-type-kf 3.3s ease-in-out -0.9s infinite;
-}
-.buzz-vizz .bv-gal-type-d {
-  animation: bv-gal-type-kf 4.7s ease-in-out -2.6s infinite;
-}
-
 .buzz-vizz .bv-gal-corona-sweep,
 .buzz-vizz .bv-gal-corona-inner,
 .buzz-vizz .bv-gal-corona-outer {
   transform-box: view-box;
   transform-origin: 60px 60px;
-}
-.buzz-vizz .bv-gal-corona-sweep {
-  animation: bv-gal-corona-sweep-kf 18s linear infinite;
-}
-.buzz-vizz .bv-gal-corona-inner {
-  animation: bv-gal-corona-inner-kf 5s ease-in-out infinite;
-}
-.buzz-vizz .bv-gal-corona-outer {
-  animation: bv-gal-corona-outer-kf 6.6s ease-in-out -2.2s infinite;
-}
-
-.buzz-vizz .bv-gal-bob-a {
-  animation: bv-gal-bob-kf 3.6s ease-in-out infinite;
-}
-.buzz-vizz .bv-gal-bob-b {
-  animation: bv-gal-bob-kf 4.2s ease-in-out -1.3s infinite;
-}
-.buzz-vizz .bv-gal-bob-c {
-  animation: bv-gal-bob-kf 4.8s ease-in-out -2.5s infinite;
 }
 .buzz-vizz .bv-gal-tether-a,
 .buzz-vizz .bv-gal-tether-b,
@@ -5888,99 +5843,141 @@ var GALLERY_CSS = `
   transform-box: fill-box;
   transform-origin: 50% 100%;
 }
-.buzz-vizz .bv-gal-tether-a {
-  animation: bv-gal-tether-kf 3.6s ease-in-out infinite;
-}
-.buzz-vizz .bv-gal-tether-b {
-  animation: bv-gal-tether-kf 4.2s ease-in-out -1.3s infinite;
-}
-.buzz-vizz .bv-gal-tether-c {
-  animation: bv-gal-tether-kf 4.8s ease-in-out -2.5s infinite;
-}
 .buzz-vizz .bv-gal-ripple-a,
-.buzz-vizz .bv-gal-ripple-b {
-  transform-box: fill-box;
-  transform-origin: center;
-}
-.buzz-vizz .bv-gal-ripple-a {
-  animation: bv-gal-ripple-kf 3.8s ease-out infinite;
-}
-.buzz-vizz .bv-gal-ripple-b {
-  animation: bv-gal-ripple-kf 3.8s ease-out -1.9s infinite;
-}
-
-.buzz-vizz .bv-gal-trace-flow {
-  stroke-dasharray: 26 100;
-  animation: bv-gal-trace-flow-kf 3.8s ease-in-out infinite;
-}
-.buzz-vizz .bv-gal-handoff-a {
-  stroke-dasharray: 32 100;
-  animation: bv-gal-handoff-flow-kf 4.4s ease-in-out -1.1s infinite;
-}
-.buzz-vizz .bv-gal-handoff-b {
-  stroke-dasharray: 32 100;
-  animation: bv-gal-handoff-flow-kf 5s ease-in-out -2.8s infinite;
-}
+.buzz-vizz .bv-gal-ripple-b,
 .buzz-vizz .bv-gal-node-a,
 .buzz-vizz .bv-gal-node-b,
 .buzz-vizz .bv-gal-node-c {
   transform-box: fill-box;
   transform-origin: center;
 }
-.buzz-vizz .bv-gal-node-a {
-  animation: bv-gal-node-kf 3.8s ease-in-out infinite;
-}
-.buzz-vizz .bv-gal-node-b {
-  animation: bv-gal-node-kf 3.8s ease-in-out -2.4s infinite;
-}
-.buzz-vizz .bv-gal-node-c {
-  animation: bv-gal-node-kf 3.8s ease-in-out -1.1s infinite;
-}
 @keyframes bv-gal-spin-kf {
   from { transform: rotate(0deg); }
   to { transform: rotate(360deg); }
 }
-.buzz-vizz .bv-gal-spin-slow {
+
+.buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-pulse {
+  animation: bv-gal-pulse-kf 3.4s ease-in-out infinite;
+}
+.buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-rain {
+  animation: bv-gal-rain-kf 3.6s ease-in-out infinite;
+}
+.buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-rain-slow {
+  animation: bv-gal-rain-kf 4.8s ease-in-out infinite;
+}
+.buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-pin-a {
+  animation: bv-gal-pin-kf 3.2s ease-in-out infinite;
+}
+.buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-pin-b {
+  animation: bv-gal-pin-kf 4.1s ease-in-out -1.5s infinite;
+}
+.buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-type-a {
+  animation: bv-gal-type-kf 3.8s ease-in-out infinite;
+}
+.buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-type-b {
+  animation: bv-gal-type-kf 4.3s ease-in-out -1.8s infinite;
+}
+.buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-type-c {
+  animation: bv-gal-type-kf 3.3s ease-in-out -0.9s infinite;
+}
+.buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-type-d {
+  animation: bv-gal-type-kf 4.7s ease-in-out -2.6s infinite;
+}
+.buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-corona-sweep {
+  animation: bv-gal-corona-sweep-kf 18s linear infinite;
+}
+.buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-corona-inner {
+  animation: bv-gal-corona-inner-kf 5s ease-in-out infinite;
+}
+.buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-corona-outer {
+  animation: bv-gal-corona-outer-kf 6.6s ease-in-out -2.2s infinite;
+}
+.buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-bob-a {
+  animation: bv-gal-bob-kf 3.6s ease-in-out infinite;
+}
+.buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-bob-b {
+  animation: bv-gal-bob-kf 4.2s ease-in-out -1.3s infinite;
+}
+.buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-bob-c {
+  animation: bv-gal-bob-kf 4.8s ease-in-out -2.5s infinite;
+}
+.buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-tether-a {
+  animation: bv-gal-tether-kf 3.6s ease-in-out infinite;
+}
+.buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-tether-b {
+  animation: bv-gal-tether-kf 4.2s ease-in-out -1.3s infinite;
+}
+.buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-tether-c {
+  animation: bv-gal-tether-kf 4.8s ease-in-out -2.5s infinite;
+}
+.buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-ripple-a {
+  animation: bv-gal-ripple-kf 3.8s ease-out infinite;
+}
+.buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-ripple-b {
+  animation: bv-gal-ripple-kf 3.8s ease-out -1.9s infinite;
+}
+.buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-trace-flow {
+  stroke-dasharray: 26 100;
+  animation: bv-gal-trace-flow-kf 3.8s ease-in-out infinite;
+}
+.buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-handoff-a {
+  stroke-dasharray: 32 100;
+  animation: bv-gal-handoff-flow-kf 4.4s ease-in-out -1.1s infinite;
+}
+.buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-handoff-b {
+  stroke-dasharray: 32 100;
+  animation: bv-gal-handoff-flow-kf 5s ease-in-out -2.8s infinite;
+}
+.buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-node-a {
+  animation: bv-gal-node-kf 3.8s ease-in-out infinite;
+}
+.buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-node-b {
+  animation: bv-gal-node-kf 3.8s ease-in-out -2.4s infinite;
+}
+.buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-node-c {
+  animation: bv-gal-node-kf 3.8s ease-in-out -1.1s infinite;
+}
+.buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-spin-slow {
   animation: bv-gal-spin-kf 36s linear infinite;
 }
-.buzz-vizz .bv-gal-now-scan {
+.buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-now-scan {
   animation: bv-gal-now-scan-kf 3.6s ease-in-out infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .buzz-vizz .bv-gal-spin-slow,
-  .buzz-vizz .bv-gal-pulse,
-  .buzz-vizz .bv-gal-rain,
-  .buzz-vizz .bv-gal-rain-slow,
-  .buzz-vizz .bv-gal-pin-a,
-  .buzz-vizz .bv-gal-pin-b,
-  .buzz-vizz .bv-gal-type-a,
-  .buzz-vizz .bv-gal-type-b,
-  .buzz-vizz .bv-gal-type-c,
-  .buzz-vizz .bv-gal-type-d,
-  .buzz-vizz .bv-gal-corona-sweep,
-  .buzz-vizz .bv-gal-corona-inner,
-  .buzz-vizz .bv-gal-corona-outer,
-  .buzz-vizz .bv-gal-bob-a,
-  .buzz-vizz .bv-gal-bob-b,
-  .buzz-vizz .bv-gal-bob-c,
-  .buzz-vizz .bv-gal-tether-a,
-  .buzz-vizz .bv-gal-tether-b,
-  .buzz-vizz .bv-gal-tether-c,
-  .buzz-vizz .bv-gal-ripple-a,
-  .buzz-vizz .bv-gal-ripple-b,
-  .buzz-vizz .bv-gal-trace-flow,
-  .buzz-vizz .bv-gal-handoff-a,
-  .buzz-vizz .bv-gal-handoff-b,
-  .buzz-vizz .bv-gal-node-a,
-  .buzz-vizz .bv-gal-node-b,
-  .buzz-vizz .bv-gal-node-c,
-  .buzz-vizz .bv-gal-now-scan {
+  .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-spin-slow,
+  .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-pulse,
+  .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-rain,
+  .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-rain-slow,
+  .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-pin-a,
+  .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-pin-b,
+  .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-type-a,
+  .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-type-b,
+  .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-type-c,
+  .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-type-d,
+  .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-corona-sweep,
+  .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-corona-inner,
+  .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-corona-outer,
+  .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-bob-a,
+  .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-bob-b,
+  .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-bob-c,
+  .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-tether-a,
+  .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-tether-b,
+  .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-tether-c,
+  .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-ripple-a,
+  .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-ripple-b,
+  .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-trace-flow,
+  .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-handoff-a,
+  .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-handoff-b,
+  .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-node-a,
+  .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-node-b,
+  .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-node-c,
+  .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-now-scan {
     animation: none;
   }
-  .buzz-vizz .bv-gal-trace-flow,
-  .buzz-vizz .bv-gal-handoff-a,
-  .buzz-vizz .bv-gal-handoff-b {
+  .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-trace-flow,
+  .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-handoff-a,
+  .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-handoff-b {
     stroke-dasharray: none;
     stroke-dashoffset: 0;
   }
@@ -6042,7 +6039,6 @@ var GALLERY_CSS = `
   border-radius: 3px;
   border: 1px solid var(--str-hairline);
   background: var(--str-surface);
-  backdrop-filter: blur(10px);
   box-shadow: 0 12px 30px rgba(0, 0, 0, 0.34);
   color: var(--str-ink);
   pointer-events: none;
@@ -6124,7 +6120,6 @@ var GALLERY_CSS = `
   border-radius: 3px;
   border: 1px solid var(--str-hairline);
   background: var(--str-surface);
-  backdrop-filter: blur(8px);
   text-align: center;
   pointer-events: none;
   user-select: none;
@@ -6196,7 +6191,6 @@ var GALLERY_CSS = `
   border-radius: 3px;
   border: 1px solid var(--str-hairline);
   background: var(--str-surface);
-  backdrop-filter: blur(8px);
   font-family: var(--bv-font-tech);
   font-size: 10.5px;
   font-variant-numeric: tabular-nums;
@@ -6307,7 +6301,6 @@ var GALLERY_CSS = `
   border-radius: 3px;
   border: 1px solid var(--str-hairline);
   background: var(--str-surface);
-  backdrop-filter: blur(10px);
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.34);
   font-family: var(--bv-font-tech);
   font-size: 11px;
@@ -6606,10 +6599,8 @@ var GALLERY_CSS = `
   bottom: 14px;
   padding: 6px 11px;
   border-radius: 10px;
-  background: rgba(7, 11, 20, 0.62);
+  background: rgba(7, 11, 20, 0.84);
   border: 1px solid rgba(180, 210, 255, 0.14);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
 }
 .buzz-vizz .bv-rain-whisper,
 .buzz-vizz .bv-rain-meta {
@@ -6619,10 +6610,8 @@ var GALLERY_CSS = `
   gap: 10px;
   padding: 6px 11px;
   border-radius: 10px;
-  background: rgba(7, 11, 20, 0.62);
+  background: rgba(7, 11, 20, 0.84);
   border: 1px solid rgba(180, 210, 255, 0.14);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
   color: rgba(230, 238, 252, 0.88);
   max-width: min(640px, 100%);
   white-space: nowrap;
@@ -6636,10 +6625,8 @@ var GALLERY_CSS = `
   gap: 12px;
   padding: 5px 10px;
   border-radius: 9px;
-  background: rgba(7, 11, 20, 0.54);
+  background: rgba(7, 11, 20, 0.82);
   border: 1px solid rgba(180, 210, 255, 0.11);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
   color: rgba(215, 226, 245, 0.80);
   font-size: 10px;
 }
@@ -7577,9 +7564,7 @@ var GALLERY_CSS = `
   padding: 12px 14px 11px;
   border-radius: 6px;
   border: 1px solid rgba(215, 232, 255, 0.12);
-  background: rgba(6, 9, 16, 0.78);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
+  background: rgba(6, 9, 16, 0.90);
   color: #eaf1ff;
   overflow: hidden;
 }
@@ -8205,8 +8190,6 @@ var PULSAR_CSS = `
   line-height: 1.45;
   color: var(--pul-muted);
   font-variant-numeric: tabular-nums;
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28);
   display: flex;
   flex-direction: column;
@@ -9244,17 +9227,23 @@ var PULSAR_CSS = `
   50% { opacity: 0.85; transform: scaleX(1.06); }
 }
 
-/* Subtle CSS-only thumbnail motion for PulsarThumbnail */
+/* Subtle CSS-only thumbnail motion for PulsarThumbnail (hover/focus only) */
 .buzz-vizz .bv-gal-pul-a {
   transform-origin: 60px 70px;
-  animation: bv-gal-pul-wave 5.6s ease-in-out infinite;
 }
 .buzz-vizz .bv-gal-pul-b {
   transform-origin: 60px 98px;
-  animation: bv-gal-pul-wave 4.2s ease-in-out infinite 0.9s;
 }
 .buzz-vizz .bv-gal-pul-beacon {
   transform-origin: center;
+}
+.buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-pul-a {
+  animation: bv-gal-pul-wave 5.6s ease-in-out infinite;
+}
+.buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-pul-b {
+  animation: bv-gal-pul-wave 4.2s ease-in-out infinite 0.9s;
+}
+.buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-pul-beacon {
   animation: bv-gal-pul-pip 2.8s ease-in-out infinite;
 }
 @keyframes bv-gal-pul-wave {
@@ -9269,9 +9258,9 @@ var PULSAR_CSS = `
   .buzz-vizz .bv-pul-empty-line,
   .buzz-vizz .bv-pul-rail-inner,
   .buzz-vizz .bv-pul-inspector:not(.docked),
-  .buzz-vizz .bv-gal-pul-a,
-  .buzz-vizz .bv-gal-pul-b,
-  .buzz-vizz .bv-gal-pul-beacon {
+  .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-pul-a,
+  .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-pul-b,
+  .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-pul-beacon {
     animation: none;
   }
   .buzz-vizz .bv-pul-rail {
@@ -10168,28 +10157,6 @@ var ViewVideoRecorder = class {
 		this.activeOptions = null;
 	}
 };
-// src/keyboard-scope.ts
-function isEditableTarget(target) {
-	if (!(target instanceof HTMLElement)) return false;
-	if (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable) return true;
-	if (typeof target.closest === "function") {
-		if (target.closest("[contenteditable=\"\"], [contenteditable=\"true\"], [role=\"textbox\"]")) return true;
-	}
-	return false;
-}
-/**
-* Returns true only when the keyboard event originated inside or while focus is within
-* the given plugin container (or its enclosing `.buzz-vizz` shell).
-*/
-function isEventInPluginScope(e, container) {
-	if (!container) return false;
-	const scope = container.closest?.(".buzz-vizz") ?? container;
-	const target = e.target;
-	if (target instanceof Node && scope.contains(target)) return true;
-	const active = typeof document !== "undefined" ? document.activeElement : null;
-	if (active instanceof Node && scope.contains(active)) return true;
-	return false;
-}
 // src/host-theme.ts
 function parseExplicitTheme(el) {
 	if (!el) return null;
@@ -10320,6 +10287,85 @@ function subscribeHostTheme(cb, el) {
 	return () => {
 		mq?.removeEventListener?.("change", check);
 		mo?.disconnect();
+	};
+}
+// src/keyboard-scope.ts
+function isEditableTarget(target) {
+	if (!(target instanceof HTMLElement)) return false;
+	if (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable) return true;
+	if (typeof target.closest === "function") {
+		if (target.closest("[contenteditable=\"\"], [contenteditable=\"true\"], [role=\"textbox\"]")) return true;
+	}
+	return false;
+}
+/**
+* Returns true only when the keyboard event originated inside or while focus is within
+* the given plugin container (or its enclosing `.buzz-vizz` shell).
+*/
+function isEventInPluginScope(e, container) {
+	if (!container) return false;
+	const scope = container.closest?.(".buzz-vizz") ?? container;
+	const target = e.target;
+	if (target instanceof Node && scope.contains(target)) return true;
+	const active = typeof document !== "undefined" ? document.activeElement : null;
+	if (active instanceof Node && scope.contains(active)) return true;
+	return false;
+}
+// src/visibility.ts
+function observeElementVisibility(el, onChange) {
+	let docVisible = typeof document === "undefined" ? true : !document.hidden;
+	let ioVisible = true;
+	let sizeVisible = true;
+	let last = docVisible;
+	const emit = () => {
+		const next = docVisible && ioVisible && sizeVisible;
+		if (next !== last) {
+			last = next;
+			onChange(next);
+		}
+	};
+	const onVis = () => {
+		docVisible = !document.hidden;
+		emit();
+	};
+	if (typeof document !== "undefined") document.addEventListener("visibilitychange", onVis);
+	let io = null;
+	if (el && typeof IntersectionObserver !== "undefined") try {
+		io = new IntersectionObserver((entries) => {
+			const entry = entries[entries.length - 1];
+			if (!entry) return;
+			const r = entry.boundingClientRect;
+			ioVisible = entry.isIntersecting && r.width > 0 && r.height > 0;
+			emit();
+		}, { threshold: 0 });
+		io.observe(el);
+	} catch {
+		io = null;
+	}
+	let ro = null;
+	if (el && typeof ResizeObserver !== "undefined") try {
+		ro = new ResizeObserver((entries) => {
+			const entry = entries[entries.length - 1];
+			if (!entry) return;
+			const { width, height } = entry.contentRect;
+			if (width === 0 && height === 0) {
+				if (io !== null) {
+					sizeVisible = false;
+					emit();
+				}
+			} else {
+				sizeVisible = true;
+				emit();
+			}
+		});
+		ro.observe(el);
+	} catch {
+		ro = null;
+	}
+	return () => {
+		if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVis);
+		io?.disconnect();
+		ro?.disconnect();
 	};
 }
 // src/art-stream-types.ts
@@ -11013,24 +11059,54 @@ function drawCardBodyAndShadows(ctx, layout, pal, cardBottomY, hasLeadingEdge) {
 	ctx.beginPath();
 	ctx.rect(0, headH, w, h - headH);
 	ctx.clip();
-	ctx.save();
-	ctx.shadowColor = pal.light ? "rgba(24, 24, 22, 0.14)" : "rgba(0, 0, 0, 0.78)";
-	ctx.shadowBlur = 18;
-	ctx.shadowOffsetX = 0;
-	ctx.shadowOffsetY = pal.light ? 4 : 5;
+	const shadowColor = pal.light ? "24, 24, 22" : "0, 0, 0";
+	const layers = pal.light ? [
+		[
+			10,
+			4,
+			.045
+		],
+		[
+			5,
+			2,
+			.07
+		],
+		[
+			2,
+			1,
+			.095
+		]
+	] : [
+		[
+			12,
+			5,
+			.24
+		],
+		[
+			6,
+			3,
+			.34
+		],
+		[
+			2,
+			1.5,
+			.44
+		]
+	];
+	for (let i = 0; i < layers.length; i++) {
+		const [lw, oy, alpha] = layers[i];
+		ctx.save();
+		ctx.translate(0, oy);
+		cardSilhouettePath(ctx, cardX, cardW, headH - 24, cardBottomY, hasLeadingEdge);
+		ctx.strokeStyle = `rgba(${shadowColor}, ${alpha})`;
+		ctx.lineWidth = lw;
+		ctx.lineJoin = "round";
+		ctx.stroke();
+		ctx.restore();
+	}
 	cardSilhouettePath(ctx, cardX, cardW, headH - 24, cardBottomY, hasLeadingEdge);
 	ctx.fillStyle = pal.card;
 	ctx.fill();
-	ctx.restore();
-	ctx.save();
-	ctx.shadowColor = pal.light ? "rgba(24, 24, 22, 0.10)" : "rgba(0, 0, 0, 0.62)";
-	ctx.shadowBlur = pal.light ? 3 : 4;
-	ctx.shadowOffsetX = 0;
-	ctx.shadowOffsetY = pal.light ? 1 : 1.5;
-	cardSilhouettePath(ctx, cardX, cardW, headH - 24, cardBottomY, hasLeadingEdge);
-	ctx.fillStyle = pal.card;
-	ctx.fill();
-	ctx.restore();
 	cardSilhouettePath(ctx, cardX, cardW, headH, cardBottomY, hasLeadingEdge);
 	ctx.strokeStyle = pal.cardEdge;
 	ctx.lineWidth = 1;
@@ -11934,6 +12010,8 @@ function StreamVignette({ observer, compact = false, publicMode = false, onContr
 	const [hoveredHeader, setHoveredHeader] = React.useState(null);
 	const canvasRef = React.useRef(null);
 	const hostRef = React.useRef(null);
+	const paletteRef = React.useRef(readStreamPalette());
+	const requestFrameRef = React.useRef(() => {});
 	const punchesRef = React.useRef([]);
 	const colPulsesRef = React.useRef(makeColPulses());
 	const colTalliesRef = React.useRef(makeColTallies());
@@ -12129,6 +12207,14 @@ function StreamVignette({ observer, compact = false, publicMode = false, onContr
 		});
 	}, [observer, makePunch]);
 	React.useEffect(() => {
+		const sync = () => {
+			paletteRef.current = readStreamPalette(hostRef.current);
+			requestFrameRef.current();
+		};
+		sync();
+		return subscribeHostTheme(sync, hostRef.current);
+	}, []);
+	React.useEffect(() => {
 		return observer.subscribeProfiles(() => {
 			const punches = punchesRef.current;
 			for (let i = 0; i < punches.length; i++) {
@@ -12138,6 +12224,7 @@ function StreamVignette({ observer, compact = false, publicMode = false, onContr
 				if (prof.isAgent) p.isAgent = true;
 				if (prof.owner) p.hasOwner = true;
 			}
+			requestFrameRef.current();
 		});
 	}, [observer]);
 	React.useEffect(() => {
@@ -12158,6 +12245,7 @@ function StreamVignette({ observer, compact = false, publicMode = false, onContr
 			canvas.style.height = `${h}px`;
 			const ctx = canvas.getContext("2d");
 			if (ctx) ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+			requestFrameRef.current();
 		};
 		resize();
 		const ro = new ResizeObserver(resize);
@@ -12166,15 +12254,54 @@ function StreamVignette({ observer, compact = false, publicMode = false, onContr
 	}, []);
 	React.useEffect(() => {
 		let raf = 0;
+		let pausedTimer = null;
+		let visible = typeof document === "undefined" ? true : !document.hidden;
 		let lastTs = performance.now();
 		let lastStatsMs = 0;
-		const frame = (now) => {
+		const stopPausedTimer = () => {
+			if (pausedTimer !== null) {
+				clearInterval(pausedTimer);
+				pausedTimer = null;
+			}
+		};
+		const syncPausedMetrics = () => {
+			if (!visible) return;
+			const wallMs = Date.now();
+			const liveTargetMs = wallMs - LIVE_LAG_MS;
+			const paperClockMs = paperClockMsRef.current ?? liveTargetMs;
+			const cutoff = wallMs - 5e3;
+			const ts = recentTimestampsRef.current;
+			while (ts.length > 0 && ts[0] < cutoff) ts.shift();
+			const nextBehindSec = feedStartedRef.current ? Math.max(0, Math.floor((liveTargetMs - paperClockMs) / 1e3)) : 0;
+			if (nextBehindSec !== behindSecRef.current) {
+				behindSecRef.current = nextBehindSec;
+				setBehindSec(nextBehindSec);
+			}
+		};
+		const ensurePausedTimer = () => {
+			if (pausedTimer === null && visible && pausedRef.current) pausedTimer = setInterval(syncPausedMetrics, 500);
+		};
+		const scheduleFrame = () => {
+			if (!visible || raf) return;
+			lastTs = performance.now();
 			raf = requestAnimationFrame(frame);
+		};
+		requestFrameRef.current = () => {
+			if (!pausedRef.current) stopPausedTimer();
+			else ensurePausedTimer();
+			scheduleFrame();
+		};
+		const frame = (now) => {
+			raf = 0;
+			if (!visible) return;
 			const rawDt = Math.min(.1, Math.max(.001, (now - lastTs) / 1e3));
 			lastTs = now;
 			const canvas = canvasRef.current;
 			const ctx = canvas?.getContext("2d");
-			if (!canvas || !ctx) return;
+			if (!canvas || !ctx) {
+				if (!pausedRef.current) raf = requestAnimationFrame(frame);
+				return;
+			}
 			const { w, h } = sizeRef.current;
 			const dpr = Math.min(window.devicePixelRatio || 1, 2);
 			const targetW = Math.floor(w * dpr);
@@ -12187,7 +12314,7 @@ function StreamVignette({ observer, compact = false, publicMode = false, onContr
 			const wallMs = Date.now();
 			const liveTargetMs = wallMs - LIVE_LAG_MS;
 			const isPaused = pausedRef.current;
-			const pal = readStreamPalette(hostRef.current);
+			const pal = paletteRef.current;
 			const layout = computeCardLayout(w, h, compactRef.current);
 			const prevPaperClockMs = paperClockMsRef.current;
 			if (feedStartedRef.current) {
@@ -12334,9 +12461,37 @@ function StreamVignette({ observer, compact = false, publicMode = false, onContr
 					});
 				}
 			}
+			if (visible) {
+				if (isPaused) ensurePausedTimer();
+				else {
+					stopPausedTimer();
+					raf = requestAnimationFrame(frame);
+				}
+			}
 		};
-		raf = requestAnimationFrame(frame);
-		return () => cancelAnimationFrame(raf);
+		const offVis = observeElementVisibility(hostRef.current, (nextVisible) => {
+			visible = nextVisible;
+			if (!visible) {
+				if (raf) {
+					cancelAnimationFrame(raf);
+					raf = 0;
+				}
+				stopPausedTimer();
+			} else if (pausedRef.current) {
+				ensurePausedTimer();
+				scheduleFrame();
+			} else {
+				stopPausedTimer();
+				scheduleFrame();
+			}
+		});
+		if (visible) raf = requestAnimationFrame(frame);
+		return () => {
+			offVis();
+			stopPausedTimer();
+			if (raf) cancelAnimationFrame(raf);
+			requestFrameRef.current = () => {};
+		};
 	}, [observer]);
 	const adjustPanY = React.useCallback((deltaY) => {
 		const { h } = sizeRef.current;
@@ -12347,6 +12502,7 @@ function StreamVignette({ observer, compact = false, publicMode = false, onContr
 		const targetBottomY = Math.max(90, h - clearance);
 		const minPanY = Math.min(0, targetBottomY - deepestY);
 		panYRef.current = Math.max(minPanY, Math.min(0, panYRef.current - deltaY));
+		requestFrameRef.current();
 	}, []);
 	React.useEffect(() => {
 		const canvas = canvasRef.current;
@@ -12371,6 +12527,7 @@ function StreamVignette({ observer, compact = false, publicMode = false, onContr
 			pausedRef.current = false;
 			setPaused(false);
 		} else if (!shouldResume) autoPausedBySelectRef.current = false;
+		requestFrameRef.current();
 	}, []);
 	const togglePause = React.useCallback(() => {
 		if (pausedRef.current) {
@@ -12385,6 +12542,7 @@ function StreamVignette({ observer, compact = false, publicMode = false, onContr
 			pausedRef.current = true;
 			setPaused(true);
 		}
+		requestFrameRef.current();
 	}, []);
 	const jumpToLive = React.useCallback(() => {
 		const liveTargetMs = Date.now() - LIVE_LAG_MS;
@@ -12399,6 +12557,7 @@ function StreamVignette({ observer, compact = false, publicMode = false, onContr
 		if (originClockMsRef.current === null) originClockMsRef.current = liveTargetMs;
 		behindSecRef.current = 0;
 		setBehindSec(0);
+		requestFrameRef.current();
 	}, []);
 	React.useEffect(() => {
 		const onKey = (e) => {
@@ -12447,6 +12606,7 @@ function StreamVignette({ observer, compact = false, publicMode = false, onContr
 			x: e.clientX - rect.left,
 			y: e.clientY - rect.top
 		};
+		if (pausedRef.current) requestFrameRef.current();
 	};
 	const onPointerLeave = () => {
 		pointerRef.current = null;
@@ -12458,6 +12618,7 @@ function StreamVignette({ observer, compact = false, publicMode = false, onContr
 			hoveredHeaderColRef.current = null;
 			setHoveredHeader(null);
 		}
+		if (pausedRef.current) requestFrameRef.current();
 	};
 	const onClick = (e) => {
 		const rect = e.currentTarget.getBoundingClientRect();
@@ -12482,6 +12643,7 @@ function StreamVignette({ observer, compact = false, publicMode = false, onContr
 		selectedUidRef.current = target.uid;
 		setSelected(target);
 		observer.ensureProfiles([target.event.pubkey]);
+		requestFrameRef.current();
 	};
 	const inspected = selected ?? hovered;
 	const isPinned = selected !== null;
@@ -12769,7 +12931,7 @@ var TypingScene = class {
 	theme;
 	themeTarget;
 	pal;
-	themeAt = 0;
+	dirty = true;
 	reduced = false;
 	keys = /* @__PURE__ */ new Map();
 	pending = [];
@@ -12792,6 +12954,10 @@ var TypingScene = class {
 	setReducedMotion(v) {
 		this.reduced = v;
 	}
+	refreshTheme() {
+		this.themeTarget = readTheme$1(this.canvas);
+		this.dirty = true;
+	}
 	resize(w, h, dpr) {
 		this.w = w;
 		this.h = h;
@@ -12803,6 +12969,7 @@ var TypingScene = class {
 		this.bh = Math.max(1, Math.ceil(h / this.px));
 		this.buf.width = this.bw;
 		this.buf.height = this.bh;
+		this.dirty = true;
 	}
 	/** Queue a keystroke to land `delayMs` from `now` (the batch's jitter). */
 	schedule(s, now, delayMs) {
@@ -12810,6 +12977,7 @@ var TypingScene = class {
 			at: now + delayMs,
 			s
 		});
+		this.dirty = true;
 	}
 	stats(now) {
 		const from = now - WINDOW_MS;
@@ -12884,11 +13052,9 @@ var TypingScene = class {
 		const t0 = performance.now();
 		const dt = this.last ? Math.min(.1, (now - this.last) / 1e3) : .016;
 		this.last = now;
-		if (now - this.themeAt > 150) {
-			this.themeTarget = readTheme$1(this.canvas);
-			this.themeAt = now;
-		}
+		let needsPaint = this.dirty;
 		if (this.theme !== this.themeTarget) {
+			needsPaint = true;
 			const k = 1 - Math.exp(-dt / .35);
 			const a = this.theme;
 			const b = this.themeTarget;
@@ -12910,45 +13076,51 @@ var TypingScene = class {
 			this.pal = buildPalette(this.theme);
 		}
 		if (this.pending.length) {
+			needsPaint = true;
 			const due = this.pending.filter((p) => p.at <= now);
 			if (due.length) {
 				this.pending = this.pending.filter((p) => p.at > now);
 				for (const p of due) this.fire(p.s, now);
 			}
 		}
-		const scoreDecay = Math.exp(-dt / SCORE_TAU);
-		const heatDecay = Math.exp(-dt / HEAT_TAU);
-		const pressDecay = Math.exp(-dt / (this.reduced ? PRESS_TAU * 2.2 : PRESS_TAU));
-		for (const k of [...this.keys.values()]) {
-			const quiet = now - k.lastAt;
-			if (quiet > RETIRE_MS) {
-				this.drop(k);
-				continue;
+		if (this.keys.size > 0 || this.ripples.length > 0 || Math.abs(this.nSmooth - 6) > .02) {
+			needsPaint = true;
+			const scoreDecay = Math.exp(-dt / SCORE_TAU);
+			const heatDecay = Math.exp(-dt / HEAT_TAU);
+			const pressDecay = Math.exp(-dt / (this.reduced ? PRESS_TAU * 2.2 : PRESS_TAU));
+			for (const k of [...this.keys.values()]) {
+				const quiet = now - k.lastAt;
+				if (quiet > RETIRE_MS) {
+					this.drop(k);
+					continue;
+				}
+				if (k.run >= 2 && quiet > SEND_GAP_MS) {
+					k.run = 0;
+					k.heat = Math.min(1, k.heat + .5);
+					if (!this.reduced) this.ripples.push({
+						x: k.x,
+						y: k.y,
+						t: now,
+						agent: k.agent
+					});
+					this.onSend?.(k.channel, k.agent);
+				} else if (k.run > 0 && quiet > SEND_GAP_MS) k.run = 0;
+				k.score *= scoreDecay;
+				k.heat *= heatDecay;
+				k.press *= pressDecay;
+				k.vis = quiet < ACTIVE_MS$1 ? 1 : 1 - smooth$3(ACTIVE_MS$1, 7e4, quiet);
 			}
-			if (k.run >= 2 && quiet > SEND_GAP_MS) {
-				k.run = 0;
-				k.heat = Math.min(1, k.heat + .5);
-				if (!this.reduced) this.ripples.push({
-					x: k.x,
-					y: k.y,
-					t: now,
-					agent: k.agent
-				});
-				this.onSend?.(k.channel, k.agent);
-			} else if (k.run > 0 && quiet > SEND_GAP_MS) k.run = 0;
-			k.score *= scoreDecay;
-			k.heat *= heatDecay;
-			k.press *= pressDecay;
-			k.vis = quiet < ACTIVE_MS$1 ? 1 : 1 - smooth$3(ACTIVE_MS$1, 7e4, quiet);
+			this.layout(dt, now);
+			if (this.keys.size === 0 && Math.abs(this.nSmooth - 6) <= .02) this.nSmooth = 6;
 		}
-		this.layout(dt, now);
 		const from = now - WINDOW_MS - 1e3;
 		while (this.recent.length && this.recent[0].t < from) this.recent.shift();
-		this.ripples = this.ripples.filter((r) => now - r.t < 1400);
-		if (this.g && this.b) {
+		if (this.ripples.length) this.ripples = this.ripples.filter((r) => now - r.t < 1400);
+		if (needsPaint && this.g && this.b) {
 			this.paint(now);
 			this.dither();
 			this.present();
+			this.dirty = this.keys.size > 0 || this.ripples.length > 0 || this.pending.length > 0 || this.theme !== this.themeTarget || Math.abs(this.nSmooth - 6) > .02;
 		}
 		this.frameMs += (performance.now() - t0 - this.frameMs) * .05;
 	}
@@ -13200,8 +13372,10 @@ function TypingVignette({ onControls }) {
 				}, offs[i]);
 			});
 		});
+		const offTheme = subscribeHostTheme(() => scene.refreshTheme(), cv);
+		let visible = !document.hidden;
 		const feedSnapshot = () => {
-			if (document.hidden) return;
+			if (!visible) return;
 			const entries = getTypingSnapshot();
 			if (!entries.length) return;
 			const now = performance.now();
@@ -13227,27 +13401,36 @@ function TypingVignette({ onControls }) {
 		const typingPulse = window.setInterval(feedSnapshot, 2600);
 		let raf = 0;
 		const loop = (t) => {
+			if (!visible) {
+				raf = 0;
+				return;
+			}
 			scene.frame(t);
 			raf = requestAnimationFrame(loop);
 		};
 		const start = () => {
-			if (!raf && !document.hidden) raf = requestAnimationFrame(loop);
+			if (!raf && visible) raf = requestAnimationFrame(loop);
 		};
 		const stop = () => {
 			if (raf) cancelAnimationFrame(raf);
 			raf = 0;
 		};
-		const onVis = () => document.hidden ? stop() : start();
-		document.addEventListener("visibilitychange", onVis);
+		const offVis = observeElementVisibility(wrap.current ?? el, (nextVisible) => {
+			visible = nextVisible;
+			if (visible) start();
+			else stop();
+		});
 		start();
 		const poll = window.setInterval(() => {
-			if (!document.hidden) {
+			if (visible) {
 				setStats(scene.stats(performance.now()));
 				setMs(scene.frameMs);
 			}
 		}, 500);
 		return () => {
 			stop();
+			offVis();
+			offTheme();
 			window.clearInterval(poll);
 			window.clearInterval(typingPulse);
 			unsubLive();
@@ -13255,7 +13438,6 @@ function TypingVignette({ onControls }) {
 			unsubAudio();
 			ro?.disconnect();
 			motion?.removeEventListener?.("change", onMotion);
-			document.removeEventListener("visibilitychange", onVis);
 			audio.dispose();
 			if (audioRef.current === audio) audioRef.current = null;
 		};
@@ -13671,15 +13853,26 @@ function SectionPlate({ stage = false }) {
 		lo,
 		hi
 	};
+	const [isVisible, setIsVisible] = React.useState(() => typeof document === "undefined" ? true : !document.hidden);
 	React.useEffect(() => {
+		return observeElementVisibility(fig.current, (next) => setIsVisible(next));
+	}, [grid, n > 0]);
+	React.useEffect(() => {
+		if (!isVisible) return;
+		if (!(playing && hi > lo || Math.abs(target - posRef.current) >= .002)) return;
 		let raf = 0;
 		let last = performance.now();
+		let lastCommit = 0;
+		const COMMIT_MS = 42;
 		const tick = (now) => {
+			raf = 0;
 			const dt = Math.min(.1, (now - last) / 1e3);
 			last = now;
 			const { target: t, playing: pl, playDir: dir, lo: a, hi: b } = live.current;
 			let p = posRef.current;
+			let stillMoving = false;
 			if (pl && b > a) {
+				stillMoving = true;
 				if (dir < 0) {
 					p = Math.min(b, p - dt * PLAY_DAYS_PER_SEC);
 					if (p <= a) {
@@ -13687,6 +13880,7 @@ function SectionPlate({ stage = false }) {
 						if (!stage) {
 							setPlaying(false);
 							setCut(a);
+							stillMoving = false;
 						} else if ((live.current.hold += dt) > LOOP_HOLD) {
 							live.current.hold = 0;
 							p = b;
@@ -13699,6 +13893,7 @@ function SectionPlate({ stage = false }) {
 						if (!stage) {
 							setPlaying(false);
 							setCut(null);
+							stillMoving = false;
 						} else if ((live.current.hold += dt) > LOOP_HOLD) {
 							live.current.hold = 0;
 							p = a;
@@ -13707,17 +13902,35 @@ function SectionPlate({ stage = false }) {
 				}
 			} else {
 				const gap = t - p;
-				p = Math.abs(gap) < .002 ? t : p + gap * (1 - Math.exp(-dt * EASE));
+				if (Math.abs(gap) < .002) {
+					p = t;
+					stillMoving = false;
+				} else {
+					p = p + gap * (1 - Math.exp(-dt * EASE));
+					stillMoving = true;
+				}
 			}
 			if (p !== posRef.current) {
 				posRef.current = p;
-				setPos(p);
+				if (!stillMoving || now - lastCommit >= COMMIT_MS) {
+					lastCommit = now;
+					setPos(p);
+				}
 			}
-			raf = requestAnimationFrame(tick);
+			if (stillMoving) raf = requestAnimationFrame(tick);
 		};
 		raf = requestAnimationFrame(tick);
-		return () => cancelAnimationFrame(raf);
-	}, []);
+		return () => {
+			if (raf) cancelAnimationFrame(raf);
+		};
+	}, [
+		playing,
+		target,
+		lo,
+		hi,
+		isVisible,
+		stage
+	]);
 	const at = Math.max(0, Math.min(n - 1, Math.round(pos)));
 	const play = () => {
 		if (playing) {
@@ -15284,19 +15497,18 @@ var ThemeEase = class {
 	el;
 	theme;
 	target;
-	at = 0;
 	constructor(el) {
 		this.el = el;
 		this.theme = readTheme(el);
 		this.target = this.theme;
 	}
+	/** Re-read computed CSS variables on host theme change (never polled inside rAF). */
+	refresh() {
+		const t = readTheme(this.el);
+		if (apart(this.theme, t) > .5 || apart(this.target, t) > .5) this.target = t;
+	}
 	/** Returns true while the palette is still moving (callers rebuild anything derived from it). */
-	step(now, dt) {
-		if (now - this.at > 150) {
-			const t = readTheme(this.el);
-			if (apart(this.theme, t) > .5 || apart(this.target, t) > .5) this.target = t;
-			this.at = now;
-		}
+	step(_now, dt) {
 		if (this.theme === this.target) return false;
 		const a = this.theme;
 		const b = this.target;
@@ -15348,19 +15560,15 @@ var FOCUS_EASE_S = .5;
 var HOVER_FADE_MS = 90;
 var HOVER_LEVELS = 64;
 /**
-* The blur steps a defocused dot snaps to (px). Each is its own offscreen layer laid on through a
-* Gaussian blur, so the steps are fine enough to read as a smooth falloff from the focal plane.
+* The blur steps a defocused dot snaps to (px). Capped to 3 steps (6 layers max) at reduced
+* offscreen scale so WKWebView stays smooth without 16 full-canvas ctx.filter blur passes/frame.
 */
 var BLUR_STEPS = [
-	.6,
-	1.1,
-	1.7,
-	2.5,
-	3.4,
-	4.6,
-	6,
-	7.6
+	1.2,
+	2.8,
+	5.2
 ];
+var BLUR_LAYER_SCALE = .35;
 /** Below this blur (px) a dot is in focus and drawn sharp on the stage itself. */
 var BLUR_FROM = .4;
 /** Past this tilt (radians) the view is "across the planes", and a saved zoom-in is let go. */
@@ -15841,15 +16049,15 @@ var PresenceScene = class {
 		let c = this.blurLayers[i];
 		if (!c) {
 			c = this.blurLayers[i] = document.createElement("canvas");
-			c.width = Math.max(1, Math.round(this.W * this.dpr * .5));
-			c.height = Math.max(1, Math.round(this.H * this.dpr * .5));
+			c.width = Math.max(1, Math.round(this.W * this.dpr * BLUR_LAYER_SCALE));
+			c.height = Math.max(1, Math.round(this.H * this.dpr * BLUR_LAYER_SCALE));
 		}
 		const g = c.getContext("2d");
 		if (!this.layerUsed[i]) {
 			this.layerUsed[i] = true;
 			g.setTransform(1, 0, 0, 1, 0, 0);
 			g.clearRect(0, 0, c.width, c.height);
-			g.setTransform(this.dpr * .5, 0, 0, this.dpr * .5, 0, 0);
+			g.setTransform(this.dpr * BLUR_LAYER_SCALE, 0, 0, this.dpr * BLUR_LAYER_SCALE, 0, 0);
 		}
 		return g;
 	}
@@ -15917,6 +16125,9 @@ var PresenceScene = class {
 	}
 	setReducedMotion(v) {
 		this.reduced = v;
+	}
+	refreshTheme() {
+		this.te.refresh();
 	}
 	/** While false (tab hidden) heartbeats still update dots but spawn no rings. */
 	setActive(v) {
@@ -16914,6 +17125,7 @@ function PresenceVignette({ onControls, publicMode = false }) {
 	const body = React.useRef(null);
 	const canvas = React.useRef(null);
 	const sceneRef = React.useRef(null);
+	const visibleRef = React.useRef(typeof document === "undefined" ? true : !document.hidden);
 	const [stats, setStats] = React.useState(PRESENCE_EMPTY);
 	const [ms, setMs] = React.useState(0);
 	const relayState = useRelayState();
@@ -16928,15 +17140,20 @@ function PresenceVignette({ onControls, publicMode = false }) {
 	const [seq, setSeq] = React.useState(false);
 	const [caption, setCaption] = React.useState(null);
 	React.useEffect(() => {
+		const sameHover = (a, b) => a === b || a !== null && b !== null && a.label === b.label && a.loose === b.loose && a.here === b.here && a.active === b.active && a.online === b.online && a.away === b.away && a.agents === b.agents && a.busy === b.busy && a.channels === b.channels && Math.abs(a.x - b.x) < 1 && Math.abs(a.y - b.y) < 1;
 		const t = setInterval(() => {
+			if (!visibleRef.current) return;
 			const sc = sceneRef.current;
-			const h = sc?.hoverInfo(performance.now()) ?? null;
-			setHover((cur) => !h && !cur ? cur : h);
-			setSeq(!!sc?.sequencing);
-			if (sc) setGrouped(sc.isGrouped);
-			const cap = sc?.seqCaption() ?? null;
+			if (!sc) return;
+			const h = sc.hoverInfo(performance.now());
+			setHover((cur) => sameHover(cur, h) ? cur : h);
+			const nextSeq = !!sc.sequencing;
+			setSeq((cur) => cur === nextSeq ? cur : nextSeq);
+			const nextGrouped = sc.isGrouped;
+			setGrouped((cur) => cur === nextGrouped ? cur : nextGrouped);
+			const cap = sc.seqCaption();
 			setCaption((cur) => cur?.card === cap?.card && cur?.clusters === cap?.clusters ? cur : cap);
-		}, 50);
+		}, 150);
 		return () => clearInterval(t);
 	}, []);
 	const title = React.useRef(null);
@@ -16944,9 +17161,11 @@ function PresenceVignette({ onControls, publicMode = false }) {
 		if (!caption?.card) return;
 		let raf = 0;
 		const tick = () => {
-			const at = sceneRef.current?.titleAt;
-			const el = title.current;
-			if (at && el) el.style.transform = `translate(${at.x.toFixed(1)}px, ${((72 + at.y) / 2).toFixed(1)}px) translate(-50%, -50%)`;
+			if (visibleRef.current) {
+				const at = sceneRef.current?.titleAt;
+				const el = title.current;
+				if (at && el) el.style.transform = `translate(${at.x.toFixed(1)}px, ${((72 + at.y) / 2).toFixed(1)}px) translate(-50%, -50%)`;
+			}
 			raf = requestAnimationFrame(tick);
 		};
 		tick();
@@ -17045,7 +17264,8 @@ function PresenceVignette({ onControls, publicMode = false }) {
 	]);
 	React.useEffect(() => {
 		const el = body.current;
-		const scene = new PresenceScene(canvas.current);
+		const cv = canvas.current;
+		const scene = new PresenceScene(cv);
 		sceneRef.current = scene;
 		if (!publicMode && artPref.get("presence-me", "0") === "1" && myKey) scene.setMe([myKey]);
 		const motion = window.matchMedia?.("(prefers-reduced-motion: reduce)");
@@ -17107,29 +17327,38 @@ function PresenceVignette({ onControls, publicMode = false }) {
 			runPresencePoll();
 		} else runPresencePoll();
 		const presenceTimer = setInterval(() => {
-			if (document.hidden) return;
+			if (!visibleRef.current) return;
 			if (isFirehoseLive() && Date.now() - getLastFirehosePresenceAt() < FIREHOSE_PRESENCE_FRESH_MS) return;
 			runPresencePoll();
 		}, PRESENCE_POLL_MS);
+		const offTheme = subscribeHostTheme(() => scene.refreshTheme(), cv);
 		let raf = 0;
 		const loop = (t) => {
+			if (!visibleRef.current) {
+				raf = 0;
+				return;
+			}
 			scene.frame(t);
 			raf = requestAnimationFrame(loop);
 		};
 		const start = () => {
 			scene.setActive(true);
-			if (!raf && !document.hidden) raf = requestAnimationFrame(loop);
+			if (!raf && visibleRef.current) raf = requestAnimationFrame(loop);
 		};
 		const stop = () => {
 			scene.setActive(false);
 			if (raf) cancelAnimationFrame(raf);
 			raf = 0;
 		};
-		const onVis = () => document.hidden ? stop() : start();
-		document.addEventListener("visibilitychange", onVis);
-		start();
+		const offVis = observeElementVisibility(stage.current ?? el, (nextVisible) => {
+			visibleRef.current = nextVisible;
+			if (nextVisible) start();
+			else stop();
+		});
+		visibleRef.current = typeof document === "undefined" ? true : !document.hidden;
+		if (visibleRef.current) start();
 		const tick = () => {
-			if (document.hidden) return;
+			if (!visibleRef.current) return;
 			setStats(scene.stats(performance.now()));
 			setMs(scene.frameMs);
 		};
@@ -17139,6 +17368,8 @@ function PresenceVignette({ onControls, publicMode = false }) {
 			pollController.abort();
 			clearInterval(presenceTimer);
 			stop();
+			offVis();
+			offTheme();
 			clearInterval(poll);
 			offN();
 			offP();
@@ -17146,7 +17377,6 @@ function PresenceVignette({ onControls, publicMode = false }) {
 			offH();
 			ro?.disconnect();
 			motion?.removeEventListener?.("change", onMotion);
-			document.removeEventListener("visibilitychange", onVis);
 			sceneRef.current = null;
 		};
 	}, []);
@@ -29106,6 +29336,7 @@ function ResonatorVignette({ observer, compact, publicMode = false, onControls }
 		let rafId = 0;
 		let engine = null;
 		let ro = null;
+		let stopVisibility = null;
 		const updateSize = (eng) => {
 			const rect = stage.getBoundingClientRect();
 			const w = Math.max(1, Math.round(rect.width || 960));
@@ -29147,12 +29378,23 @@ function ResonatorVignette({ observer, compact, publicMode = false, onControls }
 				ro = new ResizeObserver(() => updateSize(created));
 				ro.observe(stage);
 			}
+			let visible = typeof document === "undefined" ? true : !document.hidden;
 			const tick = (now) => {
-				if (cancelled) return;
+				rafId = 0;
+				if (cancelled || !visible) return;
 				created.renderFrame(now);
 				rafId = requestAnimationFrame(tick);
 			};
-			rafId = requestAnimationFrame(tick);
+			stopVisibility = observeElementVisibility(stage, (nextVisible) => {
+				visible = nextVisible;
+				if (!visible) {
+					if (rafId) {
+						cancelAnimationFrame(rafId);
+						rafId = 0;
+					}
+				} else if (!cancelled && !rafId) rafId = requestAnimationFrame(tick);
+			});
+			if (visible) rafId = requestAnimationFrame(tick);
 		}).catch((err) => {
 			if (!cancelled) {
 				audioRef.current?.setPaused(true);
@@ -29161,6 +29403,7 @@ function ResonatorVignette({ observer, compact, publicMode = false, onControls }
 		});
 		return () => {
 			cancelled = true;
+			stopVisibility?.();
 			if (rafId) cancelAnimationFrame(rafId);
 			ro?.disconnect();
 			engineRef.current = null;
