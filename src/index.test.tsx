@@ -4139,13 +4139,18 @@ describe("xyz.block.buzz-vizz", () => {
 
     // Mock Web Audio API to exercise the full audio graph lifecycle
     let oscStarts = 0;
+    let oscStops = 0;
     let bufStarts = 0;
+    let bufStops = 0;
     let panRamps = 0;
     let closed = false;
     let lastContextOpts: AudioContextOptions | undefined;
     const createdFilters: Array<{ type: string }> = [];
     const createdLoopBuffers: Float32Array[] = [];
+    let teardownGainNode: { gain: ReturnType<typeof makeParam> } | null = null;
+    let teardownGainParam: ReturnType<typeof makeParam> | null = null;
     let masterGainParam: ReturnType<typeof makeParam> | null = null;
+    const gainConnections: Array<{ gain: ReturnType<typeof makeParam>; dest: unknown }> = [];
 
     const makeParam = (init = 0) => ({
       value: init,
@@ -4176,7 +4181,13 @@ describe("xyz.block.buzz-vizz", () => {
           gain,
         };
         node.connect = vi.fn((dest: unknown) => {
+          gainConnections.push({ gain, dest });
           if (dest === this.destination) {
+            teardownGainNode = node;
+            teardownGainParam = gain;
+            const upstream = gainConnections.find((c) => c.dest === node);
+            if (upstream) masterGainParam = upstream.gain;
+          } else if (teardownGainNode && dest === teardownGainNode) {
             masterGainParam = gain;
           }
         });
@@ -4229,7 +4240,9 @@ describe("xyz.block.buzz-vizz", () => {
         start: vi.fn(() => {
           bufStarts++;
         }),
-        stop: vi.fn(),
+        stop: vi.fn(() => {
+          bufStops++;
+        }),
       });
       createOscillator = () => ({
         ...makeNode(),
@@ -4238,7 +4251,9 @@ describe("xyz.block.buzz-vizz", () => {
         start: vi.fn(() => {
           oscStarts++;
         }),
-        stop: vi.fn(),
+        stop: vi.fn(() => {
+          oscStops++;
+        }),
       });
       resume = vi.fn(() => {
         this.state = "running";
@@ -4377,6 +4392,48 @@ describe("xyz.block.buzz-vizz", () => {
       nextVisit.autoStart();
       expect(nextVisit.enabled).toBe(false);
       nextVisit.dispose();
+
+      // Click-free close teardown: once audio has faded in, dispose() must fade the
+      // untouched unity-gain teardown stage exponentially without cancelScheduledValues
+      // and wait past CoreAudio's playback hardware buffer before stopping bed + closing ctx.
+      vi.useFakeTimers();
+      try {
+        closed = false;
+        oscStops = 0;
+        bufStops = 0;
+        teardownGainNode = null;
+        teardownGainParam = null;
+        masterGainParam = null;
+        gainConnections.length = 0;
+
+        const live = new ResonatorAudioEngine();
+        live.enable({ settleMs: 0, persist: false });
+        await Promise.resolve();
+        expect(teardownGainParam).not.toBeNull();
+        expect(teardownGainParam!.value).toBe(1);
+
+        live.dispose();
+        expect(teardownGainParam!.cancelScheduledValues).not.toHaveBeenCalled();
+        expect(teardownGainParam!.setTargetAtTime).toHaveBeenCalledWith(0, 1.0, 0.022);
+        expect(teardownGainParam!.setValueAtTime).toHaveBeenCalledWith(0, 1.24);
+        expect(closed).toBe(false);
+        expect(oscStops).toBe(0);
+        expect(bufStops).toBe(0);
+
+        vi.advanceTimersByTime(200);
+        expect(closed).toBe(false);
+        expect(oscStops).toBe(0);
+
+        vi.advanceTimersByTime(90);
+        expect(oscStops).toBeGreaterThanOrEqual(5);
+        expect(bufStops).toBeGreaterThanOrEqual(3);
+        expect(closed).toBe(false);
+
+        vi.advanceTimersByTime(70);
+        expect(closed).toBe(true);
+      } finally {
+        vi.useRealTimers();
+      }
     } finally {
       window.localStorage?.removeItem("buzz-vizz:pref:resonator-muted");
       (window as unknown as { AudioContext: unknown }).AudioContext = prevAC;
@@ -6011,14 +6068,17 @@ describe("xyz.block.buzz-vizz", () => {
       expect(allWgsl).toContain("workgroupBarrier();");
       expect(allWgsl).toContain("textureStore(trailTex, vec2<i32>(x, y), val);");
       expect(allWgsl).toContain("textureSample(trailTex, trailSamp, inp.uv)");
-      expect(allWgsl).toContain("if (energy <= 0.0004 && u.lightMix <= 0.001)");
+      expect(allWgsl).toContain("let invLen = inverseSqrt(max(1e-6, r2));");
+      expect(allWgsl).toContain("if (idx < (u32(u.count) >> 2u) && u.activeAgentBridges > 0u && u.bridgePull > 0.001)");
+      expect(allWgsl).toContain("if (energy <= 0.0004)");
+      expect(allWgsl).toContain("if (u.lightMix >= 0.999)");
       expect(allWgsl).not.toContain("fn evalBezier");
 
       // Default swapchain usage must omit COPY_SRC (0x01) so CAMetalLayer keeps framebufferOnly = YES
       expect(configuredUsages).toEqual([0x10]);
-      // Hardware-filterable rgba16float trail texture created at 800x500
+      // Hardware-filterable rgba16float trail texture created at 640x400
       expect(createdTextures).toContainEqual(
-        expect.objectContaining({ format: "rgba16float", size: { width: 800, height: 500 } }),
+        expect.objectContaining({ format: "rgba16float", size: { width: 640, height: 400 } }),
       );
 
       // Toggling capture callback dynamically enables and disables COPY_SRC (0x11 -> 0x10)

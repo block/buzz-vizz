@@ -27754,11 +27754,15 @@ var RelationalTracker = class {
 					if (chTarget) addBridge(chTarget.x, chTarget.y, sig.seedX, sig.seedY, "citation", .92, chTarget.group, myGroup);
 				}
 			}
-			if (bridges.length < 2) for (const t of e.tags) {
-				if (bridges.length >= 2) break;
-				if (t[0] === "p" && t[1] && t[1] !== e.pubkey && HEX64.test(t[1])) {
-					const target = this.resolvePersonField(t[1], observer);
-					if (target) addBridge(sig.seedX, sig.seedY, target.pos[0], target.pos[1], "mention", .88, myGroup, target.group);
+			if (bridges.length < 2) {
+				let pChecked = 0;
+				for (const t of e.tags) {
+					if (bridges.length >= 2 || pChecked >= 8) break;
+					if (t[0] === "p" && t[1] && t[1] !== e.pubkey && HEX64.test(t[1])) {
+						pChecked += 1;
+						const target = this.resolvePersonField(t[1], observer);
+						if (target) addBridge(sig.seedX, sig.seedY, target.pos[0], target.pos[1], "mention", .88, myGroup, target.group);
+					}
 				}
 			}
 			if (bridges.length < 2 && sig.isAgent && ownerPk && ownerPk !== e.pubkey) {
@@ -27953,6 +27957,7 @@ function createDarkChamberIR(ctx, seconds = 2.5) {
 var ResonatorAudioEngine = class {
 	ctx = null;
 	masterGain = null;
+	teardownGain = null;
 	mediaDest = null;
 	dryBus = null;
 	wetBus = null;
@@ -27961,12 +27966,13 @@ var ResonatorAudioEngine = class {
 	whiteBuf = null;
 	pinkBuf = null;
 	brownBuf = null;
-	eventGate = new RateGate(8, 3, 1.5, 10);
-	bridgeGate = new RateGate(2.4, 2, 0, 4);
+	eventGate = new RateGate(5.5, 2, 1.2, 6);
+	bridgeGate = new RateGate(1.5, 1, 0, 3);
 	_enabled = false;
 	_paused = false;
 	_disposed = false;
 	hasFadedIn = false;
+	hasOutput = false;
 	bedOpened = false;
 	fadeTimer = null;
 	suspendTimer = null;
@@ -28024,6 +28030,7 @@ var ResonatorAudioEngine = class {
 		const ctx = new AudioContext({ latencyHint: "playback" });
 		this.ctx = ctx;
 		this.hasFadedIn = false;
+		this.hasOutput = false;
 		this.bedOpened = false;
 		ctx.onstatechange = () => this.emit();
 		this.whiteBuf = createWhiteNoiseBuffer(ctx, 2);
@@ -28037,7 +28044,7 @@ var ResonatorAudioEngine = class {
 		bedBus.gain.value = 0;
 		bedBus.gain.setValueAtTime(0, 0);
 		const convolver = ctx.createConvolver();
-		convolver.buffer = createDarkChamberIR(ctx, 2.5);
+		convolver.buffer = createDarkChamberIR(ctx, 1.4);
 		const wetReturn = ctx.createGain();
 		wetReturn.gain.value = .46;
 		const bedToWet = ctx.createGain();
@@ -28059,6 +28066,8 @@ var ResonatorAudioEngine = class {
 		const masterGain = ctx.createGain();
 		masterGain.gain.value = 0;
 		masterGain.gain.setValueAtTime(0, 0);
+		const teardownGain = ctx.createGain();
+		teardownGain.gain.value = 1;
 		dryBus.connect(comp);
 		wetBus.connect(convolver);
 		convolver.connect(wetReturn);
@@ -28069,11 +28078,13 @@ var ResonatorAudioEngine = class {
 		comp.connect(warmth);
 		warmth.connect(dcBlocker);
 		dcBlocker.connect(masterGain);
-		masterGain.connect(ctx.destination);
+		masterGain.connect(teardownGain);
+		teardownGain.connect(ctx.destination);
 		this.dryBus = dryBus;
 		this.wetBus = wetBus;
 		this.bedBus = bedBus;
 		this.masterGain = masterGain;
+		this.teardownGain = teardownGain;
 		this.bed = this.startBed(ctx, bedBus);
 	}
 	startBed(ctx, dest) {
@@ -28223,21 +28234,6 @@ var ResonatorAudioEngine = class {
 			this.suspendTimer = null;
 		}
 	}
-	/**
-	* WebKit-safe AudioParam anchor: holds the true live automation value before
-	* scheduling a new ramp so cancelScheduledValues never snaps back to an old
-	* intrinsic `.value` and clicks.
-	*/
-	anchorParam(param, now, fallbackValue) {
-		const withHold = param;
-		if (typeof withHold.cancelAndHoldAtTime === "function") {
-			withHold.cancelAndHoldAtTime(now);
-			return;
-		}
-		const cur = Number.isFinite(param.value) ? param.value : fallbackValue;
-		param.cancelScheduledValues(now);
-		param.setValueAtTime(cur, now);
-	}
 	pinSilent(ctx) {
 		if (!this.masterGain) return;
 		const now = Math.max(0, ctx.currentTime);
@@ -28280,6 +28276,7 @@ var ResonatorAudioEngine = class {
 			this.masterGain.gain.linearRampToValueAtTime(target * .14, startAt + linearSpan);
 			this.masterGain.gain.setTargetAtTime(target, startAt + linearSpan, tau);
 			this.hasFadedIn = true;
+			this.hasOutput = true;
 		};
 		if (settleMs <= 0) startRamp();
 		else this.fadeTimer = setTimeout(startRamp, settleMs);
@@ -28340,10 +28337,11 @@ var ResonatorAudioEngine = class {
 		if (opts?.persist !== false) artPref.set(RESONATOR_MUTE_PREF, "0");
 		const tau = opts?.fadeTau ?? .16;
 		const settleMs = opts?.settleMs ?? (createdFresh ? 90 : 35);
-		if (!createdFresh && this.hasFadedIn && ctx.state === "running") {
+		if (!createdFresh && (this.hasFadedIn || this.hasOutput) && ctx.state === "running") {
 			const now = ctx.currentTime;
-			this.anchorParam(this.masterGain.gain, now, 0);
 			this.masterGain.gain.setTargetAtTime(this._paused ? .15 : .86, now, tau);
+			this.hasFadedIn = true;
+			this.hasOutput = true;
 			this.emit();
 			return;
 		}
@@ -28374,17 +28372,24 @@ var ResonatorAudioEngine = class {
 		artPref.set(RESONATOR_MUTE_PREF, "1");
 		const ctx = this.ctx;
 		if (ctx && this.masterGain) {
-			const now = ctx.currentTime;
-			this.anchorParam(this.masterGain.gain, now, 0);
-			this.masterGain.gain.linearRampToValueAtTime(0, now + .16);
-			this.suspendTimer = setTimeout(() => {
-				this.suspendTimer = null;
-				if (!this._enabled && !this._disposed && ctx.state === "running") {
-					this.hasFadedIn = false;
-					this.pinSilent(ctx);
-					ctx.suspend();
-				}
-			}, 220);
+			if (this.hasOutput && ctx.state === "running") {
+				const now = ctx.currentTime;
+				this.masterGain.gain.setTargetAtTime(0, now, .022);
+				this.suspendTimer = setTimeout(() => {
+					this.suspendTimer = null;
+					if (!this._enabled && !this._disposed && ctx.state === "running") {
+						this.hasFadedIn = false;
+						this.hasOutput = false;
+						this.pinSilent(ctx);
+						ctx.suspend();
+					}
+				}, 280);
+			} else {
+				this.hasFadedIn = false;
+				this.hasOutput = false;
+				this.pinSilent(ctx);
+				if (ctx.state === "running") ctx.suspend();
+			}
 		}
 		this.emit();
 	}
@@ -28402,7 +28407,6 @@ var ResonatorAudioEngine = class {
 		const ctx = this.ctx;
 		if (ctx && this.masterGain && this._enabled && this.hasFadedIn && ctx.state === "running") {
 			const now = ctx.currentTime;
-			this.anchorParam(this.masterGain.gain, now, paused ? .86 : .15);
 			this.masterGain.gain.setTargetAtTime(paused ? .15 : .86, now, paused ? .14 : .18);
 		}
 	}
@@ -28886,20 +28890,21 @@ var ResonatorAudioEngine = class {
 		if (!ctx || this._disposed) return;
 		if (document.hidden) {
 			this.clearTimers();
-			if (this.masterGain && ctx.state === "running") {
+			if (this.hasOutput && this.masterGain && ctx.state === "running") {
 				const now = ctx.currentTime;
-				this.anchorParam(this.masterGain.gain, now, 0);
-				this.masterGain.gain.linearRampToValueAtTime(0, now + .04);
+				this.masterGain.gain.setTargetAtTime(0, now, .022);
 				this.suspendTimer = setTimeout(() => {
 					this.suspendTimer = null;
 					if (!this._disposed && document.hidden && ctx.state === "running") {
 						this.hasFadedIn = false;
+						this.hasOutput = false;
 						this.pinSilent(ctx);
 						ctx.suspend();
 					}
-				}, 65);
+				}, 280);
 			} else {
 				this.hasFadedIn = false;
+				this.hasOutput = false;
 				ctx.suspend();
 			}
 		} else if (this._enabled) {
@@ -28913,19 +28918,21 @@ var ResonatorAudioEngine = class {
 	};
 	dispose() {
 		this._disposed = true;
-		const wasAudible = this._enabled && !!this.ctx && this.ctx.state === "running" && this.hasFadedIn;
+		const hadOutput = this.hasOutput && !!this.ctx && this.ctx.state === "running";
 		this._enabled = false;
 		this.hasFadedIn = false;
+		this.hasOutput = false;
 		this.bedOpened = false;
 		this.clearUnlockHook();
 		if (typeof document !== "undefined") document.removeEventListener("visibilitychange", this.onVisibility);
 		this.clearTimers();
 		const ctx = this.ctx;
 		const bed = this.bed;
-		const masterGain = this.masterGain;
+		const teardownGain = this.teardownGain;
 		this.ctx = null;
 		this.bed = null;
 		this.masterGain = null;
+		this.teardownGain = null;
 		this.mediaDest = null;
 		this.dryBus = null;
 		this.wetBus = null;
@@ -28938,11 +28945,16 @@ var ResonatorAudioEngine = class {
 			if (bed) bed.stop();
 			if (ctx && ctx.state !== "closed") ctx.close();
 		};
-		if (wasAudible && ctx && masterGain) {
+		if (hadOutput && ctx && teardownGain) {
 			const now = ctx.currentTime;
-			this.anchorParam(masterGain.gain, now, 0);
-			masterGain.gain.linearRampToValueAtTime(0, now + .03);
-			setTimeout(finishClose, 45);
+			teardownGain.gain.setTargetAtTime(0, now, .022);
+			teardownGain.gain.setValueAtTime(0, now + .24);
+			setTimeout(() => {
+				if (bed) bed.stop();
+				setTimeout(() => {
+					if (ctx.state !== "closed") ctx.close();
+				}, 60);
+			}, 280);
 		} else finishClose();
 	}
 };
@@ -29102,21 +29114,21 @@ function useWebGpuSupport() {
 }
 // src/art-resonator-field-webgpu.ts
 var GPU_TEX_RENDER_ATTACHMENT = 16;
-var MW = 800;
-var MH = 500;
+var MW = 640;
+var MH = 400;
 var ASPECT = MW / MH;
-var MAX_CANVAS_W = 1280;
-var MAX_CANVAS_H = 820;
-var AGENT_COUNT = 12e4;
+var MAX_CANVAS_W = 1024;
+var MAX_CANVAS_H = 640;
+var AGENT_COUNT = 72e3;
 var ATTRACTOR_SLOTS = 14;
 var PULSE_SLOTS = 8;
-var BRIDGE_SLOTS = 16;
+var BRIDGE_SLOTS = 8;
 var HOTSPOT_SLOTS = 18;
 var HOTSPOT_TTL_MS = 28e3;
 var WARMUP_STEPS = 105;
-var MIN_FRAME_INTERVAL_MS = 11.5;
+var MIN_FRAME_INTERVAL_MS = 9.5;
 var MAX_IN_FLIGHT_FRAMES = 3;
-var IN_FLIGHT_RECOVERY_MS = 250;
+var IN_FLIGHT_RECOVERY_MS = 80;
 var LANE_HEX = {
 	message: "#f0f4ff",
 	artifact: "#5cc2ff",
@@ -29237,7 +29249,7 @@ fn cs_main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let invH = 1.0 / u.h;
   var a = agents[idx];
 
-  let sDist = 10.0;
+  let sDist = 8.0;
   let cA = cos(a.ang);
   let sA = sin(a.ang);
   let vF = sampleTrail(a.x + cA * sDist, a.y + sA * sDist, iw, ih);
@@ -29279,22 +29291,27 @@ fn cs_main(@builtin(global_invocation_id) gid: vec3<u32>) {
     a.ang = ra * 6.2831853;
   }
 
-  // Soft tangential orbital current around active live event hubs only
+  // Soft tangential orbital current around active live event hubs (branch-free vector steering, zero atan2)
   let uv = vec2(a.x * invW, a.y * invH);
   let aspect = u.w * invH;
   for (var k: u32 = 0u; k < u.activeAttractors; k = k + 1u) {
     let at = attractors[k];
     let d = vec2(at.x - uv.x, at.y - uv.y);
-    let dist2 = dot(d, d) + 0.045;
+    let r2 = dot(d, d);
+    let dist2 = r2 + 0.045;
     if (dist2 < 0.14) {
-      let swirlAng = atan2(d.y, d.x) + 1.38;
-      let diff = wrapAngle(swirlAng - a.ang);
-      a.ang += diff * min(0.09, (at.str * 0.0065 / dist2)) * u.dtScale;
+      // Rotate d by +1.38 rad (cos=0.18964, sin=0.98185) and steer via cross product with heading (cA, sA)
+      let invLen = inverseSqrt(max(1e-6, r2));
+      let tx = (d.x * 0.18964 - d.y * 0.98185) * invLen;
+      let ty = (d.x * 0.98185 + d.y * 0.18964) * invLen;
+      let sinDiff = cA * ty - sA * tx;
+      a.ang += sinDiff * min(0.11, (at.str * 0.0075 / dist2)) * u.dtScale;
     }
   }
 
-  // Purely tangential laminar alignment along precomputed curved relational corridors
-  if (u.activeAgentBridges > 0u && u.bridgePull > 0.001) {
+  // Purely tangential laminar alignment along precomputed curved relational corridors.
+  // Contiguous quarter-block gate keeps 75% of 32-thread Metal SIMDgroups from entering the bridge loop at all.
+  if (idx < (u32(u.count) >> 2u) && u.activeAgentBridges > 0u && u.bridgePull > 0.001) {
     for (var bIdx: u32 = 0u; bIdx < u.activeAgentBridges; bIdx = bIdx + 1u) {
       let br = bridges[bIdx];
       let roughD = vec2((uv.x - br.bound.x) * aspect, uv.y - br.bound.y);
@@ -29322,7 +29339,7 @@ fn cs_main(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
   }
 
-  let speed = 1.44 * u.dtScale;
+  let speed = 1.15 * u.dtScale;
   a.x += cos(a.ang) * speed;
   a.y += sin(a.ang) * speed;
 
@@ -29528,8 +29545,8 @@ fn toMineralInk(c: vec3<f32>) -> vec3<f32> {
   let mn = min(c.r, min(c.g, c.b));
   let sat = (mx - mn) / max(mx, 0.001);
   let norm = c / max(mx, 0.001);
-  // Chromatic signals become deep watercolor pigments; near-white silver becomes Prussian cobalt-slate
-  let chromatic = clamp(pow(norm, vec3(1.85)) * 0.68, vec3(0.04), vec3(0.76));
+  // Chromatic signals become deep watercolor pigments (norm*norm avoids 3x per-pixel pow transcendentals)
+  let chromatic = clamp(norm * norm * 0.68, vec3(0.04), vec3(0.76));
   let prussian = vec3(0.11, 0.27, 0.52);
   return mix(prussian, chromatic, smoothstep(0.08, 0.34, sat));
 }
@@ -29539,9 +29556,15 @@ fn toMineralInk(c: vec3<f32>) -> vec3<f32> {
   let raw = textureSample(trailTex, trailSamp, inp.uv).rgb;
   let energy = raw.r + raw.g + raw.b;
 
-  // Fast dark-mode void early-out skips filmic HDR/pulse/bridge math on ~65% pitch-black background pixels
-  if (energy <= 0.0004 && u.lightMix <= 0.001) {
-    return vec4(0.00043, 0.00064, 0.00107, 1.0);
+  // Fast void early-out in BOTH dark & light modes skips filmic HDR/pulse/bridge math on ~65% empty pixels
+  if (energy <= 0.0004) {
+    if (u.lightMix <= 0.001) {
+      return vec4(0.00043, 0.00064, 0.00107, 1.0);
+    }
+    if (u.lightMix >= 0.999) {
+      let paperVig0 = 1.0 - 0.032 * smoothstep(0.55, 1.40, length((inp.uv - 0.5) * 2.0));
+      return vec4(vec3(0.964, 0.960, 0.950) * paperVig0, 1.0);
+    }
   }
 
   let naturalHue = raw / max(energy, 0.001);
@@ -29551,7 +29574,7 @@ fn toMineralInk(c: vec3<f32>) -> vec3<f32> {
   // Filmic HDR filament curve: smoky delicate silver halo around razor-bright ivory cores
   let mappedE = 1.0 - exp(-energy * 0.44);
   let mappedE2 = mappedE * mappedE;
-  let aura = pow(mappedE, 1.95);
+  let aura = mappedE2;
   let core = mappedE2 * mappedE2 * mappedE;
 
   // Vein-masked spectral waves: ONLY illuminate existing threads so background space stays pure
@@ -29615,25 +29638,28 @@ fn toMineralInk(c: vec3<f32>) -> vec3<f32> {
     }
   }
 
-  let bg = vec3(0.002, 0.003, 0.005);
-  let darkRaw = bg
-    + hue * aura * 1.52
-    + vec3(1.0, 0.985, 0.95) * core * 1.05
-    + pulseGlow;
-  let vig = 1.0 - 0.26 * smoothstep(0.60, 1.40, length((inp.uv - 0.5) * 2.0));
-  let darkOut = aces(darkRaw * vig);
-
-  if (u.lightMix <= 0.001) {
-    return vec4(darkOut, 1.0);
+  let uvDist = length((inp.uv - 0.5) * 2.0);
+  var darkOut = vec3(0.0);
+  if (u.lightMix < 0.999) {
+    let bg = vec3(0.002, 0.003, 0.005);
+    let darkRaw = bg
+      + hue * aura * 1.52
+      + vec3(1.0, 0.985, 0.95) * core * 1.05
+      + pulseGlow;
+    let vig = 1.0 - 0.26 * smoothstep(0.60, 1.40, uvDist);
+    darkOut = aces(darkRaw * vig);
+    if (u.lightMix <= 0.001) {
+      return vec4(darkOut, 1.0);
+    }
   }
 
   // Archival sumi-ink & mineral pigment on warm gallery alabaster paper
   let paperBg = vec3(0.964, 0.960, 0.950);
-  let paperVig = 1.0 - 0.032 * smoothstep(0.55, 1.40, length((inp.uv - 0.5) * 2.0));
+  let paperVig = 1.0 - 0.032 * smoothstep(0.55, 1.40, uvDist);
   let ground = paperBg * paperVig;
 
-  let inkWash = pow(mappedE, 1.74);
-  let inkSpine = pow(mappedE, 3.4);
+  let inkWash = mappedE2;
+  let inkSpine = mappedE2 * mappedE2;
   let warmBias = clamp(naturalHue.r - naturalHue.b, 0.0, 1.0);
   let baseInk = mix(vec3(0.085, 0.102, 0.138), vec3(0.18, 0.13, 0.085), warmBias * 0.40);
 
@@ -29647,6 +29673,9 @@ fn toMineralInk(c: vec3<f32>) -> vec3<f32> {
   );
   let lightOut = mix(ground, veinInk, inkAlpha);
 
+  if (u.lightMix >= 0.999) {
+    return vec4(lightOut, 1.0);
+  }
   return vec4(mix(darkOut, lightOut, u.lightMix), 1.0);
 }
 `;
@@ -29704,8 +29733,8 @@ var ResonatorFieldEngine = class ResonatorFieldEngine {
 	hotspots = [];
 	attUpload = /* @__PURE__ */ new Float32Array(56);
 	pulseUpload = /* @__PURE__ */ new Float32Array(64);
-	agentBridgeUpload = /* @__PURE__ */ new Float32Array(384);
-	visualBridgeUpload = /* @__PURE__ */ new Float32Array(384);
+	agentBridgeUpload = /* @__PURE__ */ new Float32Array(192);
+	visualBridgeUpload = /* @__PURE__ */ new Float32Array(192);
 	uniRaw = /* @__PURE__ */ new ArrayBuffer(64);
 	uniF32 = new Float32Array(this.uniRaw);
 	uniU32 = new Uint32Array(this.uniRaw);
@@ -29815,11 +29844,11 @@ var ResonatorFieldEngine = class ResonatorFieldEngine {
 			usage: 136
 		});
 		this.agentBridgeBuf = device.createBuffer({
-			size: 1536,
+			size: 768,
 			usage: 136
 		});
 		this.visualBridgeBuf = device.createBuffer({
-			size: 1536,
+			size: 768,
 			usage: 136
 		});
 		this.bgA_A = device.createBindGroup({
@@ -30989,6 +31018,7 @@ function ResonatorVignette({ observer, compact, publicMode = false, onControls }
 		timestamps: [],
 		tsHead: 0,
 		lastPresenceResolveAt: 0,
+		lastTypingResolveAt: 0,
 		latestLabel: "Listening to the live stream…",
 		latestDetailLabel: void 0,
 		latestLane: "message",
@@ -31002,6 +31032,7 @@ function ResonatorVignette({ observer, compact, publicMode = false, onControls }
 	const vuFillRefs = React.useRef({});
 	const rateNumRef = React.useRef(null);
 	const rateUnitRef = React.useRef(null);
+	const flushHudRef = React.useRef(null);
 	React.useEffect(() => {
 		const canvas = canvasRef.current;
 		const stage = stageRef.current;
@@ -31059,6 +31090,7 @@ function ResonatorVignette({ observer, compact, publicMode = false, onControls }
 				rafId = 0;
 				if (cancelled || !visible) return;
 				created.renderFrame(now);
+				flushHudRef.current?.(now);
 				if (!created.isSettledWhilePaused()) rafId = requestAnimationFrame(tick);
 			};
 			const scheduleRender = () => {
@@ -31165,6 +31197,7 @@ function ResonatorVignette({ observer, compact, publicMode = false, onControls }
 			const now = Date.now();
 			let heroInjected = 0;
 			let ambientInjected = 0;
+			let resolvedNonAmbient = 0;
 			for (const e of batch) {
 				if ((e.kind === 20001 || e.kind === 20003) && now - st.lastPresenceResolveAt < 140) {
 					if (!pausedRef.current) {
@@ -31175,6 +31208,18 @@ function ResonatorVignette({ observer, compact, publicMode = false, onControls }
 					continue;
 				}
 				if (e.kind === 20001 || e.kind === 20003) st.lastPresenceResolveAt = now;
+				else if (e.kind === 20002 && now - st.lastTypingResolveAt < 140) {
+					if (!pausedRef.current) {
+						st.lastHitAt.typing = now;
+						st.timestamps.push(now);
+						st.vuLevel.typing = Math.min(1, st.vuLevel.typing + .1);
+					}
+					continue;
+				} else if (e.kind === 20002) st.lastTypingResolveAt = now;
+				else if (resolvedNonAmbient >= 12) {
+					if (!pausedRef.current) st.timestamps.push(now);
+					continue;
+				} else resolvedNonAmbient += 1;
 				const sig = tracker ? tracker.resolve(e, observer, Math.random, now) : null;
 				if (!sig) continue;
 				const rec = {
@@ -31270,10 +31315,14 @@ function ResonatorVignette({ observer, compact, publicMode = false, onControls }
 		let lastWavePoints = "";
 		let lastRateNum = "\0";
 		let lastRateUnit = "\0";
+		let lastFlushRafMs = -1e400;
+		let lastRatePaintMs = 0;
 		const lastVuTransform = {};
 		const lastVuLit = {};
-		const flush = () => {
+		const flush = (rafNowMs) => {
 			if (pausedRef.current) return;
+			if (rafNowMs !== void 0 && rafNowMs - lastFlushRafMs < 125) return;
+			if (rafNowMs !== void 0) lastFlushRafMs = rafNowMs;
 			const st = statsRef.current;
 			const now = Date.now();
 			const cutoff = now - 1e4;
@@ -31326,24 +31375,29 @@ function ResonatorVignette({ observer, compact, publicMode = false, onControls }
 				st.latestDirty = false;
 				st.latestPaintedAt = now;
 			}
-			if (rateNumRef.current) {
-				const nextNum = ratePerSec >= 10 ? ratePerSec.toFixed(0) : ratePerSec > 0 ? ratePerSec.toFixed(1) : "";
-				if (nextNum !== lastRateNum) {
-					lastRateNum = nextNum;
-					rateNumRef.current.textContent = nextNum;
+			if (now - lastRatePaintMs >= 250) {
+				lastRatePaintMs = now;
+				if (rateNumRef.current) {
+					const nextNum = ratePerSec >= 10 ? ratePerSec.toFixed(0) : ratePerSec > 0 ? ratePerSec.toFixed(1) : "";
+					if (nextNum !== lastRateNum) {
+						lastRateNum = nextNum;
+						rateNumRef.current.textContent = nextNum;
+					}
 				}
-			}
-			if (rateUnitRef.current) {
-				const nextUnit = ratePerSec > 0 ? "Nostr events per second" : "quiet";
-				if (nextUnit !== lastRateUnit) {
-					lastRateUnit = nextUnit;
-					rateUnitRef.current.textContent = nextUnit;
+				if (rateUnitRef.current) {
+					const nextUnit = ratePerSec > 0 ? "Nostr events per second" : "quiet";
+					if (nextUnit !== lastRateUnit) {
+						lastRateUnit = nextUnit;
+						rateUnitRef.current.textContent = nextUnit;
+					}
 				}
 			}
 		};
+		flushHudRef.current = flush;
 		flush();
-		const timer = window.setInterval(flush, 125);
-		return () => window.clearInterval(timer);
+		return () => {
+			if (flushHudRef.current === flush) flushHudRef.current = null;
+		};
 	}, []);
 	React.useEffect(() => {
 		const st = statsRef.current;

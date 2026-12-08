@@ -203,6 +203,7 @@ interface BedNodes {
 export class ResonatorAudioEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
+  private teardownGain: GainNode | null = null;
   private mediaDest: MediaStreamAudioDestinationNode | null = null;
   private dryBus: GainNode | null = null;
   private wetBus: GainNode | null = null;
@@ -213,13 +214,14 @@ export class ResonatorAudioEngine {
   private pinkBuf: AudioBuffer | null = null;
   private brownBuf: AudioBuffer | null = null;
 
-  private eventGate = new RateGate(8, 3, 1.5, 10);
-  private bridgeGate = new RateGate(2.4, 2, 0, 4);
+  private eventGate = new RateGate(5.5, 2, 1.2, 6);
+  private bridgeGate = new RateGate(1.5, 1, 0, 3);
 
   private _enabled = false;
   private _paused = false;
   private _disposed = false;
   private hasFadedIn = false;
+  private hasOutput = false;
   private bedOpened = false;
   private fadeTimer: ReturnType<typeof setTimeout> | null = null;
   private suspendTimer: ReturnType<typeof setTimeout> | null = null;
@@ -301,6 +303,7 @@ export class ResonatorAudioEngine {
     const ctx = new AudioContext({ latencyHint: "playback" });
     this.ctx = ctx;
     this.hasFadedIn = false;
+    this.hasOutput = false;
     this.bedOpened = false;
     ctx.onstatechange = () => this.emit();
 
@@ -321,7 +324,7 @@ export class ResonatorAudioEngine {
     bedBus.gain.setValueAtTime(0, 0);
 
     const convolver = ctx.createConvolver();
-    convolver.buffer = createDarkChamberIR(ctx, 2.5);
+    convolver.buffer = createDarkChamberIR(ctx, 1.4);
 
     const wetReturn = ctx.createGain();
     wetReturn.gain.value = 0.46;
@@ -353,6 +356,12 @@ export class ResonatorAudioEngine {
     masterGain.gain.value = 0;
     masterGain.gain.setValueAtTime(0, 0);
 
+    // Dedicated unity-gain teardown stage untouched by normal mute/pause/fade-in
+    // automation, so dispose() can always fade cleanly from exact 1.0 -> 0.0
+    // even mid-ramp without ever fighting pending masterGain events.
+    const teardownGain = ctx.createGain();
+    teardownGain.gain.value = 1;
+
     dryBus.connect(comp);
     wetBus.connect(convolver);
     convolver.connect(wetReturn);
@@ -364,12 +373,14 @@ export class ResonatorAudioEngine {
     comp.connect(warmth);
     warmth.connect(dcBlocker);
     dcBlocker.connect(masterGain);
-    masterGain.connect(ctx.destination);
+    masterGain.connect(teardownGain);
+    teardownGain.connect(ctx.destination);
 
     this.dryBus = dryBus;
     this.wetBus = wetBus;
     this.bedBus = bedBus;
     this.masterGain = masterGain;
+    this.teardownGain = teardownGain;
 
     this.bed = this.startBed(ctx, bedBus);
   }
@@ -567,22 +578,6 @@ export class ResonatorAudioEngine {
     }
   }
 
-  /**
-   * WebKit-safe AudioParam anchor: holds the true live automation value before
-   * scheduling a new ramp so cancelScheduledValues never snaps back to an old
-   * intrinsic `.value` and clicks.
-   */
-  private anchorParam(param: AudioParam, now: number, fallbackValue: number): void {
-    const withHold = param as AudioParam & { cancelAndHoldAtTime?: (t: number) => AudioParam };
-    if (typeof withHold.cancelAndHoldAtTime === "function") {
-      withHold.cancelAndHoldAtTime(now);
-      return;
-    }
-    const cur = Number.isFinite(param.value) ? param.value : fallbackValue;
-    param.cancelScheduledValues(now);
-    param.setValueAtTime(cur, now);
-  }
-
   private pinSilent(ctx: AudioContext): void {
     if (!this.masterGain) return;
     const now = Math.max(0, ctx.currentTime);
@@ -632,6 +627,7 @@ export class ResonatorAudioEngine {
       this.masterGain.gain.linearRampToValueAtTime(target * 0.14, startAt + linearSpan);
       this.masterGain.gain.setTargetAtTime(target, startAt + linearSpan, tau);
       this.hasFadedIn = true;
+      this.hasOutput = true;
     };
 
     if (settleMs <= 0) {
@@ -705,10 +701,12 @@ export class ResonatorAudioEngine {
 
     // If audio is already running and audible (e.g. unmuting mid-fade-out before
     // suspend fired), smoothly reverse the fade from its current gain.
-    if (!createdFresh && this.hasFadedIn && ctx.state === "running") {
+    // Using setTargetAtTime directly avoids cancelScheduledValues snapping to intrinsic 0 in WebKit.
+    if (!createdFresh && (this.hasFadedIn || this.hasOutput) && ctx.state === "running") {
       const now = ctx.currentTime;
-      this.anchorParam(this.masterGain.gain, now, 0);
       this.masterGain.gain.setTargetAtTime(this._paused ? 0.15 : 0.86, now, tau);
+      this.hasFadedIn = true;
+      this.hasOutput = true;
       this.emit();
       return;
     }
@@ -745,17 +743,29 @@ export class ResonatorAudioEngine {
     artPref.set(RESONATOR_MUTE_PREF, "1");
     const ctx = this.ctx;
     if (ctx && this.masterGain) {
-      const now = ctx.currentTime;
-      this.anchorParam(this.masterGain.gain, now, 0);
-      this.masterGain.gain.linearRampToValueAtTime(0, now + 0.16);
-      this.suspendTimer = setTimeout(() => {
-        this.suspendTimer = null;
-        if (!this._enabled && !this._disposed && ctx.state === "running") {
-          this.hasFadedIn = false;
-          this.pinSilent(ctx);
+      if (this.hasOutput && ctx.state === "running") {
+        // Exponential decay via setTargetAtTime starts seamlessly from WebKit's live
+        // computed gain without cancelScheduledValues snapping back to intrinsic 0,
+        // and leaves no future setValueAtTime(0) that could ambush a rapid unmute.
+        const now = ctx.currentTime;
+        this.masterGain.gain.setTargetAtTime(0, now, 0.022);
+        this.suspendTimer = setTimeout(() => {
+          this.suspendTimer = null;
+          if (!this._enabled && !this._disposed && ctx.state === "running") {
+            this.hasFadedIn = false;
+            this.hasOutput = false;
+            this.pinSilent(ctx);
+            void ctx.suspend();
+          }
+        }, 280);
+      } else {
+        this.hasFadedIn = false;
+        this.hasOutput = false;
+        this.pinSilent(ctx);
+        if (ctx.state === "running") {
           void ctx.suspend();
         }
-      }, 220);
+      }
     }
     this.emit();
   }
@@ -775,7 +785,6 @@ export class ResonatorAudioEngine {
     const ctx = this.ctx;
     if (ctx && this.masterGain && this._enabled && this.hasFadedIn && ctx.state === "running") {
       const now = ctx.currentTime;
-      this.anchorParam(this.masterGain.gain, now, paused ? 0.86 : 0.15);
       this.masterGain.gain.setTargetAtTime(paused ? 0.15 : 0.86, now, paused ? 0.14 : 0.18);
     }
   }
@@ -1353,20 +1362,21 @@ export class ResonatorAudioEngine {
     if (!ctx || this._disposed) return;
     if (document.hidden) {
       this.clearTimers();
-      if (this.masterGain && ctx.state === "running") {
+      if (this.hasOutput && this.masterGain && ctx.state === "running") {
         const now = ctx.currentTime;
-        this.anchorParam(this.masterGain.gain, now, 0);
-        this.masterGain.gain.linearRampToValueAtTime(0, now + 0.04);
+        this.masterGain.gain.setTargetAtTime(0, now, 0.022);
         this.suspendTimer = setTimeout(() => {
           this.suspendTimer = null;
           if (!this._disposed && document.hidden && ctx.state === "running") {
             this.hasFadedIn = false;
+            this.hasOutput = false;
             this.pinSilent(ctx);
             void ctx.suspend();
           }
-        }, 65);
+        }, 280);
       } else {
         this.hasFadedIn = false;
+        this.hasOutput = false;
         void ctx.suspend();
       }
     } else if (this._enabled) {
@@ -1384,9 +1394,10 @@ export class ResonatorAudioEngine {
 
   dispose(): void {
     this._disposed = true;
-    const wasAudible = this._enabled && !!this.ctx && this.ctx.state === "running" && this.hasFadedIn;
+    const hadOutput = this.hasOutput && !!this.ctx && this.ctx.state === "running";
     this._enabled = false;
     this.hasFadedIn = false;
+    this.hasOutput = false;
     this.bedOpened = false;
     this.clearUnlockHook();
     if (typeof document !== "undefined") {
@@ -1396,10 +1407,11 @@ export class ResonatorAudioEngine {
 
     const ctx = this.ctx;
     const bed = this.bed;
-    const masterGain = this.masterGain;
+    const teardownGain = this.teardownGain;
     this.ctx = null;
     this.bed = null;
     this.masterGain = null;
+    this.teardownGain = null;
     this.mediaDest = null;
     this.dryBus = null;
     this.wetBus = null;
@@ -1416,11 +1428,22 @@ export class ResonatorAudioEngine {
       }
     };
 
-    if (wasAudible && ctx && masterGain) {
+    if (hadOutput && ctx && teardownGain) {
+      // Fade the untouched unity-gain teardown stage exponentially to -95 dBFS by 240ms
+      // (zero cancelScheduledValues snap and immune to pending masterGain ramps),
+      // then wait past CoreAudio's playback hardware buffer (~45ms) before stopping
+      // bed sources and closing the AudioContext so teardown is completely click-free.
       const now = ctx.currentTime;
-      this.anchorParam(masterGain.gain, now, 0);
-      masterGain.gain.linearRampToValueAtTime(0, now + 0.03);
-      setTimeout(finishClose, 45);
+      teardownGain.gain.setTargetAtTime(0, now, 0.022);
+      teardownGain.gain.setValueAtTime(0, now + 0.24);
+      setTimeout(() => {
+        if (bed) bed.stop();
+        setTimeout(() => {
+          if (ctx.state !== "closed") {
+            void ctx.close();
+          }
+        }, 60);
+      }, 280);
     } else {
       finishClose();
     }

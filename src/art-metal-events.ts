@@ -631,11 +631,13 @@ export class RelationalTracker {
         }
       }
 
-      // (c) Direct @mentions / delegations (`p` tags excluding self)
+      // (c) Direct @mentions / delegations (`p` tags excluding self, capped at 8 scans per event)
       if (bridges.length < 2) {
+        let pChecked = 0;
         for (const t of e.tags) {
-          if (bridges.length >= 2) break;
+          if (bridges.length >= 2 || pChecked >= 8) break;
           if (t[0] === "p" && t[1] && t[1] !== e.pubkey && HEX64.test(t[1])) {
+            pChecked += 1;
             const target = this.resolvePersonField(t[1], observer);
             if (target) {
               addBridge(sig.seedX, sig.seedY, target.pos[0], target.pos[1], "mention", 0.88, myGroup, target.group);

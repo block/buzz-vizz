@@ -30,24 +30,24 @@ const GPU_TEX_TEXTURE_BINDING = 0x04;
 const GPU_TEX_STORAGE_BINDING = 0x08;
 const GPU_TEX_RENDER_ATTACHMENT = 0x10;
 
-const MW = 800;
-const MH = 500;
+const MW = 640;
+const MH = 400;
 const ASPECT = MW / MH;
-const MAX_CANVAS_W = 1280;
-const MAX_CANVAS_H = 820;
-const AGENT_COUNT = 120_000;
+const MAX_CANVAS_W = 1024;
+const MAX_CANVAS_H = 640;
+const AGENT_COUNT = 72_000;
 const ATTRACTOR_SLOTS = 14; // 0..11 Hero hubs, 12..13 heavily damped ambient breath
 const PULSE_SLOTS = 8;      // Vein-masked spectral ripples traveling along filaments
-const BRIDGE_SLOTS = 16;    // Curved relational chemotaxis bridges (replies, mentions, citations, handoffs)
+const BRIDGE_SLOTS = 8;     // Curved relational chemotaxis bridges (replies, mentions, citations, handoffs)
 const HOTSPOT_SLOTS = 18;   // CPU-side spatial hotspots for soft hover tooltips
 const HOTSPOT_TTL_MS = 28_000;
 const WARMUP_STEPS = 105;   // Opens straight into the mature luminous web
 // Pace continuous rendering to ~60 Hz (halves GPU work on 120 Hz ProMotion displays without
-// dropping jittery 60 Hz frames) and cap GPU frames in flight at 3 (matching CAMetalLayer's
-// triple-buffered drawable pool so WKWebView IPC latency on onSubmittedWorkDone() never stalls).
-const MIN_FRAME_INTERVAL_MS = 11.5;
+// dropping jittery 60 Hz recovery beats) and cap GPU frames in flight at 3 (matching CAMetalLayer's
+// triple-buffered drawable pool with fast 80 ms recovery if WKWebView IPC callbacks coalesce).
+const MIN_FRAME_INTERVAL_MS = 9.5;
 const MAX_IN_FLIGHT_FRAMES = 3;
-const IN_FLIGHT_RECOVERY_MS = 250;
+const IN_FLIGHT_RECOVERY_MS = 80;
 
 const LANE_HEX: Record<SignalLane, string> = {
   message: "#f0f4ff",
@@ -188,7 +188,7 @@ fn cs_main(@builtin(global_invocation_id) gid: vec3<u32>) {
   let invH = 1.0 / u.h;
   var a = agents[idx];
 
-  let sDist = 10.0;
+  let sDist = 8.0;
   let cA = cos(a.ang);
   let sA = sin(a.ang);
   let vF = sampleTrail(a.x + cA * sDist, a.y + sA * sDist, iw, ih);
@@ -230,22 +230,27 @@ fn cs_main(@builtin(global_invocation_id) gid: vec3<u32>) {
     a.ang = ra * 6.2831853;
   }
 
-  // Soft tangential orbital current around active live event hubs only
+  // Soft tangential orbital current around active live event hubs (branch-free vector steering, zero atan2)
   let uv = vec2(a.x * invW, a.y * invH);
   let aspect = u.w * invH;
   for (var k: u32 = 0u; k < u.activeAttractors; k = k + 1u) {
     let at = attractors[k];
     let d = vec2(at.x - uv.x, at.y - uv.y);
-    let dist2 = dot(d, d) + 0.045;
+    let r2 = dot(d, d);
+    let dist2 = r2 + 0.045;
     if (dist2 < 0.14) {
-      let swirlAng = atan2(d.y, d.x) + 1.38;
-      let diff = wrapAngle(swirlAng - a.ang);
-      a.ang += diff * min(0.09, (at.str * 0.0065 / dist2)) * u.dtScale;
+      // Rotate d by +1.38 rad (cos=0.18964, sin=0.98185) and steer via cross product with heading (cA, sA)
+      let invLen = inverseSqrt(max(1e-6, r2));
+      let tx = (d.x * 0.18964 - d.y * 0.98185) * invLen;
+      let ty = (d.x * 0.98185 + d.y * 0.18964) * invLen;
+      let sinDiff = cA * ty - sA * tx;
+      a.ang += sinDiff * min(0.11, (at.str * 0.0075 / dist2)) * u.dtScale;
     }
   }
 
-  // Purely tangential laminar alignment along precomputed curved relational corridors
-  if (u.activeAgentBridges > 0u && u.bridgePull > 0.001) {
+  // Purely tangential laminar alignment along precomputed curved relational corridors.
+  // Contiguous quarter-block gate keeps 75% of 32-thread Metal SIMDgroups from entering the bridge loop at all.
+  if (idx < (u32(u.count) >> 2u) && u.activeAgentBridges > 0u && u.bridgePull > 0.001) {
     for (var bIdx: u32 = 0u; bIdx < u.activeAgentBridges; bIdx = bIdx + 1u) {
       let br = bridges[bIdx];
       let roughD = vec2((uv.x - br.bound.x) * aspect, uv.y - br.bound.y);
@@ -273,7 +278,7 @@ fn cs_main(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
   }
 
-  let speed = 1.44 * u.dtScale;
+  let speed = 1.15 * u.dtScale;
   a.x += cos(a.ang) * speed;
   a.y += sin(a.ang) * speed;
 
@@ -481,8 +486,8 @@ fn toMineralInk(c: vec3<f32>) -> vec3<f32> {
   let mn = min(c.r, min(c.g, c.b));
   let sat = (mx - mn) / max(mx, 0.001);
   let norm = c / max(mx, 0.001);
-  // Chromatic signals become deep watercolor pigments; near-white silver becomes Prussian cobalt-slate
-  let chromatic = clamp(pow(norm, vec3(1.85)) * 0.68, vec3(0.04), vec3(0.76));
+  // Chromatic signals become deep watercolor pigments (norm*norm avoids 3x per-pixel pow transcendentals)
+  let chromatic = clamp(norm * norm * 0.68, vec3(0.04), vec3(0.76));
   let prussian = vec3(0.11, 0.27, 0.52);
   return mix(prussian, chromatic, smoothstep(0.08, 0.34, sat));
 }
@@ -492,9 +497,15 @@ fn toMineralInk(c: vec3<f32>) -> vec3<f32> {
   let raw = textureSample(trailTex, trailSamp, inp.uv).rgb;
   let energy = raw.r + raw.g + raw.b;
 
-  // Fast dark-mode void early-out skips filmic HDR/pulse/bridge math on ~65% pitch-black background pixels
-  if (energy <= 0.0004 && u.lightMix <= 0.001) {
-    return vec4(0.00043, 0.00064, 0.00107, 1.0);
+  // Fast void early-out in BOTH dark & light modes skips filmic HDR/pulse/bridge math on ~65% empty pixels
+  if (energy <= 0.0004) {
+    if (u.lightMix <= 0.001) {
+      return vec4(0.00043, 0.00064, 0.00107, 1.0);
+    }
+    if (u.lightMix >= 0.999) {
+      let paperVig0 = 1.0 - 0.032 * smoothstep(0.55, 1.40, length((inp.uv - 0.5) * 2.0));
+      return vec4(vec3(0.964, 0.960, 0.950) * paperVig0, 1.0);
+    }
   }
 
   let naturalHue = raw / max(energy, 0.001);
@@ -504,7 +515,7 @@ fn toMineralInk(c: vec3<f32>) -> vec3<f32> {
   // Filmic HDR filament curve: smoky delicate silver halo around razor-bright ivory cores
   let mappedE = 1.0 - exp(-energy * 0.44);
   let mappedE2 = mappedE * mappedE;
-  let aura = pow(mappedE, 1.95);
+  let aura = mappedE2;
   let core = mappedE2 * mappedE2 * mappedE;
 
   // Vein-masked spectral waves: ONLY illuminate existing threads so background space stays pure
@@ -568,25 +579,28 @@ fn toMineralInk(c: vec3<f32>) -> vec3<f32> {
     }
   }
 
-  let bg = vec3(0.002, 0.003, 0.005);
-  let darkRaw = bg
-    + hue * aura * 1.52
-    + vec3(1.0, 0.985, 0.95) * core * 1.05
-    + pulseGlow;
-  let vig = 1.0 - 0.26 * smoothstep(0.60, 1.40, length((inp.uv - 0.5) * 2.0));
-  let darkOut = aces(darkRaw * vig);
-
-  if (u.lightMix <= 0.001) {
-    return vec4(darkOut, 1.0);
+  let uvDist = length((inp.uv - 0.5) * 2.0);
+  var darkOut = vec3(0.0);
+  if (u.lightMix < 0.999) {
+    let bg = vec3(0.002, 0.003, 0.005);
+    let darkRaw = bg
+      + hue * aura * 1.52
+      + vec3(1.0, 0.985, 0.95) * core * 1.05
+      + pulseGlow;
+    let vig = 1.0 - 0.26 * smoothstep(0.60, 1.40, uvDist);
+    darkOut = aces(darkRaw * vig);
+    if (u.lightMix <= 0.001) {
+      return vec4(darkOut, 1.0);
+    }
   }
 
   // Archival sumi-ink & mineral pigment on warm gallery alabaster paper
   let paperBg = vec3(0.964, 0.960, 0.950);
-  let paperVig = 1.0 - 0.032 * smoothstep(0.55, 1.40, length((inp.uv - 0.5) * 2.0));
+  let paperVig = 1.0 - 0.032 * smoothstep(0.55, 1.40, uvDist);
   let ground = paperBg * paperVig;
 
-  let inkWash = pow(mappedE, 1.74);
-  let inkSpine = pow(mappedE, 3.4);
+  let inkWash = mappedE2;
+  let inkSpine = mappedE2 * mappedE2;
   let warmBias = clamp(naturalHue.r - naturalHue.b, 0.0, 1.0);
   let baseInk = mix(vec3(0.085, 0.102, 0.138), vec3(0.18, 0.13, 0.085), warmBias * 0.40);
 
@@ -600,6 +614,9 @@ fn toMineralInk(c: vec3<f32>) -> vec3<f32> {
   );
   let lightOut = mix(ground, veinInk, inkAlpha);
 
+  if (u.lightMix >= 0.999) {
+    return vec4(lightOut, 1.0);
+  }
   return vec4(mix(darkOut, lightOut, u.lightMix), 1.0);
 }
 `;

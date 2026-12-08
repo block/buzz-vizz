@@ -203,6 +203,7 @@ export function ResonatorVignette({ observer, compact, publicMode = false, onCon
     timestamps: [] as number[],
     tsHead: 0,
     lastPresenceResolveAt: 0,
+    lastTypingResolveAt: 0,
     latestLabel: "Listening to the live stream…",
     latestDetailLabel: undefined as string | undefined,
     latestLane: "message" as SignalLane,
@@ -218,6 +219,7 @@ export function ResonatorVignette({ observer, compact, publicMode = false, onCon
   const vuFillRefs = React.useRef<Record<string, HTMLDivElement | null>>({});
   const rateNumRef = React.useRef<HTMLSpanElement>(null);
   const rateUnitRef = React.useRef<HTMLSpanElement>(null);
+  const flushHudRef = React.useRef<((nowMs?: number) => void) | null>(null);
 
   // Mount single Apple Metal WebGPU Resonator engine
   React.useEffect(() => {
@@ -280,6 +282,8 @@ export function ResonatorVignette({ observer, compact, publicMode = false, onCon
           rafId = 0;
           if (cancelled || !visible) return;
           created.renderFrame(now);
+          // Vsync-aligned 8 Hz HUD update so DOM/SVG telemetry commits in the same frame as WebGPU.
+          flushHudRef.current?.(now);
           // When paused and theme cross-dissolve is settled, stop 60 FPS GPU submissions until
           // resize, theme change, or resume explicitly requests another frame.
           if (!created.isSettledWhilePaused()) {
@@ -408,11 +412,12 @@ export function ResonatorVignette({ observer, compact, publicMode = false, onCon
       const now = Date.now();
       let heroInjected = 0;
       let ambientInjected = 0;
+      let resolvedNonAmbient = 0;
 
       for (const e of batch) {
-        // Fast-path high-frequency ambient presence heartbeats (kinds 20001/20003) that are
-        // already rate-limited downstream: count them for exact event/s & VU telemetry without
-        // paying RelationalTracker.resolve() + channel centroid + object allocation overhead.
+        // Fast-path high-frequency ambient presence (20001/20003) & typing (20002) heartbeats
+        // that are already rate-limited downstream: count them for exact event/s & VU telemetry
+        // without paying RelationalTracker.resolve() + channel centroid + object allocation overhead.
         if ((e.kind === 20001 || e.kind === 20003) && now - st.lastPresenceResolveAt < 140) {
           if (!pausedRef.current) {
             st.lastHitAt.pulse = now;
@@ -423,6 +428,24 @@ export function ResonatorVignette({ observer, compact, publicMode = false, onCon
         }
         if (e.kind === 20001 || e.kind === 20003) {
           st.lastPresenceResolveAt = now;
+        } else if (e.kind === 20002 && now - st.lastTypingResolveAt < 140) {
+          if (!pausedRef.current) {
+            st.lastHitAt.typing = now;
+            st.timestamps.push(now);
+            st.vuLevel.typing = Math.min(1, st.vuLevel.typing + 0.1);
+          }
+          continue;
+        } else if (e.kind === 20002) {
+          st.lastTypingResolveAt = now;
+        } else if (resolvedNonAmbient >= 12) {
+          // Cap full per-event relational resolution during massive bursts so a 200-event batch
+          // cannot stall the main thread, while keeping the events/s rate counter 100% exact.
+          if (!pausedRef.current) {
+            st.timestamps.push(now);
+          }
+          continue;
+        } else {
+          resolvedNonAmbient += 1;
         }
 
         const sig = tracker ? tracker.resolve(e, observer, Math.random, now) : null;
@@ -538,16 +561,20 @@ export function ResonatorVignette({ observer, compact, publicMode = false, onCon
     return unsubscribe;
   }, [observer]);
 
-  // Lightweight 8 Hz direct DOM-ref HUD refresh (zero React re-renders; frozen while interpreting)
+  // Lightweight vsync-aligned 8 Hz direct DOM-ref HUD refresh (driven by rAF; zero React re-renders)
   React.useEffect(() => {
     let lastWavePoints = "";
     let lastRateNum = "\0";
     let lastRateUnit = "\0";
+    let lastFlushRafMs = -Infinity;
+    let lastRatePaintMs = 0;
     const lastVuTransform: Record<string, string> = {};
     const lastVuLit: Record<string, boolean> = {};
 
-    const flush = () => {
+    const flush = (rafNowMs?: number) => {
       if (pausedRef.current) return;
+      if (rafNowMs !== undefined && rafNowMs - lastFlushRafMs < 125) return;
+      if (rafNowMs !== undefined) lastFlushRafMs = rafNowMs;
       const st = statsRef.current;
       const now = Date.now();
       const cutoff = now - 10_000;
@@ -612,30 +639,35 @@ export function ResonatorVignette({ observer, compact, publicMode = false, onCon
         st.latestPaintedAt = now;
       }
 
-      if (rateNumRef.current) {
-        const nextNum =
-          ratePerSec >= 10
-            ? ratePerSec.toFixed(0)
-            : ratePerSec > 0
-              ? ratePerSec.toFixed(1)
-              : "";
-        if (nextNum !== lastRateNum) {
-          lastRateNum = nextNum;
-          rateNumRef.current.textContent = nextNum;
+      if (now - lastRatePaintMs >= 250) {
+        lastRatePaintMs = now;
+        if (rateNumRef.current) {
+          const nextNum =
+            ratePerSec >= 10
+              ? ratePerSec.toFixed(0)
+              : ratePerSec > 0
+                ? ratePerSec.toFixed(1)
+                : "";
+          if (nextNum !== lastRateNum) {
+            lastRateNum = nextNum;
+            rateNumRef.current.textContent = nextNum;
+          }
         }
-      }
-      if (rateUnitRef.current) {
-        const nextUnit = ratePerSec > 0 ? "Nostr events per second" : "quiet";
-        if (nextUnit !== lastRateUnit) {
-          lastRateUnit = nextUnit;
-          rateUnitRef.current.textContent = nextUnit;
+        if (rateUnitRef.current) {
+          const nextUnit = ratePerSec > 0 ? "Nostr events per second" : "quiet";
+          if (nextUnit !== lastRateUnit) {
+            lastRateUnit = nextUnit;
+            rateUnitRef.current.textContent = nextUnit;
+          }
         }
       }
     };
 
+    flushHudRef.current = flush;
     flush();
-    const timer = window.setInterval(flush, 125);
-    return () => window.clearInterval(timer);
+    return () => {
+      if (flushHudRef.current === flush) flushHudRef.current = null;
+    };
   }, []);
 
   // Immediately flip live ticker between redacted & open-channel detail when Anonymous mode toggles
