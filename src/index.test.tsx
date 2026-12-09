@@ -6808,6 +6808,58 @@ describe("xyz.block.buzz-vizz", () => {
       expect(inspector).toBeTruthy();
       expect(inspector!.querySelector("svg.bv-mult-detail-svg")).toBeTruthy();
 
+      // Signature entrance animation: Replay button triggers 24h sweep + shared clipPath
+      const replayBtn = screen.getByRole("button", { name: "Replay entrance animation" });
+      fireEvent.click(replayBtn);
+      expect(view.container.querySelector(".bv-mult-root")?.getAttribute("data-sweeping")).toBe("true");
+      expect(view.container.querySelector('clipPath[id$="-cor-sweep"]')).toBeTruthy();
+
+      // Export popover exposes Poster (PNG), Poster (SVG), and Record Reel (MP4)
+      fireEvent.click(screen.getByRole("button", { name: "Export" }));
+      expect(screen.getByRole("menuitem", { name: /Poster \(PNG\)/i })).toBeTruthy();
+      expect(screen.getByRole("menuitem", { name: /Poster \(SVG\)/i })).toBeTruthy();
+      expect(screen.getByRole("menuitem", { name: /Record Reel \(MP4\)/i })).toBeTruthy();
+
+      // Pure vector Poster SVG + 16:9 Reel scene geometry + 24h clock sweep helpers
+      const { coronagraphCellRenderer, formatClock24h, sweepWedgePath } = await import("./art-multiples-renderers");
+      const { buildPosterSvgString, computeExportScene } = await import("./art-multiples-export");
+      expect(coronagraphCellRenderer.entrance.label).toBe("24h clock sweep");
+      expect(formatClock24h(0)).toBe("00:00");
+      expect(formatClock24h(0.5)).toBe("12:00");
+      expect(formatClock24h(1)).toBe("24:00");
+      expect(sweepWedgePath(0, 0, 100, 0)).toBe("");
+      expect(sweepWedgePath(0, 0, 100, 0.25)).toContain("A100.00 100.00 0 0 1");
+
+      const posterSvg = buildPosterSvgString({
+        dataset: sliced14,
+        renderer: coronagraphCellRenderer,
+        layout: "calendar",
+        calCols: 2,
+        isLight: false,
+      });
+      expect(posterSvg).toContain("<svg xmlns=\"http://www.w3.org/2000/svg\"");
+      expect(posterSvg).toContain("CORONAGRAPH");
+      expect(posterSvg).toContain("bvm-exp-cor-hatch");
+
+      const reelScene = computeExportScene({
+        dataset: sliced14,
+        renderer: coronagraphCellRenderer,
+        layout: "grid",
+        calCols: 1,
+        mode: "reel",
+        width: 1280,
+        height: 720,
+      });
+      expect(reelScene.width).toBe(1280);
+      expect(reelScene.height).toBe(720);
+      expect(reelScene.cells).toHaveLength(14);
+      for (const c of reelScene.cells) {
+        expect(c.x).toBeGreaterThanOrEqual(0);
+        expect(c.y).toBeGreaterThanOrEqual(0);
+        expect(c.x + c.size).toBeLessThanOrEqual(1280);
+        expect(c.y + c.size).toBeLessThanOrEqual(720);
+      }
+
       view.unmount();
     } finally {
       window.localStorage?.removeItem("buzz-vizz:pref:multiples-range");

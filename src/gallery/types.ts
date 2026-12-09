@@ -55,6 +55,8 @@ export type VizDefinition<Id extends string = string> = {
   readonly Component: (props: VizComponentProps) => ReactElement;
   /** True when this visualization synthesizes audio and renders the unified bottom-right StageMuteControl. */
   readonly hasAudio?: boolean;
+  /** True when this visualization provides its own tailored Export/Poster/Reel controls instead of the generic live Record button. */
+  readonly hasCustomExport?: boolean;
 };
 
 /** Identity helper that preserves literal types while enforcing VizDefinition. */

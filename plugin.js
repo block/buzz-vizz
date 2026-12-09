@@ -11065,6 +11065,50 @@ var MULTIPLES_CSS = `
   background: var(--affordance-row-hover, var(--bg-hover));
   outline: none;
 }
+.buzz-vizz .bv-mult-range-opt:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+.buzz-vizz .bv-mult-range-opt:disabled:hover {
+  background: transparent;
+}
+.buzz-vizz .bv-mult-export-menu {
+  left: auto;
+  right: 0;
+  min-width: 248px;
+}
+.buzz-vizz .bv-mult-replay-btn {
+  min-width: 26px;
+  padding-left: 6px;
+  padding-right: 6px;
+  font-size: 13px;
+  line-height: 1;
+}
+.buzz-vizz .bv-mult-replay-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.buzz-vizz .bv-mult-reel-busy {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+  color: var(--text-standard, var(--text));
+  border-color: color-mix(in srgb, #e5484d 45%, var(--border-standard, var(--border)));
+}
+.buzz-vizz .bv-mult-reel-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #e5484d;
+  animation: bv-mult-pulse 1.1s ease-in-out infinite;
+}
+@keyframes bv-mult-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.38; transform: scale(0.82); }
+}
 .buzz-vizz .bv-mult-range-opt.on {
   font-weight: 600;
 }
@@ -11419,6 +11463,88 @@ var MULTIPLES_CSS = `
   height: 92%;
   overflow: visible;
   pointer-events: none;
+}
+.buzz-vizz .bv-mult-sweep-hand {
+  stroke: var(--ink);
+  stroke-opacity: 0.58;
+  stroke-width: 1px;
+  transform: rotate(var(--mult-sweep-deg, 0deg));
+  will-change: transform;
+}
+.buzz-vizz .bv-mult-sweep-pill {
+  position: absolute;
+  right: 16px;
+  bottom: 14px;
+  z-index: 18;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--paper) 94%, transparent);
+  border: 1px solid var(--faint);
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 10.5px;
+  letter-spacing: 0.06em;
+  color: var(--ink);
+  pointer-events: none;
+}
+.buzz-vizz .bv-mult-sweep-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--ink);
+  opacity: 0.72;
+}
+.buzz-vizz .bv-mult-export-toast {
+  position: absolute;
+  right: 16px;
+  bottom: 14px;
+  z-index: 24;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 11px;
+  border-radius: var(--radius-row, 10px);
+  background: var(--surface-popover, var(--paper));
+  border: 1px solid var(--border-standard, var(--faint));
+  box-shadow: var(--shadow-panel, 0 10px 28px rgba(0, 0, 0, 0.28));
+  font-family: var(--font-sans, var(--sans));
+  font-size: 12px;
+  color: var(--text-standard, var(--ink));
+}
+.buzz-vizz .bv-mult-export-toast.is-err {
+  border-color: color-mix(in srgb, #e5484d 50%, var(--border-standard, var(--faint)));
+}
+.buzz-vizz .bv-mult-export-toast-act {
+  all: unset;
+  cursor: pointer;
+  padding: 2px 7px;
+  border-radius: 5px;
+  border: 1px solid var(--border-standard, var(--faint));
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-standard, var(--ink));
+}
+.buzz-vizz .bv-mult-export-toast-act:hover {
+  background: var(--affordance-row-hover, color-mix(in srgb, var(--ink) 8%, transparent));
+}
+.buzz-vizz .bv-mult-export-toast-close {
+  all: unset;
+  cursor: pointer;
+  width: 18px;
+  height: 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 4px;
+  font-size: 14px;
+  line-height: 1;
+  color: var(--text-metadata, var(--soft));
+}
+.buzz-vizz .bv-mult-export-toast-close:hover {
+  color: var(--text-standard, var(--ink));
 }
 
 /* Slide-in Day Inspector */
@@ -33511,54 +33637,33 @@ function buildMinimalCalendarMonths(days) {
 	}
 	return out;
 }
-// src/art-multiples-inspector.tsx
-function fmtSignedPct(delta, baseline) {
-	if (baseline <= 0) return "—";
-	const pct = Math.round((delta - baseline) / baseline * 100);
-	if (pct === 0) return "0%";
-	return `${pct > 0 ? "+" : ""}${pct}%`;
-}
-function MultiplesInspector({ day, dataset, renderer, scaleMode, defsId, onSelectIndex, onClose }) {
-	const prevWeekDay = day.prevWeekIdx != null ? dataset.days[day.prevWeekIdx] ?? null : null;
-	const hasPrev = day.index > 0;
-	const hasNext = day.index < dataset.days.length - 1;
-	const agentShare = day.totalCount > 0 ? Math.round(day.agentCount / day.totalCount * 100) : 0;
-	const humanShare = day.totalCount > 0 ? 100 - agentShare : 0;
-	return /* @__PURE__ */ React.createElement("aside", {
-		className: "bv-mult-inspector",
-		"aria-label": `Day details for ${formatFullDay(day.start)}`
-	}, /* @__PURE__ */ React.createElement("header", { className: "bv-mult-insp-head" }, /* @__PURE__ */ React.createElement("div", { className: "bv-mult-insp-title-wrap" }, /* @__PURE__ */ React.createElement("div", { className: "bv-mult-insp-date" }, /* @__PURE__ */ React.createElement("span", null, formatFullDay(day.start)), day.isToday && /* @__PURE__ */ React.createElement("span", { className: "bv-mult-live-pill" }, "Today")), /* @__PURE__ */ React.createElement("div", { className: "bv-mult-insp-sub" }, renderer.title, " · ", scaleMode === "shared" ? "shared scale" : "per-day scale")), /* @__PURE__ */ React.createElement("div", { className: "bv-mult-insp-actions" }, /* @__PURE__ */ React.createElement("button", {
-		type: "button",
-		className: "bv-mult-icon-btn",
-		disabled: !hasPrev,
-		onClick: () => hasPrev && onSelectIndex(day.index - 1),
-		title: "Previous day (←)",
-		"aria-label": "Previous day"
-	}, "←"), /* @__PURE__ */ React.createElement("button", {
-		type: "button",
-		className: "bv-mult-icon-btn",
-		disabled: !hasNext,
-		onClick: () => hasNext && onSelectIndex(day.index + 1),
-		title: "Next day (→)",
-		"aria-label": "Next day"
-	}, "→"), /* @__PURE__ */ React.createElement("button", {
-		type: "button",
-		className: "bv-mult-icon-btn",
-		onClick: onClose,
-		title: "Close inspector (Esc)",
-		"aria-label": "Close day inspector"
-	}, "×"))), renderer.renderDetail && /* @__PURE__ */ React.createElement("div", { className: "bv-mult-insp-graphic" }, renderer.renderDetail({
-		day,
-		dataset,
-		scaleMode,
-		prevWeekDay,
-		defsId
-	}), prevWeekDay && /* @__PURE__ */ React.createElement("div", { className: "bv-mult-insp-dashed-note" }, "Dashed outline: ", formatShortDate(prevWeekDay.start), " (", prevWeekDay.totalCount.toLocaleString(), " msgs)")), /* @__PURE__ */ React.createElement("div", { className: "bv-mult-insp-metrics" }, /* @__PURE__ */ React.createElement("div", { className: "bv-mult-metric-row bv-mult-metric-head" }, /* @__PURE__ */ React.createElement("span", null, "Series"), /* @__PURE__ */ React.createElement("span", null, "Messages"), /* @__PURE__ */ React.createElement("span", null, "Share"), /* @__PURE__ */ React.createElement("span", null, "Authors")), /* @__PURE__ */ React.createElement("div", { className: "bv-mult-metric-row bv-mult-metric-total" }, /* @__PURE__ */ React.createElement("span", null, "Total"), /* @__PURE__ */ React.createElement("span", null, day.totalCount.toLocaleString()), /* @__PURE__ */ React.createElement("span", null, "100%"), /* @__PURE__ */ React.createElement("span", null, (day.distinctAgents + day.distinctHumans).toLocaleString())), /* @__PURE__ */ React.createElement("div", { className: "bv-mult-metric-row" }, /* @__PURE__ */ React.createElement("span", null, "Agents"), /* @__PURE__ */ React.createElement("span", null, day.agentCount.toLocaleString()), /* @__PURE__ */ React.createElement("span", null, agentShare, "%"), /* @__PURE__ */ React.createElement("span", null, day.distinctAgents.toLocaleString())), /* @__PURE__ */ React.createElement("div", { className: "bv-mult-metric-row" }, /* @__PURE__ */ React.createElement("span", null, "People"), /* @__PURE__ */ React.createElement("span", null, day.humanCount.toLocaleString()), /* @__PURE__ */ React.createElement("span", null, humanShare, "%"), /* @__PURE__ */ React.createElement("span", null, day.distinctHumans.toLocaleString()))), /* @__PURE__ */ React.createElement("dl", { className: "bv-mult-insp-facts" }, /* @__PURE__ */ React.createElement("div", { className: "bv-mult-fact" }, /* @__PURE__ */ React.createElement("dt", null, "Busiest 15m"), /* @__PURE__ */ React.createElement("dd", null, day.busiestSlotRaw > 0 ? `${formatSlotClock(day.busiestSlot)} · ${day.busiestSlotRaw.toLocaleString()} msgs` : "—")), /* @__PURE__ */ React.createElement("div", { className: "bv-mult-fact" }, /* @__PURE__ */ React.createElement("dt", null, "Vs week earlier"), /* @__PURE__ */ React.createElement("dd", null, prevWeekDay ? `${fmtSignedPct(day.totalCount, prevWeekDay.totalCount)} (${prevWeekDay.totalCount.toLocaleString()})` : "No prior week"))), day.notables.length > 0 && /* @__PURE__ */ React.createElement("div", { className: "bv-mult-insp-notes" }, /* @__PURE__ */ React.createElement("div", { className: "bv-mult-insp-notes-head" }, "◆ Notable"), /* @__PURE__ */ React.createElement("ul", null, day.notables.map((n) => /* @__PURE__ */ React.createElement("li", { key: n.tag }, n.text)))), /* @__PURE__ */ React.createElement("div", { className: "bv-mult-insp-kbd" }, "←/→ step day · Shift+←/→ step week · Esc close"));
-}
 // src/art-multiples-renderers.tsx
+function getMultiplesExportPalette(isLight) {
+	if (isLight) return {
+		isLight: true,
+		paper: "#ffffff",
+		ink: "#111111",
+		soft: "#555555",
+		gridLine: "rgba(17, 17, 17, 0.10)",
+		markFill: "rgba(17, 17, 17, 0.085)",
+		hatchStroke: "#111111",
+		hatchOpacity: .55
+	};
+	return {
+		isLight: false,
+		paper: "#080808",
+		ink: "#f5f5f5",
+		soft: "#9a9a9a",
+		gridLine: "rgba(245, 245, 245, 0.095)",
+		markFill: "rgba(245, 245, 245, 0.12)",
+		hatchStroke: "#f5f5f5",
+		hatchOpacity: .58
+	};
+}
 var CELL_BORE = 18;
 var CELL_WALL = 100;
-var CELL_VIEW = 118 / 1.1;
+var CELL_RADIUS = 118;
+var CELL_VIEW = CELL_RADIUS / 1.1;
 var DETAIL_BORE = 36;
 var DETAIL_WALL = 104;
 var DETAIL_MAX_R = 140;
@@ -33583,17 +33688,62 @@ var DETAIL_HOURS = [
 		label: "6 pm"
 	}
 ];
+/** Format 0..1 progress as a 24-hour clock string ("00:00" .. "24:00"). */
+function formatClock24h(progress) {
+	const totalMins = Math.round(Math.max(0, Math.min(1, progress)) * 24 * 60);
+	const h = Math.floor(totalMins / 60);
+	const m = totalMins % 60;
+	return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
+}
+/** Clockwise SVG pie wedge path starting at 12 o'clock (-90°) for a 0..1 sweep. */
+function sweepWedgePath(cx, cy, radius, progress) {
+	if (progress <= 5e-4) return "";
+	if (progress >= .9995) return circlePath(cx, cy, radius);
+	const angle = -Math.PI / 2 + progress * Math.PI * 2;
+	const x0 = cx;
+	const y0 = cy - radius;
+	const x1 = cx + Math.cos(angle) * radius;
+	const y1 = cy + Math.sin(angle) * radius;
+	const largeArc = progress > .5 ? 1 : 0;
+	return `M${cx.toFixed(2)} ${cy.toFixed(2)} L${x0.toFixed(2)} ${y0.toFixed(2)} A${radius.toFixed(2)} ${radius.toFixed(2)} 0 ${largeArc} 1 ${x1.toFixed(2)} ${y1.toFixed(2)} Z`;
+}
+/** Trace a 96-slot closed polar ring onto a Canvas2D path. */
+function tracePolarRing(ctx, cx, cy, radiusAt) {
+	for (let q = 0; q < 96; q++) {
+		const a = slotAngle(q);
+		const r = radiusAt(q);
+		const px = cx + Math.cos(a) * r;
+		const py = cy + Math.sin(a) * r;
+		if (q === 0) ctx.moveTo(px, py);
+		else ctx.lineTo(px, py);
+	}
+	ctx.closePath();
+}
+/** Smoothly sample a circular 96-slot array at any fractional progress 0..1. */
+function sampleCircularSlot(slots, progress) {
+	const pos = (progress % 1 + 1) % 1 * 96;
+	const i0 = Math.floor(pos) % 96;
+	const i1 = (i0 + 1) % 96;
+	const t = pos - Math.floor(pos);
+	return slots[i0] * (1 - t) + slots[i1] * t;
+}
 /**
 * Pluggable cell renderer registry.
-* To add another calendar cell visualization (e.g., hourly sparkbars, agent/human balance strip,
-* 5m ridgeline), define a `DayCellRenderer` and append it here.
+* Every renderer MUST define an `entrance` choreography alongside its cell, canvas, and SVG export hooks.
 */
 var MULTIPLES_RENDERERS = [{
 	id: "coronagraph",
 	title: "Coronagraph",
 	subtitle: "24h polar ring · midnight at 12 o'clock",
 	legendSummary: "Hatched = agents · Shaded = people · ◆ notable day",
-	renderDefs(defsId) {
+	entrance: {
+		label: "24h clock sweep",
+		liveDurationMs: 2600,
+		reelDurationMs: 7200,
+		formatReadout: formatClock24h
+	},
+	renderDefs(defsId, sweepProgress) {
+		const wedgeD = sweepWedgePath(0, 0, CELL_RADIUS * 1.12, sweepProgress);
 		return /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("pattern", {
 			id: `${defsId}-cor-cell-hatch`,
 			width: 7,
@@ -33620,6 +33770,14 @@ var MULTIPLES_RENDERERS = [{
 			x2: 0,
 			y2: 5.5,
 			style: { strokeWidth: .9 }
+		})), /* @__PURE__ */ React.createElement("clipPath", {
+			id: `${defsId}-cor-sweep`,
+			clipPathUnits: "userSpaceOnUse"
+		}, wedgeD ? /* @__PURE__ */ React.createElement("path", { d: wedgeD }) : /* @__PURE__ */ React.createElement("rect", {
+			x: 0,
+			y: 0,
+			width: 0,
+			height: 0
 		})));
 	},
 	renderKey(defsId) {
@@ -33661,17 +33819,13 @@ var MULTIPLES_RENDERERS = [{
 			"aria-hidden": true
 		}, "·"), /* @__PURE__ */ React.createElement("span", { className: "bv-mult-key-note" }, "24h ring (00:00 top, clockwise)"));
 	},
-	renderCell({ day, dataset, scaleMode, defsId }) {
+	renderCell({ day, dataset, scaleMode, defsId, isSweeping = false }) {
 		const ceiling = scaleMode === "per-day" ? day.peakSlotCount : dataset.globalScale;
 		const wall = (c) => CELL_BORE + reach(c, ceiling) * CELL_WALL;
 		const outer = ringPath(0, 0, (q) => wall(day.smoothedTotal[q]));
 		const inner = ringPath(0, 0, (q) => wall(day.smoothedAgent[q]));
 		const clipId = `${defsId}-cor-c-${day.index}`;
-		return /* @__PURE__ */ React.createElement("svg", {
-			className: "bv-mult-cell-svg",
-			viewBox: `-107.27272727272727 -107.27272727272727 ${2 * CELL_VIEW} ${2 * CELL_VIEW}`,
-			"aria-hidden": true
-		}, /* @__PURE__ */ React.createElement("clipPath", { id: clipId }, /* @__PURE__ */ React.createElement("path", {
+		const dataLayers = /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("clipPath", { id: clipId }, /* @__PURE__ */ React.createElement("path", {
 			clipRule: "evenodd",
 			d: inner + circlePath(0, 0, CELL_BORE)
 		})), /* @__PURE__ */ React.createElement("path", {
@@ -33686,11 +33840,23 @@ var MULTIPLES_RENDERERS = [{
 			style: { fill: `url(#${defsId}-cor-cell-hatch)` },
 			clipPath: `url(#${clipId})`
 		}), /* @__PURE__ */ React.createElement("path", {
-			className: "s-2 corona-ns",
-			d: circlePath(0, 0, CELL_BORE)
-		}), /* @__PURE__ */ React.createElement("path", {
 			className: "s-1 corona-ns",
 			d: outer
+		}));
+		return /* @__PURE__ */ React.createElement("svg", {
+			className: "bv-mult-cell-svg",
+			viewBox: `-107.27272727272727 -107.27272727272727 ${2 * CELL_VIEW} ${2 * CELL_VIEW}`,
+			"aria-hidden": true
+		}, /* @__PURE__ */ React.createElement("path", {
+			className: "s-2 corona-ns",
+			d: circlePath(0, 0, CELL_BORE)
+		}), isSweeping ? /* @__PURE__ */ React.createElement("g", { clipPath: `url(#${defsId}-cor-sweep)` }, dataLayers) : dataLayers, isSweeping && /* @__PURE__ */ React.createElement("line", {
+			className: "bv-mult-sweep-hand corona-ns",
+			x1: 0,
+			y1: -18,
+			x2: 0,
+			y2: -110.91999999999999,
+			style: { transformOrigin: "0px 0px" }
 		}));
 	},
 	renderDetail({ day, dataset, scaleMode, prevWeekDay, defsId }) {
@@ -33771,10 +33937,809 @@ var MULTIPLES_RENDERERS = [{
 			cy: py,
 			r: 3.2
 		}));
+	},
+	drawCanvasCell({ ctx, x, y, size, day, dataset, scaleMode, progress, palette, hatchPattern, handAlpha = 1 }) {
+		const cx = x + size * .5;
+		const cy = y + size * .5;
+		const unit = size * .92 / (2 * CELL_VIEW);
+		const boreR = CELL_BORE * unit;
+		const maxR = CELL_RADIUS * unit;
+		const ceiling = scaleMode === "per-day" ? day.peakSlotCount : dataset.globalScale;
+		const wallR = (c) => (CELL_BORE + reach(c, ceiling) * CELL_WALL) * unit;
+		const strokeScale = Math.max(.65, Math.min(2.1, size / 120));
+		ctx.save();
+		ctx.beginPath();
+		ctx.arc(cx, cy, boreR, 0, Math.PI * 2);
+		ctx.strokeStyle = palette.ink;
+		ctx.globalAlpha = .68;
+		ctx.lineWidth = .72 * strokeScale;
+		ctx.stroke();
+		ctx.restore();
+		const p = Math.max(0, Math.min(1, progress));
+		if (p > .001) {
+			ctx.save();
+			if (p < .999) {
+				const endAngle = -Math.PI / 2 + p * Math.PI * 2;
+				ctx.beginPath();
+				ctx.moveTo(cx, cy);
+				ctx.arc(cx, cy, maxR * 1.15, -Math.PI / 2, endAngle, false);
+				ctx.closePath();
+				ctx.clip();
+			}
+			ctx.beginPath();
+			tracePolarRing(ctx, cx, cy, (q) => wallR(day.smoothedTotal[q]));
+			tracePolarRing(ctx, cx, cy, (q) => wallR(day.smoothedAgent[q]));
+			ctx.fillStyle = palette.markFill;
+			ctx.fill("evenodd");
+			if (hatchPattern) {
+				ctx.save();
+				ctx.beginPath();
+				tracePolarRing(ctx, cx, cy, (q) => wallR(day.smoothedAgent[q]));
+				ctx.moveTo(cx + boreR, cy);
+				ctx.arc(cx, cy, boreR, 0, Math.PI * 2, true);
+				ctx.clip("evenodd");
+				ctx.fillStyle = hatchPattern;
+				ctx.fillRect(cx - maxR, cy - maxR, maxR * 2, maxR * 2);
+				ctx.restore();
+			}
+			ctx.beginPath();
+			tracePolarRing(ctx, cx, cy, (q) => wallR(day.smoothedTotal[q]));
+			ctx.strokeStyle = palette.ink;
+			ctx.lineWidth = 1.05 * strokeScale;
+			ctx.lineJoin = "round";
+			ctx.stroke();
+			ctx.restore();
+		}
+		if (p > .001 && p < .999 && handAlpha > .01) {
+			const a = -Math.PI / 2 + p * Math.PI * 2;
+			const cosA = Math.cos(a);
+			const sinA = Math.sin(a);
+			const activeR = wallR(sampleCircularSlot(day.smoothedTotal, p));
+			ctx.save();
+			ctx.beginPath();
+			ctx.moveTo(cx + cosA * boreR, cy + sinA * boreR);
+			ctx.lineTo(cx + cosA * (maxR * .92), cy + sinA * (maxR * .92));
+			ctx.strokeStyle = palette.ink;
+			ctx.globalAlpha = .22 * handAlpha;
+			ctx.lineWidth = .7 * strokeScale;
+			ctx.stroke();
+			ctx.beginPath();
+			ctx.moveTo(cx + cosA * boreR, cy + sinA * boreR);
+			ctx.lineTo(cx + cosA * activeR, cy + sinA * activeR);
+			ctx.globalAlpha = .65 * handAlpha;
+			ctx.lineWidth = .95 * strokeScale;
+			ctx.stroke();
+			ctx.beginPath();
+			ctx.arc(cx + cosA * activeR, cy + sinA * activeR, Math.max(1.2, 1.75 * strokeScale), 0, Math.PI * 2);
+			ctx.fillStyle = palette.ink;
+			ctx.globalAlpha = .92 * handAlpha;
+			ctx.fill();
+			ctx.restore();
+		}
+	},
+	renderSvgExportDefs(defsId, palette) {
+		return `<pattern id="${defsId}-cor-hatch" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(-45)"><line x1="0" y1="0" x2="0" y2="7" stroke="${palette.hatchStroke}" stroke-opacity="${palette.hatchOpacity}" stroke-width="1.25" /></pattern>`;
+	},
+	renderSvgExportCell({ x, y, size, day, dataset, scaleMode, defsId, palette }) {
+		const scale = (size - size * .04 * 2) / (2 * CELL_VIEW);
+		const cx = x + size * .5;
+		const cy = y + size * .5;
+		const ceiling = scaleMode === "per-day" ? day.peakSlotCount : dataset.globalScale;
+		const wall = (c) => CELL_BORE + reach(c, ceiling) * CELL_WALL;
+		const outer = ringPath(0, 0, (q) => wall(day.smoothedTotal[q]));
+		const inner = ringPath(0, 0, (q) => wall(day.smoothedAgent[q]));
+		const bore = circlePath(0, 0, CELL_BORE);
+		const clipId = `${defsId}-exp-c-${day.index}`;
+		const strokeOuter = (1.15 / scale).toFixed(2);
+		const strokeBore = (.75 / scale).toFixed(2);
+		return `<g transform="translate(${cx.toFixed(2)} ${cy.toFixed(2)}) scale(${scale.toFixed(5)})"><clipPath id="${clipId}"><path clip-rule="evenodd" d="${inner}${bore}"/></clipPath><path fill="${palette.markFill}" fill-rule="evenodd" d="${outer}${inner}"/><rect x="-118" y="-118" width="236" height="236" fill="url(#${defsId}-cor-hatch)" clip-path="url(#${clipId})"/><path fill="none" stroke="${palette.ink}" stroke-opacity="0.72" stroke-width="${strokeBore}" d="${bore}"/><path fill="none" stroke="${palette.ink}" stroke-width="${strokeOuter}" stroke-linejoin="round" d="${outer}"/></g>`;
 	}
 }];
 function getMultiplesRenderer(id) {
 	return MULTIPLES_RENDERERS.find((r) => r.id === id) ?? MULTIPLES_RENDERERS[0];
+}
+// src/art-multiples-export.ts
+var DOW_LABELS$1 = [
+	"M",
+	"T",
+	"W",
+	"T",
+	"F",
+	"S",
+	"S"
+];
+function escapeXml(text) {
+	return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+function buildMultiplesExportFilename(rendererId, dataset, ext) {
+	const slug = rendererId.toLowerCase().replace(/[^a-z0-9-]+/g, "-") || "multiples";
+	const first = dataset.days[0]?.dayKey;
+	const last = dataset.days[dataset.days.length - 1]?.dayKey;
+	return `buzz-small-multiples-${slug}-${first && last ? first === last ? first : `${first}-to-${last}` : "export"}.${ext}`;
+}
+function buildDateSpanLabel(dataset) {
+	if (dataset.days.length === 0) return "";
+	const first = dataset.days[0].start;
+	const last = dataset.days[dataset.days.length - 1].start;
+	const a = formatShortDate(first);
+	const b = formatShortDate(last);
+	const yr = (/* @__PURE__ */ new Date(last * 1e3)).getFullYear();
+	return a === b ? `${a}, ${yr}` : `${a} – ${b}, ${yr}`;
+}
+/** Pick visually balanced columns for a Grid poster (auto height) or 16:9 Reel (fixed height). */
+function chooseGridColumns(count, innerW, innerH) {
+	if (count <= 1) return 1;
+	if (innerH != null) {
+		let bestCols = 1;
+		let bestSize = 0;
+		for (let cols = 1; cols <= count; cols++) {
+			const rows = Math.ceil(count / cols);
+			const size = Math.min(innerW / cols, innerH / rows);
+			if (size > bestSize) {
+				bestSize = size;
+				bestCols = cols;
+			}
+		}
+		return bestCols;
+	}
+	if (count <= 7) return count;
+	if (count <= 14) return 7;
+	if (count <= 24) return 6;
+	if (count <= 35) return 7;
+	if (count <= 64) return 8;
+	if (count <= 100) return 10;
+	return 14;
+}
+/**
+* Compute exact poster / reel geometry for all days, optional calendar headers,
+* and colophon footer in either Grid or Calendar mode.
+*/
+function computeExportScene(opts) {
+	const { dataset, renderer, layout, calCols, mode, width } = opts;
+	const scale = width / 1280;
+	const marginX = Math.round((mode === "reel" ? 44 : 76) * scale);
+	const marginTop = Math.round((mode === "reel" ? 34 : 68) * scale);
+	const footerH = Math.round((mode === "reel" ? 44 : 64) * scale);
+	const marginBottom = Math.round((mode === "reel" ? 20 : 44) * scale);
+	const innerW = width - marginX * 2;
+	const fixedH = mode === "reel" ? opts.height ?? 720 : null;
+	const availH = fixedH != null ? fixedH - marginTop - footerH - marginBottom : null;
+	const span = buildDateSpanLabel(dataset);
+	const titleLeft = `${renderer.title.toUpperCase()}  ·  SMALL MULTIPLES`;
+	const metaRight = [
+		span.toUpperCase(),
+		`${dataset.days.length} ${dataset.days.length === 1 ? "DAY" : "DAYS"}`,
+		`${dataset.totalMessages.toLocaleString()} MESSAGES`
+	].filter(Boolean).join("  ·  ");
+	const cells = [];
+	const monthHeaders = [];
+	if (layout === "grid") {
+		const n = dataset.days.length;
+		const cols = chooseGridColumns(n, innerW, availH);
+		const rows = Math.max(1, Math.ceil(n / cols));
+		const cellSize = availH != null ? Math.min(innerW / cols, availH / rows) : innerW / cols;
+		const gridW = cols * cellSize;
+		const gridH = rows * cellSize;
+		const originX = marginX + (innerW - gridW) * .5;
+		const originY = availH != null ? marginTop + (availH - gridH) * .5 : marginTop;
+		for (let i = 0; i < n; i++) {
+			const col = i % cols;
+			const row = Math.floor(i / cols);
+			cells.push({
+				day: dataset.days[i],
+				x: originX + col * cellSize,
+				y: originY + row * cellSize,
+				size: cellSize
+			});
+		}
+		const totalH = fixedH ?? Math.round(originY + gridH + footerH + marginBottom);
+		const footerY = totalH - marginBottom - Math.round(footerH * .35);
+		return {
+			width,
+			height: totalH,
+			layout,
+			effectiveCols: cols,
+			cellSize,
+			gridBounds: {
+				x: originX,
+				y: originY,
+				width: gridW,
+				height: gridH,
+				cols,
+				rows
+			},
+			cells,
+			monthHeaders,
+			footerY,
+			marginX,
+			titleLeft,
+			metaRight
+		};
+	}
+	const months = buildMinimalCalendarMonths(dataset.days);
+	const monthCount = Math.max(1, months.length);
+	const measureCalendarForCols = (cols) => {
+		const colGap = Math.round((cols >= 4 ? 18 : cols === 3 ? 22 : 28) * scale);
+		const rowGap = Math.round((cols >= 4 ? 20 : cols === 3 ? 24 : 32) * scale);
+		const showDow = cols < 4;
+		const showDayNums = cols < 3;
+		const cellGap = Math.max(1, Math.round((cols >= 4 ? 1.5 : cols === 3 ? 2.5 : cols === 2 ? 4 : 6) * scale));
+		const monthW = (innerW - colGap * (cols - 1)) / cols;
+		const cellSize = (monthW - cellGap * 6) / 7;
+		const lblH = Math.round((cols >= 4 ? 15 : 19) * scale);
+		const dowH = showDow ? Math.round((cols >= 3 ? 12 : 15) * scale) : 0;
+		const rowCount = Math.ceil(monthCount / cols);
+		const rowHeights = [];
+		for (let r = 0; r < rowCount; r++) {
+			let maxWeeks = 1;
+			for (let c = 0; c < cols; c++) {
+				const m = months[r * cols + c];
+				if (m) maxWeeks = Math.max(maxWeeks, Math.ceil(m.cells.length / 7));
+			}
+			const gridH = maxWeeks * cellSize + Math.max(0, maxWeeks - 1) * cellGap;
+			rowHeights.push(lblH + dowH + gridH);
+		}
+		return {
+			cols,
+			colGap,
+			rowGap,
+			showDow,
+			showDayNums,
+			cellGap,
+			monthW,
+			cellSize,
+			lblH,
+			dowH,
+			rowHeights,
+			contentH: rowHeights.reduce((a, b) => a + b, 0) + Math.max(0, rowCount - 1) * rowGap
+		};
+	};
+	let chosenCols = Math.min(calCols, monthCount);
+	let metrics = measureCalendarForCols(chosenCols);
+	if (availH != null) {
+		let bestScore = -1;
+		for (let c = 1; c <= Math.min(4, monthCount); c++) {
+			const m = measureCalendarForCols(c);
+			const fitScale = m.contentH > availH ? availH / m.contentH : 1;
+			const effCell = m.cellSize * fitScale;
+			const bonus = c === chosenCols ? 1.04 : 1;
+			if (effCell * bonus > bestScore) {
+				bestScore = effCell * bonus;
+				chosenCols = c;
+				metrics = m;
+			}
+		}
+	}
+	const fitScale = availH != null && metrics.contentH > availH ? availH / metrics.contentH : 1;
+	const effW = innerW * fitScale;
+	const effH = metrics.contentH * fitScale;
+	const originX = marginX + (innerW - effW) * .5;
+	const originY = availH != null ? marginTop + (availH - effH) * .5 : marginTop;
+	const colGap = metrics.colGap * fitScale;
+	const rowGap = metrics.rowGap * fitScale;
+	const monthW = metrics.monthW * fitScale;
+	const cellSize = metrics.cellSize * fitScale;
+	const cellGap = metrics.cellGap * fitScale;
+	const lblH = metrics.lblH * fitScale;
+	const dowH = metrics.dowH * fitScale;
+	let curY = originY;
+	const rowCount = Math.ceil(monthCount / chosenCols);
+	for (let r = 0; r < rowCount; r++) {
+		for (let c = 0; c < chosenCols; c++) {
+			const m = months[r * chosenCols + c];
+			if (!m) continue;
+			const mx = originX + c * (monthW + colGap);
+			const my = curY;
+			const gridTop = my + lblH + dowH;
+			const emptyDays = [];
+			for (let idx = 0; idx < m.cells.length; idx++) {
+				const slot = m.cells[idx];
+				const col = idx % 7;
+				const row = Math.floor(idx / 7);
+				const cx = mx + col * (cellSize + cellGap);
+				const cy = gridTop + row * (cellSize + cellGap);
+				if (slot.kind === "day") cells.push({
+					day: slot.day,
+					x: cx,
+					y: cy,
+					size: cellSize,
+					dayNum: slot.dayNum,
+					showDayNum: metrics.showDayNums
+				});
+				else if (slot.kind === "empty") emptyDays.push({
+					x: cx,
+					y: cy,
+					size: cellSize,
+					dayNum: slot.dayNum,
+					showDayNum: metrics.showDayNums
+				});
+			}
+			monthHeaders.push({
+				label: m.label,
+				x: mx,
+				y: my + lblH * .72,
+				width: monthW,
+				showDow: metrics.showDow,
+				dowY: my + lblH + dowH * .65,
+				cellSize,
+				cellGap,
+				emptyDays
+			});
+		}
+		curY += metrics.rowHeights[r] * fitScale + rowGap;
+	}
+	const totalH = fixedH ?? Math.round(originY + effH + footerH + marginBottom);
+	const footerY = totalH - marginBottom - Math.round(footerH * .35);
+	return {
+		width,
+		height: totalH,
+		layout,
+		effectiveCols: chosenCols,
+		cellSize,
+		cells,
+		monthHeaders,
+		footerY,
+		marginX,
+		titleLeft,
+		metaRight
+	};
+}
+/** Build a fine 45° diagonal hatch CanvasPattern scaled cleanly to the exported cell size. */
+function createDiagonalHatchPattern(ctx, palette, cellSize) {
+	if (typeof document === "undefined") return null;
+	const pitch = Math.max(4, Math.round(cellSize * .036 * 2) / 2);
+	const tileSize = Math.max(8, Math.round(pitch * Math.SQRT2));
+	const tile = document.createElement("canvas");
+	tile.width = tileSize;
+	tile.height = tileSize;
+	const tctx = tile.getContext("2d");
+	if (!tctx) return null;
+	tctx.strokeStyle = palette.hatchStroke;
+	tctx.globalAlpha = palette.hatchOpacity;
+	tctx.lineWidth = Math.max(.75, Math.min(2.2, cellSize * .0062));
+	tctx.beginPath();
+	tctx.moveTo(-tileSize * .25, tileSize * .75);
+	tctx.lineTo(tileSize * .75, -tileSize * .25);
+	tctx.moveTo(0, tileSize);
+	tctx.lineTo(tileSize, 0);
+	tctx.moveTo(tileSize * .25, tileSize * 1.25);
+	tctx.lineTo(tileSize * 1.25, tileSize * .25);
+	tctx.stroke();
+	return ctx.createPattern(tile, "repeat");
+}
+/** Draw one complete export frame (Poster PNG at progress=1, or 16:9 MP4 Reel at any progress 0..1). */
+function drawExportSceneToCanvas(ctx, scene, opts) {
+	const { dataset, renderer, palette, progress, handAlpha = 1, introAlpha = 1, clockReadout } = opts;
+	const scale = scene.width / 1280;
+	const hatch = opts.hatchPattern ?? createDiagonalHatchPattern(ctx, palette, scene.cellSize);
+	ctx.save();
+	ctx.fillStyle = palette.paper;
+	ctx.fillRect(0, 0, scene.width, scene.height);
+	ctx.globalAlpha = Math.max(0, Math.min(1, introAlpha));
+	if (scene.layout === "grid" && scene.gridBounds) {
+		const { x, y, width, height, cols, rows } = scene.gridBounds;
+		ctx.save();
+		ctx.strokeStyle = palette.gridLine;
+		ctx.lineWidth = Math.max(1, Math.round(scale));
+		ctx.beginPath();
+		for (let c = 0; c <= cols; c++) {
+			const lx = Math.round(x + c * scene.cellSize) + .5;
+			ctx.moveTo(lx, y);
+			ctx.lineTo(lx, y + height);
+		}
+		for (let r = 0; r <= rows; r++) {
+			const ly = Math.round(y + r * scene.cellSize) + .5;
+			ctx.moveTo(x, ly);
+			ctx.lineTo(x + width, ly);
+		}
+		ctx.stroke();
+		ctx.restore();
+	}
+	if (scene.layout === "calendar") {
+		const monoFont = "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace";
+		for (const mh of scene.monthHeaders) {
+			ctx.save();
+			ctx.fillStyle = palette.soft;
+			ctx.globalAlpha = .72 * introAlpha;
+			ctx.font = `500 ${Math.max(8, Math.round((scene.effectiveCols >= 4 ? 9 : 10.5) * scale))}px ${monoFont}`;
+			ctx.textAlign = "left";
+			ctx.textBaseline = "alphabetic";
+			ctx.fillText(mh.label, mh.x + 1, mh.y);
+			if (mh.showDow) {
+				ctx.globalAlpha = .42 * introAlpha;
+				ctx.font = `400 ${Math.max(7, Math.round((scene.effectiveCols >= 3 ? 7.5 : 8.5) * scale))}px ${monoFont}`;
+				ctx.textAlign = "center";
+				for (let k = 0; k < 7; k++) {
+					const dx = mh.x + k * (mh.cellSize + mh.cellGap) + mh.cellSize * .5;
+					ctx.fillText(DOW_LABELS$1[k], dx, mh.dowY);
+				}
+			}
+			for (const empty of mh.emptyDays) {
+				if (!empty.showDayNum) continue;
+				ctx.globalAlpha = .16 * introAlpha;
+				ctx.font = `400 ${Math.max(6.5, Math.round((scene.effectiveCols >= 2 ? 7 : 8) * scale))}px ${monoFont}`;
+				ctx.textAlign = "left";
+				ctx.textBaseline = "top";
+				ctx.fillText(String(empty.dayNum), empty.x + 3 * scale, empty.y + 2.5 * scale);
+			}
+			ctx.restore();
+		}
+	}
+	const monoFont = "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace";
+	for (const cell of scene.cells) {
+		renderer.drawCanvasCell({
+			ctx,
+			x: cell.x,
+			y: cell.y,
+			size: cell.size,
+			day: cell.day,
+			dataset,
+			scaleMode: "shared",
+			progress,
+			palette,
+			hatchPattern: hatch,
+			handAlpha
+		});
+		if (cell.showDayNum && cell.dayNum != null) {
+			ctx.save();
+			ctx.fillStyle = palette.ink;
+			ctx.globalAlpha = .34 * introAlpha;
+			ctx.font = `400 ${Math.max(6.5, Math.round((scene.effectiveCols >= 2 ? 7 : 8) * scale))}px ${monoFont}`;
+			ctx.textAlign = "left";
+			ctx.textBaseline = "top";
+			ctx.fillText(String(cell.dayNum), cell.x + 3 * scale, cell.y + 2.5 * scale);
+			ctx.restore();
+		}
+	}
+	ctx.save();
+	const ruleY = scene.footerY - Math.round(16 * scale);
+	ctx.strokeStyle = palette.gridLine;
+	ctx.lineWidth = Math.max(1, Math.round(scale));
+	ctx.beginPath();
+	ctx.moveTo(scene.marginX, ruleY);
+	ctx.lineTo(scene.width - scene.marginX, ruleY);
+	ctx.stroke();
+	if (clockReadout != null && progress > 0 && progress < 1) {
+		ctx.strokeStyle = palette.ink;
+		ctx.globalAlpha = .55 * introAlpha;
+		ctx.beginPath();
+		ctx.moveTo(scene.marginX, ruleY);
+		ctx.lineTo(scene.marginX + (scene.width - scene.marginX * 2) * progress, ruleY);
+		ctx.stroke();
+	}
+	ctx.font = `500 ${Math.max(9.5, Math.round(10.5 * scale))}px ${monoFont}`;
+	ctx.fillStyle = palette.soft;
+	ctx.globalAlpha = .78 * introAlpha;
+	ctx.textBaseline = "alphabetic";
+	ctx.textAlign = "left";
+	ctx.fillText(scene.titleLeft, scene.marginX, scene.footerY);
+	ctx.textAlign = "right";
+	const rightText = clockReadout ? `${scene.metaRight}   ·   ${clockReadout}` : scene.metaRight;
+	ctx.fillText(rightText, scene.width - scene.marginX, scene.footerY);
+	ctx.restore();
+	ctx.restore();
+}
+/** Generate a lossless, standalone vector Poster SVG string. */
+function buildPosterSvgString(opts) {
+	const palette = getMultiplesExportPalette(opts.isLight);
+	const width = opts.width ?? 1600;
+	const scene = computeExportScene({
+		dataset: opts.dataset,
+		renderer: opts.renderer,
+		layout: opts.layout,
+		calCols: opts.calCols,
+		mode: "poster",
+		width
+	});
+	const scale = scene.width / 1280;
+	const defsId = "bvm-exp";
+	const defsMarkup = opts.renderer.renderSvgExportDefs?.(defsId, palette) ?? "";
+	const parts = [];
+	parts.push(`<svg xmlns="http://www.w3.org/2000/svg" width="${scene.width}" height="${scene.height}" viewBox="0 0 ${scene.width} ${scene.height}">`);
+	if (defsMarkup) parts.push(`<defs>${defsMarkup}</defs>`);
+	parts.push(`<rect width="${scene.width}" height="${scene.height}" fill="${palette.paper}"/>`);
+	if (scene.layout === "grid" && scene.gridBounds) {
+		const { x, y, width: gw, height: gh, cols, rows } = scene.gridBounds;
+		const sw = Math.max(1, Math.round(scale));
+		const lines = [];
+		for (let c = 0; c <= cols; c++) {
+			const lx = (x + c * scene.cellSize).toFixed(2);
+			lines.push(`M${lx} ${y.toFixed(2)}V${(y + gh).toFixed(2)}`);
+		}
+		for (let r = 0; r <= rows; r++) {
+			const ly = (y + r * scene.cellSize).toFixed(2);
+			lines.push(`M${x.toFixed(2)} ${ly}H${(x + gw).toFixed(2)}`);
+		}
+		parts.push(`<path d="${lines.join("")}" fill="none" stroke="${palette.gridLine}" stroke-width="${sw}"/>`);
+	}
+	const monoFont = "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace";
+	if (scene.layout === "calendar") for (const mh of scene.monthHeaders) {
+		const lblPx = Math.max(8, Math.round((scene.effectiveCols >= 4 ? 9 : 10.5) * scale));
+		parts.push(`<text x="${(mh.x + 1).toFixed(2)}" y="${mh.y.toFixed(2)}" fill="${palette.soft}" fill-opacity="0.72" font-family="${monoFont}" font-size="${lblPx}" font-weight="500" letter-spacing="1.4">${escapeXml(mh.label)}</text>`);
+		if (mh.showDow) {
+			const dowPx = Math.max(7, Math.round((scene.effectiveCols >= 3 ? 7.5 : 8.5) * scale));
+			for (let k = 0; k < 7; k++) {
+				const dx = (mh.x + k * (mh.cellSize + mh.cellGap) + mh.cellSize * .5).toFixed(2);
+				parts.push(`<text x="${dx}" y="${mh.dowY.toFixed(2)}" text-anchor="middle" fill="${palette.soft}" fill-opacity="0.42" font-family="${monoFont}" font-size="${dowPx}">${DOW_LABELS$1[k]}</text>`);
+			}
+		}
+		for (const empty of mh.emptyDays) {
+			if (!empty.showDayNum) continue;
+			const numPx = Math.max(6.5, Math.round((scene.effectiveCols >= 2 ? 7 : 8) * scale));
+			parts.push(`<text x="${(empty.x + 3 * scale).toFixed(2)}" y="${(empty.y + (numPx + 2.5 * scale)).toFixed(2)}" fill="${palette.ink}" fill-opacity="0.16" font-family="${monoFont}" font-size="${numPx}">${empty.dayNum}</text>`);
+		}
+	}
+	for (const cell of scene.cells) {
+		parts.push(opts.renderer.renderSvgExportCell({
+			x: cell.x,
+			y: cell.y,
+			size: cell.size,
+			day: cell.day,
+			dataset: opts.dataset,
+			scaleMode: "shared",
+			defsId,
+			palette
+		}));
+		if (cell.showDayNum && cell.dayNum != null) {
+			const numPx = Math.max(6.5, Math.round((scene.effectiveCols >= 2 ? 7 : 8) * scale));
+			parts.push(`<text x="${(cell.x + 3 * scale).toFixed(2)}" y="${(cell.y + (numPx + 2.5 * scale)).toFixed(2)}" fill="${palette.ink}" fill-opacity="0.34" font-family="${monoFont}" font-size="${numPx}">${cell.dayNum}</text>`);
+		}
+	}
+	const ruleY = (scene.footerY - Math.round(16 * scale)).toFixed(2);
+	const colPx = Math.max(9.5, Math.round(10.5 * scale));
+	parts.push(`<line x1="${scene.marginX}" y1="${ruleY}" x2="${scene.width - scene.marginX}" y2="${ruleY}" stroke="${palette.gridLine}" stroke-width="${Math.max(1, Math.round(scale))}"/>`);
+	parts.push(`<text x="${scene.marginX}" y="${scene.footerY}" fill="${palette.soft}" fill-opacity="0.78" font-family="${monoFont}" font-size="${colPx}" font-weight="500" letter-spacing="1.2">${escapeXml(scene.titleLeft)}</text>`);
+	parts.push(`<text x="${scene.width - scene.marginX}" y="${scene.footerY}" text-anchor="end" fill="${palette.soft}" fill-opacity="0.78" font-family="${monoFont}" font-size="${colPx}" font-weight="500" letter-spacing="1.0">${escapeXml(scene.metaRight)}</text>`);
+	parts.push("</svg>");
+	return parts.join("\n");
+}
+/** Render a high-resolution (2400px wide) print-ready Poster PNG Blob. */
+async function renderPosterPngBlob(opts) {
+	const palette = getMultiplesExportPalette(opts.isLight);
+	const scene = computeExportScene({
+		dataset: opts.dataset,
+		renderer: opts.renderer,
+		layout: opts.layout,
+		calCols: opts.calCols,
+		mode: "poster",
+		width: opts.width ?? 2400
+	});
+	const canvas = document.createElement("canvas");
+	canvas.width = scene.width;
+	canvas.height = scene.height;
+	const ctx = canvas.getContext("2d");
+	if (!ctx) throw new Error("Canvas 2D context unavailable for PNG export");
+	drawExportSceneToCanvas(ctx, scene, {
+		dataset: opts.dataset,
+		renderer: opts.renderer,
+		palette,
+		progress: 1,
+		handAlpha: 0
+	});
+	return new Promise((resolve, reject) => {
+		canvas.toBlob((blob) => {
+			if (blob) resolve(blob);
+			else reject(/* @__PURE__ */ new Error("Failed to encode PNG poster"));
+		}, "image/png");
+	});
+}
+/** Smooth clock easing: gentle ramp in/out while preserving a crisp, watch-like steady sweep. */
+function easeSweepClock(t) {
+	const c = Math.max(0, Math.min(1, t));
+	const smooth = c * c * (3 - 2 * c);
+	return c * .78 + smooth * .22;
+}
+/**
+* Record an automated 16:9 60fps MP4 (or WebM fallback) Reel driven by the active
+* renderer's signature `0 -> 1` entrance choreography.
+*/
+async function recordMultiplesReel(opts) {
+	if (!isRecordingSupported()) throw new Error("Video recording is not supported in this runtime");
+	const mime = pickTwitterMimeType(false);
+	if (!mime) throw new Error("No supported video encoder found");
+	const palette = getMultiplesExportPalette(opts.isLight);
+	const scene = computeExportScene({
+		dataset: opts.dataset,
+		renderer: opts.renderer,
+		layout: opts.layout,
+		calCols: opts.calCols,
+		mode: "reel",
+		width: EXPORT_WIDTH,
+		height: 720
+	});
+	const canvas = document.createElement("canvas");
+	canvas.width = EXPORT_WIDTH;
+	canvas.height = 720;
+	const ctx = canvas.getContext("2d");
+	if (!ctx) throw new Error("Canvas 2D context unavailable for reel export");
+	const hatch = createDiagonalHatchPattern(ctx, palette, scene.cellSize);
+	const INTRO_MS = 550;
+	const SWEEP_MS = Math.max(1500, opts.renderer.entrance.reelDurationMs);
+	const HAND_FADE_MS = 320;
+	const TOTAL_MS = INTRO_MS + SWEEP_MS + HAND_FADE_MS + 1400;
+	const stream = canvas.captureStream(60);
+	const recOpts = { videoBitsPerSecond: EXPORT_VIDEO_BPS };
+	if (mime.mimeType) recOpts.mimeType = mime.mimeType;
+	const recorder = new MediaRecorder(stream, recOpts);
+	const chunks = [];
+	recorder.ondataavailable = (ev) => {
+		if (ev.data && ev.data.size > 0) chunks.push(ev.data);
+	};
+	drawExportSceneToCanvas(ctx, scene, {
+		dataset: opts.dataset,
+		renderer: opts.renderer,
+		palette,
+		progress: 0,
+		handAlpha: 0,
+		introAlpha: .4,
+		clockReadout: opts.renderer.entrance.formatReadout?.(0) ?? null,
+		hatchPattern: hatch
+	});
+	return new Promise((resolve, reject) => {
+		let rafId = 0;
+		let settled = false;
+		const cleanupStream = () => {
+			if (rafId) cancelAnimationFrame(rafId);
+			for (const track of stream.getTracks()) try {
+				track.stop();
+			} catch {}
+		};
+		const onAbort = () => {
+			if (settled) return;
+			settled = true;
+			cleanupStream();
+			try {
+				if (recorder.state !== "inactive") recorder.stop();
+			} catch {}
+			reject(/* @__PURE__ */ new Error("Reel recording canceled"));
+		};
+		if (opts.signal?.aborted) {
+			onAbort();
+			return;
+		}
+		opts.signal?.addEventListener("abort", onAbort, { once: true });
+		recorder.onerror = () => {
+			if (settled) return;
+			settled = true;
+			opts.signal?.removeEventListener("abort", onAbort);
+			cleanupStream();
+			reject(/* @__PURE__ */ new Error("Video encoder error"));
+		};
+		recorder.onstop = () => {
+			if (settled) return;
+			settled = true;
+			opts.signal?.removeEventListener("abort", onAbort);
+			cleanupStream();
+			resolve({
+				blob: new Blob(chunks, { type: mime.mimeType || (mime.ext === "mp4" ? "video/mp4" : "video/webm") }),
+				ext: mime.ext,
+				formatLabel: mime.formatLabel,
+				filename: buildMultiplesExportFilename(opts.renderer.id, opts.dataset, mime.ext)
+			});
+		};
+		recorder.start(250);
+		const startTs = performance.now();
+		const step = (now) => {
+			if (settled) return;
+			const elapsed = now - startTs;
+			const frac = Math.min(1, elapsed / TOTAL_MS);
+			opts.onProgress?.(frac);
+			let progress = 0;
+			let handAlpha = 1;
+			let introAlpha = 1;
+			let clockReadout = null;
+			if (elapsed < INTRO_MS) {
+				introAlpha = .35 + .65 * (elapsed / INTRO_MS);
+				progress = 0;
+				handAlpha = 0;
+				clockReadout = opts.renderer.entrance.formatReadout?.(0) ?? null;
+			} else if (elapsed < INTRO_MS + SWEEP_MS) {
+				progress = easeSweepClock((elapsed - INTRO_MS) / SWEEP_MS);
+				handAlpha = 1;
+				clockReadout = opts.renderer.entrance.formatReadout?.(progress) ?? null;
+			} else if (elapsed < INTRO_MS + SWEEP_MS + HAND_FADE_MS) {
+				progress = 1;
+				handAlpha = 1 - (elapsed - INTRO_MS - SWEEP_MS) / HAND_FADE_MS;
+				clockReadout = opts.renderer.entrance.formatReadout?.(1) ?? null;
+			} else {
+				progress = 1;
+				handAlpha = 0;
+				clockReadout = null;
+			}
+			drawExportSceneToCanvas(ctx, scene, {
+				dataset: opts.dataset,
+				renderer: opts.renderer,
+				palette,
+				progress,
+				handAlpha,
+				introAlpha,
+				clockReadout,
+				hatchPattern: hatch
+			});
+			if (elapsed >= TOTAL_MS) {
+				if (recorder.state !== "inactive") recorder.stop();
+				return;
+			}
+			rafId = requestAnimationFrame(step);
+		};
+		rafId = requestAnimationFrame(step);
+	});
+}
+/** Save an exported Poster (PNG/SVG) or Reel (MP4/WebM) using Buzz's native Save dialog with browser fallback. */
+async function saveMultiplesExport(opts) {
+	const nativeRes = await saveNativeFile({
+		blob: opts.blob,
+		filename: opts.filename,
+		prompt: opts.prompt
+	});
+	if (nativeRes.status === "saved") return {
+		status: "saved",
+		path: nativeRes.path,
+		dir: nativeRes.dir,
+		name: nativeRes.name
+	};
+	if (nativeRes.status === "canceled") return { status: "canceled" };
+	const url = URL.createObjectURL(opts.blob);
+	try {
+		const a = document.createElement("a");
+		a.href = url;
+		a.download = opts.filename;
+		a.rel = "noopener";
+		a.style.display = "none";
+		document.body.appendChild(a);
+		a.click();
+		document.body.removeChild(a);
+	} finally {
+		setTimeout(() => URL.revokeObjectURL(url), 1e3);
+	}
+	return {
+		status: "saved",
+		name: opts.filename
+	};
+}
+// src/art-multiples-inspector.tsx
+function fmtSignedPct(delta, baseline) {
+	if (baseline <= 0) return "—";
+	const pct = Math.round((delta - baseline) / baseline * 100);
+	if (pct === 0) return "0%";
+	return `${pct > 0 ? "+" : ""}${pct}%`;
+}
+function MultiplesInspector({ day, dataset, renderer, scaleMode, defsId, onSelectIndex, onClose }) {
+	const prevWeekDay = day.prevWeekIdx != null ? dataset.days[day.prevWeekIdx] ?? null : null;
+	const hasPrev = day.index > 0;
+	const hasNext = day.index < dataset.days.length - 1;
+	const agentShare = day.totalCount > 0 ? Math.round(day.agentCount / day.totalCount * 100) : 0;
+	const humanShare = day.totalCount > 0 ? 100 - agentShare : 0;
+	return /* @__PURE__ */ React.createElement("aside", {
+		className: "bv-mult-inspector",
+		"aria-label": `Day details for ${formatFullDay(day.start)}`
+	}, /* @__PURE__ */ React.createElement("header", { className: "bv-mult-insp-head" }, /* @__PURE__ */ React.createElement("div", { className: "bv-mult-insp-title-wrap" }, /* @__PURE__ */ React.createElement("div", { className: "bv-mult-insp-date" }, /* @__PURE__ */ React.createElement("span", null, formatFullDay(day.start)), day.isToday && /* @__PURE__ */ React.createElement("span", { className: "bv-mult-live-pill" }, "Today")), /* @__PURE__ */ React.createElement("div", { className: "bv-mult-insp-sub" }, renderer.title, " · ", scaleMode === "shared" ? "shared scale" : "per-day scale")), /* @__PURE__ */ React.createElement("div", { className: "bv-mult-insp-actions" }, /* @__PURE__ */ React.createElement("button", {
+		type: "button",
+		className: "bv-mult-icon-btn",
+		disabled: !hasPrev,
+		onClick: () => hasPrev && onSelectIndex(day.index - 1),
+		title: "Previous day (←)",
+		"aria-label": "Previous day"
+	}, "←"), /* @__PURE__ */ React.createElement("button", {
+		type: "button",
+		className: "bv-mult-icon-btn",
+		disabled: !hasNext,
+		onClick: () => hasNext && onSelectIndex(day.index + 1),
+		title: "Next day (→)",
+		"aria-label": "Next day"
+	}, "→"), /* @__PURE__ */ React.createElement("button", {
+		type: "button",
+		className: "bv-mult-icon-btn",
+		onClick: onClose,
+		title: "Close inspector (Esc)",
+		"aria-label": "Close day inspector"
+	}, "×"))), renderer.renderDetail && /* @__PURE__ */ React.createElement("div", { className: "bv-mult-insp-graphic" }, renderer.renderDetail({
+		day,
+		dataset,
+		scaleMode,
+		prevWeekDay,
+		defsId
+	}), prevWeekDay && /* @__PURE__ */ React.createElement("div", { className: "bv-mult-insp-dashed-note" }, "Dashed outline: ", formatShortDate(prevWeekDay.start), " (", prevWeekDay.totalCount.toLocaleString(), " msgs)")), /* @__PURE__ */ React.createElement("div", { className: "bv-mult-insp-metrics" }, /* @__PURE__ */ React.createElement("div", { className: "bv-mult-metric-row bv-mult-metric-head" }, /* @__PURE__ */ React.createElement("span", null, "Series"), /* @__PURE__ */ React.createElement("span", null, "Messages"), /* @__PURE__ */ React.createElement("span", null, "Share"), /* @__PURE__ */ React.createElement("span", null, "Authors")), /* @__PURE__ */ React.createElement("div", { className: "bv-mult-metric-row bv-mult-metric-total" }, /* @__PURE__ */ React.createElement("span", null, "Total"), /* @__PURE__ */ React.createElement("span", null, day.totalCount.toLocaleString()), /* @__PURE__ */ React.createElement("span", null, "100%"), /* @__PURE__ */ React.createElement("span", null, (day.distinctAgents + day.distinctHumans).toLocaleString())), /* @__PURE__ */ React.createElement("div", { className: "bv-mult-metric-row" }, /* @__PURE__ */ React.createElement("span", null, "Agents"), /* @__PURE__ */ React.createElement("span", null, day.agentCount.toLocaleString()), /* @__PURE__ */ React.createElement("span", null, agentShare, "%"), /* @__PURE__ */ React.createElement("span", null, day.distinctAgents.toLocaleString())), /* @__PURE__ */ React.createElement("div", { className: "bv-mult-metric-row" }, /* @__PURE__ */ React.createElement("span", null, "People"), /* @__PURE__ */ React.createElement("span", null, day.humanCount.toLocaleString()), /* @__PURE__ */ React.createElement("span", null, humanShare, "%"), /* @__PURE__ */ React.createElement("span", null, day.distinctHumans.toLocaleString()))), /* @__PURE__ */ React.createElement("dl", { className: "bv-mult-insp-facts" }, /* @__PURE__ */ React.createElement("div", { className: "bv-mult-fact" }, /* @__PURE__ */ React.createElement("dt", null, "Busiest 15m"), /* @__PURE__ */ React.createElement("dd", null, day.busiestSlotRaw > 0 ? `${formatSlotClock(day.busiestSlot)} · ${day.busiestSlotRaw.toLocaleString()} msgs` : "—")), /* @__PURE__ */ React.createElement("div", { className: "bv-mult-fact" }, /* @__PURE__ */ React.createElement("dt", null, "Vs week earlier"), /* @__PURE__ */ React.createElement("dd", null, prevWeekDay ? `${fmtSignedPct(day.totalCount, prevWeekDay.totalCount)} (${prevWeekDay.totalCount.toLocaleString()})` : "No prior week"))), day.notables.length > 0 && /* @__PURE__ */ React.createElement("div", { className: "bv-mult-insp-notes" }, /* @__PURE__ */ React.createElement("div", { className: "bv-mult-insp-notes-head" }, "◆ Notable"), /* @__PURE__ */ React.createElement("ul", null, day.notables.map((n) => /* @__PURE__ */ React.createElement("li", { key: n.tag }, n.text)))), /* @__PURE__ */ React.createElement("div", { className: "bv-mult-insp-kbd" }, "←/→ step day · Shift+←/→ step week · Esc close"));
 }
 // src/art-multiples.tsx
 var DOW_LABELS = [
@@ -33840,6 +34805,78 @@ function readPrefGridZoom() {
 	const raw = Number(artPref.get("multiples-grid-zoom", "2"));
 	if (raw === 0 || raw === 1 || raw === 2 || raw === 3) return raw;
 	return 2;
+}
+function prefersReducedMotion() {
+	if (typeof window === "undefined" || typeof window.matchMedia !== "function") return false;
+	try {
+		return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+	} catch {
+		return false;
+	}
+}
+/**
+* Isolated 60fps entrance sweep driver.
+* Owns `sweepProgress` state so updating the single shared SVG `<defs>` clipPath,
+* the `--mult-sweep-deg` CSS variable, and the floating clock pill never re-renders
+* the 30-365 individual day cells while sweeping.
+*/
+function MultiplesSweepDriver({ defsId, renderer, rootRef, runId, manualReplay, hasDays, onSweepStateChange }) {
+	const [progress, setProgress] = React.useState(1);
+	React.useEffect(() => {
+		if (!hasDays || runId === 0) {
+			setProgress(1);
+			onSweepStateChange(false);
+			rootRef.current?.style.setProperty("--mult-sweep-deg", "360deg");
+			return;
+		}
+		if (!manualReplay && prefersReducedMotion()) {
+			setProgress(1);
+			onSweepStateChange(false);
+			rootRef.current?.style.setProperty("--mult-sweep-deg", "360deg");
+			return;
+		}
+		let rafId = 0;
+		let active = true;
+		const duration = Math.max(400, renderer.entrance.liveDurationMs);
+		const startTs = performance.now();
+		onSweepStateChange(true);
+		setProgress(0);
+		rootRef.current?.style.setProperty("--mult-sweep-deg", "0deg");
+		const tick = (now) => {
+			if (!active) return;
+			const raw = Math.min(1, (now - startTs) / duration);
+			const eased = easeSweepClock(raw);
+			setProgress(eased);
+			rootRef.current?.style.setProperty("--mult-sweep-deg", `${(eased * 360).toFixed(2)}deg`);
+			if (raw >= 1) {
+				onSweepStateChange(false);
+				return;
+			}
+			rafId = requestAnimationFrame(tick);
+		};
+		rafId = requestAnimationFrame(tick);
+		return () => {
+			active = false;
+			if (rafId) cancelAnimationFrame(rafId);
+		};
+	}, [
+		runId,
+		manualReplay,
+		hasDays,
+		renderer,
+		rootRef,
+		onSweepStateChange
+	]);
+	const readout = progress > .001 && progress < .999 ? renderer.entrance.formatReadout?.(progress) ?? null : null;
+	return /* @__PURE__ */ React.createElement(React.Fragment, null, renderer.renderDefs && /* @__PURE__ */ React.createElement("svg", {
+		className: "bv-mult-defs",
+		width: 0,
+		height: 0,
+		"aria-hidden": true
+	}, /* @__PURE__ */ React.createElement("defs", null, renderer.renderDefs(defsId, progress))), readout && /* @__PURE__ */ React.createElement("div", {
+		className: "bv-mult-sweep-pill",
+		"aria-hidden": true
+	}, /* @__PURE__ */ React.createElement("span", { className: "bv-mult-sweep-dot" }), /* @__PURE__ */ React.createElement("span", null, readout)));
 }
 function DateRangeMenu({ preset, customRange, spanLabel, dayCount, totalAvailableDays, minKey, maxKey, onSelectPreset, onSelectCustom }) {
 	const [open, setOpen] = React.useState(false);
@@ -33935,9 +34972,104 @@ function DateRangeMenu({ preset, customRange, spanLabel, dayCount, totalAvailabl
 		}
 	})))))));
 }
+function ExportMenu({ disabled, entranceLabel, busyKind, reelProgress, canRecordReel, onExportPng, onExportSvg, onRecordReel, onCancelReel }) {
+	const [open, setOpen] = React.useState(false);
+	const wrapRef = React.useRef(null);
+	React.useEffect(() => {
+		if (!open) return;
+		const onPointerDown = (e) => {
+			if (wrapRef.current && !wrapRef.current.contains(e.target)) setOpen(false);
+		};
+		const onKeyDown = (e) => {
+			if (e.key === "Escape") {
+				e.stopPropagation();
+				setOpen(false);
+			}
+		};
+		window.addEventListener("pointerdown", onPointerDown);
+		window.addEventListener("keydown", onKeyDown);
+		return () => {
+			window.removeEventListener("pointerdown", onPointerDown);
+			window.removeEventListener("keydown", onKeyDown);
+		};
+	}, [open]);
+	if (busyKind === "reel") {
+		const pct = Math.round(reelProgress * 100);
+		return /* @__PURE__ */ React.createElement("button", {
+			type: "button",
+			className: "bv-btn bv-mult-reel-busy",
+			"aria-label": "Cancel reel recording",
+			title: "Click to cancel reel recording",
+			onClick: onCancelReel
+		}, /* @__PURE__ */ React.createElement("span", {
+			className: "bv-mult-reel-dot",
+			"aria-hidden": true
+		}), /* @__PURE__ */ React.createElement("span", null, "Reel ", pct, "%"));
+	}
+	return /* @__PURE__ */ React.createElement("div", {
+		className: "bv-mult-range-wrap",
+		ref: wrapRef
+	}, /* @__PURE__ */ React.createElement("button", {
+		type: "button",
+		className: `bv-btn bv-mult-range-trigger${open ? " on" : ""}`,
+		"aria-expanded": open,
+		"aria-haspopup": "menu",
+		"aria-label": "Export",
+		title: "Export Poster (PNG / SVG) or Record 16:9 Reel",
+		disabled: disabled || busyKind != null,
+		onClick: () => setOpen((v) => !v)
+	}, /* @__PURE__ */ React.createElement("span", { className: "bv-mult-range-prefix" }, busyKind === "png" || busyKind === "svg" ? "Exporting…" : "Export"), /* @__PURE__ */ React.createElement("svg", {
+		className: "bv-mult-range-caret",
+		width: "10",
+		height: "10",
+		viewBox: "0 0 10 10",
+		fill: "none",
+		"aria-hidden": true
+	}, /* @__PURE__ */ React.createElement("path", {
+		d: "M2.25 3.75L5 6.5L7.75 3.75",
+		stroke: "currentColor",
+		strokeWidth: "1.4",
+		strokeLinecap: "round",
+		strokeLinejoin: "round"
+	}))), open && /* @__PURE__ */ React.createElement("div", {
+		className: "bv-mult-range-menu bv-mult-export-menu",
+		role: "menu",
+		"aria-label": "Export options"
+	}, /* @__PURE__ */ React.createElement("button", {
+		type: "button",
+		role: "menuitem",
+		className: "bv-mult-range-opt",
+		onClick: () => {
+			setOpen(false);
+			onExportPng();
+		}
+	}, /* @__PURE__ */ React.createElement("span", { className: "bv-mult-range-opt-lbl" }, "Poster (PNG)"), /* @__PURE__ */ React.createElement("span", { className: "bv-mult-range-opt-meta" }, "2400px")), /* @__PURE__ */ React.createElement("button", {
+		type: "button",
+		role: "menuitem",
+		className: "bv-mult-range-opt",
+		onClick: () => {
+			setOpen(false);
+			onExportSvg();
+		}
+	}, /* @__PURE__ */ React.createElement("span", { className: "bv-mult-range-opt-lbl" }, "Poster (SVG)"), /* @__PURE__ */ React.createElement("span", { className: "bv-mult-range-opt-meta" }, "Vector")), /* @__PURE__ */ React.createElement("div", {
+		className: "bv-mult-range-sep",
+		role: "separator"
+	}), /* @__PURE__ */ React.createElement("button", {
+		type: "button",
+		role: "menuitem",
+		className: "bv-mult-range-opt",
+		disabled: !canRecordReel,
+		title: canRecordReel ? `Record 16:9 HD video (${entranceLabel})` : "Video recording unsupported",
+		onClick: () => {
+			setOpen(false);
+			onRecordReel();
+		}
+	}, /* @__PURE__ */ React.createElement("span", { className: "bv-mult-range-opt-lbl" }, "Record Reel (MP4)"), /* @__PURE__ */ React.createElement("span", { className: "bv-mult-range-opt-meta" }, "16:9 · ", entranceLabel))));
+}
 function SmallMultiplesVignette({ observer, compact = false, onControls }) {
 	const todayStore = React.useMemo(() => getTodayStore(observer), [observer]);
 	const rootRef = React.useRef(null);
+	const reelAbortRef = React.useRef(null);
 	const defsId = React.useId().replace(/:/g, "");
 	const [historyDays, setHistoryDays] = React.useState(() => dayHistory.list());
 	const [progress, setProgress] = React.useState(() => ({ ...dayHistory.progress }));
@@ -33949,7 +35081,22 @@ function SmallMultiplesVignette({ observer, compact = false, onControls }) {
 	const [dateRange, setDateRange] = React.useState(readPrefDateRange);
 	const [customRange, setCustomRange] = React.useState(null);
 	const [selectedKey, setSelectedKey] = React.useState(null);
+	const [entranceRun, setEntranceRun] = React.useState({
+		id: 0,
+		manual: false
+	});
+	const [isSweeping, setIsSweeping] = React.useState(false);
+	const [exportBusy, setExportBusy] = React.useState(null);
+	const [reelProgress, setReelProgress] = React.useState(0);
+	const [exportNotice, setExportNotice] = React.useState(null);
+	const canRecordReel = React.useMemo(() => isRecordingSupported(), []);
 	const renderer = React.useMemo(() => getMultiplesRenderer(rendererId), [rendererId]);
+	React.useEffect(() => {
+		return () => {
+			reelAbortRef.current?.abort();
+			reelAbortRef.current = null;
+		};
+	}, []);
 	React.useEffect(() => {
 		const sync = () => {
 			setHistoryDays(dayHistory.list());
@@ -33977,6 +35124,21 @@ function SmallMultiplesVignette({ observer, compact = false, onControls }) {
 		dateRange,
 		customRange
 	]);
+	const hasDays = dataset.days.length > 0;
+	React.useEffect(() => {
+		if (!hasDays) return;
+		setEntranceRun((cur) => ({
+			id: cur.id + 1,
+			manual: false
+		}));
+	}, [hasDays, rendererId]);
+	const triggerReplay = React.useCallback(() => {
+		if (!hasDays) return;
+		setEntranceRun((cur) => ({
+			id: cur.id + 1,
+			manual: true
+		}));
+	}, [hasDays]);
 	const calendarMonths = React.useMemo(() => layout === "calendar" ? buildMinimalCalendarMonths(dataset.days) : [], [dataset.days, layout]);
 	const indexByKey = React.useMemo(() => {
 		const map = /* @__PURE__ */ new Map();
@@ -34034,6 +35196,140 @@ function SmallMultiplesVignette({ observer, compact = false, onControls }) {
 		if (!day) return;
 		setSelectedKey(day.dayKey);
 	}, [dataset.days]);
+	const isCurrentThemeLight = React.useCallback(() => {
+		return rootRef.current?.closest("[data-bv-theme]")?.getAttribute("data-bv-theme") === "light";
+	}, []);
+	const handleExportPng = React.useCallback(async () => {
+		if (!dataset.days.length) return;
+		setExportBusy("png");
+		setExportNotice(null);
+		try {
+			const saved = await saveMultiplesExport({
+				blob: await renderPosterPngBlob({
+					dataset,
+					renderer,
+					layout,
+					calCols,
+					isLight: isCurrentThemeLight()
+				}),
+				filename: buildMultiplesExportFilename(renderer.id, dataset, "png"),
+				prompt: "Save Poster PNG",
+				mimeType: "image/png",
+				ext: "png"
+			});
+			if (saved.status === "saved") setExportNotice({
+				kind: "saved",
+				label: "Poster PNG",
+				name: saved.name,
+				path: saved.path
+			});
+		} catch (err) {
+			setExportNotice({
+				kind: "error",
+				message: err instanceof Error ? err.message : "PNG export failed"
+			});
+		} finally {
+			setExportBusy(null);
+		}
+	}, [
+		dataset,
+		renderer,
+		layout,
+		calCols,
+		isCurrentThemeLight
+	]);
+	const handleExportSvg = React.useCallback(async () => {
+		if (!dataset.days.length) return;
+		setExportBusy("svg");
+		setExportNotice(null);
+		try {
+			const svg = buildPosterSvgString({
+				dataset,
+				renderer,
+				layout,
+				calCols,
+				isLight: isCurrentThemeLight()
+			});
+			const saved = await saveMultiplesExport({
+				blob: new Blob([svg], { type: "image/svg+xml;charset=utf-8" }),
+				filename: buildMultiplesExportFilename(renderer.id, dataset, "svg"),
+				prompt: "Save Poster SVG",
+				mimeType: "image/svg+xml",
+				ext: "svg"
+			});
+			if (saved.status === "saved") setExportNotice({
+				kind: "saved",
+				label: "Poster SVG",
+				name: saved.name,
+				path: saved.path
+			});
+		} catch (err) {
+			setExportNotice({
+				kind: "error",
+				message: err instanceof Error ? err.message : "SVG export failed"
+			});
+		} finally {
+			setExportBusy(null);
+		}
+	}, [
+		dataset,
+		renderer,
+		layout,
+		calCols,
+		isCurrentThemeLight
+	]);
+	const handleRecordReel = React.useCallback(async () => {
+		if (!dataset.days.length) return;
+		reelAbortRef.current?.abort();
+		const controller = new AbortController();
+		reelAbortRef.current = controller;
+		setExportBusy("reel");
+		setReelProgress(0);
+		setExportNotice(null);
+		try {
+			const reel = await recordMultiplesReel({
+				dataset,
+				renderer,
+				layout,
+				calCols,
+				isLight: isCurrentThemeLight(),
+				signal: controller.signal,
+				onProgress: setReelProgress
+			});
+			const saved = await saveMultiplesExport({
+				blob: reel.blob,
+				filename: reel.filename,
+				prompt: `Save ${reel.formatLabel} Reel`,
+				mimeType: reel.ext === "mp4" ? "video/mp4" : "video/webm",
+				ext: reel.ext
+			});
+			if (saved.status === "saved") setExportNotice({
+				kind: "saved",
+				label: `${reel.formatLabel} Reel`,
+				name: saved.name,
+				path: saved.path
+			});
+		} catch (err) {
+			if (!controller.signal.aborted) setExportNotice({
+				kind: "error",
+				message: err instanceof Error ? err.message : "Reel recording failed"
+			});
+		} finally {
+			if (reelAbortRef.current === controller) reelAbortRef.current = null;
+			setExportBusy(null);
+			setReelProgress(0);
+		}
+	}, [
+		dataset,
+		renderer,
+		layout,
+		calCols,
+		isCurrentThemeLight
+	]);
+	const handleCancelReel = React.useCallback(() => {
+		reelAbortRef.current?.abort();
+		reelAbortRef.current = null;
+	}, []);
 	React.useEffect(() => {
 		const onKeyDown = (e) => {
 			if (isEditableTarget(e.target)) return;
@@ -34059,6 +35355,11 @@ function SmallMultiplesVignette({ observer, compact = false, onControls }) {
 					handleResetZoom();
 					return;
 				}
+				if (e.key === "r" || e.key === "R") {
+					e.preventDefault();
+					triggerReplay();
+					return;
+				}
 			}
 			if (selectedIdx != null && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
 				e.preventDefault();
@@ -34077,7 +35378,8 @@ function SmallMultiplesVignette({ observer, compact = false, onControls }) {
 		selectIndex,
 		handleZoomOut,
 		handleZoomIn,
-		handleResetZoom
+		handleResetZoom,
+		triggerReplay
 	]);
 	const dateSpanLabel = React.useMemo(() => {
 		if (dataset.days.length === 0) return "";
@@ -34144,11 +35446,29 @@ function SmallMultiplesVignette({ observer, compact = false, onControls }) {
 			maxKey,
 			onSelectPreset: updateDateRange,
 			onSelectCustom: setCustomRange
+		}), /* @__PURE__ */ React.createElement("button", {
+			type: "button",
+			className: `bv-btn bv-mult-replay-btn${isSweeping ? " on" : ""}`,
+			"aria-label": "Replay entrance animation",
+			title: `Replay ${renderer.entrance.label} (R)`,
+			disabled: !hasDays,
+			onClick: triggerReplay
+		}, "↻"), /* @__PURE__ */ React.createElement(ExportMenu, {
+			disabled: !hasDays,
+			entranceLabel: renderer.entrance.label,
+			busyKind: exportBusy,
+			reelProgress,
+			canRecordReel,
+			onExportPng: handleExportPng,
+			onExportSvg: handleExportSvg,
+			onRecordReel: handleRecordReel,
+			onCancelReel: handleCancelReel
 		})));
 		return () => onControls(null);
 	}, [
 		onControls,
 		renderer.id,
+		renderer.entrance.label,
 		layout,
 		calCols,
 		canZoomOut,
@@ -34163,19 +35483,33 @@ function SmallMultiplesVignette({ observer, compact = false, onControls }) {
 		minKey,
 		maxKey,
 		updateLayout,
-		updateDateRange
+		updateDateRange,
+		hasDays,
+		isSweeping,
+		triggerReplay,
+		exportBusy,
+		reelProgress,
+		canRecordReel,
+		handleExportPng,
+		handleExportSvg,
+		handleRecordReel,
+		handleCancelReel
 	]);
 	const isLoading = progress.phase === "loading" || progress.probing;
 	return /* @__PURE__ */ React.createElement("div", {
 		ref: rootRef,
 		className: `bv-mult-root${compact ? " compact" : ""}`,
+		"data-sweeping": isSweeping ? "true" : "false",
 		tabIndex: -1
-	}, renderer.renderDefs && /* @__PURE__ */ React.createElement("svg", {
-		className: "bv-mult-defs",
-		width: 0,
-		height: 0,
-		"aria-hidden": true
-	}, /* @__PURE__ */ React.createElement("defs", null, renderer.renderDefs(defsId))), dataset.days.length === 0 ? /* @__PURE__ */ React.createElement("div", { className: "bv-mult-empty" }, /* @__PURE__ */ React.createElement("div", {
+	}, /* @__PURE__ */ React.createElement(MultiplesSweepDriver, {
+		defsId,
+		renderer,
+		rootRef,
+		runId: entranceRun.id,
+		manualReplay: entranceRun.manual,
+		hasDays,
+		onSweepStateChange: setIsSweeping
+	}), dataset.days.length === 0 ? /* @__PURE__ */ React.createElement("div", { className: "bv-mult-empty" }, /* @__PURE__ */ React.createElement("div", {
 		className: "bv-mult-empty-line",
 		"aria-hidden": true
 	}), /* @__PURE__ */ React.createElement("div", { className: "bv-mult-empty-title" }, isLoading ? "Loading relay history…" : "No day history yet")) : /* @__PURE__ */ React.createElement("div", { className: "bv-mult-workspace" }, /* @__PURE__ */ React.createElement("div", { className: `bv-mult-scroll mode-${layout}` }, layout === "grid" ? /* @__PURE__ */ React.createElement("div", {
@@ -34199,7 +35533,8 @@ function SmallMultiplesVignette({ observer, compact = false, onControls }) {
 			day: d,
 			dataset,
 			scaleMode: "shared",
-			defsId
+			defsId,
+			isSweeping
 		}));
 	})) : /* @__PURE__ */ React.createElement("div", {
 		className: `bv-mult-cal cols-${calCols}`,
@@ -34239,7 +35574,8 @@ function SmallMultiplesVignette({ observer, compact = false, onControls }) {
 			day: d,
 			dataset,
 			scaleMode: "shared",
-			defsId
+			defsId,
+			isSweeping
 		}), /* @__PURE__ */ React.createElement("span", { className: "bv-mult-cal-day" }, cell.dayNum));
 	})))))), selectedDay && /* @__PURE__ */ React.createElement(MultiplesInspector, {
 		day: selectedDay,
@@ -34249,7 +35585,19 @@ function SmallMultiplesVignette({ observer, compact = false, onControls }) {
 		defsId,
 		onSelectIndex: selectIndex,
 		onClose: () => setSelectedKey(null)
-	})));
+	})), exportNotice && /* @__PURE__ */ React.createElement("div", {
+		className: `bv-mult-export-toast${exportNotice.kind === "error" ? " is-err" : ""}`,
+		role: "status"
+	}, /* @__PURE__ */ React.createElement("span", { className: "bv-mult-export-toast-text" }, exportNotice.kind === "saved" ? `Saved ${exportNotice.label}` : exportNotice.message), exportNotice.kind === "saved" && exportNotice.path && /* @__PURE__ */ React.createElement("button", {
+		type: "button",
+		className: "bv-mult-export-toast-act",
+		onClick: () => void revealNativeFile(exportNotice.path)
+	}, "Show in Finder"), /* @__PURE__ */ React.createElement("button", {
+		type: "button",
+		className: "bv-mult-export-toast-close",
+		"aria-label": "Dismiss export notice",
+		onClick: () => setExportNotice(null)
+	}, "×")));
 }
 // src/gallery/thumbnails.tsx
 function animClass(motion, cls) {
@@ -36138,7 +37486,8 @@ var VIZ_REGISTRY = [
 			caption: "Monday-first calendar grid where each day renders a concise 24-hour polar activity disc"
 		},
 		Thumbnail: MultiplesThumbnail,
-		Component: (props) => /* @__PURE__ */ React.createElement(SmallMultiplesVignette, props)
+		Component: (props) => /* @__PURE__ */ React.createElement(SmallMultiplesVignette, props),
+		hasCustomExport: true
 	})
 ];
 function isVizSupported(viz, webgpuState) {
@@ -36750,7 +38099,7 @@ function BuzzVizzPage({ title = "Buzz Vizz", compact = false, initialVizId = nul
 	}, item.title)))), /* @__PURE__ */ React.createElement("div", { className: "bv-bar-right" }, cacheState === "cleared" && /* @__PURE__ */ React.createElement("span", {
 		className: "bv-cache-toast",
 		role: "status"
-	}, "Cache cleared"), canRecord && /* @__PURE__ */ React.createElement("div", { className: "bv-rec-wrap" }, /* @__PURE__ */ React.createElement("button", {
+	}, "Cache cleared"), canRecord && !activeViz.hasCustomExport && /* @__PURE__ */ React.createElement("div", { className: "bv-rec-wrap" }, /* @__PURE__ */ React.createElement("button", {
 		type: "button",
 		className: `bv-rec-btn${recordState === "recording" ? " is-recording" : ""}${recordState === "saving" ? " is-saving" : ""}`,
 		onClick: onToggleRecord,

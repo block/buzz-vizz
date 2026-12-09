@@ -154,6 +154,7 @@ export const VIZ_REGISTRY = [
     },
     Thumbnail: MultiplesThumbnail,
     Component: (props) => <SmallMultiplesVignette {...props} />,
+    hasCustomExport: true,
   }),
 ] as const;
 

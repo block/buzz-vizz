@@ -487,7 +487,7 @@ export function BuzzVizzPage({
                   Cache cleared
                 </span>
               )}
-              {canRecord && (
+              {canRecord && !activeViz.hasCustomExport && (
                 <div className="bv-rec-wrap">
                   <button
                     type="button"
