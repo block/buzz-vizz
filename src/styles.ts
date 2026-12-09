@@ -6698,6 +6698,7 @@ const MULTIPLES_CSS = `
   --ink: #f5f5f5;
   --soft: rgba(245, 245, 245, 0.58);
   --faint: rgba(245, 245, 245, 0.16);
+  --mult-grid-line: rgba(245, 245, 245, 0.085);
   position: relative;
   width: 100%;
   height: 100%;
@@ -6715,6 +6716,7 @@ const MULTIPLES_CSS = `
   --ink: #111111;
   --soft: rgba(17, 17, 17, 0.56);
   --faint: rgba(17, 17, 17, 0.15);
+  --mult-grid-line: rgba(17, 17, 17, 0.085);
 }
 
 .buzz-vizz .bv-mult-defs {
@@ -6787,16 +6789,76 @@ const MULTIPLES_CSS = `
   min-width: 0;
   overflow-y: auto;
   overflow-x: hidden;
-  padding: 24px 28px 36px;
+}
+.buzz-vizz .bv-mult-scroll.mode-grid {
+  padding: 0;
+}
+.buzz-vizz .bv-mult-scroll.mode-calendar {
+  padding: 20px 26px 36px;
 }
 
-/* Pure continuous 7-column Mon..Sun time grid */
-.buzz-vizz .bv-mult-grid {
+/* Mode 1: Full-bleed responsive wall of touching day squares */
+.buzz-vizz .bv-mult-wall {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(118px, 1fr));
+  gap: 0;
+  width: 100%;
+  box-sizing: border-box;
+  border-top: 1px solid var(--mult-grid-line);
+  border-left: 1px solid var(--mult-grid-line);
+}
+
+/* Mode 2: Ultra-minimal 7-column Mon..Sun calendar */
+.buzz-vizz .bv-mult-cal {
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+  max-width: 1280px;
+  margin: 0 auto;
+}
+.buzz-vizz .bv-mult-cal-month {
+  min-width: 0;
+}
+.buzz-vizz .bv-mult-cal-month-lbl {
+  font-family: var(--mono);
+  font-size: 9.5px;
+  letter-spacing: 0.14em;
+  color: var(--soft);
+  opacity: 0.68;
+  margin: 0 0 6px 2px;
+}
+.buzz-vizz .bv-mult-cal-grid {
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
-  gap: 10px;
-  max-width: 1320px;
-  margin: 0 auto;
+  gap: 6px;
+}
+.buzz-vizz .bv-mult-cal-dow {
+  font-family: var(--mono);
+  font-size: 8.5px;
+  color: var(--soft);
+  opacity: 0.42;
+  text-align: center;
+  padding-bottom: 3px;
+}
+.buzz-vizz .bv-mult-cal-day {
+  position: absolute;
+  z-index: 2;
+  top: 3px;
+  left: 4px;
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 8px;
+  line-height: 1;
+  color: var(--ink);
+  opacity: 0.34;
+  pointer-events: none;
+}
+.buzz-vizz .bv-mult-cell.cal.none .bv-mult-cal-day {
+  opacity: 0.16;
+}
+.buzz-vizz .bv-mult-cell.cal:not(.none):hover .bv-mult-cal-day,
+.buzz-vizz .bv-mult-cell.cal.selected .bv-mult-cal-day {
+  opacity: 0.85;
 }
 
 /* Individual day cell */
@@ -6809,6 +6871,11 @@ const MULTIPLES_CSS = `
   box-sizing: border-box;
   border-radius: 3px;
   transition: background-color 0.12s ease;
+}
+.buzz-vizz .bv-mult-cell.wall {
+  border-radius: 0;
+  border-right: 1px solid var(--mult-grid-line);
+  border-bottom: 1px solid var(--mult-grid-line);
 }
 .buzz-vizz .bv-mult-cell.none {
   cursor: default;
@@ -7101,11 +7168,16 @@ const MULTIPLES_CSS = `
     border-left: none;
     border-top: 1px solid var(--faint);
   }
-  .buzz-vizz .bv-mult-scroll {
+  .buzz-vizz .bv-mult-scroll.mode-calendar {
     padding: 14px 14px 28px;
   }
-  .buzz-vizz .bv-mult-grid {
-    gap: 6px;
+  .buzz-vizz .bv-mult-cal-grid {
+    gap: 4px;
+  }
+}
+@container bv-shell (max-width: 520px) {
+  .buzz-vizz .bv-mult-wall {
+    grid-template-columns: repeat(auto-fill, minmax(86px, 1fr));
   }
 }
 `;

@@ -11003,6 +11003,7 @@ var MULTIPLES_CSS = `
   --ink: #f5f5f5;
   --soft: rgba(245, 245, 245, 0.58);
   --faint: rgba(245, 245, 245, 0.16);
+  --mult-grid-line: rgba(245, 245, 245, 0.085);
   position: relative;
   width: 100%;
   height: 100%;
@@ -11020,6 +11021,7 @@ var MULTIPLES_CSS = `
   --ink: #111111;
   --soft: rgba(17, 17, 17, 0.56);
   --faint: rgba(17, 17, 17, 0.15);
+  --mult-grid-line: rgba(17, 17, 17, 0.085);
 }
 
 .buzz-vizz .bv-mult-defs {
@@ -11092,16 +11094,76 @@ var MULTIPLES_CSS = `
   min-width: 0;
   overflow-y: auto;
   overflow-x: hidden;
-  padding: 24px 28px 36px;
+}
+.buzz-vizz .bv-mult-scroll.mode-grid {
+  padding: 0;
+}
+.buzz-vizz .bv-mult-scroll.mode-calendar {
+  padding: 20px 26px 36px;
 }
 
-/* Pure continuous 7-column Mon..Sun time grid */
-.buzz-vizz .bv-mult-grid {
+/* Mode 1: Full-bleed responsive wall of touching day squares */
+.buzz-vizz .bv-mult-wall {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(118px, 1fr));
+  gap: 0;
+  width: 100%;
+  box-sizing: border-box;
+  border-top: 1px solid var(--mult-grid-line);
+  border-left: 1px solid var(--mult-grid-line);
+}
+
+/* Mode 2: Ultra-minimal 7-column Mon..Sun calendar */
+.buzz-vizz .bv-mult-cal {
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+  max-width: 1280px;
+  margin: 0 auto;
+}
+.buzz-vizz .bv-mult-cal-month {
+  min-width: 0;
+}
+.buzz-vizz .bv-mult-cal-month-lbl {
+  font-family: var(--mono);
+  font-size: 9.5px;
+  letter-spacing: 0.14em;
+  color: var(--soft);
+  opacity: 0.68;
+  margin: 0 0 6px 2px;
+}
+.buzz-vizz .bv-mult-cal-grid {
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
-  gap: 10px;
-  max-width: 1320px;
-  margin: 0 auto;
+  gap: 6px;
+}
+.buzz-vizz .bv-mult-cal-dow {
+  font-family: var(--mono);
+  font-size: 8.5px;
+  color: var(--soft);
+  opacity: 0.42;
+  text-align: center;
+  padding-bottom: 3px;
+}
+.buzz-vizz .bv-mult-cal-day {
+  position: absolute;
+  z-index: 2;
+  top: 3px;
+  left: 4px;
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 8px;
+  line-height: 1;
+  color: var(--ink);
+  opacity: 0.34;
+  pointer-events: none;
+}
+.buzz-vizz .bv-mult-cell.cal.none .bv-mult-cal-day {
+  opacity: 0.16;
+}
+.buzz-vizz .bv-mult-cell.cal:not(.none):hover .bv-mult-cal-day,
+.buzz-vizz .bv-mult-cell.cal.selected .bv-mult-cal-day {
+  opacity: 0.85;
 }
 
 /* Individual day cell */
@@ -11114,6 +11176,11 @@ var MULTIPLES_CSS = `
   box-sizing: border-box;
   border-radius: 3px;
   transition: background-color 0.12s ease;
+}
+.buzz-vizz .bv-mult-cell.wall {
+  border-radius: 0;
+  border-right: 1px solid var(--mult-grid-line);
+  border-bottom: 1px solid var(--mult-grid-line);
 }
 .buzz-vizz .bv-mult-cell.none {
   cursor: default;
@@ -11406,11 +11473,16 @@ var MULTIPLES_CSS = `
     border-left: none;
     border-top: 1px solid var(--faint);
   }
-  .buzz-vizz .bv-mult-scroll {
+  .buzz-vizz .bv-mult-scroll.mode-calendar {
     padding: 14px 14px 28px;
   }
-  .buzz-vizz .bv-mult-grid {
-    gap: 6px;
+  .buzz-vizz .bv-mult-cal-grid {
+    gap: 4px;
+  }
+}
+@container bv-shell (max-width: 520px) {
+  .buzz-vizz .bv-mult-wall {
+    grid-template-columns: repeat(auto-fill, minmax(86px, 1fr));
   }
 }
 `;
@@ -33150,39 +33222,59 @@ function sliceDatasetToRange(dataset, range) {
 	};
 }
 /**
-* Build a continuous Monday-first 7-column time grid from the first day in `days`
-* through the latest day — no month breaks, no future empty days, while keeping
-* exact weekday column alignment (Mon..Sun) across weeks.
+* Group `days` into minimal Monday-first calendar months, trimming empty weeks
+* before the range starts and after the range ends so there is never dead space.
 */
-function buildContinuousTimeSlots(days) {
+function buildMinimalCalendarMonths(days) {
 	if (days.length === 0) return [];
 	const byKey = /* @__PURE__ */ new Map();
 	for (const d of days) byKey.set(d.dayKey, d);
-	const first = /* @__PURE__ */ new Date(days[0].start * 1e3);
-	first.setHours(0, 0, 0, 0);
-	const last = /* @__PURE__ */ new Date(days[days.length - 1].start * 1e3);
-	last.setHours(0, 0, 0, 0);
-	const slots = [];
-	const lead = (first.getDay() + 6) % 7;
-	for (let i = 0; i < lead; i++) slots.push({
-		kind: "lead",
-		key: `lead-${i}`
-	});
-	for (let cur = new Date(first.getTime()); cur <= last; cur.setDate(cur.getDate() + 1)) {
-		const dayKey = localDayKey(Math.floor(cur.getTime() / 1e3));
-		const day = byKey.get(dayKey);
-		if (day) slots.push({
-			kind: "day",
-			key: dayKey,
-			day
+	const firstDate = /* @__PURE__ */ new Date(days[0].start * 1e3);
+	firstDate.setHours(0, 0, 0, 0);
+	const lastDate = /* @__PURE__ */ new Date(days[days.length - 1].start * 1e3);
+	lastDate.setHours(0, 0, 0, 0);
+	const multiYear = firstDate.getFullYear() !== lastDate.getFullYear();
+	const out = [];
+	for (let m = new Date(firstDate.getFullYear(), firstDate.getMonth(), 1); m <= lastDate; m = new Date(m.getFullYear(), m.getMonth() + 1, 1)) {
+		const year = m.getFullYear();
+		const month = m.getMonth();
+		const daysInMonth = new Date(year, month + 1, 0).getDate();
+		const isFirstMonth = year === firstDate.getFullYear() && month === firstDate.getMonth();
+		const isLastMonth = year === lastDate.getFullYear() && month === lastDate.getMonth();
+		const startDay = isFirstMonth ? firstDate.getDate() : 1;
+		const endDay = isLastMonth ? lastDate.getDate() : daysInMonth;
+		const lead = (new Date(year, month, startDay).getDay() + 6) % 7;
+		const cells = [];
+		for (let i = 0; i < lead; i++) cells.push({
+			kind: "lead",
+			key: `${year}-${month}-lead-${i}`
 		});
-		else slots.push({
-			kind: "empty",
-			key: `empty-${dayKey}`,
-			dayKey
+		for (let dayNum = startDay; dayNum <= endDay; dayNum++) {
+			const k = `${year}-${String(month + 1).padStart(2, "0")}-${String(dayNum).padStart(2, "0")}`;
+			const day = byKey.get(k);
+			if (day) cells.push({
+				kind: "day",
+				key: k,
+				dayNum,
+				day
+			});
+			else cells.push({
+				kind: "empty",
+				key: `${k}-empty`,
+				dayNum
+			});
+		}
+		const label = m.toLocaleDateString([], multiYear ? {
+			month: "short",
+			year: "numeric"
+		} : { month: "short" }).toUpperCase();
+		out.push({
+			key: `${year}-${String(month + 1).padStart(2, "0")}`,
+			label,
+			cells
 		});
 	}
-	return slots;
+	return out;
 }
 // src/art-multiples-inspector.tsx
 function fmtSignedPct(delta, baseline) {
@@ -33450,6 +33542,24 @@ function getMultiplesRenderer(id) {
 	return MULTIPLES_RENDERERS.find((r) => r.id === id) ?? MULTIPLES_RENDERERS[0];
 }
 // src/art-multiples.tsx
+var DOW_LABELS = [
+	"M",
+	"T",
+	"W",
+	"T",
+	"F",
+	"S",
+	"S"
+];
+var LAYOUT_OPTIONS = [{
+	id: "grid",
+	label: "Grid",
+	title: "Full-width responsive grid of touching day squares"
+}, {
+	id: "calendar",
+	label: "Calendar",
+	title: "Minimal Mon–Sun calendar grouped by month"
+}];
 var DATE_RANGE_OPTIONS = [
 	{
 		id: "14d",
@@ -33477,6 +33587,9 @@ var DATE_RANGE_OPTIONS = [
 		title: "All available relay history"
 	}
 ];
+function readPrefLayout() {
+	return artPref.get("multiples-layout", "grid") === "calendar" ? "calendar" : "grid";
+}
 function readPrefDateRange() {
 	const raw = artPref.get("multiples-range", "30d");
 	if (raw === "14d" || raw === "30d" || raw === "60d" || raw === "90d" || raw === "all") return raw;
@@ -33490,6 +33603,7 @@ function SmallMultiplesVignette({ observer, compact = false, onControls }) {
 	const [progress, setProgress] = React.useState(() => ({ ...dayHistory.progress }));
 	const [todayRow, setTodayRow] = React.useState(() => todayStore.getSnapshot().dayRow);
 	const [rendererId, setRendererId] = React.useState(() => MULTIPLES_RENDERERS[0].id);
+	const [layout, setLayout] = React.useState(readPrefLayout);
 	const [dateRange, setDateRange] = React.useState(readPrefDateRange);
 	const [selectedKey, setSelectedKey] = React.useState(null);
 	const renderer = React.useMemo(() => getMultiplesRenderer(rendererId), [rendererId]);
@@ -33516,7 +33630,7 @@ function SmallMultiplesVignette({ observer, compact = false, onControls }) {
 		progress.first
 	]);
 	const dataset = React.useMemo(() => sliceDatasetToRange(fullDataset, dateRange), [fullDataset, dateRange]);
-	const slots = React.useMemo(() => buildContinuousTimeSlots(dataset.days), [dataset.days]);
+	const calendarMonths = React.useMemo(() => layout === "calendar" ? buildMinimalCalendarMonths(dataset.days) : [], [dataset.days, layout]);
 	const indexByKey = React.useMemo(() => {
 		const map = /* @__PURE__ */ new Map();
 		for (const d of dataset.days) map.set(d.dayKey, d.index);
@@ -33524,6 +33638,10 @@ function SmallMultiplesVignette({ observer, compact = false, onControls }) {
 	}, [dataset.days]);
 	const selectedIdx = selectedKey != null ? indexByKey.get(selectedKey) ?? null : null;
 	const selectedDay = selectedIdx != null ? dataset.days[selectedIdx] ?? null : null;
+	const updateLayout = React.useCallback((next) => {
+		setLayout(next);
+		artPref.set("multiples-layout", next);
+	}, []);
 	const updateDateRange = React.useCallback((next) => {
 		setDateRange(next);
 		artPref.set("multiples-range", next);
@@ -33582,6 +33700,20 @@ function SmallMultiplesVignette({ observer, compact = false, onControls }) {
 		}), /* @__PURE__ */ React.createElement("div", {
 			className: "bv-str-seg",
 			role: "group",
+			"aria-label": "Layout"
+		}, LAYOUT_OPTIONS.map((opt) => /* @__PURE__ */ React.createElement("button", {
+			key: opt.id,
+			type: "button",
+			className: `bv-btn${layout === opt.id ? " on" : ""}`,
+			"aria-pressed": layout === opt.id,
+			title: opt.title,
+			onClick: () => updateLayout(opt.id)
+		}, opt.label))), /* @__PURE__ */ React.createElement("span", {
+			className: "bv-sub-sep",
+			"aria-hidden": true
+		}), /* @__PURE__ */ React.createElement("div", {
+			className: "bv-str-seg",
+			role: "group",
 			"aria-label": "Date range"
 		}, DATE_RANGE_OPTIONS.map((opt) => /* @__PURE__ */ React.createElement("button", {
 			key: opt.id,
@@ -33595,8 +33727,10 @@ function SmallMultiplesVignette({ observer, compact = false, onControls }) {
 	}, [
 		onControls,
 		renderer.id,
+		layout,
 		dateRange,
 		dateSpanLabel,
+		updateLayout,
 		updateDateRange
 	]);
 	const isLoading = progress.phase === "loading" || progress.probing;
@@ -33612,22 +33746,16 @@ function SmallMultiplesVignette({ observer, compact = false, onControls }) {
 	}, /* @__PURE__ */ React.createElement("defs", null, renderer.renderDefs(defsId))), dataset.days.length === 0 ? /* @__PURE__ */ React.createElement("div", { className: "bv-mult-empty" }, /* @__PURE__ */ React.createElement("div", {
 		className: "bv-mult-empty-line",
 		"aria-hidden": true
-	}), /* @__PURE__ */ React.createElement("div", { className: "bv-mult-empty-title" }, isLoading ? "Loading relay history…" : "No day history yet")) : /* @__PURE__ */ React.createElement("div", { className: "bv-mult-workspace" }, /* @__PURE__ */ React.createElement("div", { className: "bv-mult-scroll" }, /* @__PURE__ */ React.createElement("div", {
-		className: "bv-mult-grid",
+	}), /* @__PURE__ */ React.createElement("div", { className: "bv-mult-empty-title" }, isLoading ? "Loading relay history…" : "No day history yet")) : /* @__PURE__ */ React.createElement("div", { className: "bv-mult-workspace" }, /* @__PURE__ */ React.createElement("div", { className: `bv-mult-scroll mode-${layout}` }, layout === "grid" ? /* @__PURE__ */ React.createElement("div", {
+		className: "bv-mult-wall",
 		role: "grid",
-		"aria-label": `${renderer.title} small multiples`
-	}, slots.map((slot) => {
-		if (slot.kind !== "day") return /* @__PURE__ */ React.createElement("span", {
-			key: slot.key,
-			className: "bv-mult-cell none",
-			"aria-hidden": true
-		});
-		const d = slot.day;
+		"aria-label": `${renderer.title} small multiples grid`
+	}, dataset.days.map((d) => {
 		const isSelected = selectedIdx === d.index;
 		return /* @__PURE__ */ React.createElement("button", {
-			key: slot.key,
+			key: d.dayKey,
 			type: "button",
-			className: `bv-mult-cell${isSelected ? " selected" : ""}`,
+			className: `bv-mult-cell wall${isSelected ? " selected" : ""}`,
 			"aria-label": `${formatWeekdayShortDate(d.start)}, ${d.totalCount.toLocaleString()} messages`,
 			"aria-pressed": isSelected,
 			"data-day-key": d.dayKey,
@@ -33639,7 +33767,46 @@ function SmallMultiplesVignette({ observer, compact = false, onControls }) {
 			scaleMode: "shared",
 			defsId
 		}));
-	}))), selectedDay && /* @__PURE__ */ React.createElement(MultiplesInspector, {
+	})) : /* @__PURE__ */ React.createElement("div", {
+		className: "bv-mult-cal",
+		"aria-label": `${renderer.title} minimal calendar`
+	}, calendarMonths.map((m) => /* @__PURE__ */ React.createElement("section", {
+		key: m.key,
+		className: "bv-mult-cal-month",
+		"aria-label": m.label
+	}, /* @__PURE__ */ React.createElement("div", { className: "bv-mult-cal-month-lbl" }, m.label), /* @__PURE__ */ React.createElement("div", { className: "bv-mult-cal-grid" }, DOW_LABELS.map((dow, k) => /* @__PURE__ */ React.createElement("span", {
+		key: k,
+		className: "bv-mult-cal-dow",
+		"aria-hidden": true
+	}, dow)), m.cells.map((cell) => {
+		if (cell.kind === "lead") return /* @__PURE__ */ React.createElement("span", {
+			key: cell.key,
+			className: "bv-mult-cell cal none",
+			"aria-hidden": true
+		});
+		if (cell.kind === "empty") return /* @__PURE__ */ React.createElement("span", {
+			key: cell.key,
+			className: "bv-mult-cell cal none",
+			"aria-hidden": true
+		}, /* @__PURE__ */ React.createElement("span", { className: "bv-mult-cal-day" }, cell.dayNum));
+		const d = cell.day;
+		const isSelected = selectedIdx === d.index;
+		return /* @__PURE__ */ React.createElement("button", {
+			key: cell.key,
+			type: "button",
+			className: `bv-mult-cell cal${isSelected ? " selected" : ""}`,
+			"aria-label": `${formatWeekdayShortDate(d.start)}, ${d.totalCount.toLocaleString()} messages`,
+			"aria-pressed": isSelected,
+			"data-day-key": d.dayKey,
+			onClick: () => setSelectedKey((cur) => cur === d.dayKey ? null : d.dayKey),
+			title: `${formatWeekdayShortDate(d.start)}${d.isToday ? " (Today)" : ""} · ${d.totalCount.toLocaleString()} messages`
+		}, renderer.renderCell({
+			day: d,
+			dataset,
+			scaleMode: "shared",
+			defsId
+		}), /* @__PURE__ */ React.createElement("span", { className: "bv-mult-cal-day" }, cell.dayNum));
+	})))))), selectedDay && /* @__PURE__ */ React.createElement(MultiplesInspector, {
 		day: selectedDay,
 		dataset,
 		renderer,

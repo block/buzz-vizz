@@ -6,6 +6,7 @@ import { midnight, sum } from "./art-drafting-lib";
 export type MultiplesScaleMode = "shared" | "per-day";
 export type MultiplesOrder = "newest" | "oldest";
 export type MultiplesColumns = "auto" | 1 | 2 | 3;
+export type MultiplesLayout = "grid" | "calendar";
 export type MultiplesDateRange = "14d" | "30d" | "60d" | "90d" | "all";
 
 export const MULTIPLES_DATE_RANGE_DAYS: Record<MultiplesDateRange, number | null> = {
@@ -601,4 +602,77 @@ export function buildContinuousTimeSlots(days: MultiplesDay[]): TimeGridSlot[] {
   }
 
   return slots;
+}
+
+export type MinimalCalendarCell =
+  | { kind: "lead"; key: string }
+  | { kind: "empty"; key: string; dayNum: number }
+  | { kind: "day"; key: string; dayNum: number; day: MultiplesDay };
+
+export type MinimalCalendarMonth = {
+  key: string;
+  label: string;
+  cells: MinimalCalendarCell[];
+};
+
+/**
+ * Group `days` into minimal Monday-first calendar months, trimming empty weeks
+ * before the range starts and after the range ends so there is never dead space.
+ */
+export function buildMinimalCalendarMonths(days: MultiplesDay[]): MinimalCalendarMonth[] {
+  if (days.length === 0) return [];
+
+  const byKey = new Map<string, MultiplesDay>();
+  for (const d of days) byKey.set(d.dayKey, d);
+
+  const firstDate = new Date(days[0].start * 1000);
+  firstDate.setHours(0, 0, 0, 0);
+  const lastDate = new Date(days[days.length - 1].start * 1000);
+  lastDate.setHours(0, 0, 0, 0);
+  const multiYear = firstDate.getFullYear() !== lastDate.getFullYear();
+
+  const out: MinimalCalendarMonth[] = [];
+  for (
+    let m = new Date(firstDate.getFullYear(), firstDate.getMonth(), 1);
+    m <= lastDate;
+    m = new Date(m.getFullYear(), m.getMonth() + 1, 1)
+  ) {
+    const year = m.getFullYear();
+    const month = m.getMonth();
+    const daysInMonth = new Date(year, month + 1, 0).getDate();
+    const isFirstMonth = year === firstDate.getFullYear() && month === firstDate.getMonth();
+    const isLastMonth = year === lastDate.getFullYear() && month === lastDate.getMonth();
+
+    const startDay = isFirstMonth ? firstDate.getDate() : 1;
+    const endDay = isLastMonth ? lastDate.getDate() : daysInMonth;
+
+    const firstShown = new Date(year, month, startDay);
+    const lead = (firstShown.getDay() + 6) % 7; // Mon = 0 .. Sun = 6
+
+    const cells: MinimalCalendarCell[] = [];
+    for (let i = 0; i < lead; i++) {
+      cells.push({ kind: "lead", key: `${year}-${month}-lead-${i}` });
+    }
+    for (let dayNum = startDay; dayNum <= endDay; dayNum++) {
+      const k = `${year}-${String(month + 1).padStart(2, "0")}-${String(dayNum).padStart(2, "0")}`;
+      const day = byKey.get(k);
+      if (day) {
+        cells.push({ kind: "day", key: k, dayNum, day });
+      } else {
+        cells.push({ kind: "empty", key: `${k}-empty`, dayNum });
+      }
+    }
+
+    const label = m
+      .toLocaleDateString([], multiYear ? { month: "short", year: "numeric" } : { month: "short" })
+      .toUpperCase();
+
+    out.push({
+      key: `${year}-${String(month + 1).padStart(2, "0")}`,
+      label,
+      cells,
+    });
+  }
+
+  return out;
 }

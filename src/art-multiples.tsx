@@ -1,22 +1,33 @@
-// Small Multiples: a minimal, time-ordered calendar grid where each day renders a concise
+// Small Multiples: a minimal, time-ordered view where each day renders a concise
 // data visualization via a pluggable `DayCellRenderer` contract.
+// Supports two layouts:
+//  - `grid`: full-bleed responsive wall of touching squares (more columns on wide screens)
+//  - `calendar`: 7-column Mon–Sun calendar with whisper-minimal month & day numerals
 // First renderer: Coronagraph (brought out from `CoronaGrid` in `src/art-coronagraph.tsx`).
 import { React } from "./react";
 import { artPref } from "./art-audio";
 import { dayHistory, type DayRow, type HistoryProgress } from "./art-drafting-history";
 import {
-  buildContinuousTimeSlots,
+  buildMinimalCalendarMonths,
   buildMultiplesDataset,
   formatShortDate,
   formatWeekdayShortDate,
   sliceDatasetToRange,
   type MultiplesDateRange,
+  type MultiplesLayout,
 } from "./art-multiples-model";
 import { MultiplesInspector } from "./art-multiples-inspector";
 import { getMultiplesRenderer, MULTIPLES_RENDERERS } from "./art-multiples-renderers";
 import type { VizComponentProps } from "./gallery";
 import { isEditableTarget, isEventInPluginScope } from "./keyboard-scope";
 import { getTodayStore } from "./observer";
+
+const DOW_LABELS = ["M", "T", "W", "T", "F", "S", "S"] as const;
+
+const LAYOUT_OPTIONS: readonly { id: MultiplesLayout; label: string; title: string }[] = [
+  { id: "grid", label: "Grid", title: "Full-width responsive grid of touching day squares" },
+  { id: "calendar", label: "Calendar", title: "Minimal Mon–Sun calendar grouped by month" },
+];
 
 const DATE_RANGE_OPTIONS: readonly { id: MultiplesDateRange; label: string; title: string }[] = [
   { id: "14d", label: "14d", title: "Last 14 days" },
@@ -25,6 +36,10 @@ const DATE_RANGE_OPTIONS: readonly { id: MultiplesDateRange; label: string; titl
   { id: "90d", label: "90d", title: "Last 90 days" },
   { id: "all", label: "All", title: "All available relay history" },
 ];
+
+function readPrefLayout(): MultiplesLayout {
+  return artPref.get("multiples-layout", "grid") === "calendar" ? "calendar" : "grid";
+}
 
 function readPrefDateRange(): MultiplesDateRange {
   const raw = artPref.get("multiples-range", "30d");
@@ -42,6 +57,7 @@ export function SmallMultiplesVignette({ observer, compact = false, onControls }
   const [todayRow, setTodayRow] = React.useState<DayRow | null>(() => todayStore.getSnapshot().dayRow);
 
   const [rendererId, setRendererId] = React.useState<string>(() => MULTIPLES_RENDERERS[0].id);
+  const [layout, setLayout] = React.useState<MultiplesLayout>(readPrefLayout);
   const [dateRange, setDateRange] = React.useState<MultiplesDateRange>(readPrefDateRange);
   const [selectedKey, setSelectedKey] = React.useState<string | null>(null);
 
@@ -78,7 +94,10 @@ export function SmallMultiplesVignette({ observer, compact = false, onControls }
     [fullDataset, dateRange],
   );
 
-  const slots = React.useMemo(() => buildContinuousTimeSlots(dataset.days), [dataset.days]);
+  const calendarMonths = React.useMemo(
+    () => (layout === "calendar" ? buildMinimalCalendarMonths(dataset.days) : []),
+    [dataset.days, layout],
+  );
 
   const indexByKey = React.useMemo(() => {
     const map = new Map<string, number>();
@@ -88,6 +107,11 @@ export function SmallMultiplesVignette({ observer, compact = false, onControls }
 
   const selectedIdx = selectedKey != null ? indexByKey.get(selectedKey) ?? null : null;
   const selectedDay = selectedIdx != null ? dataset.days[selectedIdx] ?? null : null;
+
+  const updateLayout = React.useCallback((next: MultiplesLayout) => {
+    setLayout(next);
+    artPref.set("multiples-layout", next);
+  }, []);
 
   const updateDateRange = React.useCallback((next: MultiplesDateRange) => {
     setDateRange(next);
@@ -134,7 +158,7 @@ export function SmallMultiplesVignette({ observer, compact = false, onControls }
     return first === last ? first : `${first} – ${last}`;
   }, [dataset.days]);
 
-  // Register minimal toolbar controls: small multiple picker + date range only.
+  // Register minimal toolbar controls: small multiple picker, layout toggle, and date range.
   React.useEffect(() => {
     onControls(
       <div className="bv-mult-ctls">
@@ -149,6 +173,23 @@ export function SmallMultiplesVignette({ observer, compact = false, onControls }
               onClick={() => setRendererId(r.id)}
             >
               {r.title}
+            </button>
+          ))}
+        </div>
+
+        <span className="bv-sub-sep" aria-hidden />
+
+        <div className="bv-str-seg" role="group" aria-label="Layout">
+          {LAYOUT_OPTIONS.map((opt) => (
+            <button
+              key={opt.id}
+              type="button"
+              className={`bv-btn${layout === opt.id ? " on" : ""}`}
+              aria-pressed={layout === opt.id}
+              title={opt.title}
+              onClick={() => updateLayout(opt.id)}
+            >
+              {opt.label}
             </button>
           ))}
         </div>
@@ -174,7 +215,7 @@ export function SmallMultiplesVignette({ observer, compact = false, onControls }
       </div>,
     );
     return () => onControls(null);
-  }, [onControls, renderer.id, dateRange, dateSpanLabel, updateDateRange]);
+  }, [onControls, renderer.id, layout, dateRange, dateSpanLabel, updateLayout, updateDateRange]);
 
   const isLoading = progress.phase === "loading" || progress.probing;
 
@@ -196,31 +237,72 @@ export function SmallMultiplesVignette({ observer, compact = false, onControls }
         </div>
       ) : (
         <div className="bv-mult-workspace">
-          <div className="bv-mult-scroll">
-            <div className="bv-mult-grid" role="grid" aria-label={`${renderer.title} small multiples`}>
-              {slots.map((slot) => {
-                if (slot.kind !== "day") {
-                  return <span key={slot.key} className="bv-mult-cell none" aria-hidden />;
-                }
-
-                const d = slot.day;
-                const isSelected = selectedIdx === d.index;
-                return (
-                  <button
-                    key={slot.key}
-                    type="button"
-                    className={`bv-mult-cell${isSelected ? " selected" : ""}`}
-                    aria-label={`${formatWeekdayShortDate(d.start)}, ${d.totalCount.toLocaleString()} messages`}
-                    aria-pressed={isSelected}
-                    data-day-key={d.dayKey}
-                    onClick={() => setSelectedKey((cur) => (cur === d.dayKey ? null : d.dayKey))}
-                    title={`${formatWeekdayShortDate(d.start)}${d.isToday ? " (Today)" : ""} · ${d.totalCount.toLocaleString()} messages`}
-                  >
-                    {renderer.renderCell({ day: d, dataset, scaleMode: "shared", defsId })}
-                  </button>
-                );
-              })}
-            </div>
+          <div className={`bv-mult-scroll mode-${layout}`}>
+            {layout === "grid" ? (
+              <div className="bv-mult-wall" role="grid" aria-label={`${renderer.title} small multiples grid`}>
+                {dataset.days.map((d) => {
+                  const isSelected = selectedIdx === d.index;
+                  return (
+                    <button
+                      key={d.dayKey}
+                      type="button"
+                      className={`bv-mult-cell wall${isSelected ? " selected" : ""}`}
+                      aria-label={`${formatWeekdayShortDate(d.start)}, ${d.totalCount.toLocaleString()} messages`}
+                      aria-pressed={isSelected}
+                      data-day-key={d.dayKey}
+                      onClick={() => setSelectedKey((cur) => (cur === d.dayKey ? null : d.dayKey))}
+                      title={`${formatWeekdayShortDate(d.start)}${d.isToday ? " (Today)" : ""} · ${d.totalCount.toLocaleString()} messages`}
+                    >
+                      {renderer.renderCell({ day: d, dataset, scaleMode: "shared", defsId })}
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="bv-mult-cal" aria-label={`${renderer.title} minimal calendar`}>
+                {calendarMonths.map((m) => (
+                  <section key={m.key} className="bv-mult-cal-month" aria-label={m.label}>
+                    <div className="bv-mult-cal-month-lbl">{m.label}</div>
+                    <div className="bv-mult-cal-grid">
+                      {DOW_LABELS.map((dow, k) => (
+                        <span key={k} className="bv-mult-cal-dow" aria-hidden>
+                          {dow}
+                        </span>
+                      ))}
+                      {m.cells.map((cell) => {
+                        if (cell.kind === "lead") {
+                          return <span key={cell.key} className="bv-mult-cell cal none" aria-hidden />;
+                        }
+                        if (cell.kind === "empty") {
+                          return (
+                            <span key={cell.key} className="bv-mult-cell cal none" aria-hidden>
+                              <span className="bv-mult-cal-day">{cell.dayNum}</span>
+                            </span>
+                          );
+                        }
+                        const d = cell.day;
+                        const isSelected = selectedIdx === d.index;
+                        return (
+                          <button
+                            key={cell.key}
+                            type="button"
+                            className={`bv-mult-cell cal${isSelected ? " selected" : ""}`}
+                            aria-label={`${formatWeekdayShortDate(d.start)}, ${d.totalCount.toLocaleString()} messages`}
+                            aria-pressed={isSelected}
+                            data-day-key={d.dayKey}
+                            onClick={() => setSelectedKey((cur) => (cur === d.dayKey ? null : d.dayKey))}
+                            title={`${formatWeekdayShortDate(d.start)}${d.isToday ? " (Today)" : ""} · ${d.totalCount.toLocaleString()} messages`}
+                          >
+                            {renderer.renderCell({ day: d, dataset, scaleMode: "shared", defsId })}
+                            <span className="bv-mult-cal-day">{cell.dayNum}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </section>
+                ))}
+              </div>
+            )}
           </div>
 
           {selectedDay && (

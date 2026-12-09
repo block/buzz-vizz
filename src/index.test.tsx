@@ -6662,10 +6662,10 @@ describe("xyz.block.buzz-vizz", () => {
     expect(edgesFirst).not.toContain("e-r");
   });
 
-  it("renders minimal Small Multiples continuous grid with Coronagraph renderer, date range toolbar, and Day Inspector", async () => {
+  it("renders minimal Small Multiples Grid (touching wall) and Calendar layouts, date range toolbar, and Day Inspector", async () => {
     const { SmallMultiplesVignette } = await import("./art-multiples");
     const { MULTIPLES_RENDERERS, getMultiplesRenderer } = await import("./art-multiples-renderers");
-    const { buildContinuousTimeSlots, buildMultiplesDataset, sliceDatasetToRange } = await import("./art-multiples-model");
+    const { buildMinimalCalendarMonths, buildMultiplesDataset, sliceDatasetToRange } = await import("./art-multiples-model");
     const { VIZ_REGISTRY } = await import("./gallery");
     const { dayHistory, SLOTS } = await import("./art-drafting-history");
     const { getTodayStore, relayObserver } = await import("./observer");
@@ -6700,10 +6700,12 @@ describe("xyz.block.buzz-vizz", () => {
     });
     const sliced14 = sliceDatasetToRange(fullDs, "14d");
     expect(sliced14.days).toHaveLength(14);
-    // March 7, 2026 is Saturday -> Monday-first lead = 5; 5 + 14 = 19 slots, zero trailing future blanks
-    const slots14 = buildContinuousTimeSlots(sliced14.days);
-    expect(slots14.filter((s) => s.kind === "day")).toHaveLength(14);
-    expect(slots14.filter((s) => s.kind === "lead")).toHaveLength(5);
+    // March 7..20 -> single minimal month MAR, Saturday lead = 5, 14 day cells, zero trailing future blanks
+    const minMonths = buildMinimalCalendarMonths(sliced14.days);
+    expect(minMonths).toHaveLength(1);
+    expect(minMonths[0].label).toBe("MAR");
+    expect(minMonths[0].cells.filter((c) => c.kind === "lead")).toHaveLength(5);
+    expect(minMonths[0].cells.filter((c) => c.kind === "day")).toHaveLength(14);
 
     const listSpy = vi.spyOn(dayHistory, "list").mockReturnValue(sampleDays);
     const subSpy = vi.spyOn(dayHistory, "subscribe").mockImplementation(() => () => {});
@@ -6720,7 +6722,6 @@ describe("xyz.block.buzz-vizz", () => {
       frontierSec: sampleDays[0].start,
     };
 
-    // Render controls in a tiny host container so we can click date range buttons directly.
     const Host = () => {
       const [controls, setControls] = React.useState<React.ReactNode>(null);
       return React.createElement(
@@ -6736,34 +6737,40 @@ describe("xyz.block.buzz-vizz", () => {
 
     try {
       window.localStorage?.removeItem("buzz-vizz:pref:multiples-range");
+      window.localStorage?.removeItem("buzz-vizz:pref:multiples-layout");
       const view = render(React.createElement(Host));
 
-      // Pure grid: no month headers, no weekday labels, no day numbers, no Nostr footer
+      // Default Grid mode: full-bleed touching squares, no month/weekday/day labels, no Nostr footer
       expect(view.container.querySelector(".art-nostr")).toBeNull();
-      expect(view.container.querySelector(".bv-mult-month-head")).toBeNull();
-      expect(view.container.querySelector(".bv-mult-dow")).toBeNull();
-      expect(view.container.querySelector(".bv-mult-day-num")).toBeNull();
+      expect(view.container.querySelector(".bv-mult-wall")).toBeTruthy();
+      expect(view.container.querySelector(".bv-mult-cal")).toBeNull();
+      expect(view.container.querySelectorAll("button.bv-mult-cell.wall")).toHaveLength(20);
+      expect(view.container.querySelector("button.bv-mult-cell svg.bv-mult-cell-svg")).toBeTruthy();
 
-      // Toolbar has ONLY small multiple picker + date range controls (no Shared/Per-day/Newest/Oldest)
+      // Toolbar has small multiple picker + Grid/Calendar layout toggle + date range controls
       const toolbarText = view.container.querySelector(".test-toolbar")!.textContent ?? "";
       expect(toolbarText).toContain("Coronagraph");
+      expect(toolbarText).toContain("Grid");
+      expect(toolbarText).toContain("Calendar");
       expect(toolbarText).toContain("14d");
       expect(toolbarText).toContain("30d");
       expect(toolbarText).not.toContain("Shared");
       expect(toolbarText).not.toContain("Per-day");
-      expect(toolbarText).not.toContain("Newest");
-      expect(toolbarText).not.toContain("Oldest");
 
-      // Default 30d range renders all 20 sample days as pure Coronagraph cells
-      expect(view.container.querySelectorAll("button.bv-mult-cell")).toHaveLength(20);
-      expect(view.container.querySelector("button.bv-mult-cell svg.bv-mult-cell-svg")).toBeTruthy();
-
-      // Switching date range to 14d narrows the grid cleanly to 14 cells
+      // Switching date range to 14d narrows the wall cleanly to 14 touching cells
       fireEvent.click(screen.getByRole("button", { name: "14d" }));
-      expect(view.container.querySelectorAll("button.bv-mult-cell")).toHaveLength(14);
+      expect(view.container.querySelectorAll("button.bv-mult-cell.wall")).toHaveLength(14);
+
+      // Switching layout to Calendar shows minimal month label, weekday initials, and tiny day numbers
+      fireEvent.click(screen.getByRole("button", { name: "Calendar" }));
+      expect(view.container.querySelector(".bv-mult-cal")).toBeTruthy();
+      expect(view.container.querySelector(".bv-mult-wall")).toBeNull();
+      expect(view.container.querySelector(".bv-mult-cal-month-lbl")?.textContent).toBe("MAR");
+      expect(view.container.querySelectorAll(".bv-mult-cal-dow")).toHaveLength(7);
+      expect(view.container.querySelectorAll(".bv-mult-cal-day")).toHaveLength(14);
 
       // Clicking a cell opens the Day Inspector with enlarged 24h Coronagraph disc
-      const cells = view.container.querySelectorAll("button.bv-mult-cell");
+      const cells = view.container.querySelectorAll("button.bv-mult-cell.cal");
       fireEvent.click(cells[5]);
       const inspector = view.container.querySelector(".bv-mult-inspector");
       expect(inspector).toBeTruthy();
@@ -6772,6 +6779,7 @@ describe("xyz.block.buzz-vizz", () => {
       view.unmount();
     } finally {
       window.localStorage?.removeItem("buzz-vizz:pref:multiples-range");
+      window.localStorage?.removeItem("buzz-vizz:pref:multiples-layout");
       listSpy.mockRestore();
       subSpy.mockRestore();
       todayEnsureSpy.mockRestore();
