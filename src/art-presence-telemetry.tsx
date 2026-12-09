@@ -10,9 +10,10 @@ const KINDS: { kind: number; label: string; wire: string }[] = [
   { kind: 1111, label: "reply", wire: "regular" },
   { kind: 7, label: "reaction", wire: "regular" },
 ];
-const STREAM = 80;
+const STREAM = 40;
 const RATE_WINDOW_MS = 60_000;
-const PIP_GAP_MS = 90;
+const PIP_GAP_MS = 180;
+const TELEMETRY_TICK_MS = 500;
 
 type Line = { id: number; kind: number; who: string; agent: boolean; what: string };
 
@@ -32,6 +33,7 @@ export function PresenceTelemetry() {
   const [stream, setStream] = React.useState<Line[]>([]);
 
   React.useEffect(() => {
+    const pipResetTimers = new Map<number, ReturnType<typeof setTimeout>>();
     const off = subscribePresenceTap((t) => {
       const now = performance.now();
       const arr = times.current.get(t.kind) ?? [];
@@ -41,26 +43,23 @@ export function PresenceTelemetry() {
         firedAt.current.set(t.kind, now);
         const el = pips.current.get(t.kind);
         if (el) {
-          const reduced =
-            typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
-          if (typeof el.animate === "function") {
-            el.animate(
-              [
-                { opacity: 1, transform: "scale(1.35)" },
-                { opacity: 0.12, transform: "scale(1)" },
-              ],
-              { duration: reduced ? 1 : 600, easing: "ease-out" },
-            );
-          } else {
-            el.classList.remove("on");
-            requestAnimationFrame(() => el.classList.add("on"));
-          }
+          el.classList.add("on");
+          const prevTimer = pipResetTimers.get(t.kind);
+          if (prevTimer) clearTimeout(prevTimer);
+          pipResetTimers.set(
+            t.kind,
+            setTimeout(() => {
+              el.classList.remove("on");
+              pipResetTimers.delete(t.kind);
+            }, 320),
+          );
         }
       }
       pending.current.push({ id: seq.current++, kind: t.kind, who: t.pubkey.slice(0, 8), agent: t.agent, what: what(t) });
       if (pending.current.length > STREAM) pending.current.splice(0, pending.current.length - STREAM);
     });
     const tick = setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) return;
       const now = performance.now();
       const next: Record<number, number> = {};
       for (const k of KINDS) {
@@ -68,16 +67,23 @@ export function PresenceTelemetry() {
         times.current.set(k.kind, arr);
         next[k.kind] = arr.length;
       }
-      setRates(next);
+      setRates((prev) => {
+        for (const k of KINDS) {
+          if ((prev[k.kind] ?? 0) !== next[k.kind]) return next;
+        }
+        return prev;
+      });
       if (pending.current.length) {
         const fresh = pending.current;
         pending.current = [];
         setStream((s) => [...s, ...fresh].slice(-STREAM));
       }
-    }, 250);
+    }, TELEMETRY_TICK_MS);
     return () => {
       off();
       clearInterval(tick);
+      for (const timer of pipResetTimers.values()) clearTimeout(timer);
+      pipResetTimers.clear();
     };
   }, []);
 

@@ -5,6 +5,7 @@ import type {
   FirehoseState,
   NostrEvent,
   ProfileSummary,
+  QueryProjection,
   ReadFilter,
   TypingEntry,
 } from "../relay-bridge";
@@ -42,11 +43,11 @@ export type RelayObserver = {
   subscribeLive: (cb: (events: readonly NostrEvent[]) => void) => () => void;
   queryEvents: (
     filter: ReadFilter,
-    opts?: { timeoutMs?: number; signal?: AbortSignal; max?: number },
+    opts?: { timeoutMs?: number; signal?: AbortSignal; max?: number; projection?: QueryProjection },
   ) => Promise<readonly NostrEvent[]>;
   queryEventsPaged: (
     filter: ReadFilter,
-    opts?: { maxEvents?: number; timeoutMs?: number; signal?: AbortSignal },
+    opts?: { maxEvents?: number; timeoutMs?: number; signal?: AbortSignal; projection?: QueryProjection },
   ) => Promise<NostrEvent[]>;
   pollPresenceForAuthors: (authors: readonly string[], signal?: AbortSignal) => Promise<number>;
   getProfileSummary: (pubkey: string) => ProfileSummary;

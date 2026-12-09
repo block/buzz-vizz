@@ -8,9 +8,18 @@ import { parseTraceInput } from "./art-connectome-model";
 export const inject = ["react", "pages", "panels", "relay", "host", "conversation", "navigation"];
 
 const DEFAULT_PLUGIN_ID = "xyz.block.buzz-vizz";
+const PLUGIN_NAME = "Buzz Vizz";
 const PAGE_ID = "main";
 const PANEL_TARGET = "buzz-vizz:panel";
 const SCOPED_PANEL_PREFIX = "buzz-vizz-panel:";
+
+export function isDevPluginId(pluginId: string | undefined): boolean {
+  return Boolean(pluginId && /(?:^|[._-])dev(?:$|[._-])/i.test(pluginId));
+}
+
+export function formatPluginTitle(pluginId: string | undefined): string {
+  return isDevPluginId(pluginId) ? `${PLUGIN_NAME} (dev)` : PLUGIN_NAME;
+}
 
 type ConversationTarget = Extract<OpenTarget, { kind: "conversation" }>;
 
@@ -84,6 +93,7 @@ export function apply(ctx: Context) {
   };
 
   const resolvePluginId = (): string => {
+    if (ctx.pluginOwner?.id) return ctx.pluginOwner.id;
     const pages = typeof ctx.pages?.snapshot === "function" ? ctx.pages.snapshot() : undefined;
     const registered = pages?.find((p) => p.component === BuzzVizzWorkspacePage);
     return registered?.pluginId ?? DEFAULT_PLUGIN_ID;
@@ -231,6 +241,7 @@ export function apply(ctx: Context) {
 
     return (
       <BuzzVizzPage
+        title={formatPluginTitle(resolvePluginId())}
         initialVizId={mountMode.handoff?.activeVizId ?? null}
         channelId={mountMode.handoff?.channelId}
         channelName={mountMode.handoff?.channelName}
@@ -269,6 +280,7 @@ export function apply(ctx: Context) {
     return (
       <BuzzVizzPage
         compact
+        title={formatPluginTitle(resolvePluginId())}
         channelId={channelId}
         channelName={channelName}
         focusEventId={focusEventId}
@@ -292,12 +304,14 @@ export function apply(ctx: Context) {
     };
   });
 
+  const pluginTitle = formatPluginTitle(resolvePluginId());
+
   // Left Apps dock button: opens Buzz Vizz in a side panel beside the current conversation by
   // default, and hosts the full-page workspace when expanded from the side panel (or when opened
   // from a non-conversation page).
   ctx.pages.register({
     id: PAGE_ID,
-    title: "Buzz Vizz",
+    title: pluginTitle,
     icon: VIZZ_ICON,
     layout: "workspace",
     primary: true,
@@ -324,7 +338,7 @@ export function apply(ctx: Context) {
   // conversation) as well as from the "Trace in Buzz Vizz" message action. No top-right launcher.
   ctx.panels.register({
     id: "vizz",
-    title: "Buzz Vizz",
+    title: pluginTitle,
     matches: (target) =>
       target === resolvePanelTarget() ||
       target === PANEL_TARGET ||
@@ -336,7 +350,7 @@ export function apply(ctx: Context) {
 
   ctx.conversation?.registerMessageAction({
     id: "trace-message",
-    title: "Trace in Buzz Vizz",
+    title: `Trace in ${pluginTitle}`,
     icon: VizzIcon,
     matches: (message) => Boolean(message?.id),
     component: TraceMessageAction,

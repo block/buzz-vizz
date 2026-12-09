@@ -1,10 +1,22 @@
 import * as React from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { apply, inject } from "./index";
+import { apply, formatPluginTitle, inject, isDevPluginId } from "./index";
 import workerSource from "./firehose-worker.cjs?raw";
 import manifestRaw from "../manifest.json?raw";
-import { pollPresenceForAuthors, subscribeLive, type NostrEvent } from "./relay-bridge";
+import {
+  configureRelayBridge,
+  createBotClassifier,
+  emitLiveEvents,
+  getChannelMeta,
+  getChannelName,
+  pollPresenceForAuthors,
+  resetLiveDedup,
+  startRelayBridge,
+  subscribeLive,
+  type NostrEvent,
+} from "./relay-bridge";
+import { resetArtCounters, startArtCounters, subscribePresence } from "./art-counters";
 import {
   extractReferencedEventIds,
   pickHonestColumnSpread,
@@ -219,12 +231,18 @@ describe("xyz.block.buzz-vizz", () => {
     expect(snapshotRead).not.toHaveBeenCalled();
     expect(readRemote).not.toHaveBeenCalled();
 
-    // Render side panel — opens on the Tufte Small Multiples Gallery landing page in standby
+    // Render side panel — opens on the Tufte Small Multiples Gallery and auto-starts observing
     const Panel = panels[0].component;
     render(React.createElement(Panel));
 
-    expect(screen.getByRole("button", { name: "Start observing" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Clear cache" })).toBeTruthy();
+    // Unified ObserverMenu pill is present on Gallery Home (tucking Clear all caches / Pause / Anonymous mode inside)
+    const obsMenuBtn = screen.getByRole("button", { name: /Buzz reader|Observing|Connecting/i });
+    expect(obsMenuBtn).toBeTruthy();
+    fireEvent.click(obsMenuBtn);
+    expect(screen.getByRole("menuitem", { name: /Clear all caches/i })).toBeTruthy();
+    expect(screen.getByRole("menuitem", { name: /Pause observing/i })).toBeTruthy();
+    expect(screen.getByRole("menuitemcheckbox", { name: /Anonymous mode/i })).toBeTruthy();
+    fireEvent.click(obsMenuBtn);
     expect(screen.getByRole("button", { name: /Presence/i })).toBeTruthy();
     expect(screen.getByRole("button", { name: /Typing/i })).toBeTruthy();
     expect(screen.getByRole("button", { name: /Coronagraph/i })).toBeTruthy();
@@ -270,7 +288,12 @@ describe("xyz.block.buzz-vizz", () => {
     // Return to Gallery home via ← Gallery
     fireEvent.click(screen.getByRole("button", { name: /Gallery/i }));
     expect(screen.getByRole("region", { name: "Relay observer status" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Pause" })).toBeTruthy();
+    const galleryObsPill = screen.getByRole("button", { name: /Buzz reader|Observing|Connecting/i });
+    fireEvent.click(galleryObsPill);
+    fireEvent.click(screen.getByRole("menuitem", { name: /Pause observing/i }));
+    expect(screen.getByRole("button", { name: /Resume observing/i })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: /Resume observing/i }));
+    expect(screen.getByRole("button", { name: /Buzz reader|Observing|Connecting/i })).toBeTruthy();
 
     // Teardown removes injected stylesheet
     for (const stop of cleanups) stop();
@@ -550,14 +573,13 @@ describe("xyz.block.buzz-vizz", () => {
       panels: { register: vi.fn() },
     } as never);
 
-    // Demand-driven: firehose worker does NOT spawn on apply(ctx) while Buzz Vizz is idle
+    // Demand-driven: firehose worker does NOT spawn on apply(ctx) while Buzz Vizz is closed
     expect(spawn).not.toHaveBeenCalled();
 
     const Page = pages[0].component;
     render(React.createElement(Page));
 
-    // Click "Start observing" on the landing page to initiate observation
-    fireEvent.click(screen.getByRole("button", { name: "Start observing" }));
+    // Opening Buzz Vizz auto-starts observation with zero manual "Start observing" click
     expect(spawn).toHaveBeenCalledWith("firehose", expect.objectContaining({ onStdout: expect.any(Function) }));
 
     await Promise.resolve();
@@ -565,14 +587,15 @@ describe("xyz.block.buzz-vizz", () => {
     expect(writes.length).toBe(2);
     expect(JSON.parse(writes[1])).toEqual({ cmd: "start", viewer: "a".repeat(64) });
 
-    // Open Presence tile so in-viz banner & observer menu are visible
-    fireEvent.click(screen.getByRole("button", { name: /Presence/i }));
-
+    // When unpaired, Gallery Home shows a single upfront "Connect full relay stream" CTA
     emitStdout?.(`${JSON.stringify({ type: "status", status: "unpaired", channels: 0, paired: false })}\n`);
-    expect(await screen.findByRole("button", { name: /Connect direct stream/i })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: /Connect full relay stream/i })).toBeTruthy();
 
-    fireEvent.click(screen.getByRole("button", { name: /Connect direct stream/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Connect full relay stream/i }));
     expect(writes.some((w) => w.includes('"cmd":"pair"'))).toBe(true);
+
+    // Open Presence tile so in-viz observer menu & live event stream are verified
+    fireEvent.click(screen.getByRole("button", { name: /Presence/i }));
 
     const received: NostrEvent[] = [];
     const off = subscribeLive((batch) => received.push(...batch));
@@ -828,17 +851,23 @@ describe("xyz.block.buzz-vizz", () => {
     fireEvent.click(crossFilterBtn);
     expect(crossFilterBtn.getAttribute("aria-pressed")).toBe("false");
 
-    // Public (Redact) mode pseudonymizes names, hides Peek & Open in Buzz, and stamps PUBLIC
-    fireEvent.click(screen.getByRole("button", { name: "Public" }));
-    expect(screen.getByRole("button", { name: "Public" }).getAttribute("aria-pressed")).toBe("true");
+    // Anonymous mode toggle in the Observing dropdown pseudonymizes names, hides Peek & Open in Buzz, and stamps ANON
+    fireEvent.click(screen.getByRole("button", { name: /Buzz reader|Observing/i }));
+    const publicToggle = screen.getByRole("menuitemcheckbox", { name: /Anonymous mode/i });
+    expect(publicToggle.getAttribute("aria-checked")).toBe("false");
+    fireEvent.click(publicToggle);
+    expect(publicToggle.getAttribute("aria-checked")).toBe("true");
     expect(screen.queryByRole("button", { name: "Peek" })).toBeNull();
     expect(screen.queryByRole("button", { name: /Open in Buzz/i })).toBeNull();
-    expect(screen.getByText("PUBLIC")).toBeTruthy();
+    expect(screen.getByText("ANON")).toBeTruthy();
     expect(screen.getAllByText(/#ch-01/i).length).toBeGreaterThanOrEqual(1);
     expect(screen.queryByText(/#design-sync/i)).toBeNull();
-    // Turn Public mode back off
-    fireEvent.click(screen.getByRole("button", { name: "Public" }));
+    // Turn Anonymous mode back off
+    fireEvent.click(publicToggle);
+    expect(publicToggle.getAttribute("aria-checked")).toBe("false");
     expect(screen.getByRole("button", { name: "Peek" })).toBeTruthy();
+    // Close the Observing dropdown
+    fireEvent.click(screen.getByRole("button", { name: /Buzz reader|Observing/i }));
 
     // Switch through Score and Cascade (Dial was default first)
     fireEvent.click(screen.getByRole("button", { name: "Score" }));
@@ -1213,7 +1242,9 @@ describe("xyz.block.buzz-vizz", () => {
       "presence",
       "trace",
       "pulse",
+      "resonator",
     ]);
+    expect(VIZ_REGISTRY.find((v) => v.id === "resonator")?.requiresHardware).toBe("webgpu");
     expect(() => validateVizRegistry(VIZ_REGISTRY)).not.toThrow();
 
     // Every home-screen thumbnail declares subtle CSS-only motion and animates cleanly
@@ -2424,7 +2455,7 @@ describe("xyz.block.buzz-vizz", () => {
       stopActive();
     }
 
-    // Part D: GalleryHome exposes a Disconnect button when direct stream is live
+    // Part D: GalleryHome exposes Disconnect direct stream inside its unified Observing menu
     const { GalleryHome } = await import("./gallery/GalleryHome");
     const onUnpair = vi.fn();
     render(
@@ -2453,7 +2484,8 @@ describe("xyz.block.buzz-vizz", () => {
         onClearCache: vi.fn(),
       }),
     );
-    const disconnectBtn = screen.getByRole("button", { name: "Disconnect" });
+    fireEvent.click(screen.getByRole("button", { name: /Observing · 12 ch/i }));
+    const disconnectBtn = screen.getByRole("menuitem", { name: /Disconnect direct stream/i });
     fireEvent.click(disconnectBtn);
     expect(onUnpair).toHaveBeenCalledTimes(1);
   });
@@ -3059,7 +3091,10 @@ describe("xyz.block.buzz-vizz", () => {
 
     const view = render(React.createElement(Harness));
     await waitFor(() => expect(view.container.textContent).toContain("PULSE"));
-    expect(view.container.textContent).toContain("Public");
+    // Public data toggle lives globally in the Observing dropdown, not in Pulse's subbar
+    expect(
+      Array.from(view.container.querySelectorAll("button")).find((b) => b.textContent?.trim() === "Public"),
+    ).toBeUndefined();
     expect(view.container.textContent).toContain("Week");
     expect(view.container.textContent).toContain("Day");
     expect(view.container.textContent).toContain("Linear");
@@ -3241,7 +3276,7 @@ describe("xyz.block.buzz-vizz", () => {
       navigateToConversation: navigateSpy,
     };
 
-    function Harness() {
+    function Harness({ publicMode = false }: { publicMode?: boolean }) {
       const [controls, setControls] = React.useState<React.ReactNode>(null);
       return React.createElement(
         "div",
@@ -3249,12 +3284,13 @@ describe("xyz.block.buzz-vizz", () => {
         React.createElement("div", { className: "bv-subbar" }, controls),
         React.createElement(PulsarVignette, {
           observer: mockObserver as unknown as import("./observer").RelayObserver,
+          publicMode,
           onControls: setControls,
         }),
       );
     }
 
-    const view = render(React.createElement(Harness));
+    const view = render(React.createElement(Harness, { publicMode: false }));
     try {
       await waitFor(() => expect(view.container.textContent).toContain("3 msgs"));
 
@@ -3318,16 +3354,13 @@ describe("xyz.block.buzz-vizz", () => {
       fireEvent.click(chBar);
       expect(navigateSpy).toHaveBeenCalledWith("ch-design");
 
-      // Public mode pseudonymizes channels and voices, stamps PUBLIC, and disables Buzz navigation
-      const publicBtn = Array.from(view.container.querySelectorAll("button")).find(
-        (b) => b.textContent?.trim() === "Public",
-      ) as HTMLButtonElement;
-      expect(publicBtn).toBeTruthy();
-      expect(publicBtn.getAttribute("aria-pressed")).toBe("false");
-      fireEvent.click(publicBtn);
-      await waitFor(() => expect(publicBtn.getAttribute("aria-pressed")).toBe("true"));
-      expect(view.container.textContent).toContain("Public mode · redacted");
-      expect(view.container.textContent).toContain("PUBLIC");
+      // Anonymous mode (driven by Observing dropdown's Anonymous mode toggle) pseudonymizes channels & voices, stamps ANON, and disables Buzz navigation
+      expect(
+        Array.from(view.container.querySelectorAll("button")).find((b) => b.textContent?.trim() === "Public"),
+      ).toBeUndefined();
+      view.rerender(React.createElement(Harness, { publicMode: true }));
+      await waitFor(() => expect(view.container.textContent).toContain("Anonymous · redacted"));
+      expect(view.container.textContent).toContain("ANON");
       expect(view.container.textContent).toContain("#ch-01");
       expect(view.container.textContent).toContain("Agent 01");
       expect(view.container.textContent).toContain("Human 01");
@@ -3337,9 +3370,8 @@ describe("xyz.block.buzz-vizz", () => {
       expect(view.container.querySelector("button.bv-pul-hbar-row")).toBeNull();
 
       // Turning Public mode back off restores real names and clickable navigation
-      fireEvent.click(publicBtn);
-      await waitFor(() => expect(publicBtn.getAttribute("aria-pressed")).toBe("false"));
-      expect(view.container.textContent).toContain("#design-lab");
+      view.rerender(React.createElement(Harness, { publicMode: false }));
+      await waitFor(() => expect(view.container.textContent).toContain("#design-lab"));
       expect(view.container.textContent).toContain("Gemini n4h");
       expect(view.container.querySelector("button.bv-pul-hbar-row")).not.toBeNull();
 
@@ -3639,7 +3671,7 @@ describe("xyz.block.buzz-vizz", () => {
     expect(texts.join("")).toContain("PULSE");
     expect(texts.some((t) => t.includes("BUZZ COMMUNITY RELAY MESSAGES") && t.includes("5-MIN INTERVALS"))).toBe(true);
     expect(texts.some((t) => t === "LINEAR SCALE")).toBe(true);
-    expect(texts.some((t) => t.includes("PUBLIC"))).toBe(false);
+    expect(texts.some((t) => t.includes("PUBLIC") || t.includes("ANON"))).toBe(false);
     expect(texts.some((t) => t.includes("SECRET-RELAY"))).toBe(false);
     expect(texts.some((t) => t.includes("RELIEF"))).toBe(false);
     expect(texts.some((t) => t.includes("This wk") || t.includes("Today"))).toBe(false);
@@ -3694,7 +3726,7 @@ describe("xyz.block.buzz-vizz", () => {
         light: false,
         nowSec: Math.floor(new Date(2026, 11, 7, 12, 0, 0).getTime() / 1000),
       }),
-    ).toBe("buzz-pulse-day-60d-public-2026-12-07-sqrt-5.2x-oldest.png");
+    ).toBe("buzz-pulse-day-60d-anon-2026-12-07-sqrt-5.2x-oldest.png");
 
     // 4. Clicking Export in PulsarVignette encodes & triggers a local PNG download
     const origGetContext = HTMLCanvasElement.prototype.getContext;
@@ -3796,6 +3828,2608 @@ describe("xyz.block.buzz-vizz", () => {
       HTMLCanvasElement.prototype.toBlob = origToBlob;
       URL.createObjectURL = origCreateObjectURL;
       URL.revokeObjectURL = origRevokeObjectURL;
+    }
+  });
+
+  it("22. gates Resonator behind hardware WebGPU support in GalleryHome and in-viz navigation", async () => {
+    setupDomMocks();
+    const { setWebGpuSupportForTest } = await import("./webgpu-support");
+    const { relay } = makeRelayMock();
+    const registeredPages: Array<{ component: React.ComponentType<Record<string, unknown>> }> = [];
+    const cleanups: Array<() => void> = [];
+
+    apply({
+      react: React,
+      relay,
+      pages: {
+        register: (p: { component: React.ComponentType<Record<string, unknown>> }) => {
+          registeredPages.push(p);
+        },
+      },
+      panels: { register: () => {} },
+      conversation: { registerMessageAction: () => {} },
+      navigation: { open: async () => ({ status: "opened" }) },
+      effect: (fn: () => void | (() => void)) => {
+        const stop = fn();
+        if (typeof stop === "function") cleanups.push(stop);
+      },
+    } as unknown as Parameters<typeof apply>[0]);
+
+    const Page = registeredPages[0].component;
+
+    try {
+      // Unsupported hardware: Resonator must be completely hidden from gallery and nav
+      setWebGpuSupportForTest("unsupported");
+      const { rerender, container } = render(React.createElement(Page));
+      expect(screen.queryByRole("button", { name: /Resonator/i })).toBeNull();
+      expect(screen.getByText(/6 views · Local/i)).toBeTruthy();
+
+      // Open Stream and verify Resonator is absent from the top viz switcher
+      fireEvent.click(screen.getByRole("button", { name: /Stream/i }));
+      expect(screen.queryByRole("button", { name: "Resonator" })).toBeNull();
+
+      // Return to gallery and enable hardware WebGPU support
+      fireEvent.click(screen.getByRole("button", { name: /Gallery/i }));
+      setWebGpuSupportForTest("supported", "WebGPU · Metal");
+      rerender(React.createElement(Page));
+
+      await waitFor(() => {
+        expect(screen.getByRole("button", { name: /Resonator/i })).toBeTruthy();
+        expect(screen.getByText(/7 views · Local/i)).toBeTruthy();
+      });
+
+      // Opening Resonator mounts zero extra top-bar clutter (always full relay, always redacted, Buzz mark in HUD, bare About only in top-right)
+      fireEvent.click(screen.getByRole("button", { name: /Resonator/i }));
+      await waitFor(() => {
+        expect(screen.getByRole("img", { name: "Buzz" })).toBeTruthy();
+        const aboutBtn = screen.getByRole("button", { name: "About" });
+        expect(aboutBtn.textContent).toBe("About");
+        expect(screen.queryByRole("button", { name: /Hide/i })).toBeNull();
+        expect(screen.queryByRole("group", { name: "Live aperture" })).toBeNull();
+        expect(screen.queryByRole("button", { name: "Public" })).toBeNull();
+        const resonatorStage = container.querySelector(".bv-rain-stage");
+        expect(resonatorStage).toBeTruthy();
+        expect(resonatorStage!.textContent).not.toContain("Pulse");
+        expect(screen.queryByRole("group", { name: "Resonator form" })).toBeNull();
+        expect(screen.queryByRole("button", { name: /Ferrofluid/i })).toBeNull();
+        expect(screen.queryByRole("button", { name: /Mycelium/i })).toBeNull();
+      });
+
+      // Plain-English About overlay opens and closes cleanly
+      fireEvent.click(screen.getByRole("button", { name: "About" }));
+      await waitFor(() => {
+        expect(screen.getByRole("dialog", { name: "About Resonator" })).toBeTruthy();
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Close" }));
+      await waitFor(() => {
+        expect(screen.queryByRole("dialog", { name: "About Resonator" })).toBeNull();
+      });
+    } finally {
+      setWebGpuSupportForTest("unknown");
+      cleanups.forEach((fn) => fn());
+    }
+  });
+
+  it("classifies full-relay live events (open, private, encrypted DMs, agents) with always-redacted public labels", async () => {
+    const { classifyLiveSignal } = await import("./art-metal-events");
+    const mockObserver = {
+      getProfileSummary: (pk: string) => ({
+        pubkey: pk,
+        name: pk.startsWith("b") ? "Atlas" : "Alice",
+        isAgent: pk.startsWith("b"),
+      }),
+      getChannelMeta: (id: string) =>
+        id === "ch-secret"
+          ? { id, name: "top-secret-board", visibility: "private" as const }
+          : { id, name: "general", visibility: "public" as const },
+      getChannelName: (id: string) => (id === "ch-secret" ? "top-secret-board" : "general"),
+    } as unknown as import("./observer").RelayObserver;
+
+    const dm = classifyLiveSignal(
+      { id: "dm1", kind: 1059, pubkey: "a".repeat(64), created_at: 1700000000, tags: [], content: "ciphertext" },
+      mockObserver,
+      () => 0.5,
+    );
+    expect(dm.lane).toBe("private");
+    expect(dm.isPrivate).toBe(true);
+    expect(dm.label).toBe("Encrypted DM");
+
+    const privPost = classifyLiveSignal(
+      { id: "p1", kind: 9, pubkey: "a".repeat(64), created_at: 1700000001, tags: [["h", "ch-secret"]], content: "secret" },
+      mockObserver,
+      () => 0.5,
+    );
+    expect(privPost.lane).toBe("private");
+    expect(privPost.isPrivate).toBe(true);
+    expect(privPost.label).not.toContain("top-secret-board");
+
+    const agentTurn = classifyLiveSignal(
+      { id: "a1", kind: 44200, pubkey: "b".repeat(64), created_at: 1700000002, tags: [["h", "ch-open"]], content: "" },
+      mockObserver,
+      () => 0.5,
+    );
+    expect(agentTurn.lane).toBe("agent");
+    expect(agentTurn.isAgent).toBe(true);
+    expect(agentTurn.r).toBeGreaterThan(agentTurn.b); // gold accent
+
+    const presence = classifyLiveSignal(
+      { id: "pr1", kind: 20001, pubkey: "a".repeat(64), created_at: 1700000003, tags: [], content: "" },
+      mockObserver,
+      () => 0.5,
+    );
+    expect(presence.lane).toBe("pulse");
+    expect(presence.priority).toBe("ambient");
+
+    const msg = classifyLiveSignal(
+      { id: "m1", kind: 9, pubkey: "a".repeat(64), created_at: 1700000004, tags: [["h", "ch-open"]], content: "hello" },
+      mockObserver,
+      () => 0.5,
+    );
+    expect(msg.lane).toBe("message");
+    expect(msg.priority).toBe("hero");
+    expect(msg.label).toBe("Message");
+    expect(msg.label).not.toContain("general");
+
+    const artifact = classifyLiveSignal(
+      { id: "art1", kind: 45010, pubkey: "b".repeat(64), created_at: 1700000005, tags: [["h", "ch-open"]], content: "" },
+      mockObserver,
+      () => 0.5,
+    );
+    expect(artifact.lane).toBe("artifact");
+    expect(artifact.priority).toBe("hero");
+    expect(artifact.isAgent).toBe(true);
+    expect(artifact.label).toBe("Agent artifact");
+    expect(artifact.label).not.toContain("general");
+    expect(artifact.channelName).toBe("general");
+    expect(artifact.detailLabel).toContain("#general");
+
+    const reaction = classifyLiveSignal(
+      { id: "r1", kind: 7, pubkey: "a".repeat(64), created_at: 1700000006, tags: [["h", "ch-open"]], content: "+" },
+      mockObserver,
+      () => 0.5,
+    );
+    expect(reaction.lane).toBe("reaction");
+    expect(reaction.priority).toBe("hero");
+
+    const status = classifyLiveSignal(
+      { id: "s1", kind: 30315, pubkey: "a".repeat(64), created_at: 1700000007, tags: [], content: "building" },
+      mockObserver,
+      () => 0.5,
+    );
+    expect(status.lane).toBe("status");
+    expect(status.priority).toBe("hero");
+
+    const canvas = classifyLiveSignal(
+      { id: "cv1", kind: 40100, pubkey: "a".repeat(64), created_at: 1700000008, tags: [["h", "ch-open"]], content: "" },
+      mockObserver,
+      () => 0.5,
+    );
+    expect(canvas.lane).toBe("artifact");
+    expect(canvas.priority).toBe("hero");
+    expect(canvas.label).toContain("Canvas");
+
+    const addMember = classifyLiveSignal(
+      { id: "am1", kind: 9000, pubkey: "a".repeat(64), created_at: 1700000009, tags: [["h", "ch-open"]], content: "" },
+      mockObserver,
+      () => 0.5,
+    );
+    expect(addMember.lane).toBe("status");
+    expect(addMember.priority).toBe("hero");
+    expect(addMember.label).toContain("Add member");
+
+    const edit = classifyLiveSignal(
+      { id: "ed1", kind: 40003, pubkey: "a".repeat(64), created_at: 1700000010, tags: [["h", "ch-open"]], content: "" },
+      mockObserver,
+      () => 0.5,
+    );
+    expect(edit.lane).toBe("message");
+    expect(edit.priority).toBe("hero");
+    expect(edit.label).toContain("Edit");
+
+    const managedAgent = classifyLiveSignal(
+      { id: "ma1", kind: 30177, pubkey: "b".repeat(64), created_at: 1700000011, tags: [], content: "" },
+      mockObserver,
+      () => 0.5,
+    );
+    expect(managedAgent.lane).toBe("agent");
+    expect(managedAgent.priority).toBe("hero");
+    expect(managedAgent.label).toBe("Managed agent");
+
+    // Private channel typing (kind:20002) must stay ambient (never hero) & strictly anonymous
+    const privTyping = classifyLiveSignal(
+      { id: "pt1", kind: 20002, pubkey: "a".repeat(64), created_at: 1700000012, tags: [["h", "ch-secret"]], content: "" },
+      mockObserver,
+      () => 0.5,
+    );
+    expect(privTyping.lane).toBe("private");
+    expect(privTyping.isPrivate).toBe(true);
+    expect(privTyping.priority).toBe("ambient");
+    expect(privTyping.label).toBe("Private typing");
+    expect(privTyping.label).not.toContain("Secret");
+    expect(privTyping.channelName).toBeUndefined();
+    expect(privTyping.detailLabel).toBeUndefined();
+  });
+
+  it("encodes real neighborhood coordinates and causal bridges (reply, mention, citation, agent-owner) in RelationalTracker", async () => {
+    const { RelationalTracker } = await import("./art-metal-events");
+    const alice = "a".repeat(64);
+    const bob = "b".repeat(64);
+    const agent = "c".repeat(64);
+    const spots: Record<string, readonly [number, number]> = {
+      [alice]: [-0.7, -0.5],
+      [bob]: [0.7, 0.5],
+    };
+    const mockObserver = {
+      getProfileSummary: (pk: string) => ({
+        pubkey: pk,
+        name: pk === agent ? "Atlas" : pk === bob ? "Bob" : "Alice",
+        isAgent: pk === agent,
+        owner: pk === agent ? alice : undefined,
+      }),
+      getChannelMeta: () => ({ id: "ch1", name: "general", visibility: "public" as const }),
+      getChannelName: () => "general",
+    } as unknown as import("./observer").RelayObserver;
+
+    const tracker = new RelationalTracker((pk) => spots[pk]);
+
+    // 1. Alice posts in ch1 -> anchored in Alice's real neighborhood lobe
+    const rootSig = tracker.resolve(
+      { id: "ev1", kind: 9, pubkey: alice, created_at: 1700000100, tags: [["h", "ch1"]], content: "hello" },
+      mockObserver,
+      () => 0.5,
+      100_000,
+    );
+    expect(rootSig.seedX).toBeCloseTo(0.5 - 0.7 * 0.36, 3);
+    expect(rootSig.seedY).toBeCloseTo(0.5 - 0.5 * 0.36, 3);
+    expect(rootSig.label).toBe("Message");
+
+    // 2. Bob replies to ev1 -> emits real reply bridge from Alice's event -> Bob's neighborhood
+    const replySig = tracker.resolve(
+      { id: "ev2", kind: 9, pubkey: bob, created_at: 1700000105, tags: [["h", "ch1"], ["e", "ev1", "", "reply"]], content: "on it" },
+      mockObserver,
+      () => 0.5,
+      105_000,
+    );
+    expect(replySig.bridges?.some((b) => b.kind === "reply")).toBe(true);
+    const replyBr = replySig.bridges!.find((b) => b.kind === "reply")!;
+    expect(replyBr.fromX).toBeCloseTo(rootSig.seedX, 3);
+    expect(replyBr.toX).toBeCloseTo(replySig.seedX, 3);
+
+    // 3. Alice mentions Bob in ch2 -> emits mention bridge to Bob's neighborhood
+    const mentionSig = tracker.resolve(
+      { id: "ev3", kind: 9, pubkey: alice, created_at: 1700000110, tags: [["h", "ch2"], ["p", bob]], content: "hey @bob" },
+      mockObserver,
+      () => 0.5,
+      110_000,
+    );
+    expect(mentionSig.bridges?.some((b) => b.kind === "mention")).toBe(true);
+
+    // 4. Bob cites ev1 via buzz:// link in ch2 -> emits cross-channel citation bridge
+    const citeSig = tracker.resolve(
+      { id: "ev4", kind: 9, pubkey: bob, created_at: 1700000115, tags: [["h", "ch2"]], content: "see buzz://message?channel=ch1&id=ev1" },
+      mockObserver,
+      () => 0.5,
+      115_000,
+    );
+    expect(citeSig.bridges?.some((b) => b.kind === "citation")).toBe(true);
+
+    // 5. Alice's agent runs a turn -> anchored via owner & cleanly redacted
+    const agentSig = tracker.resolve(
+      { id: "ev5", kind: 44200, pubkey: agent, created_at: 1700000120, tags: [["h", "ch2"], ["auth", alice]], content: "" },
+      mockObserver,
+      () => 0.5,
+      120_000,
+    );
+    expect(agentSig.lane).toBe("agent");
+    expect(agentSig.label).toBe("Agent turn");
+  });
+
+  it("synthesizes spatial foley textures, panning bridge sweeps, and breathing room hum in ResonatorAudioEngine", async () => {
+    const { ResonatorAudioEngine, mapFieldToSpace } = await import("./art-resonator-audio");
+
+    // Spatial mapping: left -> negative pan, right -> positive pan, rim -> deeper reverb & air rolloff
+    const center = mapFieldToSpace(0.5, 0.5);
+    const leftRim = mapFieldToSpace(0.1, 0.5);
+    const rightRim = mapFieldToSpace(0.9, 0.5);
+    expect(center.pan).toBeCloseTo(0, 5);
+    expect(leftRim.pan).toBeLessThan(-0.5);
+    expect(rightRim.pan).toBeGreaterThan(0.5);
+    expect(leftRim.wetSend).toBeGreaterThan(center.wetSend);
+    expect(leftRim.airCutoffMul).toBeLessThan(center.airCutoffMul);
+
+    // Mock Web Audio API to exercise the full audio graph lifecycle
+    let oscStarts = 0;
+    let oscStops = 0;
+    let bufStarts = 0;
+    let bufStops = 0;
+    let panRamps = 0;
+    let closed = false;
+    let lastContextOpts: AudioContextOptions | undefined;
+    const createdFilters: Array<{ type: string }> = [];
+    const createdLoopBuffers: Float32Array[] = [];
+    let teardownGainNode: { gain: ReturnType<typeof makeParam> } | null = null;
+    let teardownGainParam: ReturnType<typeof makeParam> | null = null;
+    let masterGainParam: ReturnType<typeof makeParam> | null = null;
+    const gainConnections: Array<{ gain: ReturnType<typeof makeParam>; dest: unknown }> = [];
+
+    const makeParam = (init = 0) => ({
+      value: init,
+      setValueAtTime: vi.fn(),
+      linearRampToValueAtTime: vi.fn(),
+      exponentialRampToValueAtTime: vi.fn(),
+      setTargetAtTime: vi.fn(),
+      cancelScheduledValues: vi.fn(),
+    });
+    const makeNode = () => ({
+      connect: vi.fn(),
+      disconnect: vi.fn(),
+    });
+
+    class MockAudioContext {
+      sampleRate = 48000;
+      currentTime = 1.0;
+      state: AudioContextState = "running";
+      destination = makeNode();
+      onstatechange: (() => void) | null = null;
+      constructor(opts?: AudioContextOptions) {
+        lastContextOpts = opts;
+      }
+      createGain = () => {
+        const gain = makeParam(1);
+        const node = {
+          ...makeNode(),
+          gain,
+        };
+        node.connect = vi.fn((dest: unknown) => {
+          gainConnections.push({ gain, dest });
+          if (dest === this.destination) {
+            teardownGainNode = node;
+            teardownGainParam = gain;
+            const upstream = gainConnections.find((c) => c.dest === node);
+            if (upstream) masterGainParam = upstream.gain;
+          } else if (teardownGainNode && dest === teardownGainNode) {
+            masterGainParam = gain;
+          }
+        });
+        return node;
+      };
+      createBiquadFilter = () => {
+        const filter = {
+          ...makeNode(),
+          type: "lowpass",
+          frequency: makeParam(440),
+          Q: makeParam(1),
+          gain: makeParam(0),
+        };
+        createdFilters.push(filter);
+        return filter;
+      };
+      createDynamicsCompressor = () => ({
+        ...makeNode(),
+        threshold: makeParam(-18),
+        knee: makeParam(18),
+        ratio: makeParam(3.5),
+        attack: makeParam(0.008),
+        release: makeParam(0.22),
+      });
+      createConvolver = () => ({ ...makeNode(), buffer: null });
+      createStereoPanner = () => {
+        const pan = makeParam(0);
+        pan.linearRampToValueAtTime = vi.fn(() => {
+          panRamps++;
+        });
+        return { ...makeNode(), pan };
+      };
+      createBuffer = (channels: number, length: number, sr: number) => {
+        const data = Array.from({ length: channels }, () => new Float32Array(length));
+        if (channels === 1 && length >= sr * 3.5) {
+          createdLoopBuffers.push(data[0]);
+        }
+        return {
+          duration: length / sr,
+          numberOfChannels: channels,
+          length,
+          sampleRate: sr,
+          getChannelData: (c: number) => data[c],
+        };
+      };
+      createBufferSource = () => ({
+        ...makeNode(),
+        buffer: null,
+        loop: false,
+        start: vi.fn(() => {
+          bufStarts++;
+        }),
+        stop: vi.fn(() => {
+          bufStops++;
+        }),
+      });
+      createOscillator = () => ({
+        ...makeNode(),
+        type: "sine",
+        frequency: makeParam(55),
+        start: vi.fn(() => {
+          oscStarts++;
+        }),
+        stop: vi.fn(() => {
+          oscStops++;
+        }),
+      });
+      resume = vi.fn(() => {
+        this.state = "running";
+        return Promise.resolve();
+      });
+      suspend = vi.fn(() => {
+        this.state = "suspended";
+        return Promise.resolve();
+      });
+      close = vi.fn(() => {
+        this.state = "closed";
+        closed = true;
+        return Promise.resolve();
+      });
+    }
+
+    const prevAC = window.AudioContext;
+    (window as unknown as { AudioContext: unknown }).AudioContext = MockAudioContext;
+    try {
+      window.localStorage?.removeItem("buzz-vizz:pref:resonator-muted");
+      const engine = new ResonatorAudioEngine();
+      expect(engine.supported).toBe(true);
+      expect(engine.savedMuted).toBe(false);
+
+      // Auto-starts by default when not previously muted
+      engine.autoStart();
+      expect(engine.enabled).toBe(true);
+      expect(engine.audible).toBe(true);
+      expect(engine.ready).toBe(true);
+      // Pop-free startup: playback buffer hint, DC-blocking highpass, DC-free loops,
+      // and masterGain pinned at 0 until after resume() + hardware settle cushion.
+      expect(lastContextOpts?.latencyHint).toBe("playback");
+      expect(createdFilters.some((f) => f.type === "highpass")).toBe(true);
+      expect(createdLoopBuffers.length).toBeGreaterThanOrEqual(2);
+      for (const loopBuf of createdLoopBuffers) {
+        let sum = 0;
+        for (let i = 0; i < loopBuf.length; i++) sum += loopBuf[i];
+        expect(Math.abs(sum / loopBuf.length)).toBeLessThan(1e-4);
+      }
+      expect(masterGainParam).not.toBeNull();
+      expect(masterGainParam!.value).toBe(0);
+      expect(masterGainParam!.setTargetAtTime).not.toHaveBeenCalled();
+
+      // Room hum bed starts continuous oscillators + stereo air/rumble noise loops
+      expect(oscStarts).toBeGreaterThanOrEqual(5);
+      expect(bufStarts).toBeGreaterThanOrEqual(3);
+
+      const baseOsc = oscStarts;
+      const baseBuf = bufStarts;
+
+      engine.setActivity(78);
+      engine.triggerSignal({
+        lane: "message",
+        priority: "hero",
+        kind: 9,
+        r: 0.9,
+        g: 0.94,
+        b: 1,
+        energy: 0.85,
+        seedX: 0.2,
+        seedY: 0.4,
+        dirX: 0,
+        dirY: 0,
+        dirZ: 1,
+        isPrivate: false,
+        isAgent: false,
+        label: "Message",
+        bridges: [
+          {
+            fromX: 0.2,
+            fromY: 0.4,
+            toX: 0.82,
+            toY: 0.62,
+            kind: "reply",
+            r: 0.9,
+            g: 0.94,
+            b: 1,
+            strength: 0.9,
+          },
+        ],
+      });
+      engine.triggerSignal({
+        lane: "agent",
+        priority: "hero",
+        kind: 44200,
+        r: 1,
+        g: 0.8,
+        b: 0.4,
+        energy: 0.8,
+        seedX: 0.78,
+        seedY: 0.35,
+        dirX: 0,
+        dirY: 0,
+        dirZ: 1,
+        isPrivate: false,
+        isAgent: true,
+        label: "Agent turn",
+      });
+
+      expect(oscStarts).toBeGreaterThan(baseOsc);
+      expect(bufStarts).toBeGreaterThan(baseBuf);
+      expect(panRamps).toBeGreaterThanOrEqual(1);
+
+      // Pausing hushes new foley triggers until resumed
+      const pausedOsc = oscStarts;
+      engine.setPaused(true);
+      engine.triggerSignal({
+        lane: "message",
+        priority: "hero",
+        kind: 9,
+        r: 1,
+        g: 1,
+        b: 1,
+        energy: 0.9,
+        seedX: 0.5,
+        seedY: 0.5,
+        dirX: 0,
+        dirY: 0,
+        dirZ: 1,
+        isPrivate: false,
+        isAgent: false,
+        label: "Message",
+      });
+      expect(oscStarts).toBe(pausedOsc);
+      engine.setPaused(false);
+
+      // Muting persists across visits so next autoStart respects muted preference
+      engine.toggle();
+      expect(engine.enabled).toBe(false);
+      expect(engine.audible).toBe(false);
+      expect(engine.savedMuted).toBe(true);
+      engine.dispose();
+      expect(closed).toBe(true);
+
+      const nextVisit = new ResonatorAudioEngine();
+      nextVisit.autoStart();
+      expect(nextVisit.enabled).toBe(false);
+      nextVisit.dispose();
+
+      // Click-free close teardown: once audio has faded in, dispose() must fade the
+      // untouched unity-gain teardown stage exponentially without cancelScheduledValues
+      // and wait past CoreAudio's playback hardware buffer before stopping bed + closing ctx.
+      vi.useFakeTimers();
+      try {
+        closed = false;
+        oscStops = 0;
+        bufStops = 0;
+        teardownGainNode = null;
+        teardownGainParam = null;
+        masterGainParam = null;
+        gainConnections.length = 0;
+
+        const live = new ResonatorAudioEngine();
+        live.enable({ settleMs: 0, persist: false });
+        await Promise.resolve();
+        expect(teardownGainParam).not.toBeNull();
+        expect(teardownGainParam!.value).toBe(1);
+
+        live.dispose();
+        expect(teardownGainParam!.cancelScheduledValues).not.toHaveBeenCalled();
+        expect(teardownGainParam!.setTargetAtTime).toHaveBeenCalledWith(0, 1.0, 0.022);
+        expect(teardownGainParam!.setValueAtTime).toHaveBeenCalledWith(0, 1.24);
+        expect(closed).toBe(false);
+        expect(oscStops).toBe(0);
+        expect(bufStops).toBe(0);
+
+        vi.advanceTimersByTime(200);
+        expect(closed).toBe(false);
+        expect(oscStops).toBe(0);
+
+        vi.advanceTimersByTime(90);
+        expect(oscStops).toBeGreaterThanOrEqual(5);
+        expect(bufStops).toBeGreaterThanOrEqual(3);
+        expect(closed).toBe(false);
+
+        vi.advanceTimersByTime(70);
+        expect(closed).toBe(true);
+      } finally {
+        vi.useRealTimers();
+      }
+    } finally {
+      window.localStorage?.removeItem("buzz-vizz:pref:resonator-muted");
+      (window as unknown as { AudioContext: unknown }).AudioContext = prevAC;
+    }
+  });
+
+  it("builds click-to-pause Field Interpreter snapshots for real neighborhoods, bridges, and fallback zones", async () => {
+    const { buildInterpreterSnapshot, formatPausedAgo } = await import("./art-resonator-interpreter");
+    const now = 1_700_000_000_000;
+
+    const regions = [
+      { group: 0, label: 1, loose: false, x: -0.5, y: 0.0, r: 0.35, people: 180, channels: 22, related: [1] },
+      { group: 1, label: 2, loose: false, x: 0.5, y: 0.0, r: 0.3, people: 110, channels: 14, related: [0] },
+      { group: 2, label: 0, loose: true, x: 0.0, y: 0.65, r: 0.22, people: 24, channels: 0, related: [] },
+    ];
+    const events = [
+      {
+        id: 1,
+        ts: now - 4_000,
+        lane: "message" as const,
+        priority: "hero" as const,
+        label: "Message",
+        x: 0.32,
+        y: 0.5,
+        group: 0,
+        isAgent: false,
+        isPrivate: false,
+      },
+      {
+        id: 2,
+        ts: now - 2_000,
+        lane: "agent" as const,
+        priority: "hero" as const,
+        label: "Agent turn",
+        detailLabel: "Atlas · Agent turn in #design",
+        channelName: "design",
+        x: 0.68,
+        y: 0.5,
+        group: 1,
+        isAgent: true,
+        isPrivate: false,
+        bridgeKind: "reply" as const,
+      },
+      {
+        id: 3,
+        ts: now - 15_000,
+        lane: "private" as const,
+        priority: "hero" as const,
+        label: "Encrypted DM",
+        channelName: "secret",
+        x: 0.69,
+        y: 0.52,
+        group: 1,
+        isAgent: false,
+        isPrivate: true,
+      },
+    ];
+    const bridges = [
+      {
+        ts: now - 2_000,
+        fromX: 0.32,
+        fromY: 0.5,
+        toX: 0.68,
+        toY: 0.5,
+        fromGroup: 0,
+        toGroup: 1,
+        kind: "reply" as const,
+        lane: "agent" as const,
+      },
+    ];
+
+    // Clicking inside Neighborhood 02 (x=0.68, y=0.5) selects it immediately
+    const snap = buildInterpreterSnapshot({
+      regions,
+      events,
+      bridges,
+      pausedAt: now,
+      clickUv: [0.68, 0.5],
+    });
+    expect(snap.usingRealNeighborhoods).toBe(true);
+    expect(snap.initialSelectedId).toBe(1);
+    expect(snap.totalEvents).toBe(3);
+    expect(snap.totalHeroEvents).toBe(3);
+    expect(snap.activeRegionCount).toBe(2);
+
+    const n2 = snap.regions.find((r) => r.id === 1)!;
+    expect(n2.title).toBe("Neighborhood 02");
+    expect(n2.recentEvents.map((e) => e.label)).toEqual(["Agent turn", "Encrypted DM"]);
+    expect(n2.topChannels).toEqual(["design"]);
+    expect(n2.linkedPeers[0]?.regionId).toBe(0);
+    expect(n2.linkedPeers[0]?.kinds).toContain("reply");
+    expect(formatPausedAgo(2_000)).toBe("2s ago");
+
+    // Fallback spatial clustering works cleanly before neighborhood member lists finish loading
+    const fallback = buildInterpreterSnapshot({
+      regions: [],
+      events,
+      bridges,
+      pausedAt: now,
+      clickUv: null,
+    });
+    expect(fallback.usingRealNeighborhoods).toBe(false);
+    expect(fallback.regions.length).toBeGreaterThanOrEqual(2);
+    expect(fallback.regions[0].synthetic).toBe(true);
+  });
+
+  it("pauses Resonator into the Field Interpreter on canvas click and resumes cleanly", async () => {
+    setupDomMocks();
+    const { setWebGpuSupportForTest } = await import("./webgpu-support");
+    const { ResonatorFieldEngine } = await import("./art-resonator-field-webgpu");
+    const setPaused = vi.fn();
+    const createSpy = vi.spyOn(ResonatorFieldEngine, "create").mockResolvedValue({
+      setLightMode: vi.fn(),
+      setPaused,
+      isPaused: () => false,
+      resize: vi.fn(),
+      injectSignal: vi.fn(),
+      renderFrame: vi.fn(),
+      getLastFrameMs: () => 0,
+      destroy: vi.fn(),
+    } as unknown as Awaited<ReturnType<typeof ResonatorFieldEngine.create>>);
+
+    const { relay } = makeRelayMock();
+    const registeredPages: Array<{ component: React.ComponentType<Record<string, unknown>> }> = [];
+    const registeredPanels: Array<{ component: React.ComponentType<Record<string, unknown>> }> = [];
+    const cleanups: Array<() => void> = [];
+
+    apply({
+      react: React,
+      relay,
+      pages: {
+        register: (p: { component: React.ComponentType<Record<string, unknown>> }) => {
+          registeredPages.push(p);
+        },
+      },
+      panels: {
+        register: (p: { component: React.ComponentType<Record<string, unknown>> }) => {
+          registeredPanels.push(p);
+        },
+      },
+      conversation: { registerMessageAction: () => {} },
+      navigation: { open: async () => ({ status: "opened" }) },
+      effect: (fn: () => void | (() => void)) => {
+        const stop = fn();
+        if (typeof stop === "function") cleanups.push(stop);
+      },
+    } as unknown as Parameters<typeof apply>[0]);
+
+    const Page = registeredPages[0].component;
+
+    try {
+      setWebGpuSupportForTest("supported", "WebGPU · Metal");
+      const view = render(React.createElement(Page));
+      fireEvent.click(screen.getByRole("button", { name: /Resonator/i }));
+
+      await waitFor(() => {
+        expect(screen.getByRole("button", { name: "About" })).toBeTruthy();
+        expect(createSpy).toHaveBeenCalled();
+      });
+
+      const canvas = view.container.querySelector("canvas.bv-rain-canvas");
+      expect(canvas).not.toBeNull();
+
+      // Clicking the canvas pauses the WebGPU engine and opens the Field Interpreter overlay
+      fireEvent.click(canvas!);
+      await waitFor(() => {
+        expect(screen.getByRole("region", { name: "Resonator Field Interpreter" })).toBeTruthy();
+        expect(screen.getByRole("button", { name: "Resume" })).toBeTruthy();
+      });
+      expect(setPaused).toHaveBeenCalledWith(true);
+
+      // Clicking Resume unpauses the engine and dismisses the Interpreter overlay
+      fireEvent.click(screen.getByRole("button", { name: "Resume" }));
+      await waitFor(() => {
+        expect(screen.queryByRole("region", { name: "Resonator Field Interpreter" })).toBeNull();
+      });
+      expect(setPaused).toHaveBeenCalledWith(false);
+
+      // Observing dropdown exposes the global Anonymous mode toggle on Resonator as well
+      const obsPill = screen.getByRole("button", { name: /Buzz reader|Observing/i });
+      fireEvent.click(obsPill);
+      const pubToggle = screen.getByRole("menuitemcheckbox", { name: /Anonymous mode/i });
+      expect(pubToggle.getAttribute("aria-checked")).toBe("false");
+      fireEvent.click(pubToggle);
+      expect(pubToggle.getAttribute("aria-checked")).toBe("true");
+      expect(view.container.querySelector(".bv-fh-pub")?.textContent).toBe("Anon");
+      fireEvent.click(pubToggle);
+      expect(pubToggle.getAttribute("aria-checked")).toBe("false");
+      expect(view.container.querySelector(".bv-fh-pub")).toBeNull();
+
+      // Side-panel (compact) Resonator also renders the 6-band event HUD and live spark line
+      view.unmount();
+      const Panel = registeredPanels[0].component;
+      const panelView = render(React.createElement(Panel));
+      fireEvent.click(screen.getByRole("button", { name: /Resonator/i }));
+      await waitFor(() => {
+        expect(panelView.container.querySelector(".bv-metal-stage.is-compact")).not.toBeNull();
+      });
+      expect(panelView.container.querySelector(".bv-res-eq")).not.toBeNull();
+      expect(panelView.container.querySelectorAll(".bv-res-eq-col")).toHaveLength(6);
+      expect(panelView.container.querySelector(".bv-res-latest")).not.toBeNull();
+      panelView.unmount();
+    } finally {
+      createSpy.mockRestore();
+      setWebGpuSupportForTest("unknown");
+      cleanups.forEach((fn) => fn());
+    }
+  });
+
+  it("probeWebGpuSupport rejects software adapters, insufficient compute limits, and broken compute pipelines while passing Metal hardware", async () => {
+    const {
+      probeWebGpuSupport,
+      getWebGpuAdapterLabel,
+      setWebGpuSupportForTest,
+      isSoftwareAdapterInfo,
+      meetsComputeLimits,
+      RESONATOR_MIN_GPU_LIMITS,
+    } = await import("./webgpu-support");
+
+    expect(isSoftwareAdapterInfo({ description: "Google SwiftShader" })).toBe(true);
+    expect(isSoftwareAdapterInfo({ description: "llvmpipe (LLVM 17)" })).toBe(true);
+    expect(isSoftwareAdapterInfo({ description: "Microsoft Basic Render Driver" })).toBe(true);
+    expect(isSoftwareAdapterInfo({ vendor: "apple", architecture: "metal-3" })).toBe(false);
+
+    expect(meetsComputeLimits({ ...RESONATOR_MIN_GPU_LIMITS })).toBe(true);
+    expect(meetsComputeLimits({ ...RESONATOR_MIN_GPU_LIMITS, maxStorageBuffersPerShaderStage: 2 })).toBe(false);
+    expect(meetsComputeLimits({ ...RESONATOR_MIN_GPU_LIMITS, maxComputeInvocationsPerWorkgroup: 128 })).toBe(false);
+    expect(meetsComputeLimits({ ...RESONATOR_MIN_GPU_LIMITS, maxStorageBufferBindingSize: 1_000_000 })).toBe(false);
+
+    const origGpu = (navigator as unknown as { gpu?: unknown }).gpu;
+    const origGetContext = HTMLCanvasElement.prototype.getContext;
+    const configure = vi.fn();
+    const unconfigure = vi.fn();
+    const destroy = vi.fn();
+
+    const makeMockGpu = (opts: {
+      isFallbackAdapter?: boolean;
+      info?: { vendor?: string; architecture?: string; description?: string };
+      limits?: Record<string, number>;
+      shaderError?: boolean;
+      pipelineThrows?: boolean;
+    }) => ({
+      getPreferredCanvasFormat: () => "bgra8unorm",
+      requestAdapter: vi.fn(async () => ({
+        isFallbackAdapter: opts.isFallbackAdapter ?? false,
+        info: opts.info ?? { vendor: "apple", architecture: "metal-3" },
+        requestDevice: vi.fn(async () => ({
+          limits: opts.limits ?? { ...RESONATOR_MIN_GPU_LIMITS },
+          queue: { writeBuffer: vi.fn(), submit: vi.fn() },
+          createBuffer: vi.fn(),
+          createShaderModule: vi.fn(() => ({
+            getCompilationInfo: async () => ({
+              messages: opts.shaderError ? [{ type: "error", message: "unsupported compute" }] : [],
+            }),
+          })),
+          createRenderPipeline: vi.fn(),
+          createComputePipeline: vi.fn(() => {
+            if (opts.pipelineThrows) throw new Error("compute failed");
+            return { getBindGroupLayout: vi.fn() };
+          }),
+          createBindGroup: vi.fn(),
+          createCommandEncoder: vi.fn(),
+          destroy,
+        })),
+      })),
+    });
+
+    try {
+      HTMLCanvasElement.prototype.getContext = vi.fn((type: string) =>
+        type === "webgpu"
+          ? ({ configure, unconfigure, getCurrentTexture: vi.fn() } as unknown as RenderingContext)
+          : null,
+      ) as unknown as typeof HTMLCanvasElement.prototype.getContext;
+
+      // 1. Software adapter description rejected
+      setWebGpuSupportForTest("unknown");
+      Object.defineProperty(navigator, "gpu", {
+        configurable: true,
+        value: makeMockGpu({ info: { vendor: "google", description: "SwiftShader Device" } }),
+      });
+      expect(await probeWebGpuSupport()).toBe(false);
+
+      // 2. Insufficient compute storage limits rejected
+      setWebGpuSupportForTest("unknown");
+      Object.defineProperty(navigator, "gpu", {
+        configurable: true,
+        value: makeMockGpu({ limits: { ...RESONATOR_MIN_GPU_LIMITS, maxStorageBuffersPerShaderStage: 2 } }),
+      });
+      expect(await probeWebGpuSupport()).toBe(false);
+
+      // 3. Compute shader compilation error rejected
+      setWebGpuSupportForTest("unknown");
+      Object.defineProperty(navigator, "gpu", {
+        configurable: true,
+        value: makeMockGpu({ shaderError: true }),
+      });
+      expect(await probeWebGpuSupport()).toBe(false);
+
+      // 4. Valid Apple Metal hardware adapter passes & cleans up probe device/canvas
+      configure.mockClear();
+      unconfigure.mockClear();
+      destroy.mockClear();
+      setWebGpuSupportForTest("unknown");
+      Object.defineProperty(navigator, "gpu", {
+        configurable: true,
+        value: makeMockGpu({ info: { vendor: "apple", architecture: "metal-3" } }),
+      });
+      expect(await probeWebGpuSupport()).toBe(true);
+      expect(getWebGpuAdapterLabel()).toBe("WebGPU · Metal");
+      expect(configure).toHaveBeenCalledTimes(1);
+      expect(unconfigure).toHaveBeenCalledTimes(1);
+      expect(destroy).toHaveBeenCalledTimes(1);
+    } finally {
+      HTMLCanvasElement.prototype.getContext = origGetContext;
+      if (origGpu === undefined) {
+        delete (navigator as unknown as { gpu?: unknown }).gpu;
+      } else {
+        Object.defineProperty(navigator, "gpu", { configurable: true, value: origGpu });
+      }
+      setWebGpuSupportForTest("unknown");
+    }
+  });
+
+  it("exports Twitter/X-ready 16:9 HD MP4 recordings (with audio & synchronous WebGPU capture) and WebM fallback", async () => {
+    const {
+      pickTwitterMimeType,
+      buildExportFilename,
+      formatRecordDuration,
+      formatFileSize,
+      registerActiveCaptureBridge,
+      ViewVideoRecorder,
+      EXPORT_WIDTH,
+      EXPORT_HEIGHT,
+    } = await import("./art-recorder");
+
+    expect(formatRecordDuration(0)).toBe("0:00");
+    expect(formatRecordDuration(12_400)).toBe("0:12");
+    expect(formatRecordDuration(140_000)).toBe("2:20");
+    expect(formatFileSize(512)).toBe("512 B");
+    expect(formatFileSize(1024 * 1024 * 4.5)).toBe("4.5 MB");
+    expect(buildExportFilename("resonator", "mp4", new Date(2026, 11, 7, 15, 30, 5))).toBe(
+      "buzz-resonator-20261207-153005.mp4",
+    );
+    expect(
+      buildExportFilename("resonator", "mp4", new Date(2026, 11, 7, 15, 30, 5), new Date(2026, 11, 7, 15, 30, 36)),
+    ).toBe("buzz-resonator-20261207-153005-to-153036.mp4");
+    expect(
+      buildExportFilename("resonator", "mp4", new Date(2026, 11, 7, 23, 59, 40), new Date(2026, 11, 8, 0, 0, 12)),
+    ).toBe("buzz-resonator-20261207-235940-to-20261208-000012.mp4");
+
+    const origMR = (globalThis as unknown as { MediaRecorder?: unknown }).MediaRecorder;
+    const origMS = (globalThis as unknown as { MediaStream?: unknown }).MediaStream;
+    const origCapture = HTMLCanvasElement.prototype.captureStream;
+    const origCreateUrl = URL.createObjectURL;
+    const origRevokeUrl = URL.revokeObjectURL;
+
+    const videoTrackStop = vi.fn();
+    const audioTrackStop = vi.fn();
+    let supportedTypes = new Set<string>(["video/mp4;codecs=avc1.640028,mp4a.40.2", "video/mp4;codecs=avc1.640028"]);
+    let capturedTracks: unknown[] = [];
+
+    class MockMediaStream {
+      tracks: Array<{ kind: string; readyState: string; stop: () => void }>;
+      constructor(tracks: Array<{ kind: string; readyState: string; stop: () => void }> = []) {
+        this.tracks = tracks;
+        capturedTracks = tracks;
+      }
+      getVideoTracks() {
+        return this.tracks.filter((t) => t.kind === "video");
+      }
+      getAudioTracks() {
+        return this.tracks.filter((t) => t.kind === "audio");
+      }
+    }
+
+    class MockMediaRecorder {
+      static isTypeSupported(mime: string) {
+        return supportedTypes.has(mime);
+      }
+      state: "inactive" | "recording" = "inactive";
+      mimeType: string;
+      ondataavailable: ((ev: { data: Blob }) => void) | null = null;
+      onstop: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      constructor(_stream: unknown, opts?: { mimeType?: string }) {
+        this.mimeType = opts?.mimeType || "video/mp4";
+      }
+      start() {
+        this.state = "recording";
+      }
+      stop() {
+        this.state = "inactive";
+        this.ondataavailable?.({ data: new Blob([new Uint8Array(2048)], { type: this.mimeType }) });
+        this.onstop?.();
+      }
+    }
+
+    try {
+      (globalThis as unknown as { MediaRecorder: unknown }).MediaRecorder = MockMediaRecorder;
+      (globalThis as unknown as { MediaStream: unknown }).MediaStream = MockMediaStream;
+      HTMLCanvasElement.prototype.captureStream = vi.fn(
+        () => new MockMediaStream([{ kind: "video", readyState: "live", stop: videoTrackStop }]) as unknown as MediaStream,
+      );
+      URL.createObjectURL = vi.fn(() => "blob:mock-clip");
+      URL.revokeObjectURL = vi.fn();
+
+      // Prefers native H.264 MP4 (with AAC when audio present, video-only when silent)
+      expect(pickTwitterMimeType(true)?.mimeType).toBe("video/mp4;codecs=avc1.640028,mp4a.40.2");
+      expect(pickTwitterMimeType(false)?.mimeType).toBe("video/mp4;codecs=avc1.640028");
+
+      // Falls back cleanly to WebM VP9 when MP4 isn't supported
+      supportedTypes = new Set(["video/webm;codecs=vp9,opus", "video/webm;codecs=vp9"]);
+      expect(pickTwitterMimeType(true)?.ext).toBe("webm");
+
+      // Restore MP4 support & verify full synchronous bridge + audio muxing flow
+      supportedTypes = new Set(["video/mp4;codecs=avc1.640028,mp4a.40.2"]);
+      let pushFrame: ((c: HTMLCanvasElement) => void) | null = null;
+      const unregister = registerActiveCaptureBridge("resonator", {
+        fitMode: "contain",
+        getBackgroundColor: () => "#000000",
+        getLiveTelemetry: () => "14.2 Nostr events/s",
+        getAudioStream: () =>
+          new MockMediaStream([{ kind: "audio", readyState: "live", stop: audioTrackStop }]) as unknown as MediaStream,
+        subscribeCanvasFrame: (cb) => {
+          pushFrame = cb;
+          return () => {
+            pushFrame = null;
+          };
+        },
+      });
+
+      const stageEl = document.createElement("div");
+      const srcCanvas = document.createElement("canvas");
+      srcCanvas.width = 1024;
+      srcCanvas.height = 576;
+      stageEl.appendChild(srcCanvas);
+
+      const recorder = new ViewVideoRecorder();
+      recorder.start({
+        vizId: "resonator",
+        title: "Resonator",
+        stageEl,
+        isLight: false,
+      });
+
+      expect(pushFrame).not.toBeNull();
+      expect(capturedTracks.length).toBe(2); // 1 video + 1 audio track muxed
+      pushFrame!(srcCanvas);
+
+      const clip = await recorder.stop();
+      expect(clip.formatLabel).toBe("MP4");
+      expect(clip.ext).toBe("mp4");
+      expect(clip.width).toBe(EXPORT_WIDTH);
+      expect(clip.height).toBe(EXPORT_HEIGHT);
+      expect(clip.hasAudio).toBe(true);
+      expect(clip.sizeBytes).toBe(2048);
+      expect(clip.startedAt).toBeGreaterThan(0);
+      expect(clip.endedAt).toBeGreaterThanOrEqual(clip.startedAt);
+      expect(clip.filename).toMatch(/^buzz-resonator-\d{8}-\d{6}(-to-(\d{8}-)?\d{6})?\.mp4$/);
+      // Stops compositor video track, leaves shared live Web Audio track running
+      expect(videoTrackStop).toHaveBeenCalledTimes(1);
+      expect(audioTrackStop).not.toHaveBeenCalled();
+
+      unregister();
+    } finally {
+      if (origMR === undefined) delete (globalThis as unknown as { MediaRecorder?: unknown }).MediaRecorder;
+      else (globalThis as unknown as { MediaRecorder: unknown }).MediaRecorder = origMR;
+      if (origMS === undefined) delete (globalThis as unknown as { MediaStream?: unknown }).MediaStream;
+      else (globalThis as unknown as { MediaStream: unknown }).MediaStream = origMS;
+      HTMLCanvasElement.prototype.captureStream = origCapture;
+      URL.createObjectURL = origCreateUrl;
+      URL.revokeObjectURL = origRevokeUrl;
+    }
+  });
+
+  it("saves recordings via native Finder Save dialog, recalls last save folder, sets recording timestamps, and reveals in Finder", async () => {
+    const dirs = new Set<string>([
+      "/tmp/buzz-save-home",
+      "/tmp/buzz-save-home/Downloads",
+      "/tmp/buzz-save-home/Movies/BuzzClips",
+    ]);
+    const files = new Map<string, Uint8Array>();
+    const utimesCalls: Array<{ path: string; atime: Date; mtime: Date }> = [];
+    const openFds = new Map<number, { path: string; chunks: Uint8Array[] }>();
+    const encoder = new TextEncoder();
+    const decoder = new TextDecoder();
+    const NodeBuffer = (
+      globalThis as unknown as {
+        Buffer: {
+          from: (input: string | Uint8Array, encoding?: string) => Uint8Array;
+        };
+      }
+    ).Buffer;
+    let nextFd = 10;
+
+    const fakeFs = {
+      existsSync: (p: string) => dirs.has(p) || files.has(p),
+      statSync: (p: string) => ({
+        isDirectory: () => dirs.has(p),
+        mtimeMs: Date.now(),
+      }),
+      mkdirSync: (p: string) => {
+        dirs.add(p);
+      },
+      readFileSync: (p: string, enc?: string) => {
+        const b = files.get(p);
+        if (!b) throw new Error("ENOENT");
+        return enc ? decoder.decode(b) : b;
+      },
+      writeFileSync: (p: string, data: string | Uint8Array) => {
+        files.set(p, typeof data === "string" ? encoder.encode(data) : new Uint8Array(data));
+      },
+      openSync: (p: string) => {
+        const fd = nextFd++;
+        openFds.set(fd, { path: p, chunks: [] });
+        return fd;
+      },
+      writeSync: (fd: number, buf: Uint8Array, offset: number, len: number) => {
+        const entry = openFds.get(fd);
+        if (!entry) throw new Error("EBADF");
+        entry.chunks.push(new Uint8Array(buf.subarray(offset, offset + len)));
+        return len;
+      },
+      closeSync: (fd: number) => {
+        const entry = openFds.get(fd);
+        if (!entry) return;
+        const total = entry.chunks.reduce((acc, c) => acc + c.length, 0);
+        const merged = new Uint8Array(total);
+        let pos = 0;
+        for (const c of entry.chunks) {
+          merged.set(c, pos);
+          pos += c.length;
+        }
+        files.set(entry.path, merged);
+        openFds.delete(fd);
+      },
+      utimesSync: (p: string, atime: Date, mtime: Date) => {
+        utimesCalls.push({ path: p, atime, mtime });
+      },
+      renameSync: (from: string, to: string) => {
+        const b = files.get(from);
+        if (!b) throw new Error("ENOENT");
+        files.set(to, b);
+        files.delete(from);
+      },
+      unlinkSync: (p: string) => {
+        files.delete(p);
+      },
+      readdirSync: () => [],
+    };
+    const fakePath = {
+      join: (...parts: string[]) => parts.join("/").replace(/\/+/g, "/"),
+      dirname: (p: string) => p.split("/").slice(0, -1).join("/") || "/",
+      basename: (p: string) => p.split("/").filter(Boolean).pop() || "",
+      extname: (p: string) => {
+        const base = p.split("/").filter(Boolean).pop() || "";
+        const dot = base.lastIndexOf(".");
+        return dot > 0 ? base.slice(dot) : "";
+      },
+    };
+    const fakeOs = {
+      homedir: () => "/tmp/buzz-save-home",
+      platform: () => "darwin",
+    };
+
+    const execCalls: Array<{ file: string; args: string[] }> = [];
+    let pickBehavior: "choose" | "cancel" = "choose";
+    const fakeChildProcess = {
+      execFile: (
+        file: string,
+        args: string[],
+        optsOrCb: unknown,
+        maybeCb?: (err: Error | null, stdout?: string, stderr?: string) => void,
+      ) => {
+        const cb = typeof optsOrCb === "function" ? (optsOrCb as typeof maybeCb) : maybeCb;
+        execCalls.push({ file, args });
+        if (file === "osascript") {
+          if (pickBehavior === "cancel") {
+            cb?.(new Error("Command failed"), "", "execution error: User canceled. (-128)");
+          } else {
+            cb?.(null, "/tmp/buzz-save-home/Movies/BuzzClips/buzz-resonator-20261208-133334-to-133405\n", "");
+          }
+          return;
+        }
+        cb?.(null, "", "");
+      },
+    };
+
+    const fakeRequire = (mod: string) => {
+      if (mod === "node:fs" || mod === "fs") return fakeFs;
+      if (mod === "node:path" || mod === "path") return fakePath;
+      if (mod === "node:os" || mod === "os") return fakeOs;
+      if (mod === "node:child_process" || mod === "child_process") return fakeChildProcess;
+      throw new Error(`Unexpected require(${mod})`);
+    };
+
+    const emitted: Array<Record<string, unknown>> = [];
+    let cmdHandler: ((msg: Record<string, unknown>) => Promise<void> | void) | undefined;
+
+    const fn = new Function(
+      "require",
+      "process",
+      "console",
+      "Buffer",
+      "WebSocket",
+      "fetch",
+      "AbortSignal",
+      "setTimeout",
+      "clearTimeout",
+      "setInterval",
+      "clearInterval",
+      "onCommand",
+      "emit",
+      workerSource,
+    );
+    fn(
+      fakeRequire,
+      { platform: "darwin", pid: 4242, env: {} },
+      console,
+      NodeBuffer,
+      class {},
+      vi.fn(),
+      AbortSignal,
+      setTimeout,
+      clearTimeout,
+      setInterval,
+      clearInterval,
+      (cb: (msg: Record<string, unknown>) => Promise<void> | void) => {
+        cmdHandler = cb;
+      },
+      (obj: Record<string, unknown>) => {
+        emitted.push(obj);
+      },
+    );
+
+    expect(cmdHandler).toBeDefined();
+
+    // 1. First pick defaults to ~/Downloads, appends .mp4 when user omits extension
+    await cmdHandler!({
+      cmd: "saveFilePick",
+      id: "pick-1",
+      filename: "buzz-resonator-20261208-133334-to-133405.mp4",
+      prompt: "Save MP4 recording",
+    });
+    expect(execCalls[0]?.file).toBe("osascript");
+    expect(execCalls[0]?.args[4]).toBe("/tmp/buzz-save-home/Downloads");
+    expect(emitted.at(-1)).toEqual({
+      type: "saveFilePickResult",
+      id: "pick-1",
+      canceled: false,
+      path: "/tmp/buzz-save-home/Movies/BuzzClips/buzz-resonator-20261208-133334-to-133405.mp4",
+    });
+
+    // 2. Chunked write + atomic rename + utimes within [startedAt, endedAt] + persists lastSaveDir
+    const startedAt = new Date(2026, 11, 8, 13, 33, 34).getTime();
+    const endedAt = new Date(2026, 11, 8, 13, 34, 5).getTime();
+    const savedPath = "/tmp/buzz-save-home/Movies/BuzzClips/buzz-resonator-20261208-133334-to-133405.mp4";
+    await cmdHandler!({ cmd: "saveFileStart", id: "s-1", path: savedPath, startedAt, endedAt });
+    await cmdHandler!({ cmd: "saveFileChunk", id: "s-1", b64: btoa("hello ") });
+    await cmdHandler!({ cmd: "saveFileChunk", id: "s-1", b64: btoa("mp4!") });
+    await cmdHandler!({ cmd: "saveFileFinish", id: "s-1" });
+
+    expect(decoder.decode(files.get(savedPath)!)).toBe("hello mp4!");
+    expect(utimesCalls).toHaveLength(1);
+    expect(utimesCalls[0].atime.getTime()).toBe(startedAt);
+    expect(utimesCalls[0].mtime.getTime()).toBe(endedAt);
+    expect(emitted.at(-1)).toEqual({
+      type: "saveFileDone",
+      id: "s-1",
+      path: savedPath,
+      dir: "/tmp/buzz-save-home/Movies/BuzzClips",
+      name: "buzz-resonator-20261208-133334-to-133405.mp4",
+    });
+
+    // 3. Second pick remembers the last saved folder (/tmp/buzz-save-home/Movies/BuzzClips) and handles Cancel cleanly
+    pickBehavior = "cancel";
+    await cmdHandler!({
+      cmd: "saveFilePick",
+      id: "pick-2",
+      filename: "buzz-resonator-20261208-133500-to-133530.mp4",
+    });
+    expect(execCalls[1]?.args[4]).toBe("/tmp/buzz-save-home/Movies/BuzzClips");
+    expect(emitted.at(-1)).toEqual({ type: "saveFilePickResult", id: "pick-2", canceled: true });
+
+    // 4. Reveal in Finder calls `open -R <savedPath>`
+    await cmdHandler!({ cmd: "revealFile", id: "rev-1", path: savedPath });
+    expect(execCalls[2]).toEqual({ file: "open", args: ["-R", savedPath] });
+    expect(emitted.at(-1)).toEqual({ type: "revealFileResult", id: "rev-1", ok: true });
+
+    // 5. Show in Finder / Save MP4 buttons use Buzz native prominent capsule tokens + pre-Finder loading spinner/bar
+    const { mountStyles } = await import("./styles");
+    const unmountStyles = mountStyles();
+    try {
+      const css = document.querySelector('style[data-buzz-vizz="true"]')?.textContent ?? "";
+      const saveBtnBlock = css.match(/\.buzz-vizz \.bv-rec-pop-save\s*\{[\s\S]*?\}/)?.[0] ?? "";
+      expect(saveBtnBlock).toContain("var(--affordance-prominent");
+      expect(saveBtnBlock).toContain("var(--text-on-prominent");
+      expect(saveBtnBlock).toContain("var(--radius-capsule");
+      expect(css).toContain(".buzz-vizz .bv-rec-spinner");
+      expect(css).toContain(".buzz-vizz .bv-rec-progress.is-indeterminate");
+    } finally {
+      unmountStyles();
+    }
+  });
+
+  it("Batch 1: O(1) channel Map cache invalidates on list updates and createBotClassifier hoists snapshot()", () => {
+    const snapshotMock = vi.fn(() => {
+      const m = new Map<string, { bot?: boolean; isAgent?: boolean; ownerPubkey?: string }>();
+      m.set("bot1", { bot: true });
+      m.set("agent2", { isAgent: true });
+      m.set("owned3", { ownerPubkey: "a".repeat(64) });
+      m.set("human4", {});
+      return m;
+    });
+    const ownerMock = vi.fn((pk: string) => (pk === "ownerfn5" ? "b".repeat(64) : undefined));
+
+    let listVersion = 1;
+    let channelList = [
+      { id: "ch-1", name: "general", visibility: "public" as const, members: ["a", "b"] },
+      { id: "ch-2", name: "design", visibility: "private" as const, members: ["a"] },
+    ];
+    const listSubscribers = new Set<() => void>();
+    const listMock = vi.fn(() => ({ status: "ready", channels: channelList, version: listVersion }));
+
+    const relay = {
+      snapshot: () => ({
+        status: "ready",
+        viewer: "a".repeat(64),
+        origin: "https://buzz.example.com",
+        session: {
+          viewer: "a".repeat(64),
+          profiles: { snapshot: snapshotMock, owner: ownerMock, ensure: vi.fn(), subscribe: () => () => {} },
+          channels: {
+            get: () => undefined,
+            list: listMock,
+            subscribeList: (cb: () => void) => {
+              listSubscribers.add(cb);
+              return () => {
+                listSubscribers.delete(cb);
+              };
+            },
+          },
+          subscribeLive: () => () => {},
+        },
+      }),
+      subscribe: () => () => {},
+    };
+
+    const stop = startRelayBridge(relay as never);
+    try {
+      // Channel lookup resolves via O(1) Map cache and invalidates cleanly when subscribeList notifies
+      expect(getChannelName("ch-1")).toBe("general");
+      expect(getChannelMeta("ch-2")).toMatchObject({ id: "ch-2", name: "design", visibility: "private", memberCount: 1 });
+      expect(getChannelName("ch-missing")).toBeUndefined();
+
+      // Mutate in-place and notify via subscribeList -> cache must rebuild immediately
+      channelList = [
+        { id: "ch-1", name: "general-renamed", visibility: "public" as const, members: ["a", "b", "c"] },
+        { id: "ch-3", name: "new-room", visibility: "public" as const, members: ["a"] },
+      ];
+      listVersion++;
+      listSubscribers.forEach((cb) => cb());
+
+      expect(getChannelName("ch-1")).toBe("general-renamed");
+      expect(getChannelName("ch-2")).toBeUndefined();
+      expect(getChannelName("ch-3")).toBe("new-room");
+
+      // createBotClassifier snapshots profiles once and memoizes repeated pubkey queries
+      snapshotMock.mockClear();
+      ownerMock.mockClear();
+      const isBot = createBotClassifier();
+      for (let i = 0; i < 20; i++) {
+        expect(isBot("bot1")).toBe(true);
+        expect(isBot("agent2")).toBe(true);
+        expect(isBot("owned3")).toBe(true);
+        expect(isBot("ownerfn5")).toBe(true);
+        expect(isBot("human4")).toBe(false);
+        expect(isBot("unknown6")).toBe(false);
+      }
+      expect(snapshotMock).toHaveBeenCalledTimes(1);
+      expect(ownerMock).toHaveBeenCalledTimes(6);
+    } finally {
+      stop();
+    }
+  });
+
+  it("Batch 1: emitLiveEvents deduplicates in O(1) while passing kind 20001 through, and art-counters demand-gates backfillAgents", async () => {
+    resetLiveDedup();
+    resetArtCounters();
+
+    const received: string[] = [];
+    const offLive = subscribeLive((batch) => {
+      for (const e of batch) received.push(`${e.kind}:${e.id}`);
+    });
+    const ev = (id: string, kind = 9): NostrEvent => ({
+      id,
+      pubkey: "a".repeat(64),
+      created_at: Math.floor(Date.now() / 1000),
+      kind,
+      tags: [],
+      content: "",
+    });
+    emitLiveEvents([ev("dup-1"), ev("dup-1"), ev("pres-1", 20001), ev("pres-1", 20001)]);
+    expect(received).toEqual(["9:dup-1", "20001:pres-1", "20001:pres-1"]);
+    offLive();
+
+    // Demand-gated backfillAgents: starting counters without Presence subscribers fires zero reads,
+    // and attaching multiple subscribers fires exactly ONE single-flight backfill.
+    const snapshotRead = vi.fn().mockResolvedValue([]);
+    const relay = {
+      snapshot: () => ({
+        status: "ready",
+        viewer: "a".repeat(64),
+        origin: "https://buzz.example.com",
+        session: {
+          viewer: "a".repeat(64),
+          profiles: { snapshot: () => new Map(), ensure: vi.fn(), subscribe: () => () => {} },
+          channels: { list: () => ({ status: "ready", channels: [] }), subscribeList: () => () => {} },
+          snapshotRead,
+          subscribeLive: () => () => {},
+        },
+      }),
+      subscribe: () => () => {},
+    };
+
+    const unbind = configureRelayBridge(relay as never);
+    const stopCounters = startArtCounters();
+    try {
+      await Promise.resolve();
+      expect(snapshotRead).not.toHaveBeenCalled();
+
+      const offP1 = subscribePresence(() => {});
+      const offP2 = subscribePresence(() => {});
+      await waitFor(() => {
+        expect(snapshotRead).toHaveBeenCalledTimes(1);
+      });
+      offP1();
+      offP2();
+    } finally {
+      stopCounters();
+      unbind();
+      resetArtCounters();
+    }
+  });
+
+  it("WKWebView perf: isolates .bv-shell with contain: layout paint, removes backdrop-filter blur, gates gallery thumbnail animations to hover/focus, and skips idle Typing getImageData readbacks", async () => {
+    const { mountStyles } = await import("./styles");
+    const { TypingScene } = await import("./art-typing-scene");
+    const { observeElementVisibility } = await import("./visibility");
+
+    // 1. Layout & paint containment + zero backdrop-filter blur on live layers
+    const unmountStyles = mountStyles();
+    const cssText = Array.from(document.head.querySelectorAll("style"))
+      .map((s) => s.textContent ?? "")
+      .join("\n");
+    unmountStyles();
+    expect(cssText).toMatch(/\.buzz-vizz\.bv-shell\s*\{[^}]*contain:\s*layout paint;/);
+    expect(cssText).not.toMatch(/backdrop-filter:\s*blur\(/);
+
+    // 2. Gallery thumbnail animations scoped to hover/focus-visible (zero CPU rasterization at rest)
+    expect(cssText).toContain(".buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-pulse");
+    expect(cssText).toContain(".buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-trace-flow");
+    expect(cssText).toContain(".buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-pul-a");
+    expect(cssText).not.toMatch(/\n\.buzz-vizz \.bv-gal-pulse\s*\{/);
+
+    // 3. TypingScene skips getImageData/putImageData when idle after its first clean paint
+    const origCreate = document.createElement.bind(document);
+    const getImageDataSpy = vi.fn((_x: number, _y: number, w: number, h: number) => ({
+      data: new Uint8ClampedArray(w * h * 4),
+      width: w,
+      height: h,
+    }));
+    const putImageDataSpy = vi.fn();
+    const fakeCanvas = origCreate("canvas");
+    const origGetCtx = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = (function () {
+      return {
+        setTransform: vi.fn(),
+        clearRect: vi.fn(),
+        fillRect: vi.fn(),
+        beginPath: vi.fn(),
+        arc: vi.fn(),
+        fill: vi.fn(),
+        stroke: vi.fn(),
+        moveTo: vi.fn(),
+        lineTo: vi.fn(),
+        drawImage: vi.fn(),
+        createRadialGradient: () => ({ addColorStop: vi.fn() }),
+        getImageData: getImageDataSpy,
+        putImageData: putImageDataSpy,
+        imageSmoothingEnabled: false,
+        fillStyle: "",
+        strokeStyle: "",
+        lineWidth: 1,
+      };
+    }) as unknown as typeof HTMLCanvasElement.prototype.getContext;
+    try {
+      const scene = new TypingScene(fakeCanvas);
+      scene.resize(300, 200, 1);
+      scene.frame(1000); // First clean paint
+      expect(getImageDataSpy).toHaveBeenCalledTimes(1);
+      expect(putImageDataSpy).toHaveBeenCalledTimes(1);
+      // Subsequent idle frames with 0 typers must skip GPU->CPU readback completely
+      scene.frame(1016);
+      scene.frame(1032);
+      scene.frame(1048);
+      expect(getImageDataSpy).toHaveBeenCalledTimes(1);
+      expect(putImageDataSpy).toHaveBeenCalledTimes(1);
+      // Scheduling a keystroke wakes painting back up
+      scene.schedule({ channel: "c1", pubkey: "a".repeat(64), agent: false }, 1050, 0);
+      scene.frame(1064);
+      expect(getImageDataSpy).toHaveBeenCalledTimes(2);
+    } finally {
+      HTMLCanvasElement.prototype.getContext = origGetCtx;
+    }
+
+    // 4. observeElementVisibility detects keepMounted hidden panels via IntersectionObserver
+    const origIO = globalThis.IntersectionObserver;
+    const ioCbs: IntersectionObserverCallback[] = [];
+    globalThis.IntersectionObserver = class {
+      constructor(cb: IntersectionObserverCallback) {
+        ioCbs.push(cb);
+      }
+      observe() {}
+      disconnect() {}
+    } as unknown as typeof IntersectionObserver;
+    try {
+      const el = document.createElement("div");
+      const states: boolean[] = [];
+      const stop = observeElementVisibility(el, (v) => states.push(v));
+      expect(ioCbs.length).toBe(1);
+      ioCbs[0](
+        [{ isIntersecting: false, boundingClientRect: { width: 0, height: 0 } } as IntersectionObserverEntry],
+        {} as IntersectionObserver,
+      );
+      ioCbs[0](
+        [{ isIntersecting: true, boundingClientRect: { width: 800, height: 600 } } as IntersectionObserverEntry],
+        {} as IntersectionObserver,
+      );
+      expect(states).toEqual([false, true]);
+      stop();
+    } finally {
+      if (origIO === undefined) delete (globalThis as unknown as { IntersectionObserver?: unknown }).IntersectionObserver;
+      else globalThis.IntersectionObserver = origIO;
+    }
+  });
+
+  it("appends (dev) to registered sidebar, panel, message action, and Gallery Home titles when running under a dev plugin ID", () => {
+    expect(isDevPluginId("xyz.block.buzz-vizz")).toBe(false);
+    expect(isDevPluginId("xyz.block.device")).toBe(false);
+    expect(isDevPluginId("xyz.block.buzz-vizz.dev")).toBe(true);
+    expect(isDevPluginId("xyz.block.buzz-vizz-dev")).toBe(true);
+    expect(isDevPluginId("xyz.block.buzz-vizz.galaxy-dev")).toBe(true);
+    expect(formatPluginTitle("xyz.block.buzz-vizz")).toBe("Buzz Vizz");
+    expect(formatPluginTitle("xyz.block.buzz-vizz.dev")).toBe("Buzz Vizz (dev)");
+
+    const pages: Array<{ id: string; title: string; component: React.ComponentType }> = [];
+    const panels: Array<{ id: string; title: string; component: React.ComponentType }> = [];
+    const actions: Array<{ id: string; title: string }> = [];
+    const cleanups: Array<() => void> = [];
+
+    const ctx = {
+      react: React,
+      pluginOwner: { id: "xyz.block.buzz-vizz.dev", revision: "rev-dev" },
+      effect: (fn: () => void | (() => void)) => {
+        const stop = fn();
+        if (typeof stop === "function") cleanups.push(stop);
+      },
+      pages: {
+        register: (p: { id: string; title: string; component: React.ComponentType }) => pages.push(p),
+        snapshot: () => pages.map((p) => ({ ...p, pluginId: "xyz.block.buzz-vizz.dev", key: p.id, revision: "rev-dev" })),
+      },
+      panels: {
+        register: (p: { id: string; title: string; component: React.ComponentType }) => panels.push(p),
+        requestOpen: () => true,
+      },
+      conversation: {
+        registerMessageAction: (a: { id: string; title: string }) => actions.push(a),
+      },
+      relay: { snapshot: () => null, subscribe: () => () => {} },
+      host: {},
+      navigation: { snapshot: () => ({ entry: { target: { version: 1, kind: "home" } } }), subscribe: () => () => {} },
+    };
+
+    apply(ctx as unknown as Parameters<typeof apply>[0]);
+    try {
+      expect(pages[0]?.title).toBe("Buzz Vizz (dev)");
+      expect(panels[0]?.title).toBe("Buzz Vizz (dev)");
+      expect(actions[0]?.title).toBe("Trace in Buzz Vizz (dev)");
+
+      const PanelComp = panels[0].component;
+      render(<PanelComp />);
+      expect(screen.getByRole("heading", { name: "Buzz Vizz (dev)" })).toBeTruthy();
+    } finally {
+      for (const stop of cleanups) stop();
+    }
+  });
+
+  it("Active-panel WKWebView perf: eliminates Presence ctx.filter blurs, uses compositor-only VU scaleY, removes live drop-shadows, and caps active Typing dither to 30fps", async () => {
+    const { mountStyles } = await import("./styles");
+    const { TypingScene } = await import("./art-typing-scene");
+    const presenceSceneSource = (await import("./art-presence-scene.ts?raw")).default;
+
+    // 1. PresenceScene must not run ctx.filter blur passes or downscaled offscreen blur layers
+    expect(presenceSceneSource).not.toMatch(/\.filter\s*=\s*`?["']?blur\(/);
+    expect(presenceSceneSource).not.toContain("blurLayers");
+    expect(presenceSceneSource).not.toContain("compositeBlur");
+
+    // 2. Resonator VU meter bars animate compositor-only transform (not height layout) & no live drop-shadow
+    const unmountStyles = mountStyles();
+    const cssText = Array.from(document.head.querySelectorAll("style"))
+      .map((s) => s.textContent ?? "")
+      .join("\n");
+    unmountStyles();
+    expect(cssText).toMatch(/\.bv-res-eq-fill\s*\{[^}]*transition:\s*transform\s+130ms/);
+    expect(cssText).not.toMatch(/\.bv-res-eq-fill\s*\{[^}]*transition:\s*height/);
+    expect(cssText).not.toMatch(/\.bv-res-brand\s*\{[^}]*drop-shadow\(/);
+
+    // 3. TypingScene caps continuous active Bayer dither repaints to ~30fps (>= 32ms)
+    const getImageDataSpy = vi.fn((_x: number, _y: number, w: number, h: number) => ({
+      data: new Uint8ClampedArray(w * h * 4),
+      width: w,
+      height: h,
+    }));
+    const putImageDataSpy = vi.fn();
+    const fakeCanvas = document.createElement("canvas");
+    const origGetCtx = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = vi.fn(function () {
+      return {
+        setTransform: vi.fn(),
+        clearRect: vi.fn(),
+        fillRect: vi.fn(),
+        drawImage: vi.fn(),
+        beginPath: vi.fn(),
+        arc: vi.fn(),
+        fill: vi.fn(),
+        stroke: vi.fn(),
+        createRadialGradient: () => ({ addColorStop: vi.fn() }),
+        getImageData: getImageDataSpy,
+        putImageData: putImageDataSpy,
+        imageSmoothingEnabled: false,
+        fillStyle: "",
+        strokeStyle: "",
+        lineWidth: 1,
+      };
+    }) as unknown as typeof HTMLCanvasElement.prototype.getContext;
+    try {
+      const scene = new TypingScene(fakeCanvas);
+      scene.resize(300, 200, 1);
+      scene.frame(1000); // Initial clean paint (count = 1)
+      scene.schedule({ channel: "c1", pubkey: "b".repeat(64), agent: false }, 1005, 0);
+      scene.frame(1016); // < 32ms since last paint -> skipped
+      expect(getImageDataSpy).toHaveBeenCalledTimes(1);
+      scene.frame(1035); // >= 32ms since last paint -> paints (count = 2)
+      expect(getImageDataSpy).toHaveBeenCalledTimes(2);
+    } finally {
+      HTMLCanvasElement.prototype.getContext = origGetCtx;
+    }
+  });
+
+  it("Batch 2: binary IndexedDB caches round-trip dayHistory Uint16Arrays and neighborhoods layouts with TTL & clear", async () => {
+    const {
+      buildDayCacheKey,
+      clearDayHistoryDb,
+      loadDayHistoryFromDb,
+      resetDayHistoryDbHandle,
+      saveDayHistoryDeltaToDb,
+    } = await import("./day-history-cache");
+    const {
+      clearNeighborhoodsDb,
+      loadNeighborhoodsFromDb,
+      NEIGHBORHOOD_CACHE_TTL_MS,
+      resetNeighborhoodsDbHandle,
+      saveNeighborhoodsToDb,
+    } = await import("./neighborhoods-cache");
+
+    // Minimal in-memory IndexedDB stub supporting object stores, put/get/getAll/clear, and byScope index
+    const dbs = new Map<string, Map<string, Map<string, unknown>>>();
+    const makeReq = <T,>(run: () => T) => {
+      const req: { result?: T; onsuccess?: () => void; onerror?: () => void } = {};
+      queueMicrotask(() => {
+        req.result = run();
+        req.onsuccess?.();
+      });
+      return req;
+    };
+    const fakeIdb = {
+      open(name: string) {
+        const req: {
+          result?: unknown;
+          onupgradeneeded?: () => void;
+          onsuccess?: () => void;
+          onerror?: () => void;
+        } = {};
+        let stores = dbs.get(name);
+        const isNew = !stores;
+        if (!stores) {
+          stores = new Map();
+          dbs.set(name, stores);
+        }
+        const db = {
+          objectStoreNames: { contains: (s: string) => stores!.has(s) },
+          createObjectStore(s: string) {
+            stores!.set(s, new Map());
+            return { createIndex: () => ({}) };
+          },
+          transaction(names: string | string[]) {
+            const list = Array.isArray(names) ? names : [names];
+            const tx: {
+              objectStore: (s: string) => unknown;
+              oncomplete?: () => void;
+              onerror?: () => void;
+              onabort?: () => void;
+            } = {
+              objectStore(s: string) {
+                if (!list.includes(s)) throw new Error(`Unknown store ${s}`);
+                const map = stores!.get(s)!;
+                return {
+                  put(val: Record<string, unknown>) {
+                    const key = String(val.cacheKey ?? val.scopeKey);
+                    map.set(key, val);
+                  },
+                  get(key: string) {
+                    return makeReq(() => map.get(key));
+                  },
+                  clear() {
+                    map.clear();
+                  },
+                  index() {
+                    return {
+                      getAll(scopeKey: string) {
+                        return makeReq(() =>
+                          [...map.values()].filter((v) => (v as { scopeKey?: string }).scopeKey === scopeKey),
+                        );
+                      },
+                    };
+                  },
+                };
+              },
+            };
+            setTimeout(() => tx.oncomplete?.(), 0);
+            return tx;
+          },
+        };
+        queueMicrotask(() => {
+          req.result = db;
+          if (isNew) req.onupgradeneeded?.();
+          req.onsuccess?.();
+        });
+        return req;
+      },
+    };
+
+    const origIdb = globalThis.indexedDB;
+    (globalThis as unknown as { indexedDB: unknown }).indexedDB = fakeIdb;
+    resetDayHistoryDbHandle();
+    resetNeighborhoodsDbHandle();
+    try {
+      const scope = "wss://relay.example::" + "a".repeat(64);
+      const h5 = new Uint16Array(288);
+      const a5 = new Uint16Array(288);
+      h5[12] = 7;
+      a5[12] = 3;
+
+      const ok = await saveDayHistoryDeltaToDb(scope, 1700000000, [
+        {
+          cacheKey: buildDayCacheKey(scope, 1700086400),
+          scopeKey: scope,
+          start: 1700086400,
+          human5m: h5,
+          agent5m: a5,
+          humans: [101],
+          agents: [202],
+        },
+      ]);
+      expect(ok).toBe(true);
+
+      const loadedDays = await loadDayHistoryFromDb(scope);
+      expect(loadedDays?.first).toBe(1700000000);
+      expect(loadedDays?.days.length).toBe(1);
+      expect(loadedDays?.days[0].human5m).toBeInstanceOf(Uint16Array);
+      expect(loadedDays?.days[0].human5m[12]).toBe(7);
+      expect(loadedDays?.days[0].agent5m[12]).toBe(3);
+
+      await clearDayHistoryDb();
+      const afterClearDays = await loadDayHistoryFromDb(scope);
+      expect(afterClearDays?.days.length).toBe(0);
+
+      const nowMs = 1_750_000_000_000;
+      const savedNb = await saveNeighborhoodsToDb({
+        scopeKey: scope,
+        savedAtMs: nowMs,
+        channels: 42,
+        x: Float64Array.from([0.1, -0.2]),
+        y: Float64Array.from([0.3, -0.4]),
+        r: Float64Array.from([0.25, 0.2]),
+        size: Float64Array.from([120, 40]),
+        loose: 1,
+        label: [1, 0],
+        related: [[], []],
+        groupChannels: [12, 0],
+        spots: [["p".repeat(64), 0.12, 0.28, 0]],
+      });
+      expect(savedNb).toBe(true);
+
+      const freshNb = await loadNeighborhoodsFromDb(scope, nowMs + 60_000);
+      expect(freshNb?.channels).toBe(42);
+      expect(freshNb?.spots).toEqual([["p".repeat(64), 0.12, 0.28, 0]]);
+
+      // Past 12h TTL returns null
+      const staleNb = await loadNeighborhoodsFromDb(scope, nowMs + NEIGHBORHOOD_CACHE_TTL_MS + 1);
+      expect(staleNb).toBeNull();
+
+      await clearNeighborhoodsDb();
+      expect(await loadNeighborhoodsFromDb(scope, nowMs + 60_000)).toBeNull();
+    } finally {
+      resetDayHistoryDbHandle();
+      resetNeighborhoodsDbHandle();
+      if (origIdb === undefined) delete (globalThis as unknown as { indexedDB?: unknown }).indexedDB;
+      else (globalThis as unknown as { indexedDB: unknown }).indexedDB = origIdb;
+    }
+  });
+
+  it("Batch 3: shared TodayStore deduplicates Today backfills across views, folds live events incrementally, and resets cleanly", async () => {
+    const { getTodayStore } = await import("./observer");
+    const nowSec = Math.floor(Date.now() / 1000);
+    const liveListeners = new Set<(batch: readonly NostrEvent[]) => void>();
+    const queryEventsPaged = vi.fn(async (filter: { since?: number; until?: number }) => {
+      const evs: NostrEvent[] = [
+        {
+          id: "today-msg-1",
+          kind: 9,
+          pubkey: "1".repeat(64),
+          created_at: nowSec - 120,
+          content: "hello",
+          tags: [["h", "ch-1"]],
+        },
+        {
+          id: "today-reply-1",
+          kind: 1111,
+          pubkey: "2".repeat(64),
+          created_at: nowSec - 60,
+          content: "reply",
+          tags: [["h", "ch-1"], ["auth", "agent-1"]],
+        },
+      ];
+      return evs.filter(
+        (e) =>
+          (filter.since === undefined || e.created_at >= filter.since) &&
+          (filter.until === undefined || e.created_at <= filter.until),
+      );
+    });
+
+    const mockObserver = {
+      getState: () => ({
+        active: true,
+        relay: { status: "live" as const, pubkey: "1".repeat(64) },
+        firehose: { status: "live" as const, available: true, channels: 10, pubkey: "1".repeat(64), error: null, paired: true, firstEventAt: Date.now(), readyAt: Date.now() },
+        relayUrl: "wss://relay.example.org",
+      }),
+      subscribeState: () => () => {},
+      start: vi.fn(),
+      pause: vi.fn(),
+      pairDirectStream: vi.fn().mockResolvedValue(undefined),
+      unpairDirectStream: vi.fn().mockResolvedValue(undefined),
+      clearAllCaches: vi.fn().mockResolvedValue(undefined),
+      subscribeLive: (cb: (batch: readonly NostrEvent[]) => void) => {
+        liveListeners.add(cb);
+        return () => void liveListeners.delete(cb);
+      },
+      queryEvents: vi.fn().mockResolvedValue([]),
+      queryEventsPaged,
+      pollPresenceForAuthors: vi.fn().mockResolvedValue(0),
+      getProfileSummary: (pk: string) => ({ pubkey: pk, name: pk, isAgent: false }),
+      ensureProfiles: vi.fn(),
+      subscribeProfiles: () => () => {},
+      listChannels: () => [],
+      getChannelName: () => "general",
+      getChannelMeta: () => undefined,
+      subscribeChannels: () => () => {},
+      getTypingSnapshot: () => [],
+      subscribeTyping: () => () => {},
+      canNavigate: () => true,
+      navigateToConversation: vi.fn(),
+    } as unknown as import("./observer").RelayObserver;
+
+    const storeA = getTodayStore(mockObserver);
+    const storeB = getTodayStore(mockObserver);
+    expect(storeA).toBe(storeB);
+
+    // Concurrent ensure() calls share a single backfill
+    await Promise.all([storeA.ensure(), storeB.ensure()]);
+    const callsAfterFirstLoad = queryEventsPaged.mock.calls.length;
+    expect(callsAfterFirstLoad).toBeGreaterThan(0);
+
+    const snap1 = storeA.getSnapshot();
+    expect(snap1.status).toBe("ready");
+    expect(snap1.events.size).toBe(2); // kind 9 + kind 1111
+    expect(snap1.dayRow.total).toBe(1); // kind 9 only for Pulse DayRow
+
+    // Switching views (second ensure within 30s) performs ZERO additional queries
+    await storeB.ensure();
+    expect(queryEventsPaged.mock.calls.length).toBe(callsAfterFirstLoad);
+
+    // Live tail folds new kind 9 events incrementally and deduplicates repeats
+    const prevLiveSeq = snap1.liveSeq;
+    for (const cb of liveListeners) {
+      cb([
+        {
+          id: "today-msg-1", // duplicate -> ignored
+          kind: 9,
+          pubkey: "1".repeat(64),
+          created_at: nowSec - 120,
+          content: "hello",
+          tags: [["h", "ch-1"]],
+        },
+        {
+          id: "today-live-2",
+          kind: 9,
+          pubkey: "3".repeat(64),
+          created_at: nowSec,
+          content: "live",
+          tags: [["h", "ch-1"], ["auth", "agent-owner"]],
+        },
+      ]);
+    }
+    const snap2 = storeA.getSnapshot();
+    expect(snap2.events.size).toBe(3);
+    expect(snap2.dayRow.total).toBe(2);
+    expect(snap2.liveSeq).toBe(prevLiveSeq + 1);
+
+    // abort() keeps collected data; reset() wipes everything
+    storeA.abort();
+    expect(storeA.getSnapshot().events.size).toBe(3);
+    storeA.reset();
+    expect(storeA.getSnapshot().events.size).toBe(0);
+    expect(storeA.getSnapshot().status).toBe("idle");
+  });
+
+  it("Batch 4: firehose-worker dedupes live kinds, persists kind:39000 metadata, streams projected queryPage, and aggregates days in Node", async () => {
+    // 1. LIVE_CHANNEL_KINDS and LIVE_GLOBAL_KINDS are strictly disjoint with full kind coverage
+    const parseConstArray = (name: string): number[] => {
+      const m = workerSource.match(new RegExp(`const ${name} = \\[([\\s\\S]*?)\\];`));
+      expect(m, `missing ${name}`).toBeTruthy();
+      const bodyNoComments = m![1].replace(/\/\/.*$/gm, "");
+      return (bodyNoComments.match(/\b\d+\b/g) ?? []).map((n: string) => Number.parseInt(n, 10));
+    };
+    const chKinds = new Set(parseConstArray("LIVE_CHANNEL_KINDS"));
+    const globalKinds = new Set(parseConstArray("LIVE_GLOBAL_KINDS"));
+    const overlap = [...chKinds].filter((k) => globalKinds.has(k));
+    expect(overlap).toEqual([]);
+    const union = new Set([...chKinds, ...globalKinds]);
+    for (const k of [5, 7, 9, 1111, 20001, 20002, 39000, 39002, 43001, 46001, 46020, 48100]) {
+      expect(union.has(k), `missing kind ${k}`).toBe(true);
+    }
+
+    // 2. Execute firehose-worker.cjs in-memory to verify channelDirectory, projection+stream, and aggregateDays
+    const files = new Map<string, string>();
+    const instanceDir = "/tmp/buzz-vizz-b4-home/.buzz-foundation/credential-providers";
+    const channelsCachePath = "/tmp/buzz-vizz-b4-home/.buzz-vizz/channels-cache.json";
+    files.set(
+      `${instanceDir}/inst-live.json`,
+      JSON.stringify({ url: "http://127.0.0.1:41244", instance: "inst-live" }),
+    );
+    const fakeFs = {
+      existsSync: (p: string) => p === instanceDir || files.has(p),
+      readFileSync: (p: string) => {
+        const val = files.get(p);
+        if (val === undefined) throw new Error("ENOENT");
+        return val;
+      },
+      writeFileSync: (p: string, data: string) => {
+        files.set(p, String(data));
+      },
+      mkdirSync: () => {},
+      rmSync: (p: string) => {
+        files.delete(p);
+      },
+      readdirSync: (p: string) => (p === instanceDir ? ["inst-live.json"] : []),
+    };
+    const fakePath = {
+      join: (...parts: string[]) => parts.join("/").replace(/\/+/g, "/"),
+      dirname: (p: string) => p.split("/").slice(0, -1).join("/") || "/",
+    };
+    const fakeOs = {
+      homedir: () => "/tmp/buzz-vizz-b4-home",
+      platform: () => "darwin",
+    };
+    const fakeRequire = (mod: string) => {
+      if (mod === "node:fs" || mod === "fs") return fakeFs;
+      if (mod === "node:path" || mod === "path") return fakePath;
+      if (mod === "node:os" || mod === "os") return fakeOs;
+      throw new Error(`Unexpected require(${mod})`);
+    };
+
+    const emitted: Array<Record<string, unknown>> = [];
+    let cmdHandler: ((msg: Record<string, unknown>) => Promise<void> | void) | undefined;
+
+    const day1Start = 1_700_000_000;
+    const day1End = day1Start + 86_400;
+    const day2Start = day1End;
+    const day2End = day2Start + 86_400;
+    const botPk = "a".repeat(64);
+    const humanPk = "b".repeat(64);
+
+    class FakeWebSocket {
+      static OPEN = 1;
+      readyState = 1;
+      listeners = new Map<string, Array<(ev: unknown) => void>>();
+      constructor() {
+        queueMicrotask(() => {
+          this.dispatch("open", {});
+          this.dispatch("message", { data: JSON.stringify(["AUTH", "ch-b4"]) });
+        });
+      }
+      addEventListener(type: string, fn: (ev: unknown) => void) {
+        const list = this.listeners.get(type) ?? [];
+        list.push(fn);
+        this.listeners.set(type, list);
+      }
+      dispatch(type: string, ev: unknown) {
+        for (const fn of this.listeners.get(type) ?? []) fn(ev);
+      }
+      send(raw: string) {
+        const frame = JSON.parse(raw) as unknown[];
+        if (frame[0] === "AUTH") {
+          const ev = frame[1] as { id: string };
+          queueMicrotask(() => {
+            this.dispatch("message", { data: JSON.stringify(["OK", ev.id, true, ""]) });
+          });
+          return;
+        }
+        if (frame[0] === "REQ") {
+          const subId = String(frame[1]);
+          const flt = (frame[2] ?? {}) as { kinds?: number[] };
+          queueMicrotask(() => {
+            if (flt.kinds?.includes(39000)) {
+              this.dispatch("message", {
+                data: JSON.stringify([
+                  "EVENT",
+                  subId,
+                  {
+                    id: "dir-1",
+                    kind: 39000,
+                    pubkey: "c".repeat(64),
+                    created_at: day2Start,
+                    content: "",
+                    tags: [
+                      ["d", "ch-alpha"],
+                      ["name", "Alpha Room"],
+                      ["public"],
+                      ["channel_type", "stream"],
+                    ],
+                  },
+                ]),
+              });
+              this.dispatch("message", { data: JSON.stringify(["EOSE", subId]) });
+            } else if (flt.kinds?.includes(39002)) {
+              this.dispatch("message", {
+                data: JSON.stringify([
+                  "EVENT",
+                  subId,
+                  {
+                    id: "mem-1",
+                    kind: 39002,
+                    pubkey: "c".repeat(64),
+                    created_at: day2Start,
+                    content: "huge-unused-payload",
+                    sig: "f".repeat(128),
+                    tags: [
+                      ["d", "ch-alpha"],
+                      ["p", humanPk],
+                      ["p", botPk],
+                      ["noise", "drop-me"],
+                    ],
+                  },
+                ]),
+              });
+              this.dispatch("message", { data: JSON.stringify(["EOSE", subId]) });
+            } else if (flt.kinds?.includes(9) && subId.startsWith("agg-")) {
+              // Day 2 has 1 human + 1 bot (via botPubkeys) + 1 auth-tagged agent; Day 1 is empty
+              this.dispatch("message", {
+                data: JSON.stringify([
+                  "EVENT",
+                  subId,
+                  {
+                    id: "m-1",
+                    kind: 9,
+                    pubkey: humanPk,
+                    created_at: day2Start + 120,
+                    content: "human hi",
+                    tags: [["h", "ch-alpha"]],
+                  },
+                ]),
+              });
+              this.dispatch("message", {
+                data: JSON.stringify([
+                  "EVENT",
+                  subId,
+                  {
+                    id: "m-2",
+                    kind: 9,
+                    pubkey: botPk,
+                    created_at: day2Start + 420,
+                    content: "bot hi",
+                    tags: [["h", "ch-alpha"]],
+                  },
+                ]),
+              });
+              this.dispatch("message", {
+                data: JSON.stringify([
+                  "EVENT",
+                  subId,
+                  {
+                    id: "m-3",
+                    kind: 9,
+                    pubkey: "d".repeat(64),
+                    created_at: day2Start + 450,
+                    content: "auth agent hi",
+                    tags: [["h", "ch-alpha"], ["auth", humanPk]],
+                  },
+                ]),
+              });
+              this.dispatch("message", { data: JSON.stringify(["EOSE", subId]) });
+            }
+          });
+        }
+      }
+      close() {
+        this.readyState = 3;
+      }
+    }
+
+    const fakeFetch = async (_url: string, init?: { body?: string }) => {
+      const req = JSON.parse(String(init?.body ?? "{}")) as { id?: string; method?: string; params?: unknown[] };
+      let result: unknown = "";
+      if (req.method === "pair") {
+        result = JSON.stringify({ token: "tok-b4", pubkey: "e".repeat(64), instance: "inst-live" });
+      } else if (req.method === "get_public_key") {
+        result = "e".repeat(64);
+      } else if (req.method === "federated_identity") {
+        result = "jwt-b4";
+      } else if (req.method === "auth_tag") {
+        result = "";
+      } else if (req.method === "sign_event") {
+        const ev = JSON.parse(String((req.params ?? [])[0] ?? "{}")) as Record<string, unknown>;
+        result = JSON.stringify({ ...ev, id: "auth-b4", pubkey: "e".repeat(64), sig: "0".repeat(128) });
+      }
+      return { ok: true, status: 200, json: async () => ({ id: req.id, result }) };
+    };
+
+    try {
+      const fn = new Function(
+        "require",
+        "process",
+        "console",
+        "Buffer",
+        "WebSocket",
+        "fetch",
+        "AbortSignal",
+        "setTimeout",
+        "clearTimeout",
+        "setInterval",
+        "clearInterval",
+        "onCommand",
+        "emit",
+        workerSource,
+      );
+      fn(
+        fakeRequire,
+        { env: {}, stderr: { write: () => true } },
+        console,
+        { byteLength: (s: string) => new TextEncoder().encode(s).byteLength },
+        FakeWebSocket,
+        fakeFetch,
+        AbortSignal,
+        setTimeout,
+        clearTimeout,
+        setInterval,
+        clearInterval,
+        (cb: (msg: Record<string, unknown>) => Promise<void> | void) => {
+          cmdHandler = cb;
+        },
+        (msg: Record<string, unknown>) => emitted.push(msg),
+      );
+      const send = (msg: Record<string, unknown>) => Promise.resolve(cmdHandler?.(msg));
+
+      // Pair -> loads kind:39000 directory, emits channelDirectory, persists meta to channels-cache.json
+      await send({ cmd: "pair", relay: "wss://relay-b4.example.org" });
+      await waitFor(() =>
+        expect(emitted.some((m) => m.type === "channelDirectory")).toBe(true),
+      );
+      const dirMsg = emitted.find((m) => m.type === "channelDirectory") as {
+        channels: Array<{ id: string; name?: string; visibility?: string; channelType?: string }>;
+      };
+      expect(dirMsg.channels).toEqual([
+        { id: "ch-alpha", name: "Alpha Room", visibility: "public", channelType: "stream" },
+      ]);
+      const cachedJson = JSON.parse(files.get(channelsCachePath) ?? "{}") as {
+        byScope?: Record<string, { meta?: Array<{ id: string; name?: string }> }>;
+      };
+      expect(cachedJson.byScope?.["wss://relay-b4.example.org::" + "e".repeat(64)]?.meta?.[0]).toMatchObject({
+        id: "ch-alpha",
+        name: "Alpha Room",
+      });
+
+      // Streamed projected query (kind 39002): emits queryPage + queryDone, strips content/sig/non-matching tags
+      await send({
+        cmd: "query",
+        id: "q-proj-1",
+        stream: true,
+        filter: { kinds: [39002], limit: 100 },
+        max: 5000,
+        projection: { stripContent: true, stripSig: true, keepTags: ["d", "p"] },
+      });
+      const pageMsg = emitted.find((m) => m.type === "queryPage" && m.id === "q-proj-1") as {
+        events: Array<{ content: string; sig?: string; tags: string[][] }>;
+      };
+      expect(pageMsg).toBeDefined();
+      expect(pageMsg.events).toHaveLength(1);
+      expect(pageMsg.events[0].content).toBe("");
+      expect(pageMsg.events[0].sig).toBeUndefined();
+      expect(pageMsg.events[0].tags).toEqual([
+        ["d", "ch-alpha"],
+        ["p", humanPk],
+        ["p", botPk],
+      ]);
+      expect(emitted.some((m) => m.type === "queryDone" && m.id === "q-proj-1")).toBe(true);
+
+      // Worker-side aggregateDays: classifies human vs botPubkeys vs auth-tag in Node and compresses empty day
+      await send({ cmd: "setBotPubkeys", pubkeys: [botPk] });
+      await send({
+        cmd: "aggregateDays",
+        id: "agg-1",
+        salt: "test-salt",
+        days: [
+          { start: day2Start, end: day2End },
+          { start: day1Start, end: day1End },
+        ],
+      });
+      const aggPage = emitted.find((m) => m.type === "aggregatePage" && m.id === "agg-1") as {
+        eventsFetched: number;
+        days: Array<{
+          start: number;
+          total: number;
+          empty?: boolean;
+          human5m?: number[];
+          agent5m?: number[];
+          humans?: number[];
+          agents?: number[];
+          completed: boolean;
+        }>;
+      };
+      expect(aggPage).toBeDefined();
+      expect(aggPage.eventsFetched).toBe(3);
+      const d2 = aggPage.days.find((d) => d.start === day2Start)!;
+      const d1 = aggPage.days.find((d) => d.start === day1Start)!;
+      expect(d2.completed).toBe(true);
+      expect(d2.total).toBe(3);
+      expect(d2.human5m?.[0]).toBe(1); // +120s -> slot 0
+      expect(d2.agent5m?.[1]).toBe(2); // +420s & +450s -> slot 1 (botPk + auth tag)
+      expect(d2.humans).toHaveLength(1);
+      expect(d2.agents).toHaveLength(2);
+      expect(d1).toMatchObject({ start: day1Start, total: 0, empty: true, completed: true });
+      expect(emitted.some((m) => m.type === "aggregateDone" && m.id === "agg-1")).toBe(true);
+    } finally {
+      if (cmdHandler) await Promise.resolve(cmdHandler({ cmd: "unpair" }));
+    }
+  });
+
+  it("Panel-drag & Gallery Home polish: avoids getComputedStyle on drag style mutations, removes nested size-container, uses sharp corners and immediate non-jumping hover animations", async () => {
+    const { subscribeHostTheme } = await import("./host-theme");
+    const { mountStyles } = await import("./styles");
+
+    // 1. CSS invariants: no nested container-type on .bv-gal, sharp corners (border-radius: 0),
+    //    strict containment, no vertical jump or blurred shadow on hover, and zero positive delays.
+    const unmountStyles = mountStyles();
+    const cssText = Array.from(document.head.querySelectorAll('style[data-buzz-vizz="true"]'))
+      .map((s) => s.textContent || "")
+      .join("\n");
+    unmountStyles();
+
+    const bvGalBlock = cssText.match(/\.buzz-vizz \.bv-gal\s*\{[^}]*\}/)?.[0] ?? "";
+    expect(bvGalBlock).not.toContain("container-type");
+    expect(cssText).not.toContain("@container bv-gallery");
+    expect(cssText).toContain("@container bv-shell (max-width: 600px)");
+
+    const dialBlock = cssText.match(/\.buzz-vizz \.bv-gal-dial\s*\{[^}]*\}/)?.[0] ?? "";
+    expect(dialBlock).toMatch(/border-radius:\s*0;/);
+    expect(dialBlock).toMatch(/contain:\s*strict;/);
+    expect(dialBlock).not.toContain("aspect-ratio");
+
+    const dialHoverBlock =
+      cssText.match(
+        /\.buzz-vizz \.bv-gal-tile:hover \.bv-gal-dial,\s*\.buzz-vizz \.bv-gal-tile:focus-visible \.bv-gal-dial\s*\{[^}]*\}/,
+      )?.[0] ?? "";
+    expect(dialHoverBlock).toContain("border-color:");
+    expect(dialHoverBlock).not.toContain("translateY");
+    expect(dialHoverBlock).not.toContain("box-shadow");
+
+    // Verify zero positive animation delays across all gallery thumbnail hover rules (only 0 or negative phase offsets).
+    const hoverAnimRules = cssText.match(
+      /\.buzz-vizz \.bv-gal-tile:is\(:hover, :focus-visible\)[^{]+\{[^}]*animation:[^;}]+/g,
+    );
+    expect(hoverAnimRules && hoverAnimRules.length).toBeGreaterThan(10);
+    for (const rule of hoverAnimRules ?? []) {
+      const animDecl = (rule.match(/animation:\s*([^;]+)/)?.[1] ?? "").trim();
+      if (animDecl === "none") continue;
+      // All time tokens after the first (duration) must be negative phase offsets, never positive delays.
+      const times = animDecl.match(/-?\d*\.?\d+m?s/g) ?? [];
+      expect(times.length).toBeGreaterThanOrEqual(1);
+      for (const delay of times.slice(1)) {
+        expect(delay.startsWith("-")).toBe(true);
+      }
+    }
+
+    // 2. host-theme.ts: panel-drag inline style mutations on parent/body/root must NOT invoke getComputedStyle.
+    const parent = document.createElement("div");
+    const child = document.createElement("div");
+    parent.appendChild(child);
+    document.body.appendChild(parent);
+
+    const changes: boolean[] = [];
+    const origTheme = document.documentElement.getAttribute("data-theme");
+    document.documentElement.removeAttribute("data-theme");
+
+    const stop = subscribeHostTheme((isLight) => changes.push(isLight), child);
+    const getComputedStyleSpy = vi.spyOn(window, "getComputedStyle");
+
+    try {
+      // Simulate 10 panel-drag frames mutating width, cursor, user-select, and --panel-width
+      for (let i = 0; i < 10; i++) {
+        parent.style.width = `${360 + i * 4}px`;
+        document.body.style.cursor = "col-resize";
+        document.body.style.userSelect = "none";
+        document.documentElement.style.setProperty("--panel-width", `${360 + i * 4}px`);
+      }
+      await new Promise((r) => setTimeout(r, 20));
+      expect(getComputedStyleSpy).not.toHaveBeenCalled();
+      expect(changes).toEqual([]);
+
+      // Genuine host theme attribute switch still propagates immediately
+      document.documentElement.setAttribute("data-theme", "light");
+      await waitFor(() => {
+        expect(changes).toContain(true);
+      });
+    } finally {
+      stop();
+      getComputedStyleSpy.mockRestore();
+      parent.remove();
+      document.body.style.cursor = "";
+      document.body.style.userSelect = "";
+      document.documentElement.style.removeProperty("--panel-width");
+      if (origTheme !== null) document.documentElement.setAttribute("data-theme", origTheme);
+      else document.documentElement.removeAttribute("data-theme");
+    }
+  });
+
+  it("paces Resonator WebGPU frames to 60Hz, enforces in-flight GPU backpressure, toggles COPY_SRC only during capture, and uses shared-memory diffuse + hardware texture sampling", async () => {
+    const { ResonatorFieldEngine } = await import("./art-resonator-field-webgpu");
+    const { mountStyles } = await import("./styles");
+
+    // 1. CSS containment & GPU layer isolation for Resonator canvas + HUD corners
+    const unmountStyles = mountStyles();
+    const cssText = Array.from(document.head.querySelectorAll('style[data-buzz-vizz="true"]'))
+      .map((s) => s.textContent || "")
+      .join("\n");
+    unmountStyles();
+
+    for (const sel of [".bv-res-tl", ".bv-res-tr", ".bv-res-bl", ".bv-res-br"]) {
+      const escaped = sel.replace(".", "\\.");
+      const block = cssText.match(new RegExp(`\\.buzz-vizz ${escaped}\\s*\\{[^}]*\\}`))?.[0] ?? "";
+      expect(block).toContain("contain: layout style;");
+      expect(block).toContain("transform: translateZ(0);");
+    }
+    const resTlBlock = cssText.match(/\.buzz-vizz \.bv-res-tl\s*\{[^}]*\}/)?.[0] ?? "";
+    expect(resTlBlock).toContain("width: min(390px, calc(100% - 140px));");
+    const resWaveBlock = cssText.match(/\.buzz-vizz \.bv-res-wave\s*\{[^}]*\}/)?.[0] ?? "";
+    expect(resWaveBlock).toContain("contain: strict;");
+    expect(resWaveBlock).toContain("transform: translateZ(0);");
+    const resTempoBlock = cssText.match(/\.buzz-vizz \.bv-res-tempo\s*\{[^}]*\}/)?.[0] ?? "";
+    expect(resTempoBlock).toContain("min-width: 175px;");
+    const eqLitFillBlock = cssText.match(/\.buzz-vizz \.bv-res-eq-col\.is-lit \.bv-res-eq-fill\s*\{[^}]*\}/)?.[0] ?? "";
+    expect(eqLitFillBlock).not.toContain("box-shadow");
+    const rainCanvasBlock = cssText.match(/\.buzz-vizz \.bv-rain-canvas\s*\{[^}]*\}/)?.[0] ?? "";
+    expect(rainCanvasBlock).toContain("contain: strict;");
+
+    // 2. Runtime WebGPU engine pacing, backpressure, framebufferOnly toggle, WGSL invariants & compacted uploads
+    const shaderSources: string[] = [];
+    const configuredUsages: number[] = [];
+    const createdTextures: Array<{ format?: string; size?: unknown; usage?: number }> = [];
+    const workDoneResolvers: Array<() => void> = [];
+    let getCurrentTextureCalls = 0;
+    let submitCalls = 0;
+    const writtenUniforms: Uint32Array[] = [];
+
+    const makePass = () => ({
+      setPipeline: vi.fn(),
+      setBindGroup: vi.fn(),
+      dispatchWorkgroups: vi.fn(),
+      draw: vi.fn(),
+      end: vi.fn(),
+    });
+    const fakeDevice = {
+      limits: {
+        maxStorageBufferBindingSize: 256 * 1024 * 1024,
+        maxBufferSize: 256 * 1024 * 1024,
+        maxComputeWorkgroupSizeX: 256,
+        maxComputeWorkgroupSizeY: 256,
+        maxComputeInvocationsPerWorkgroup: 256,
+        maxComputeWorkgroupsPerDimension: 65535,
+      },
+      createShaderModule: vi.fn((desc: { code: string }) => {
+        shaderSources.push(desc.code);
+        return {};
+      }),
+      createComputePipeline: vi.fn(() => ({ getBindGroupLayout: vi.fn(() => ({})) })),
+      createRenderPipeline: vi.fn(() => ({ getBindGroupLayout: vi.fn(() => ({})) })),
+      createBuffer: vi.fn((desc: { size: number; usage: number }) => ({
+        size: desc.size,
+        usage: desc.usage,
+        destroy: vi.fn(),
+      })),
+      createTexture: vi.fn((desc: { format?: string; size?: unknown; usage?: number }) => {
+        createdTextures.push(desc);
+        return { createView: vi.fn(() => ({})), destroy: vi.fn() };
+      }),
+      createSampler: vi.fn(() => ({})),
+      createBindGroup: vi.fn(() => ({})),
+      createCommandEncoder: vi.fn(() => ({
+        clearBuffer: vi.fn(),
+        beginComputePass: vi.fn(makePass),
+        beginRenderPass: vi.fn(makePass),
+        finish: vi.fn(() => ({})),
+      })),
+      queue: {
+        writeBuffer: vi.fn((buf: { size: number }, _off: number, data: ArrayBufferView) => {
+          if (buf.size === 64 && data.byteLength === 64) {
+            writtenUniforms.push(new Uint32Array(data.buffer.slice(data.byteOffset, data.byteOffset + 64)));
+          }
+        }),
+        submit: vi.fn(() => {
+          submitCalls += 1;
+        }),
+        onSubmittedWorkDone: vi.fn(
+          () =>
+            new Promise<void>((resolve) => {
+              workDoneResolvers.push(resolve);
+            }),
+        ),
+      },
+      destroy: vi.fn(),
+    };
+    const fakeCtx = {
+      configure: vi.fn((cfg: { usage?: number }) => {
+        if (typeof cfg.usage === "number") configuredUsages.push(cfg.usage);
+      }),
+      unconfigure: vi.fn(),
+      getCurrentTexture: vi.fn(() => {
+        getCurrentTextureCalls += 1;
+        return { createView: vi.fn(() => ({})) };
+      }),
+    };
+    const canvas = document.createElement("canvas");
+    const origGetContext = canvas.getContext.bind(canvas);
+    canvas.getContext = ((kind: string) =>
+      kind === "webgpu" ? fakeCtx : origGetContext(kind as "2d")) as typeof canvas.getContext;
+
+    const origGpu = (navigator as unknown as { gpu?: unknown }).gpu;
+    Object.defineProperty(navigator, "gpu", {
+      configurable: true,
+      value: {
+        requestAdapter: vi.fn(async () => ({
+          isFallbackAdapter: false,
+          info: { vendor: "apple", architecture: "metal-3" },
+          requestDevice: vi.fn(async () => fakeDevice),
+        })),
+        getPreferredCanvasFormat: () => "bgra8unorm",
+      },
+    });
+
+    try {
+      const engine = await ResonatorFieldEngine.create(canvas);
+      // Verify WGSL shader invariants passed to createShaderModule
+      const allWgsl = shaderSources.join("\n");
+      expect(shaderSources).toHaveLength(3);
+      expect(allWgsl).toContain("var<workgroup> tile: array<vec4<f32>, 324>;");
+      expect(allWgsl).toContain("workgroupBarrier();");
+      expect(allWgsl).toContain("textureStore(trailTex, vec2<i32>(x, y), val);");
+      expect(allWgsl).toContain("textureSample(trailTex, trailSamp, inp.uv)");
+      expect(allWgsl).toContain("let invLen = inverseSqrt(max(1e-6, r2));");
+      expect(allWgsl).toContain("if (idx < (u32(u.count) >> 2u) && u.activeAgentBridges > 0u && u.bridgePull > 0.001)");
+      expect(allWgsl).toContain("if (energy <= 0.0004)");
+      expect(allWgsl).toContain("if (u.lightMix >= 0.999)");
+      expect(allWgsl).not.toContain("fn evalBezier");
+
+      // Default swapchain usage must omit COPY_SRC (0x01) so CAMetalLayer keeps framebufferOnly = YES
+      expect(configuredUsages).toEqual([0x10]);
+      // Hardware-filterable rgba16float trail texture created at exact 16:9 (640x360)
+      expect(createdTextures).toContainEqual(
+        expect.objectContaining({ format: "rgba16float", size: { width: 640, height: 360 } }),
+      );
+
+      // Resize enforces exact 16:9 backing store even inside portrait side panels so recordings never clip
+      engine.resize(520, 1100, 2);
+      expect(canvas.width).toBe(1024);
+      expect(canvas.height).toBe(576);
+      engine.resize(320, 480, 1);
+      expect(canvas.width).toBe(640);
+      expect(canvas.height).toBe(360);
+      engine.resize(800, 600, 1);
+      expect(canvas.width / canvas.height).toBeCloseTo(16 / 9, 5);
+
+      // Toggling capture callback dynamically enables and disables COPY_SRC (0x11 -> 0x10)
+      const frameCb = vi.fn();
+      engine.setFrameCallback(frameCb);
+      expect(configuredUsages[configuredUsages.length - 1]).toBe(0x11);
+      engine.setFrameCallback(null);
+      expect(configuredUsages[configuredUsages.length - 1]).toBe(0x10);
+
+      // Reset submit counters after warmup
+      submitCalls = 0;
+      getCurrentTextureCalls = 0;
+
+      // Inject a hero signal with a causal bridge to verify compacted GPU active counts
+      engine.injectSignal({
+        kind: 9,
+        lane: "message",
+        priority: "hero",
+        label: "Message",
+        isPrivate: false,
+        isAgent: false,
+        seedX: 0.35,
+        seedY: 0.45,
+        dirX: 0,
+        dirY: 0,
+        dirZ: 1,
+        r: 0.9,
+        g: 0.95,
+        b: 1.0,
+        energy: 0.8,
+        bridges: [
+          {
+            fromX: 0.35,
+            fromY: 0.45,
+            toX: 0.65,
+            toY: 0.55,
+            kind: "reply",
+            strength: 0.9,
+            r: 0.4,
+            g: 0.8,
+            b: 1.0,
+          },
+        ],
+      });
+
+      // Frame 1 at t=1000ms submits (inFlight=1)
+      engine.renderFrame(1000);
+      expect(submitCalls).toBe(1);
+      expect(getCurrentTextureCalls).toBe(1);
+      const latestUni = writtenUniforms[writtenUniforms.length - 1];
+      expect(latestUni[8]).toBeGreaterThanOrEqual(1); // activeAttractors
+      expect(latestUni[9]).toBeGreaterThanOrEqual(1); // activePulses
+      expect(latestUni[11]).toBeGreaterThanOrEqual(1); // activeAgentBridges
+      expect(latestUni[12]).toBeGreaterThanOrEqual(1); // activeVisualBridges
+
+      // 120Hz ProMotion half-beat (+8ms) must be skipped by MIN_FRAME_INTERVAL_MS (11.5ms)
+      engine.renderFrame(1008);
+      expect(submitCalls).toBe(1);
+      expect(getCurrentTextureCalls).toBe(1);
+
+      // Frame 2 at t=1020ms submits (inFlight=2)
+      engine.renderFrame(1020);
+      expect(submitCalls).toBe(2);
+      expect(getCurrentTextureCalls).toBe(2);
+
+      // Frame 3 at t=1040ms submits (inFlight=3, matching CAMetalLayer's triple-buffered pool)
+      engine.renderFrame(1040);
+      expect(submitCalls).toBe(3);
+      expect(getCurrentTextureCalls).toBe(3);
+
+      // Frame 4 at t=1060ms while 3 frames are still in flight must NOT block getCurrentTexture()
+      engine.renderFrame(1060);
+      expect(submitCalls).toBe(3);
+      expect(getCurrentTextureCalls).toBe(3);
+
+      // Completing one GPU frame immediately re-opens the pipeline
+      workDoneResolvers.shift()?.();
+      await Promise.resolve();
+      engine.renderFrame(1080);
+      expect(submitCalls).toBe(4);
+      expect(getCurrentTextureCalls).toBe(4);
+
+      engine.destroy();
+    } finally {
+      Object.defineProperty(navigator, "gpu", { configurable: true, value: origGpu });
     }
   });
 });

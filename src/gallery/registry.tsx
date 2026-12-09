@@ -5,15 +5,18 @@ import { CoronagraphVignette } from "../art-coronagraph";
 import { PresenceVignette } from "../art-presence";
 import { TraceVignette } from "../art-trace";
 import { PulsarVignette } from "../art-pulsar";
+import { ResonatorVignette } from "../art-metal-vignettes";
 import {
   CoronagraphThumbnail,
   PresenceThumbnail,
   PulsarThumbnail,
+  ResonatorThumbnail,
   StreamThumbnail,
   TraceThumbnail,
   TypingThumbnail,
 } from "./thumbnails";
 import { defineViz, type VizDefinition, validateVizRegistry } from "./types";
+import type { WebGpuSupportState } from "../webgpu-support";
 
 /**
  * Single registry for all visualizations in Buzz Vizz.
@@ -82,7 +85,7 @@ export const VIZ_REGISTRY = [
       caption: "Tilted 3D disc of people with agents floating above on vertical tethers",
     },
     Thumbnail: PresenceThumbnail,
-    Component: ({ onControls }) => <PresenceVignette onControls={onControls} />,
+    Component: ({ onControls, publicMode }) => <PresenceVignette onControls={onControls} publicMode={publicMode} />,
     showLogo: true,
   }),
   defineViz({
@@ -97,12 +100,14 @@ export const VIZ_REGISTRY = [
       caption: "24-hour channel hairlines linked by reply, delegation, and citation arcs",
     },
     Thumbnail: TraceThumbnail,
-    Component: ({ channelId, channelName, focusEventId, compact, onControls }) => (
+    Component: ({ observer, channelId, channelName, focusEventId, compact, publicMode, onControls }) => (
       <TraceVignette
+        observer={observer}
         channelId={channelId}
         channelName={channelName}
         focusEventId={focusEventId}
         compact={compact}
+        publicMode={publicMode}
         onControls={onControls}
       />
     ),
@@ -123,9 +128,38 @@ export const VIZ_REGISTRY = [
     Component: (props) => <PulsarVignette {...props} />,
     showLogo: true,
   }),
+  defineViz({
+    id: "resonator",
+    title: "Resonator",
+    subtitle: "Living luminous filament field shaped by live activity",
+    cadence: "Live stream",
+    requires: ["live"],
+    requiresHardware: "webgpu",
+    thumbnailSpec: {
+      motion: "subtle",
+      aspectRatio: "1/1",
+      caption: "Abstract WebGPU field of luminous silver-white threads rippling in real time with community activity",
+    },
+    Thumbnail: ResonatorThumbnail,
+    Component: (props) => <ResonatorVignette {...props} />,
+    showLogo: false,
+  }),
 ] as const;
 
 export type VizId = (typeof VIZ_REGISTRY)[number]["id"];
+
+export function isVizSupported(
+  viz: Pick<VizDefinition, "requiresHardware">,
+  webgpuState: WebGpuSupportState,
+): boolean {
+  if (!viz.requiresHardware) return true;
+  if (viz.requiresHardware === "webgpu") return webgpuState === "supported";
+  return true;
+}
+
+export function getSupportedVizzes(webgpuState: WebGpuSupportState): readonly VizDefinition<VizId>[] {
+  return VIZ_REGISTRY.filter((viz) => isVizSupported(viz, webgpuState));
+}
 
 export function getVizById(id: string | null | undefined): VizDefinition<VizId> | undefined {
   if (!id) return undefined;

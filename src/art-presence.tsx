@@ -15,27 +15,45 @@ import { followNeighborhoods, knownNeighborhoodPeople, neighborhoodsReady, regro
 import { PresenceScene, type HoverInfo, type PresenceStats } from "./art-presence-scene";
 import { PresenceTelemetry } from "./art-presence-telemetry";
 import { artPref } from "./art-audio";
+import { subscribeHostTheme } from "./host-theme";
 import { isEditableTarget, isEventInPluginScope } from "./keyboard-scope";
-import { getLastQueryError, knownProfileKeys, pollPresenceForAuthors, useRelayState } from "./relay-bridge";
+import {
+  getLastFirehosePresenceAt,
+  getLastQueryError,
+  isFirehoseLive,
+  knownProfileKeys,
+  pollPresenceForAuthors,
+  useRelayState,
+} from "./relay-bridge";
+import { observeElementVisibility } from "./visibility";
 
 const PRESENCE_EMPTY: PresenceStats = { online: 0, away: 0, active: 0, humans: 0, agents: 0, busy: 0 };
 const PRESENCE_POLL_MS = 45_000;
+const FIREHOSE_PRESENCE_FRESH_MS = 90_000;
 const perf = () => location.hash.includes("perf");
 
-export function PresenceVignette({ onControls }: { onControls?: (node: ReactNode) => void }) {
+export function PresenceVignette({
+  onControls,
+  publicMode = false,
+}: {
+  onControls?: (node: ReactNode) => void;
+  publicMode?: boolean;
+}) {
   const stage = React.useRef<HTMLDivElement>(null);
   const body = React.useRef<HTMLDivElement>(null);
   const canvas = React.useRef<HTMLCanvasElement>(null);
   const sceneRef = React.useRef<PresenceScene | null>(null);
+  const visibleRef = React.useRef(typeof document === "undefined" ? true : !document.hidden);
   const [stats, setStats] = React.useState<PresenceStats>(PRESENCE_EMPTY);
   const [ms, setMs] = React.useState(0);
 
   const relayState = useRelayState();
   const myKey = /pme=([0-9a-f]{64})/.exec(location.hash)?.[1] ?? relayState.pubkey ?? null;
   const [findMe, setFindMe] = React.useState(() => artPref.get("presence-me", "0") === "1");
+  const effectiveFindMe = findMe && !publicMode;
   React.useEffect(() => {
-    sceneRef.current?.setMe(findMe && myKey ? [myKey] : []);
-  }, [findMe, myKey]);
+    sceneRef.current?.setMe(effectiveFindMe && myKey ? [myKey] : []);
+  }, [effectiveFindMe, myKey]);
 
   const [hover, setHover] = React.useState<HoverInfo | null>(null);
   const [grouped, setGrouped] = React.useState(false);
@@ -43,15 +61,34 @@ export function PresenceVignette({ onControls }: { onControls?: (node: ReactNode
   const [caption, setCaption] = React.useState<ReturnType<PresenceScene["seqCaption"]>>(null);
 
   React.useEffect(() => {
+    const sameHover = (a: HoverInfo | null, b: HoverInfo | null) =>
+      a === b ||
+      (a !== null &&
+        b !== null &&
+        a.label === b.label &&
+        a.loose === b.loose &&
+        a.here === b.here &&
+        a.active === b.active &&
+        a.online === b.online &&
+        a.away === b.away &&
+        a.agents === b.agents &&
+        a.busy === b.busy &&
+        a.channels === b.channels &&
+        Math.abs(a.x - b.x) < 1 &&
+        Math.abs(a.y - b.y) < 1);
     const t = setInterval(() => {
+      if (!visibleRef.current) return;
       const sc = sceneRef.current;
-      const h = sc?.hoverInfo(performance.now()) ?? null;
-      setHover((cur) => (!h && !cur ? cur : h));
-      setSeq(!!sc?.sequencing);
-      if (sc) setGrouped(sc.isGrouped);
-      const cap = sc?.seqCaption() ?? null;
+      if (!sc) return;
+      const h = sc.hoverInfo(performance.now());
+      setHover((cur) => (sameHover(cur, h) ? cur : h));
+      const nextSeq = !!sc.sequencing;
+      setSeq((cur) => (cur === nextSeq ? cur : nextSeq));
+      const nextGrouped = sc.isGrouped;
+      setGrouped((cur) => (cur === nextGrouped ? cur : nextGrouped));
+      const cap = sc.seqCaption();
       setCaption((cur) => (cur?.card === cap?.card && cur?.clusters === cap?.clusters ? cur : cap));
-    }, 50);
+    }, 150);
     return () => clearInterval(t);
   }, []);
 
@@ -60,9 +97,11 @@ export function PresenceVignette({ onControls }: { onControls?: (node: ReactNode
     if (!caption?.card) return;
     let raf = 0;
     const tick = () => {
-      const at = sceneRef.current?.titleAt;
-      const el = title.current;
-      if (at && el) el.style.transform = `translate(${at.x.toFixed(1)}px, ${((72 + at.y) / 2).toFixed(1)}px) translate(-50%, -50%)`;
+      if (visibleRef.current) {
+        const at = sceneRef.current?.titleAt;
+        const el = title.current;
+        if (at && el) el.style.transform = `translate(${at.x.toFixed(1)}px, ${((72 + at.y) / 2).toFixed(1)}px) translate(-50%, -50%)`;
+      }
       raf = requestAnimationFrame(tick);
     };
     tick();
@@ -89,11 +128,12 @@ export function PresenceVignette({ onControls }: { onControls?: (node: ReactNode
   }, []);
 
   const flipMe = React.useCallback(() => {
+    if (publicMode) return;
     setFindMe((v) => {
       artPref.set("presence-me", v ? "0" : "1");
       return !v;
     });
-  }, []);
+  }, [publicMode]);
 
   // Push contextual controls up to the Buzz Vizz top bar.
   React.useEffect(() => {
@@ -123,11 +163,11 @@ export function PresenceVignette({ onControls }: { onControls?: (node: ReactNode
         <span className="bv-bar-sep" aria-hidden />
         <button
           type="button"
-          className={`bv-btn${findMe ? " on" : ""}`}
-          aria-pressed={findMe}
-          disabled={!myKey}
+          className={`bv-btn${effectiveFindMe ? " on" : ""}`}
+          aria-pressed={effectiveFindMe}
+          disabled={!myKey || publicMode}
           onClick={flipMe}
-          title="Mark your own dot in blue (M)"
+          title={publicMode ? "Hidden in Anonymous mode" : "Mark your own dot in blue (M)"}
         >
           Find me
         </button>
@@ -142,7 +182,7 @@ export function PresenceVignette({ onControls }: { onControls?: (node: ReactNode
         </button>
       </>,
     );
-  }, [onControls, grouped, applyGrouping, findMe, myKey, seq, flipMe, playSeq]);
+  }, [onControls, grouped, applyGrouping, effectiveFindMe, myKey, publicMode, seq, flipMe, playSeq]);
 
   React.useEffect(() => {
     return () => onControls?.(null);
@@ -152,10 +192,9 @@ export function PresenceVignette({ onControls }: { onControls?: (node: ReactNode
     const onKey = (e: KeyboardEvent) => {
       if (!isEventInPluginScope(e, stage.current)) return;
       const key = e.key.toLowerCase();
-      if ((key !== "b" && key !== "g" && key !== "m" && key !== "p") || e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
+      if ((key !== "g" && key !== "m" && key !== "p") || e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
       if (isEditableTarget(e.target)) return;
-      if (key === "b") sceneRef.current?.toggleDof();
-      else if (key === "g") applyGrouping(!sceneRef.current?.isGrouped);
+      if (key === "g") applyGrouping(!sceneRef.current?.isGrouped);
       else if (key === "p") playSeq();
       else flipMe();
     };
@@ -168,7 +207,7 @@ export function PresenceVignette({ onControls }: { onControls?: (node: ReactNode
     const cv = canvas.current!;
     const scene = new PresenceScene(cv);
     sceneRef.current = scene;
-    if (artPref.get("presence-me", "0") === "1" && myKey) scene.setMe([myKey]);
+    if (!publicMode && artPref.get("presence-me", "0") === "1" && myKey) scene.setMe([myKey]);
 
     const motion = window.matchMedia?.("(prefers-reduced-motion: reduce)");
     const onMotion = () => scene.setReducedMotion(Boolean(motion?.matches));
@@ -177,10 +216,22 @@ export function PresenceVignette({ onControls }: { onControls?: (node: ReactNode
 
     const fit = () => {
       const r = el.getBoundingClientRect();
-      scene.resize(Math.max(1, r.width), Math.max(1, r.height), window.devicePixelRatio || 1);
+      scene.resize(Math.max(1, r.width), Math.max(1, r.height), Math.min(window.devicePixelRatio || 1, 2));
     };
     fit();
-    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(fit) : null;
+    let fitRaf = 0;
+    const scheduleFit = () => {
+      if (typeof requestAnimationFrame !== "function") {
+        fit();
+        return;
+      }
+      if (fitRaf) return;
+      fitRaf = requestAnimationFrame(() => {
+        fitRaf = 0;
+        fit();
+      });
+    };
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(scheduleFit) : null;
     ro?.observe(el);
     if (stage.current) ro?.observe(stage.current);
 
@@ -191,20 +242,36 @@ export function PresenceVignette({ onControls }: { onControls?: (node: ReactNode
 
     const pollController = new AbortController();
     let regroupedAfterPoll = false;
+    let pollInFlight = false;
+    let pollQueued = false;
     const runPresencePoll = () => {
+      if (pollController.signal.aborted) return;
+      if (pollInFlight) {
+        pollQueued = true;
+        return;
+      }
       const authors = new Set<string>(knownNeighborhoodPeople());
       for (const pk of knownProfileKeys()) authors.add(pk);
       if (myKey) authors.add(myKey);
       for (const h of humanActiveRoster()) authors.add(h.pubkey);
       for (const a of agentRoster()) authors.add(a.owner);
       if (!authors.size) return;
-      void pollPresenceForAuthors([...authors], pollController.signal).then((count) => {
-        if (pollController.signal.aborted) return;
-        if (!regroupedAfterPoll && count > 0 && neighborhoodsReady()) {
-          regroupedAfterPoll = true;
-          if (regroupNeighborhoods(scene.humanKeys())) scene.regroup();
-        }
-      });
+      pollInFlight = true;
+      void pollPresenceForAuthors([...authors], pollController.signal)
+        .then((count) => {
+          if (pollController.signal.aborted) return;
+          if (!regroupedAfterPoll && count > 0 && neighborhoodsReady()) {
+            regroupedAfterPoll = true;
+            if (regroupNeighborhoods(scene.humanKeys())) scene.regroup();
+          }
+        })
+        .finally(() => {
+          pollInFlight = false;
+          if (pollQueued && !pollController.signal.aborted) {
+            pollQueued = false;
+            runPresencePoll();
+          }
+        });
     };
 
     const offP = subscribePresence((p) => scene.ping(p.pubkey, p.status, performance.now()));
@@ -224,29 +291,41 @@ export function PresenceVignette({ onControls }: { onControls?: (node: ReactNode
       runPresencePoll();
     }
     const presenceTimer = setInterval(() => {
-      if (!document.hidden) runPresencePoll();
+      if (!visibleRef.current) return;
+      // Skip redundant batched HTTP presence sweeps when Firehose is live and actively delivering kind:20001.
+      if (isFirehoseLive() && Date.now() - getLastFirehosePresenceAt() < FIREHOSE_PRESENCE_FRESH_MS) return;
+      runPresencePoll();
     }, PRESENCE_POLL_MS);
 
+    const offTheme = subscribeHostTheme(() => scene.refreshTheme(), cv);
     let raf = 0;
     const loop = (t: number) => {
+      if (!visibleRef.current) {
+        raf = 0;
+        return;
+      }
       scene.frame(t);
       raf = requestAnimationFrame(loop);
     };
     const start = () => {
       scene.setActive(true);
-      if (!raf && !document.hidden) raf = requestAnimationFrame(loop);
+      if (!raf && visibleRef.current) raf = requestAnimationFrame(loop);
     };
     const stop = () => {
       scene.setActive(false);
       if (raf) cancelAnimationFrame(raf);
       raf = 0;
     };
-    const onVis = () => (document.hidden ? stop() : start());
-    document.addEventListener("visibilitychange", onVis);
-    start();
+    const offVis = observeElementVisibility(stage.current ?? el, (nextVisible) => {
+      visibleRef.current = nextVisible;
+      if (nextVisible) start();
+      else stop();
+    });
+    visibleRef.current = typeof document === "undefined" ? true : !document.hidden;
+    if (visibleRef.current) start();
 
     const tick = () => {
-      if (document.hidden) return;
+      if (!visibleRef.current) return;
       setStats(scene.stats(performance.now()));
       setMs(scene.frameMs);
     };
@@ -257,14 +336,16 @@ export function PresenceVignette({ onControls }: { onControls?: (node: ReactNode
       pollController.abort();
       clearInterval(presenceTimer);
       stop();
+      offVis();
+      offTheme();
       clearInterval(poll);
       offN();
       offP();
       offA();
       offH();
+      if (fitRaf && typeof cancelAnimationFrame === "function") cancelAnimationFrame(fitRaf);
       ro?.disconnect();
       motion?.removeEventListener?.("change", onMotion);
-      document.removeEventListener("visibilitychange", onVis);
       sceneRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps

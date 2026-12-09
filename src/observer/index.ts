@@ -34,10 +34,20 @@ import {
 } from "../relay-bridge";
 import { notifyTraceCacheInvalidated } from "../trace-day-cache";
 import { clearAllCaches } from "./cache";
+import { getTodayStore, setPrimaryTodayStore } from "./today-store";
 import type { ObserverState, RelayObserver } from "./types";
 
 export type { ObserverCapability, ObserverState, RelayObserver } from "./types";
 export { clearAllCaches } from "./cache";
+export {
+  getPrimaryTodayStore,
+  getTodayStore,
+  resetPrimaryTodayStore,
+  TodayStore,
+  type TodaySliceInfo,
+  type TodayStoreSnapshot,
+  type TodayStoreStatus,
+} from "./today-store";
 
 type NavLike = Parameters<typeof configureRelayBridge>[2];
 
@@ -77,6 +87,7 @@ export function configureObserver(relay: RelayData, host?: Host, navigation?: Na
     resetArtCounters();
     clearNeighborhoodsCache();
     dayHistory.resetForScopeChange();
+    getTodayStore(relayObserver).reset();
     notifyTraceCacheInvalidated();
     notifyObserverListeners();
   });
@@ -109,6 +120,7 @@ export function pauseObserving(): void {
   clearIdleTimer();
   const wasActive = isRelayBridgeActive() || countersStop !== null;
   dayHistory.abort();
+  getTodayStore(relayObserver).abort();
   cancelNeighborhoodsLoad();
   if (countersStop) {
     const stop = countersStop;
@@ -187,3 +199,5 @@ export const relayObserver: RelayObserver = {
   canNavigate,
   navigateToConversation,
 };
+
+setPrimaryTodayStore(getTodayStore(relayObserver));

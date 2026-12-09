@@ -11,8 +11,10 @@
 //   Humans = round / circular / capsule marks
 //   Agents = sharp rectangular / square / diamond marks
 import { React } from "./react";
+import { subscribeHostTheme } from "./host-theme";
 import { isEditableTarget, isEventInPluginScope } from "./keyboard-scope";
 import type { FirehoseState, FirehoseStatus, NostrEvent } from "./relay-bridge";
+import { observeElementVisibility } from "./visibility";
 import type { VizComponentProps } from "./gallery";
 import {
   columnIndexForKind,
@@ -28,6 +30,7 @@ import {
   tagValue,
   TOTAL_COLUMNS,
   type ColumnTally,
+  type StreamPalette,
   type StreamPunch,
 } from "./art-stream-types";
 import {
@@ -135,7 +138,7 @@ function makeColTallies(): ColumnTally[] {
   return arr;
 }
 
-export function StreamVignette({ observer, compact = false, onControls }: VizComponentProps) {
+export function StreamVignette({ observer, compact = false, publicMode = false, onControls }: VizComponentProps) {
   const initFh = observer.getState().firehose;
   const initWaitingForFirehose =
     FIREHOSE_WARMING_STATUSES.has(initFh.status) ||
@@ -159,6 +162,8 @@ export function StreamVignette({ observer, compact = false, onControls }: VizCom
 
   const canvasRef = React.useRef<HTMLCanvasElement>(null);
   const hostRef = React.useRef<HTMLDivElement>(null);
+  const paletteRef = React.useRef<StreamPalette>(readStreamPalette());
+  const requestFrameRef = React.useRef<() => void>(() => {});
   const punchesRef = React.useRef<StreamPunch[]>([]);
   const colPulsesRef = React.useRef<ColPulse[]>(makeColPulses());
   const colTalliesRef = React.useRef<ColumnTally[]>(makeColTallies());
@@ -423,6 +428,16 @@ export function StreamVignette({ observer, compact = false, onControls }: VizCom
     return unsubscribe;
   }, [observer, makePunch]);
 
+  // Cache theme palette on mount & host theme changes (avoids getComputedStyle() in the 60fps rAF loop)
+  React.useEffect(() => {
+    const sync = () => {
+      paletteRef.current = readStreamPalette(hostRef.current);
+      requestFrameRef.current();
+    };
+    sync();
+    return subscribeHostTheme(sync, hostRef.current);
+  }, []);
+
   // Refresh author metadata when profiles resolve asynchronously
   React.useEffect(() => {
     return observer.subscribeProfiles(() => {
@@ -434,6 +449,7 @@ export function StreamVignette({ observer, compact = false, onControls }: VizCom
         if (prof.isAgent) p.isAgent = true;
         if (prof.owner) p.hasOwner = true;
       }
+      requestFrameRef.current();
     });
   }, [observer]);
 
@@ -455,27 +471,95 @@ export function StreamVignette({ observer, compact = false, onControls }: VizCom
       canvas.style.height = `${h}px`;
       const ctx = canvas.getContext("2d");
       if (ctx) ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      requestFrameRef.current();
     };
     resize();
-    const ro = new ResizeObserver(resize);
+    let resizeRaf = 0;
+    const scheduleResize = () => {
+      if (typeof requestAnimationFrame !== "function") {
+        resize();
+        return;
+      }
+      if (resizeRaf) return;
+      resizeRaf = requestAnimationFrame(() => {
+        resizeRaf = 0;
+        resize();
+      });
+    };
+    const ro = new ResizeObserver(scheduleResize);
     ro.observe(host);
-    return () => ro.disconnect();
+    return () => {
+      if (resizeRaf && typeof cancelAnimationFrame === "function") cancelAnimationFrame(resizeRaf);
+      ro.disconnect();
+    };
   }, []);
 
-  // Main continuous printout feed loop (strictly timestamp-driven so stalls or hover never compress spacing)
+  // Main continuous printout feed loop (strictly timestamp-driven so stalls or hover never compress spacing).
+  // Automatically suspends rAF when hidden (including keepMounted collapsed panels) or settled while paused.
   React.useEffect(() => {
     let raf = 0;
+    let pausedTimer: ReturnType<typeof setInterval> | null = null;
+    let visible = typeof document === "undefined" ? true : !document.hidden;
     let lastTs = performance.now();
     let lastStatsMs = 0;
 
-    const frame = (now: number) => {
+    const stopPausedTimer = () => {
+      if (pausedTimer !== null) {
+        clearInterval(pausedTimer);
+        pausedTimer = null;
+      }
+    };
+
+    const syncPausedMetrics = () => {
+      if (!visible) return;
+      const wallMs = Date.now();
+      const liveTargetMs = wallMs - LIVE_LAG_MS;
+      const paperClockMs = paperClockMsRef.current ?? liveTargetMs;
+      const cutoff = wallMs - 5000;
+      const ts = recentTimestampsRef.current;
+      while (ts.length > 0 && ts[0] < cutoff) ts.shift();
+      const nextBehindSec = feedStartedRef.current
+        ? Math.max(0, Math.floor((liveTargetMs - paperClockMs) / 1000))
+        : 0;
+      if (nextBehindSec !== behindSecRef.current) {
+        behindSecRef.current = nextBehindSec;
+        setBehindSec(nextBehindSec);
+      }
+    };
+
+    const ensurePausedTimer = () => {
+      if (pausedTimer === null && visible && pausedRef.current) {
+        pausedTimer = setInterval(syncPausedMetrics, 500);
+      }
+    };
+
+    const scheduleFrame = () => {
+      if (!visible || raf) return;
+      lastTs = performance.now();
       raf = requestAnimationFrame(frame);
+    };
+
+    requestFrameRef.current = () => {
+      if (!pausedRef.current) {
+        stopPausedTimer();
+      } else {
+        ensurePausedTimer();
+      }
+      scheduleFrame();
+    };
+
+    const frame = (now: number) => {
+      raf = 0;
+      if (!visible) return;
       const rawDt = Math.min(0.1, Math.max(0.001, (now - lastTs) / 1000));
       lastTs = now;
 
       const canvas = canvasRef.current;
       const ctx = canvas?.getContext("2d");
-      if (!canvas || !ctx) return;
+      if (!canvas || !ctx) {
+        if (!pausedRef.current) raf = requestAnimationFrame(frame);
+        return;
+      }
 
       const { w, h } = sizeRef.current;
       // Resync backing store whenever the window moves between Retina (2x) and non-Retina (1x) displays
@@ -491,7 +575,7 @@ export function StreamVignette({ observer, compact = false, onControls }: VizCom
       const wallMs = Date.now();
       const liveTargetMs = wallMs - LIVE_LAG_MS;
       const isPaused = pausedRef.current;
-      const pal = readStreamPalette(hostRef.current);
+      const pal = paletteRef.current;
       const layout = computeCardLayout(w, h, compactRef.current);
 
       // Card stays poised until first live event arrives, then advances strictly on real time
@@ -661,12 +745,21 @@ export function StreamVignette({ observer, compact = false, onControls }: VizCom
           if (punches[i].isAgent) agents++;
           else humans++;
         }
-        setStats({
-          perSec: Math.round((ts.length / 5) * 10) / 10,
-          active: humans + agents,
-          humans,
-          agents,
-        });
+        const nextPerSec = Math.round((ts.length / 5) * 10) / 10;
+        const nextActive = humans + agents;
+        setStats((prev) =>
+          prev.perSec === nextPerSec &&
+          prev.active === nextActive &&
+          prev.humans === humans &&
+          prev.agents === agents
+            ? prev
+            : {
+                perSec: nextPerSec,
+                active: nextActive,
+                humans,
+                agents,
+              },
+        );
 
         const nextBehindSec = feedStartedRef.current
           ? Math.max(0, Math.floor((liveTargetMs - paperClockMs) / 1000))
@@ -680,17 +773,62 @@ export function StreamVignette({ observer, compact = false, onControls }: VizCom
         if (hc != null) {
           const t = colTalliesRef.current[hc];
           const col = layout.columns[hc];
-          setHoveredHeader({
-            colIndex: hc,
-            anchorX: col.x + col.w * 0.5,
-            tally: { total: t.total, humans: t.humans, agents: t.agents },
-          });
+          const anchorX = col.x + col.w * 0.5;
+          setHoveredHeader((prev) =>
+            prev &&
+            prev.colIndex === hc &&
+            prev.anchorX === anchorX &&
+            prev.tally.total === t.total &&
+            prev.tally.humans === t.humans &&
+            prev.tally.agents === t.agents
+              ? prev
+              : {
+                  colIndex: hc,
+                  anchorX,
+                  tally: { total: t.total, humans: t.humans, agents: t.agents },
+                },
+          );
+        }
+      }
+
+      if (visible) {
+        if (isPaused) {
+          ensurePausedTimer();
+        } else {
+          stopPausedTimer();
+          raf = requestAnimationFrame(frame);
         }
       }
     };
 
-    raf = requestAnimationFrame(frame);
-    return () => cancelAnimationFrame(raf);
+    const offVis = observeElementVisibility(hostRef.current, (nextVisible) => {
+      visible = nextVisible;
+      if (!visible) {
+        if (raf) {
+          cancelAnimationFrame(raf);
+          raf = 0;
+        }
+        stopPausedTimer();
+      } else {
+        if (pausedRef.current) {
+          ensurePausedTimer();
+          scheduleFrame();
+        } else {
+          stopPausedTimer();
+          scheduleFrame();
+        }
+      }
+    });
+
+    if (visible) {
+      raf = requestAnimationFrame(frame);
+    }
+    return () => {
+      offVis();
+      stopPausedTimer();
+      if (raf) cancelAnimationFrame(raf);
+      requestFrameRef.current = () => {};
+    };
   }, [observer]);
 
   const adjustPanY = React.useCallback((deltaY: number) => {
@@ -704,6 +842,7 @@ export function StreamVignette({ observer, compact = false, onControls }: VizCom
     const targetBottomY = Math.max(CARD_HEAD_H + 36, h - clearance);
     const minPanY = Math.min(0, targetBottomY - deepestY);
     panYRef.current = Math.max(minPanY, Math.min(0, panYRef.current - deltaY));
+    requestFrameRef.current();
   }, []);
 
   // Scroll the printout freely with wheel/trackpad while paused so marks/connections behind the detail card can be lifted into view
@@ -733,6 +872,7 @@ export function StreamVignette({ observer, compact = false, onControls }: VizCom
     } else if (!shouldResume) {
       autoPausedBySelectRef.current = false;
     }
+    requestFrameRef.current();
   }, []);
 
   const togglePause = React.useCallback(() => {
@@ -748,6 +888,7 @@ export function StreamVignette({ observer, compact = false, onControls }: VizCom
       pausedRef.current = true;
       setPaused(true);
     }
+    requestFrameRef.current();
   }, []);
 
   const jumpToLive = React.useCallback(() => {
@@ -765,6 +906,7 @@ export function StreamVignette({ observer, compact = false, onControls }: VizCom
     }
     behindSecRef.current = 0;
     setBehindSec(0);
+    requestFrameRef.current();
   }, []);
 
   // Keyboard shortcuts: Space toggles pause; Esc closes & resumes; arrows / PageUp / PageDown scroll while paused
@@ -810,6 +952,7 @@ export function StreamVignette({ observer, compact = false, onControls }: VizCom
   const onPointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
     pointerRef.current = { x: e.clientX - rect.left, y: e.clientY - rect.top };
+    if (pausedRef.current) requestFrameRef.current();
   };
 
   const onPointerLeave = () => {
@@ -822,6 +965,7 @@ export function StreamVignette({ observer, compact = false, onControls }: VizCom
       hoveredHeaderColRef.current = null;
       setHoveredHeader(null);
     }
+    if (pausedRef.current) requestFrameRef.current();
   };
 
   const onClick = (e: React.MouseEvent<HTMLCanvasElement>) => {
@@ -859,6 +1003,7 @@ export function StreamVignette({ observer, compact = false, onControls }: VizCom
     selectedUidRef.current = target.uid;
     setSelected(target);
     observer.ensureProfiles([target.event.pubkey]);
+    requestFrameRef.current();
   };
 
   const inspected = selected ?? hovered;
@@ -1041,14 +1186,16 @@ export function StreamVignette({ observer, compact = false, onControls }: VizCom
               {inspected.isAgent ? "Agent" : "Human"}
             </span>
             <span className="bv-str-author">
-              {inspectedProfile?.name || inspected.event.pubkey.slice(0, 10)}
+              {publicMode
+                ? "Redacted"
+                : inspectedProfile?.name || inspected.event.pubkey.slice(0, 10)}
             </span>
-            {inspectedOwner && (
+            {!publicMode && inspectedOwner && (
               <span className="bv-str-owner">by {inspectedOwner.name}</span>
             )}
             <span className="bv-str-meta">
               {kindLabel(inspected.event.kind)}
-              {inspectedChannel ? ` · #${inspectedChannel}` : ""} · {inspectedTime}
+              {!publicMode && inspectedChannel ? ` · #${inspectedChannel}` : ""} · {inspectedTime}
             </span>
             {isPinned && (
               <button
@@ -1062,7 +1209,7 @@ export function StreamVignette({ observer, compact = false, onControls }: VizCom
             )}
           </div>
 
-          {inspectedContent && (
+          {!publicMode && inspectedContent && (
             <div className={`bv-str-body${isPinned ? " full" : ""}`}>
               {inspectedContent}
             </div>
@@ -1070,19 +1217,35 @@ export function StreamVignette({ observer, compact = false, onControls }: VizCom
 
           {isPinned && (
             <div className="bv-str-card-meta-row">
-              <span>id {inspected.event.id.slice(0, 12)}</span>
-              <span>·</span>
-              <span>pubkey {inspected.event.pubkey.slice(0, 10)}</span>
-              {inspected.bytes > 0 && (
+              {publicMode ? (
                 <>
+                  <span>kind {inspected.event.kind}</span>
+                  {inspected.bytes > 0 && (
+                    <>
+                      <span>·</span>
+                      <span>{inspected.bytes} B</span>
+                    </>
+                  )}
                   <span>·</span>
-                  <span>{inspected.bytes} B</span>
+                  <span>Anonymous mode (names &amp; content hidden)</span>
                 </>
-              )}
-              {inspectedTags.length > 0 && (
+              ) : (
                 <>
+                  <span>id {inspected.event.id.slice(0, 12)}</span>
                   <span>·</span>
-                  <span>{inspectedTags.join(" ")}</span>
+                  <span>pubkey {inspected.event.pubkey.slice(0, 10)}</span>
+                  {inspected.bytes > 0 && (
+                    <>
+                      <span>·</span>
+                      <span>{inspected.bytes} B</span>
+                    </>
+                  )}
+                  {inspectedTags.length > 0 && (
+                    <>
+                      <span>·</span>
+                      <span>{inspectedTags.join(" ")}</span>
+                    </>
+                  )}
                 </>
               )}
             </div>
@@ -1090,7 +1253,7 @@ export function StreamVignette({ observer, compact = false, onControls }: VizCom
 
           {isPinned ? (
             <div className="bv-str-card-actions">
-              {canOpenInBuzz && inspected.channelId && (
+              {!publicMode && canOpenInBuzz && inspected.channelId && (
                 <button
                   type="button"
                   className="bv-str-card-btn primary"

@@ -10,6 +10,7 @@ import { React } from "./react";
 import { dayHistory, SLOTS, type DayRow } from "./art-drafting-history";
 import { midnight, sum } from "./art-drafting-lib";
 import { artPref } from "./art-audio";
+import { observeElementVisibility } from "./visibility";
 
 const SW = 1140;
 const SH = 640;
@@ -281,15 +282,29 @@ export function SectionPlate({ stage = false }: { stage?: boolean }) {
 
   const live = React.useRef({ target, playing, playDir, lo, hi, hold: 0 });
   live.current = { ...live.current, target, playing, playDir, lo, hi };
+  const [isVisible, setIsVisible] = React.useState(() => (typeof document === "undefined" ? true : !document.hidden));
   React.useEffect(() => {
+    const el = fig.current;
+    return observeElementVisibility(el, (next) => setIsVisible(next));
+  }, [grid, n > 0]);
+
+  React.useEffect(() => {
+    if (!isVisible) return;
+    const needsLoop = (playing && hi > lo) || Math.abs(target - posRef.current) >= 0.002;
+    if (!needsLoop) return;
     let raf = 0;
     let last = performance.now();
+    let lastCommit = 0;
+    const COMMIT_MS = 42; // ~24fps SVG React commits during glide; settles immediately on stop
     const tick = (now: number) => {
+      raf = 0;
       const dt = Math.min(0.1, (now - last) / 1000);
       last = now;
       const { target: t, playing: pl, playDir: dir, lo: a, hi: b } = live.current;
       let p = posRef.current;
+      let stillMoving = false;
       if (pl && b > a) {
+        stillMoving = true;
         if (dir < 0) {
           p = Math.min(b, p - dt * PLAY_DAYS_PER_SEC);
           if (p <= a) {
@@ -297,6 +312,7 @@ export function SectionPlate({ stage = false }: { stage?: boolean }) {
             if (!stage) {
               setPlaying(false);
               setCut(a);
+              stillMoving = false;
             } else if ((live.current.hold += dt) > LOOP_HOLD) {
               // Auto-reverse loops: rest on the oldest day, then glide back from the newest.
               live.current.hold = 0;
@@ -310,6 +326,7 @@ export function SectionPlate({ stage = false }: { stage?: boolean }) {
             if (!stage) {
               setPlaying(false);
               setCut(null);
+              stillMoving = false;
             } else if ((live.current.hold += dt) > LOOP_HOLD) {
               // Forward play loops: rest on the range's last day, then start again from its first.
               live.current.hold = 0;
@@ -319,17 +336,30 @@ export function SectionPlate({ stage = false }: { stage?: boolean }) {
         }
       } else {
         const gap = t - p;
-        p = Math.abs(gap) < 0.002 ? t : p + gap * (1 - Math.exp(-dt * EASE));
+        if (Math.abs(gap) < 0.002) {
+          p = t;
+          stillMoving = false;
+        } else {
+          p = p + gap * (1 - Math.exp(-dt * EASE));
+          stillMoving = true;
+        }
       }
       if (p !== posRef.current) {
         posRef.current = p;
-        setPos(p);
+        if (!stillMoving || now - lastCommit >= COMMIT_MS) {
+          lastCommit = now;
+          setPos(p);
+        }
       }
-      raf = requestAnimationFrame(tick);
+      if (stillMoving) {
+        raf = requestAnimationFrame(tick);
+      }
     };
     raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
-  }, []);
+    return () => {
+      if (raf) cancelAnimationFrame(raf);
+    };
+  }, [playing, target, lo, hi, isVisible, stage]);
   const at = Math.max(0, Math.min(n - 1, Math.round(pos)));
   const play = () => {
     if (playing) {

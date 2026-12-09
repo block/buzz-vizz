@@ -1,9 +1,22 @@
 // Buzz Vizz: demand-driven relay observation platform & visualization gallery.
 import type { ReactNode } from "react";
 import { React } from "./react";
+import { artPref } from "./art-audio";
 import { BuzzLogo } from "./art-logo";
-import { GalleryHome, getVizById, VIZ_REGISTRY, type VizId } from "./gallery";
+import {
+  formatFileSize,
+  formatRecordDuration,
+  isRecordingSupported,
+  revealSavedClip,
+  revokeClipUrl,
+  saveRecordedClip,
+  ViewVideoRecorder,
+  type RecordedClip,
+} from "./art-recorder";
+import { GalleryHome, getSupportedVizzes, getVizById, isVizSupported, ObserverMenu, type VizId } from "./gallery";
 import { isHostLightTheme, subscribeHostTheme } from "./host-theme";
+import { observeElementVisibility } from "./visibility";
+import { useWebGpuSupport } from "./webgpu-support";
 import {
   clearAllCaches,
   mountObserverSurface,
@@ -21,6 +34,7 @@ export type BuzzVizzViewSnapshot = {
 };
 
 export type BuzzVizzPageProps = {
+  title?: string;
   compact?: boolean;
   initialVizId?: VizId | null;
   channelId?: string;
@@ -70,6 +84,7 @@ function CloseIcon() {
 }
 
 export function BuzzVizzPage({
+  title = "Buzz Vizz",
   compact = false,
   initialVizId = null,
   channelId,
@@ -83,30 +98,106 @@ export function BuzzVizzPage({
   );
   const [controls, setControls] = React.useState<ReactNode>(null);
   const [bannerDismissed, setBannerDismissed] = React.useState(false);
-  const [observerMenuOpen, setObserverMenuOpen] = React.useState(false);
   const [cacheState, setCacheState] = React.useState<"idle" | "clearing" | "cleared">("idle");
   const [cacheEpoch, setCacheEpoch] = React.useState(0);
   const [isLightTheme, setIsLightTheme] = React.useState<boolean>(() => isHostLightTheme());
+  const [publicMode, setPublicMode] = React.useState<boolean>(() => {
+    const saved = artPref.get("public-mode", "");
+    if (saved === "1") return true;
+    if (saved === "0") return false;
+    return artPref.get("trace-redact", "0") === "1" || artPref.get("pulse-redact", "0") === "1";
+  });
+
+  const onTogglePublicMode = React.useCallback(() => {
+    setPublicMode((cur) => {
+      const next = !cur;
+      const v = next ? "1" : "0";
+      artPref.set("public-mode", v);
+      artPref.set("trace-redact", v);
+      artPref.set("pulse-redact", v);
+      return next;
+    });
+  }, []);
 
   const root = React.useRef<HTMLDivElement>(null);
-  const observerMenuRef = React.useRef<HTMLDivElement>(null);
+  const stageRef = React.useRef<HTMLDivElement>(null);
+  const userPausedRef = React.useRef(false);
   const cacheTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  const recorderRef = React.useRef<ViewVideoRecorder | null>(null);
+  const recordedClipRef = React.useRef<RecordedClip | null>(null);
+
+  const [recordState, setRecordState] = React.useState<"idle" | "recording" | "saving">("idle");
+  const [recordMs, setRecordMs] = React.useState(0);
+  const [recordedClip, setRecordedClip] = React.useState<RecordedClip | null>(null);
+  const [recordError, setRecordError] = React.useState<string | null>(null);
+  const [clipSaveState, setClipSaveState] = React.useState<"idle" | "saving" | "saved">("idle");
+  const [clipSaveStage, setClipSaveStage] = React.useState<"preparing" | "writing" | null>(null);
+  const [clipSaveProgress, setClipSaveProgress] = React.useState<number>(0);
+  const [revealingFinder, setRevealingFinder] = React.useState<boolean>(false);
+  const [savedClipInfo, setSavedClipInfo] = React.useState<{ path?: string; dir?: string; name: string } | null>(null);
+  const [clipSaveError, setClipSaveError] = React.useState<string | null>(null);
+  const canRecord = isRecordingSupported();
 
   const observerState = useObserverState();
   const firehose = observerState.firehose;
+  const webgpuState = useWebGpuSupport();
+  const availableVizzes = React.useMemo(() => getSupportedVizzes(webgpuState), [webgpuState]);
 
-  // Track mounted surface so closing Buzz Vizz auto-suspends observation after idle grace.
-  React.useEffect(() => mountObserverSurface(), []);
+  // Visibility-aware surface tracking & auto-observation:
+  // - Starts observing automatically as soon as Buzz Vizz is visible (zero manual "Start observing" click).
+  // - Keeps pre-mounted hidden keepMounted side panels idle until opened.
+  // - Releases the surface when hidden or unmounted so idle auto-suspend cleans up after 60s.
+  React.useEffect(() => {
+    const el = root.current;
+    let releaseSurface: (() => void) | null = null;
+    const setVisible = (visible: boolean) => {
+      if (visible) {
+        if (!releaseSurface) {
+          releaseSurface = mountObserverSurface();
+        }
+        if (!userPausedRef.current) {
+          startObserving();
+        }
+      } else if (releaseSurface) {
+        const rel = releaseSurface;
+        releaseSurface = null;
+        rel();
+      }
+    };
+    const hasLayoutEngine = typeof IntersectionObserver !== "undefined";
+    const rect = el?.getBoundingClientRect();
+    const initiallyHidden =
+      typeof document !== "undefined" &&
+      (document.hidden || (hasLayoutEngine && rect != null && rect.width === 0 && rect.height === 0));
+    if (!initiallyHidden) {
+      setVisible(true);
+    }
+    const stopVis = observeElementVisibility(el, setVisible);
+    return () => {
+      stopVis();
+      if (releaseSurface) {
+        releaseSurface();
+        releaseSurface = null;
+      }
+    };
+  }, []);
 
   // Ensure observation is active when mounting directly into a visualization (e.g. expanded from side panel).
   React.useEffect(() => {
-    if (initialVizId) startObserving();
+    if (initialVizId) {
+      userPausedRef.current = false;
+      startObserving();
+    }
   }, [initialVizId]);
 
-  // Clean up cache-cleared toast timer on unmount.
+  // Clean up cache-cleared toast timer, active recorder, and blob URLs on unmount.
   React.useEffect(() => {
     return () => {
       if (cacheTimerRef.current !== null) clearTimeout(cacheTimerRef.current);
+      recorderRef.current?.abort();
+      recorderRef.current = null;
+      revokeClipUrl(recordedClipRef.current);
+      recordedClipRef.current = null;
     };
   }, []);
 
@@ -115,6 +206,7 @@ export function BuzzVizzPage({
   React.useEffect(() => {
     if (focusEventId && focusEventId !== prevFocusRef.current) {
       prevFocusRef.current = focusEventId;
+      userPausedRef.current = false;
       startObserving();
       setActiveVizId((cur) => {
         if (cur !== "trace") setControls(null);
@@ -122,25 +214,6 @@ export function BuzzVizzPage({
       });
     }
   }, [focusEventId]);
-
-  // Close the Observer popover menu on outside click or Escape.
-  React.useEffect(() => {
-    if (!observerMenuOpen) return;
-    const onPointerDown = (e: PointerEvent) => {
-      if (observerMenuRef.current && !observerMenuRef.current.contains(e.target as Node)) {
-        setObserverMenuOpen(false);
-      }
-    };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setObserverMenuOpen(false);
-    };
-    window.addEventListener("pointerdown", onPointerDown);
-    window.addEventListener("keydown", onKeyDown);
-    return () => {
-      window.removeEventListener("pointerdown", onPointerDown);
-      window.removeEventListener("keydown", onKeyDown);
-    };
-  }, [observerMenuOpen]);
 
   // Sync with Buzz host light/dark theme (falling back to OS prefers-color-scheme) and cross-dissolve switches.
   React.useEffect(() => {
@@ -159,45 +232,168 @@ export function BuzzVizzPage({
     };
   }, []);
 
-  const activeViz = getVizById(activeVizId);
+  const rawActiveViz = getVizById(activeVizId);
+  const activeViz = rawActiveViz && isVizSupported(rawActiveViz, webgpuState) ? rawActiveViz : undefined;
+
+  const dismissRecordedClip = React.useCallback(() => {
+    revokeClipUrl(recordedClipRef.current);
+    recordedClipRef.current = null;
+    setRecordedClip(null);
+    setRecordError(null);
+    setClipSaveState("idle");
+    setClipSaveStage(null);
+    setClipSaveProgress(0);
+    setRevealingFinder(false);
+    setSavedClipInfo(null);
+    setClipSaveError(null);
+  }, []);
+
+  const handleClipReady = React.useCallback((clip: RecordedClip) => {
+    recorderRef.current = null;
+    revokeClipUrl(recordedClipRef.current);
+    recordedClipRef.current = clip;
+    setRecordState("idle");
+    setRecordMs(0);
+    setRecordError(null);
+    setClipSaveState("idle");
+    setClipSaveStage(null);
+    setClipSaveProgress(0);
+    setRevealingFinder(false);
+    setSavedClipInfo(null);
+    setClipSaveError(null);
+    setRecordedClip(clip);
+  }, []);
+
+  const onSaveRecordedClip = React.useCallback((clip: RecordedClip) => {
+    setClipSaveState("saving");
+    setClipSaveStage("preparing");
+    setClipSaveProgress(0);
+    setClipSaveError(null);
+    void saveRecordedClip(clip, (stage, progress) => {
+      if (recordedClipRef.current !== clip) return;
+      setClipSaveStage(stage);
+      if (typeof progress === "number" && Number.isFinite(progress)) {
+        setClipSaveProgress(Math.max(0, Math.min(1, progress)));
+      }
+    })
+      .then((outcome) => {
+        if (recordedClipRef.current !== clip) return;
+        setClipSaveStage(null);
+        setClipSaveProgress(0);
+        if (outcome.status === "saved") {
+          setClipSaveState("saved");
+          setSavedClipInfo({ path: outcome.path, dir: outcome.dir, name: outcome.name });
+        } else {
+          setClipSaveState(savedClipInfo ? "saved" : "idle");
+        }
+      })
+      .catch((err) => {
+        if (recordedClipRef.current !== clip) return;
+        setClipSaveStage(null);
+        setClipSaveProgress(0);
+        setClipSaveState(savedClipInfo ? "saved" : "idle");
+        setClipSaveError(err instanceof Error ? err.message : "Could not save recording.");
+      });
+  }, [savedClipInfo]);
+
+  const onRevealSavedClip = React.useCallback((filePath: string) => {
+    setClipSaveError(null);
+    setRevealingFinder(true);
+    void revealSavedClip(filePath)
+      .catch((err) => {
+        setClipSaveError(err instanceof Error ? err.message : "Could not open Finder.");
+      })
+      .finally(() => {
+        setRevealingFinder(false);
+      });
+  }, []);
+
+  const stopActiveRecording = React.useCallback(() => {
+    const rec = recorderRef.current;
+    if (!rec) return;
+    setRecordState("saving");
+    void rec
+      .stop()
+      .then((clip) => handleClipReady(clip))
+      .catch((err) => {
+        recorderRef.current = null;
+        setRecordState("idle");
+        setRecordMs(0);
+        setRecordError(err instanceof Error ? err.message : "Could not save recording.");
+      });
+  }, [handleClipReady]);
+
+  const onToggleRecord = React.useCallback(() => {
+    if (recordState === "recording") {
+      stopActiveRecording();
+      return;
+    }
+    if (recordState === "saving" || !activeViz || !stageRef.current) return;
+    dismissRecordedClip();
+    try {
+      const rec = new ViewVideoRecorder();
+      recorderRef.current = rec;
+      setRecordMs(0);
+      setRecordState("recording");
+      rec.start({
+        vizId: activeViz.id,
+        title: activeViz.title,
+        stageEl: stageRef.current,
+        isLight: isLightTheme,
+        onTick: (ms) => setRecordMs(ms),
+        onAutoStop: (clip) => handleClipReady(clip),
+        onError: (msg) => {
+          recorderRef.current = null;
+          setRecordState("idle");
+          setRecordMs(0);
+          setRecordError(msg);
+        },
+      });
+    } catch (err) {
+      recorderRef.current = null;
+      setRecordState("idle");
+      setRecordError(err instanceof Error ? err.message : "Could not start video recording.");
+    }
+  }, [recordState, activeViz, isLightTheme, stopActiveRecording, dismissRecordedClip, handleClipReady]);
 
   const openViz = (id: VizId) => {
+    userPausedRef.current = false;
     startObserving();
     if (id !== activeVizId) {
+      if (recorderRef.current) stopActiveRecording();
       setControls(null);
       setActiveVizId(id);
     }
   };
 
   const goHome = () => {
-    setObserverMenuOpen(false);
+    if (recorderRef.current) stopActiveRecording();
     setControls(null);
     setActiveVizId(null);
   };
 
   const onStartObserving = () => {
+    userPausedRef.current = false;
     setBannerDismissed(false);
     startObserving();
   };
 
   const onPauseObserving = () => {
-    setObserverMenuOpen(false);
+    userPausedRef.current = true;
     pauseObserving();
   };
 
   const onPairDirectStream = () => {
-    setObserverMenuOpen(false);
+    userPausedRef.current = false;
     setBannerDismissed(false);
     void relayObserver.pairDirectStream();
   };
 
   const onUnpairDirectStream = () => {
-    setObserverMenuOpen(false);
     void relayObserver.unpairDirectStream();
   };
 
   const onClearCache = () => {
-    setObserverMenuOpen(false);
     if (cacheTimerRef.current !== null) {
       clearTimeout(cacheTimerRef.current);
       cacheTimerRef.current = null;
@@ -215,7 +411,6 @@ export function BuzzVizzPage({
 
   const handleOpenFullPage = onOpenFullPage
     ? () => {
-        setObserverMenuOpen(false);
         onOpenFullPage({
           activeVizId,
           channelId,
@@ -227,23 +422,9 @@ export function BuzzVizzPage({
 
   const handleCloseFullPage = onCloseFullPage
     ? () => {
-        setObserverMenuOpen(false);
         onCloseFullPage();
       }
     : undefined;
-
-  const isBusy =
-    observerState.active &&
-    (firehose.status === "starting" ||
-      firehose.status === "connecting" ||
-      firehose.status === "authenticating" ||
-      firehose.status === "pairing");
-
-  const canPair =
-    observerState.active &&
-    (firehose.status === "unpaired" ||
-      firehose.status === "offline" ||
-      firehose.status === "error");
 
   const showBanner =
     Boolean(activeViz) &&
@@ -253,24 +434,6 @@ export function BuzzVizzPage({
       firehose.status === "pairing" ||
       firehose.status === "error" ||
       firehose.status === "unavailable");
-
-  const pillTone = !observerState.active
-    ? "idle"
-    : firehose.status === "live"
-      ? "live"
-      : isBusy
-        ? "busy"
-        : "fallback";
-
-  const pillLabel = !observerState.active
-    ? "Standby"
-    : firehose.status === "live"
-      ? `Observing${firehose.channels > 0 ? ` · ${firehose.channels.toLocaleString()} ch` : ""}`
-      : firehose.status === "pairing"
-        ? "Approve in Buzz…"
-        : isBusy
-          ? "Connecting…"
-          : "Buzz reader";
 
   const onShellPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     const target = e.target as HTMLElement | null;
@@ -306,7 +469,7 @@ export function BuzzVizzPage({
               </button>
               <span className="bv-bar-sep" aria-hidden />
               <nav className="bv-nav" aria-label="Switch visualization">
-                {VIZ_REGISTRY.map((item) => (
+                {availableVizzes.map((item) => (
                   <button
                     key={item.id}
                     type="button"
@@ -325,91 +488,196 @@ export function BuzzVizzPage({
                   Cache cleared
                 </span>
               )}
-              <div className="bv-obs-wrap" ref={observerMenuRef}>
-                {!observerState.active ? (
+              {canRecord && (
+                <div className="bv-rec-wrap">
                   <button
                     type="button"
-                    className="bv-fh-pill cta"
-                    onClick={onStartObserving}
-                    title="Start observing the relay"
+                    className={`bv-rec-btn${recordState === "recording" ? " is-recording" : ""}${recordState === "saving" ? " is-saving" : ""}`}
+                    onClick={onToggleRecord}
+                    disabled={recordState === "saving"}
+                    aria-pressed={recordState === "recording"}
+                    aria-label={
+                      recordState === "recording"
+                        ? "Stop recording"
+                        : recordState === "saving"
+                          ? "Saving recording"
+                          : "Record video for sharing"
+                    }
+                    title={
+                      recordState === "recording"
+                        ? "Stop recording and export 16:9 HD clip"
+                        : "Record a 16:9 HD clip ready for X / Twitter"
+                    }
                   >
-                    <span className="bv-fh-dot" aria-hidden />
-                    Start observing
-                  </button>
-                ) : (
-                  <>
-                    <button
-                      type="button"
-                      className={`bv-fh-pill ${pillTone}`}
-                      aria-expanded={observerMenuOpen}
-                      aria-haspopup="menu"
-                      title="Relay observation and cache controls"
-                      onClick={() => setObserverMenuOpen((v) => !v)}
-                    >
-                      <span className="bv-fh-dot" aria-hidden />
-                      <span>{pillLabel}</span>
-                      <span className="bv-fh-caret" aria-hidden>
-                        <svg width="10" height="10" viewBox="0 0 10 10" fill="none">
-                          <path
-                            d="M2.25 3.75L5 6.5L7.75 3.75"
-                            stroke="currentColor"
-                            strokeWidth="1.4"
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                          />
-                        </svg>
-                      </span>
-                    </button>
-                    {observerMenuOpen && (
-                      <div className="bv-obs-menu" role="menu" aria-label="Relay observation controls">
-                        <div className="bv-obs-meta">
-                          {firehose.status === "live"
-                            ? `Direct relay stream${firehose.channels > 0 ? ` · ${firehose.channels.toLocaleString()} ch` : ""}`
-                            : isBusy
-                              ? "Connecting to direct stream"
-                              : "Buzz HTTP session reader"}
-                        </div>
-                        {canPair && (
-                          <button
-                            type="button"
-                            role="menuitem"
-                            className="bv-obs-item"
-                            onClick={onPairDirectStream}
-                          >
-                            Connect direct stream
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          role="menuitem"
-                          className="bv-obs-item"
-                          onClick={onClearCache}
-                        >
-                          Clear all caches
-                        </button>
-                        <button
-                          type="button"
-                          role="menuitem"
-                          className="bv-obs-item"
-                          onClick={onPauseObserving}
-                        >
-                          Pause observing
-                        </button>
-                        {firehose.status === "live" && (
-                          <button
-                            type="button"
-                            role="menuitem"
-                            className="bv-obs-item danger"
-                            onClick={onUnpairDirectStream}
-                          >
-                            Disconnect direct stream
-                          </button>
-                        )}
-                      </div>
+                    {recordState === "saving" ? (
+                      <span className="bv-rec-spinner" aria-hidden="true" />
+                    ) : (
+                      <span className="bv-rec-dot" aria-hidden="true" />
                     )}
-                  </>
-                )}
-              </div>
+                    {recordState === "recording" ? (
+                      <>
+                        <span className="bv-rec-time">{formatRecordDuration(recordMs)}</span>
+                        <span>Stop</span>
+                      </>
+                    ) : recordState === "saving" ? (
+                      <span>Preparing…</span>
+                    ) : (
+                      <span>Record</span>
+                    )}
+                  </button>
+                  {(recordedClip || recordError) && recordState === "idle" && (
+                    <div className="bv-rec-pop" role="status" aria-live="polite">
+                      {recordedClip ? (
+                        <>
+                          <div className="bv-rec-pop-head">
+                            <span
+                              className="bv-rec-pop-title"
+                              title={savedClipInfo ? savedClipInfo.path || savedClipInfo.name : recordedClip.filename}
+                            >
+                              {savedClipInfo ? (
+                                <>
+                                  Saved
+                                  {savedClipInfo.dir
+                                    ? ` to ${savedClipInfo.dir.split(/[\\/]/).filter(Boolean).pop() || savedClipInfo.dir}`
+                                    : ""}
+                                </>
+                              ) : (
+                                <>
+                                  {recordedClip.formatLabel} · {formatRecordDuration(recordedClip.durationMs)} ·{" "}
+                                  {formatFileSize(recordedClip.sizeBytes)}
+                                  {recordedClip.hasAudio ? " · audio" : ""}
+                                </>
+                              )}
+                            </span>
+                            <button
+                              type="button"
+                              className="bv-rec-pop-close"
+                              aria-label="Dismiss recording notice"
+                              onClick={dismissRecordedClip}
+                            >
+                              ×
+                            </button>
+                          </div>
+                          {clipSaveError && <div className="bv-rec-pop-err">{clipSaveError}</div>}
+                          <div className="bv-rec-pop-actions">
+                            {savedClipInfo?.path ? (
+                              <>
+                                <button
+                                  type="button"
+                                  className="bv-rec-pop-save"
+                                  disabled={revealingFinder || clipSaveState === "saving"}
+                                  onClick={() => onRevealSavedClip(savedClipInfo.path!)}
+                                >
+                                  {revealingFinder ? (
+                                    <>
+                                      <span className="bv-rec-spinner" aria-hidden="true" />
+                                      <span>Opening…</span>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <svg
+                                        width="13"
+                                        height="13"
+                                        viewBox="0 0 16 16"
+                                        fill="none"
+                                        stroke="currentColor"
+                                        strokeWidth="1.5"
+                                        strokeLinecap="round"
+                                        strokeLinejoin="round"
+                                        aria-hidden="true"
+                                      >
+                                        <path d="M2.25 4.25A1.25 1.25 0 0 1 3.5 3h3.1l1.3 1.5h4.6a1.25 1.25 0 0 1 1.25 1.25v6A1.25 1.25 0 0 1 12.5 13h-9a1.25 1.25 0 0 1-1.25-1.25v-7.5Z" />
+                                      </svg>
+                                      <span>Show in Finder</span>
+                                    </>
+                                  )}
+                                </button>
+                                <button
+                                  type="button"
+                                  className="bv-rec-pop-secondary"
+                                  disabled={clipSaveState === "saving"}
+                                  onClick={() => onSaveRecordedClip(recordedClip)}
+                                >
+                                  {clipSaveState === "saving" ? (
+                                    <>
+                                      <span className="bv-rec-spinner" aria-hidden="true" />
+                                      <span>
+                                        {clipSaveStage === "writing"
+                                          ? `Saving ${Math.round(clipSaveProgress * 100)}%`
+                                          : "Preparing…"}
+                                      </span>
+                                    </>
+                                  ) : (
+                                    <span>Save copy</span>
+                                  )}
+                                </button>
+                              </>
+                            ) : (
+                              <button
+                                type="button"
+                                className="bv-rec-pop-save"
+                                disabled={clipSaveState === "saving"}
+                                onClick={() => onSaveRecordedClip(recordedClip)}
+                              >
+                                {clipSaveState === "saving" ? (
+                                  <>
+                                    <span className="bv-rec-spinner" aria-hidden="true" />
+                                    <span>
+                                      {clipSaveStage === "writing"
+                                        ? `Saving ${Math.round(clipSaveProgress * 100)}%`
+                                        : "Preparing…"}
+                                    </span>
+                                  </>
+                                ) : (
+                                  <span>Save {recordedClip.formatLabel}</span>
+                                )}
+                              </button>
+                            )}
+                          </div>
+                          {clipSaveState === "saving" && (
+                            <div
+                              className={`bv-rec-progress${clipSaveStage === "writing" ? "" : " is-indeterminate"}`}
+                              aria-hidden="true"
+                            >
+                              <span
+                                className="bv-rec-progress-bar"
+                                style={
+                                  clipSaveStage === "writing"
+                                    ? { width: `${Math.max(4, Math.round(clipSaveProgress * 100))}%` }
+                                    : undefined
+                                }
+                              />
+                            </div>
+                          )}
+                        </>
+                      ) : (
+                        <div className="bv-rec-pop-head">
+                          <span className="bv-rec-pop-err">{recordError}</span>
+                          <button
+                            type="button"
+                            className="bv-rec-pop-close"
+                            aria-label="Dismiss recording notice"
+                            onClick={dismissRecordedClip}
+                          >
+                            ×
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+              <ObserverMenu
+                observerState={observerState}
+                publicMode={publicMode}
+                cacheState={cacheState}
+                onStartObserving={onStartObserving}
+                onPauseObserving={onPauseObserving}
+                onPairDirectStream={onPairDirectStream}
+                onUnpairDirectStream={onUnpairDirectStream}
+                onTogglePublicMode={onTogglePublicMode}
+                onClearCache={onClearCache}
+              />
               {handleOpenFullPage && (
                 <button
                   type="button"
@@ -449,33 +717,33 @@ export function BuzzVizzPage({
           <div className="bv-banner-copy">
             {firehose.status === "unpaired" && (
               <>
-                <strong>Using Buzz HTTP reader</strong> — Pair once to observe the relay directly across all entitled
-                channels at full WebSocket speed.
+                <strong>Observing your joined channels</strong> — Connect once (read-only) to observe all public
+                channels and load history faster.
               </>
             )}
             {firehose.status === "pairing" && (
               <>
-                <strong>Waiting for Buzz approval…</strong> — Approve the read-only pairing prompt in Buzz to begin
-                direct relay observation.
+                <strong>Waiting for Buzz approval…</strong> — Approve the read-only pairing prompt in Buzz to start the
+                full relay stream.
               </>
             )}
             {firehose.status === "error" && (
               <>
-                <strong>Direct stream paused</strong> — {firehose.error || "Could not reach the relay WebSocket."}{" "}
-                Falling back to Buzz&apos;s HTTP reader.
+                <strong>Full relay stream paused</strong> — {firehose.error || "Could not reach the relay WebSocket."}{" "}
+                Still observing your joined channels via Buzz.
               </>
             )}
             {firehose.status === "unavailable" && (
               <>
                 <strong>Direct stream permission needed</strong> — Open{" "}
-                <strong>Settings → Plugins → Buzz Vizz → Update</strong> to enable the local relay observer process.
+                <strong>Settings → Plugins → {title} → Update</strong> to enable the local relay observer process.
               </>
             )}
           </div>
           <div className="bv-banner-actions">
             {(firehose.status === "unpaired" || firehose.status === "error") && (
               <button type="button" className="bv-banner-btn" onClick={onPairDirectStream}>
-                Connect direct stream
+                Connect full relay stream
               </button>
             )}
             <button
@@ -493,23 +761,30 @@ export function BuzzVizzPage({
       <div className="bv-stage">
         {!activeViz ? (
           <GalleryHome
+            title={title}
             observerState={observerState}
             compact={compact}
+            publicMode={publicMode}
             cacheState={cacheState}
+            bannerDismissed={bannerDismissed}
+            vizzes={availableVizzes}
             onOpenViz={openViz}
             onStartObserving={onStartObserving}
             onPauseObserving={onPauseObserving}
             onPairDirectStream={onPairDirectStream}
             onUnpairDirectStream={onUnpairDirectStream}
+            onTogglePublicMode={onTogglePublicMode}
+            onDismissBanner={() => setBannerDismissed(true)}
             onClearCache={onClearCache}
             onOpenFullPage={handleOpenFullPage}
             onCloseFullPage={handleCloseFullPage}
           />
         ) : (
-          <div className="art-present" key={`${activeViz.id}:${cacheEpoch}`}>
+          <div className="art-present" ref={stageRef} key={`${activeViz.id}:${cacheEpoch}`}>
             <activeViz.Component
               observer={relayObserver}
               compact={compact}
+              publicMode={publicMode}
               channelId={channelId}
               channelName={channelName}
               focusEventId={focusEventId}

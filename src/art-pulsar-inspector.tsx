@@ -546,7 +546,7 @@ export function PulsarInspector({
         </div>
         {isPinned && (
           <div className="bv-pul-insp-actions">
-            {redact && <span className="bv-pul-insp-public">PUBLIC</span>}
+            {redact && <span className="bv-pul-insp-public">ANON</span>}
             <span className="bv-pul-insp-pin">PINNED</span>
             <button
               type="button"

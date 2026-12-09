@@ -6,6 +6,8 @@ import { React } from "./react";
 import { ArtAudio, planOffsets, TypingSynth } from "./art-audio";
 import { NostrCard } from "./art-nostr";
 import { TypingScene, type TypingStats } from "./art-typing-scene";
+import { subscribeHostTheme } from "./host-theme";
+import { observeElementVisibility } from "./visibility";
 import {
   channelOf,
   getTypingSnapshot,
@@ -53,10 +55,22 @@ export function TypingVignette({ onControls }: { onControls?: (controls: ReactNo
 
     const fit = () => {
       const r = el.getBoundingClientRect();
-      scene.resize(Math.max(1, r.width), Math.max(1, r.height), window.devicePixelRatio || 1);
+      scene.resize(Math.max(1, r.width), Math.max(1, r.height), Math.min(window.devicePixelRatio || 1, 2));
     };
     fit();
-    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(fit) : null;
+    let fitRaf = 0;
+    const scheduleFit = () => {
+      if (typeof requestAnimationFrame !== "function") {
+        fit();
+        return;
+      }
+      if (fitRaf) return;
+      fitRaf = requestAnimationFrame(() => {
+        fitRaf = 0;
+        fit();
+      });
+    };
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(scheduleFit) : null;
     ro?.observe(el);
 
     // Agents sign typing with an `auth` tag; the rest are told apart by profile.
@@ -92,8 +106,10 @@ export function TypingVignette({ onControls }: { onControls?: (controls: ReactNo
     });
 
     // Fallback for unpaired mode: mirror Buzz's built-in typing snapshot for joined channels.
+    const offTheme = subscribeHostTheme(() => scene.refreshTheme(), cv);
+    let visible = !document.hidden;
     const feedSnapshot = () => {
-      if (document.hidden) return;
+      if (!visible) return;
       const entries = getTypingSnapshot();
       if (!entries.length) return;
       const now = performance.now();
@@ -113,22 +129,29 @@ export function TypingVignette({ onControls }: { onControls?: (controls: ReactNo
 
     let raf = 0;
     const loop = (t: number) => {
+      if (!visible) {
+        raf = 0;
+        return;
+      }
       scene.frame(t);
       raf = requestAnimationFrame(loop);
     };
     const start = () => {
-      if (!raf && !document.hidden) raf = requestAnimationFrame(loop);
+      if (!raf && visible) raf = requestAnimationFrame(loop);
     };
     const stop = () => {
       if (raf) cancelAnimationFrame(raf);
       raf = 0;
     };
-    const onVis = () => (document.hidden ? stop() : start());
-    document.addEventListener("visibilitychange", onVis);
+    const offVis = observeElementVisibility(wrap.current ?? el, (nextVisible) => {
+      visible = nextVisible;
+      if (visible) start();
+      else stop();
+    });
     start();
 
     const poll = window.setInterval(() => {
-      if (!document.hidden) {
+      if (visible) {
         setStats(scene.stats(performance.now()));
         setMs(scene.frameMs);
       }
@@ -136,14 +159,16 @@ export function TypingVignette({ onControls }: { onControls?: (controls: ReactNo
 
     return () => {
       stop();
+      offVis();
+      offTheme();
       window.clearInterval(poll);
       window.clearInterval(typingPulse);
       unsubLive();
       unsubTyping();
       unsubAudio();
+      if (fitRaf && typeof cancelAnimationFrame === "function") cancelAnimationFrame(fitRaf);
       ro?.disconnect();
       motion?.removeEventListener?.("change", onMotion);
-      document.removeEventListener("visibilitychange", onVis);
       audio.dispose();
       if (audioRef.current === audio) audioRef.current = null;
     };

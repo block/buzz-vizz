@@ -4,28 +4,41 @@ import type { Host, RelayData, RelaySnapshot } from "@buzz/author";
 import { React } from "./react";
 import {
   clearFirehoseCache as clearFirehoseCacheClient,
+  firehoseAggregateDays,
   firehoseQuery,
+  getFirehoseChannelMeta,
   getFirehoseState,
   isFirehoseLive,
   pairFirehose,
+  setFirehoseHost,
   setFirehoseRelay,
   startFirehose,
+  subscribeFirehoseDirectory,
   subscribeFirehoseState,
   unpairFirehose,
   useFirehoseState,
+  type AggregateDayRange,
+  type AggregateDayUpdate,
+  type AggregatePagePayload,
   type FirehoseState,
   type FirehoseStatus,
+  type QueryProjection,
 } from "./firehose-client";
 
 export {
+  firehoseAggregateDays,
   getFirehoseState,
   isFirehoseLive,
   pairFirehose,
   subscribeFirehoseState,
   unpairFirehose,
   useFirehoseState,
+  type AggregateDayRange,
+  type AggregateDayUpdate,
+  type AggregatePagePayload,
   type FirehoseState,
   type FirehoseStatus,
+  type QueryProjection,
 };
 
 export function clearFirehoseCache(): Promise<void> {
@@ -83,6 +96,8 @@ export function subscribeScopeChange(cb: StateCb): () => void {
 
 function notifyScopeChange() {
   resetLiveDedup();
+  invalidateChannelCache();
+  lastFirehosePresenceAt = 0;
   scopeChangeListeners.forEach((cb) => {
     try {
       cb();
@@ -110,15 +125,19 @@ let currentState: BridgeState = { status: "offline", pubkey: null };
 let bridgeController: AbortController | null = null;
 let activeBridgeStop: (() => void) | null = null;
 
-// Bounded LRU of recently emitted event IDs so joined channels don't double-fire
+// Bounded FIFO of recently emitted event IDs so joined channels don't double-fire
 // when both ctx.relay.subscribeLive and the direct Firehose WebSocket are live.
+// Uses Set insertion order for O(1) eviction instead of Array.shift().
 const DEDUP_CAP = 16_384;
 const seenEventIds = new Set<string>();
-const seenEventOrder: string[] = [];
+let lastFirehosePresenceAt = 0;
+
+export function getLastFirehosePresenceAt(): number {
+  return lastFirehosePresenceAt;
+}
 
 export function resetLiveDedup(): void {
   seenEventIds.clear();
-  seenEventOrder.length = 0;
 }
 
 function mapStatus(snap: RelaySnapshot): BridgeState["status"] {
@@ -144,12 +163,11 @@ export function emitLiveEvents(events: readonly NostrEvent[]) {
     // Allow periodic presence refreshes (kind 20001) through so TTLs stay current.
     if (e.kind !== 20001 && e.id) {
       if (seenEventIds.has(e.id)) continue;
-      seenEventIds.add(e.id);
-      seenEventOrder.push(e.id);
-      if (seenEventOrder.length > DEDUP_CAP) {
-        const oldest = seenEventOrder.shift();
-        if (oldest) seenEventIds.delete(oldest);
+      if (seenEventIds.size >= DEDUP_CAP) {
+        const oldest = seenEventIds.values().next().value;
+        if (oldest !== undefined) seenEventIds.delete(oldest);
       }
+      seenEventIds.add(e.id);
     }
     fresh.push(e);
   }
@@ -170,8 +188,11 @@ export function emitLiveEvents(events: readonly NostrEvent[]) {
  */
 export function configureRelayBridge(relay: RelayData, host?: Host, navigation?: NavLike): () => void {
   deactivateRelayBridge();
+  invalidateChannelCache();
+  lastFirehosePresenceAt = 0;
   relayRef = relay;
   hostRef = host;
+  setFirehoseHost(host);
   navRef = navigation ?? null;
   let lastScopeKey = extractCommunityScopeKey(relay.snapshot());
   let lastSession: RelaySnapshot["session"] | null = relay.snapshot()?.session ?? null;
@@ -195,9 +216,12 @@ export function configureRelayBridge(relay: RelayData, host?: Host, navigation?:
     if (relayRef === relay) {
       relayRef = null;
       hostRef = undefined;
+      setFirehoseHost(undefined);
       navRef = null;
     }
     resetLiveDedup();
+    invalidateChannelCache();
+    lastFirehosePresenceAt = 0;
     updateState(null);
   };
 }
@@ -225,18 +249,28 @@ function startActiveBridge(relay: RelayData, host?: Host): () => void {
 
   let boundSession: RelaySnapshot["session"] | null = null;
   let stopLive: (() => void) | null = null;
+  let stopChannelsWatch: (() => void) | null = null;
 
   const sync = () => {
     const snap = relay.snapshot();
     updateState(snap);
     setFirehoseRelay(extractRelayUrl(snap), extractViewerPubkey(snap));
-    if (snap.session !== boundSession) {
+    const nextSession = snap?.session ?? null;
+    if (nextSession !== boundSession) {
       stopLive?.();
       stopLive = null;
-      boundSession = snap.session;
+      stopChannelsWatch?.();
+      stopChannelsWatch = null;
+      invalidateChannelCache();
+      boundSession = nextSession;
       if (boundSession?.subscribeLive) {
         stopLive = boundSession.subscribeLive((batch) => {
           if (batch.events.length) emitLiveEvents(batch.events as readonly NostrEvent[]);
+        });
+      }
+      if (boundSession?.channels?.subscribeList) {
+        stopChannelsWatch = boundSession.channels.subscribeList(() => {
+          invalidateChannelCache();
         });
       }
     }
@@ -244,7 +278,20 @@ function startActiveBridge(relay: RelayData, host?: Host): () => void {
 
   sync();
   const stopRelay = relay.subscribe(sync);
-  const stopFirehose = startFirehose(host, emitLiveEvents, getCurrentRelayUrl, getCurrentViewerPubkey);
+  const stopFirehose = startFirehose(
+    host,
+    (events) => {
+      for (const e of events) {
+        if (e.kind === 20001) {
+          lastFirehosePresenceAt = Date.now();
+          break;
+        }
+      }
+      emitLiveEvents(events);
+    },
+    getCurrentRelayUrl,
+    getCurrentViewerPubkey,
+  );
 
   return () => {
     controller.abort();
@@ -252,6 +299,10 @@ function startActiveBridge(relay: RelayData, host?: Host): () => void {
     stopFirehose();
     stopLive?.();
     stopLive = null;
+    stopChannelsWatch?.();
+    stopChannelsWatch = null;
+    invalidateChannelCache();
+    lastFirehosePresenceAt = 0;
     stopRelay();
   };
 }
@@ -442,6 +493,55 @@ export function peekProfile(pubkey: string): { bot?: boolean; owner?: string } |
   return undefined;
 }
 
+/**
+ * Capture the current profiles snapshot once and memoize per-pubkey bot checks
+ * for tight event loops (avoids repeated snapshot() calls across thousands of events).
+ */
+export function createBotClassifier(): (pubkey: string) => boolean {
+  const session = relayRef?.snapshot().session;
+  if (!session) return () => false;
+  const profilesMap = session.profiles.snapshot() as ReadonlyMap<
+    string,
+    { bot?: boolean; isAgent?: boolean; ownerPubkey?: string }
+  >;
+  const ownerFn = session.profiles.owner;
+  const memo = new Map<string, boolean>();
+  return (pubkey: string): boolean => {
+    const hit = memo.get(pubkey);
+    if (hit !== undefined) return hit;
+    let bot = false;
+    if (ownerFn?.(pubkey)) {
+      bot = true;
+    } else {
+      const profile = profilesMap.get(pubkey);
+      bot = Boolean(profile && (profile.bot || profile.isAgent || profile.ownerPubkey));
+    }
+    memo.set(pubkey, bot);
+    return bot;
+  };
+}
+
+/**
+ * Return all pubkeys currently classified as agents/bots from the cached profiles snapshot
+ * (used to sync bot classification into the Node firehose worker for worker-side aggregation).
+ */
+export function getKnownBotPubkeys(): string[] {
+  const session = relayRef?.snapshot().session;
+  if (!session) return [];
+  const profilesMap = session.profiles.snapshot() as ReadonlyMap<
+    string,
+    { bot?: boolean; isAgent?: boolean; ownerPubkey?: string }
+  >;
+  const ownerFn = session.profiles.owner;
+  const out: string[] = [];
+  for (const [pk, profile] of profilesMap.entries()) {
+    if (ownerFn?.(pk) || (profile && (profile.bot || profile.isAgent || profile.ownerPubkey))) {
+      out.push(pk);
+    }
+  }
+  return out;
+}
+
 export function getProfileSummary(pubkey: string): ProfileSummary {
   const session = relayRef?.snapshot().session;
   const short = pubkey.slice(0, 8);
@@ -512,58 +612,117 @@ export function listChannels(): ChannelInfo[] {
     }));
 }
 
+type RawChannelRecord = {
+  id: string;
+  name?: string;
+  channelType?: "stream" | "forum" | "dm" | "solo" | "system";
+  visibility?: "public" | "private";
+  private?: boolean;
+  description?: string;
+  members?: readonly string[];
+  participants?: readonly string[];
+  archived?: boolean;
+  huddle?: boolean;
+  ttlSeconds?: number;
+  labels?: readonly string[];
+};
+
+const CHANNEL_INDEX_TTL_MS = 30_000;
+let cachedChannelsApi: unknown = null;
+let cachedChannelsListRef: readonly unknown[] | null = null;
+let cachedChannelsBuiltAt = 0;
+let cachedChannelById = new Map<string, RawChannelRecord>();
+
+function invalidateChannelCache(): void {
+  cachedChannelsApi = null;
+  cachedChannelsListRef = null;
+  cachedChannelsBuiltAt = 0;
+  cachedChannelById.clear();
+}
+
+function lookupChannelFromList(
+  channelsApi: NonNullable<RelaySnapshot["session"]["channels"]>,
+  channelId: string,
+): RawChannelRecord | undefined {
+  const arr = channelsApi.list?.().channels as readonly RawChannelRecord[] | undefined;
+  if (!arr?.length) return undefined;
+  const now = Date.now();
+  if (
+    channelsApi !== cachedChannelsApi ||
+    arr !== cachedChannelsListRef ||
+    now - cachedChannelsBuiltAt > CHANNEL_INDEX_TTL_MS
+  ) {
+    cachedChannelById = new Map<string, RawChannelRecord>();
+    for (let i = 0; i < arr.length; i++) {
+      const ch = arr[i];
+      if (ch?.id) cachedChannelById.set(ch.id, ch);
+    }
+    cachedChannelsApi = channelsApi;
+    cachedChannelsListRef = arr;
+    cachedChannelsBuiltAt = now;
+  }
+  return cachedChannelById.get(channelId);
+}
+
 export function getChannelName(channelId: string): string | undefined {
   const session = relayRef?.snapshot().session;
   const channelsApi = session?.channels;
-  if (!channelsApi) return undefined;
-  const direct = channelsApi.get?.(channelId);
-  if (direct?.name) return direct.name;
-  const found = channelsApi.list?.().channels.find((c) => c.id === channelId);
-  return found?.name;
+  if (channelsApi) {
+    const direct = channelsApi.get?.(channelId);
+    if (direct?.name) return direct.name;
+  }
+  const fhName = getFirehoseChannelMeta(channelId)?.name;
+  if (fhName) return fhName;
+  if (channelsApi) {
+    const fromList = lookupChannelFromList(channelsApi, channelId)?.name;
+    if (fromList) return fromList;
+  }
+  return undefined;
 }
 
 export function getChannelMeta(channelId: string): ChannelMeta | undefined {
   const session = relayRef?.snapshot().session;
   const channelsApi = session?.channels;
-  if (!channelsApi) return undefined;
-  const raw = (channelsApi.get?.(channelId) ??
-    channelsApi.list?.().channels.find((c) => c.id === channelId)) as
-    | {
-        id: string;
-        name?: string;
-        channelType?: "stream" | "forum" | "dm" | "solo" | "system";
-        visibility?: "public" | "private";
-        private?: boolean;
-        description?: string;
-        members?: readonly string[];
-        participants?: readonly string[];
-        archived?: boolean;
-        huddle?: boolean;
-        ttlSeconds?: number;
-        labels?: readonly string[];
-      }
-    | undefined;
-  if (!raw) return undefined;
-  const memberCount = raw.members?.length ?? raw.participants?.length;
-  const visibility = raw.visibility ?? (raw.private ? "private" : undefined);
+  const fh = getFirehoseChannelMeta(channelId);
+  const direct = channelsApi?.get?.(channelId) as RawChannelRecord | undefined;
+  // Avoid scanning channelsApi.list() (thousands of channels) on every unjoined firehose event
+  // when O(1) direct lookup missed and the Firehose directory already has the channel metadata.
+  const raw = direct ?? (!fh && channelsApi ? lookupChannelFromList(channelsApi, channelId) : undefined);
+  if (!raw && !fh) return undefined;
+  if (!raw && fh) {
+    return {
+      id: fh.id,
+      name: fh.name || fh.id.slice(0, 8),
+      channelType: fh.channelType,
+      visibility: fh.visibility,
+      archived: fh.archived,
+    };
+  }
+  const r = raw!;
+  const memberCount = r.members?.length ?? r.participants?.length;
+  const visibility = r.visibility ?? (r.private ? "private" : fh?.visibility);
   return {
-    id: raw.id,
-    name: raw.name || raw.id.slice(0, 8),
-    channelType: raw.channelType,
+    id: r.id,
+    name: r.name || fh?.name || r.id.slice(0, 8),
+    channelType: r.channelType ?? fh?.channelType,
     visibility,
-    description: raw.description,
+    description: r.description,
     memberCount,
-    archived: raw.archived,
-    huddle: raw.huddle,
-    ttlSeconds: raw.ttlSeconds,
-    labels: raw.labels,
+    archived: r.archived ?? fh?.archived,
+    huddle: r.huddle,
+    ttlSeconds: r.ttlSeconds,
+    labels: r.labels,
   };
 }
 
 export function subscribeChannels(cb: () => void): () => void {
   const session = relayRef?.snapshot().session;
-  if (!session?.channels?.subscribeList) return () => {};
-  return session.channels.subscribeList(cb);
+  const offSession = session?.channels?.subscribeList ? session.channels.subscribeList(cb) : null;
+  const offFh = subscribeFirehoseDirectory(cb);
+  return () => {
+    offSession?.();
+    offFh();
+  };
 }
 
 export function getTypingSnapshot(): readonly TypingEntry[] {
@@ -583,7 +742,7 @@ export const FIREHOSE_READ_LIMIT = 1000;
 
 export async function queryEvents(
   filter: ReadFilter,
-  opts?: { timeoutMs?: number; signal?: AbortSignal; max?: number },
+  opts?: { timeoutMs?: number; signal?: AbortSignal; max?: number; projection?: QueryProjection },
 ): Promise<readonly NostrEvent[]> {
   const signals: AbortSignal[] = [];
   if (bridgeController) signals.push(bridgeController.signal);
@@ -599,7 +758,7 @@ export async function queryEvents(
       const fhMax = opts?.max !== undefined ? Math.max(fhLimit, opts.max) : fhLimit;
       const events = await firehoseQuery(
         { ...filter, limit: fhLimit },
-        { max: fhMax, timeoutMs: opts?.timeoutMs ?? 25_000, signal },
+        { max: fhMax, timeoutMs: opts?.timeoutMs ?? 25_000, signal, projection: opts?.projection },
       );
       lastQueryError = null;
       return events;
@@ -660,14 +819,14 @@ export async function queryEvents(
  */
 export async function queryEventsPaged(
   filter: ReadFilter,
-  opts?: { maxEvents?: number; timeoutMs?: number; signal?: AbortSignal },
+  opts?: { maxEvents?: number; timeoutMs?: number; signal?: AbortSignal; projection?: QueryProjection },
 ): Promise<NostrEvent[]> {
   const maxEvents = opts?.maxEvents ?? 20_000;
   if (isFirehoseLive()) {
     try {
       const events = await firehoseQuery(
         { ...filter, limit: Math.min(FIREHOSE_READ_LIMIT, maxEvents) },
-        { max: maxEvents, timeoutMs: opts?.timeoutMs ?? 60_000, signal: opts?.signal },
+        { max: maxEvents, timeoutMs: opts?.timeoutMs ?? 60_000, signal: opts?.signal, projection: opts?.projection },
       );
       return [...events];
     } catch (err) {

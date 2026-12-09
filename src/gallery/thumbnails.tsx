@@ -742,3 +742,130 @@ export function PulsarThumbnail({ active, motion }: VizThumbnailProps) {
     </svg>
   );
 }
+
+/**
+ * 07 · Resonator — Watch-sized gesture
+ * Mimics the Resonator viz in the crisp architectural ink style of sibling
+ * thumbnails: coiled swirling filament arcs wrapping an inner teardrop eye,
+ * splitting into organic cellular loops on the right — zero dots or circles.
+ */
+export function ResonatorThumbnail({ active, motion }: VizThumbnailProps) {
+  const flowA = animClass(motion, "bv-gal-trace-flow");
+  const flowB = animClass(motion, "bv-gal-handoff-a");
+  const flowC = animClass(motion, "bv-gal-handoff-b");
+
+  // Primary swirling filament trunks (nested organic spiral wrapping an inner eye & right-side vacuoles)
+  const outerSpiral =
+    "M 32 88 C 20 80, 14 68, 17 55 C 20 43, 27 37, 33 27 C 39 19, 46 18, 55 21 C 69 25, 84 31, 95 45";
+  const innerArchTrunk =
+    "M 41 37 C 49 30, 60 31, 69 36 C 75 41, 77 52, 76 66 C 74 77, 68 85, 62 89 C 52 95, 41 94, 32 88";
+  const coreEyeOuter =
+    "M 41 37 C 37 47, 36 62, 42 74 C 48 82, 58 81, 62 72 C 65 62, 58 51, 50 45 C 46 42, 43 39, 41 37";
+  const coreEyeBraid =
+    "M 42 39 C 40 50, 40 65, 46 75 C 51 81, 58 80, 61 73";
+
+  // Concentric left-flank ribs & right-side organic cellular loops
+  const midLeftArc = "M 32 88 C 25 75, 24 58, 28 42 C 32 29, 39 21, 48 20";
+  const innerLeftArc = "M 33 85 C 31 71, 31 54, 36 42 C 37 39, 39 38, 41 37";
+  const rightAlmondLoop =
+    "M 95 45 C 104 50, 106 64, 99 73 C 95 77, 90 74, 90 64 C 89 55, 91 49, 95 45";
+  const upperRightBridge = "M 69 36 C 79 34, 88 38, 95 45";
+  const midRightSeptum = "M 75 45 C 83 49, 86 58, 83 65 C 81 68, 78 68, 76 66";
+  const lowerRightLobe =
+    "M 62 89 C 63 98, 70 100, 79 97 C 87 94, 88 83, 83 74 C 81 70, 78 68, 76 66";
+
+  // Delicate outer contour arches, inner eye filaments, and trailing whiskers
+  const hairlines = [
+    "M 48 20 C 59 14, 73 15, 89 9", // top-right sweeping antenna
+    "M 67 24 C 74 18, 83 19, 89 22 C 95 25, 95 31, 90 39", // upper-right thin organic arch
+    "M 17 58 C 12 49, 17 37, 25 27 C 32 18, 41 14, 51 15", // outermost left whisper contour
+    "M 32 88 C 31 98, 40 104, 51 102 C 58 100, 61 95, 62 89", // bottom-left cradle loop
+    "M 41 37 C 45 45, 51 50, 56 54", // inner core fork strut A
+    "M 43 69 C 49 66, 54 62, 56 54", // inner core fork strut B
+    "M 52 34 C 62 40, 69 52, 68 68 C 67 76, 62 81, 55 83", // inner-to-right whisper rib
+    "M 75 43 C 83 45, 88 52, 90 59", // mid-right delicate bridge
+    "M 81 73 C 79 81, 77 88, 73 95", // lower-right inner partition
+    "M 96 45 C 103 42, 108 44, 111 53", // far-right whisker
+    "M 94 74 C 92 83, 94 89, 97 95", // lower-right trailing whisker
+    "M 17 57 C 13 55, 10 53, 9 49", // left-edge fine twig
+  ];
+
+  return (
+    <svg
+      className="bv-gal-svg"
+      viewBox="0 0 120 120"
+      data-active={active ? "true" : "false"}
+      role="img"
+      aria-label="Resonator miniature: coiled swirling filament network with branching cellular loops"
+    >
+      {/* Whisper tonal underlay on the main coiled trunks (architectural weight, no blur) */}
+      <g fill="none" strokeLinecap="round" strokeLinejoin="round">
+        <path d={outerSpiral} stroke="var(--gal-ink)" strokeWidth="2.6" strokeOpacity="0.08" />
+        <path d={innerArchTrunk} stroke="var(--gal-ink)" strokeWidth="2.6" strokeOpacity="0.09" />
+        <path d={coreEyeOuter} stroke="var(--gal-ink)" strokeWidth="2.8" strokeOpacity="0.09" />
+      </g>
+
+      {/* Fine outer hairlines, inner vascular filaments, and trailing whiskers */}
+      <g
+        fill="none"
+        stroke="var(--gal-ink)"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeWidth="0.55"
+        strokeOpacity="0.32"
+      >
+        {hairlines.map((d, idx) => (
+          <path key={`hl-${idx}`} d={d} />
+        ))}
+      </g>
+
+      {/* Secondary concentric ribs and right-side organic cellular loops */}
+      <g fill="none" strokeLinecap="round" strokeLinejoin="round">
+        <path d={midLeftArc} stroke="var(--gal-ink)" strokeWidth="0.9" strokeOpacity="0.62" />
+        <path d={innerLeftArc} stroke="var(--gal-ink)" strokeWidth="0.82" strokeOpacity="0.54" />
+        <path d={upperRightBridge} stroke="var(--gal-cite)" strokeWidth="0.96" strokeOpacity="0.68" />
+        <path d={rightAlmondLoop} stroke="var(--gal-ink)" strokeWidth="1.05" strokeOpacity="0.76" />
+        <path d={midRightSeptum} stroke="var(--gal-ink)" strokeWidth="0.84" strokeOpacity="0.55" />
+        <path d={lowerRightLobe} stroke="var(--gal-ink)" strokeWidth="1.05" strokeOpacity="0.74" />
+      </g>
+
+      {/* Primary swirling vortex trunks and inner braided eye */}
+      <g fill="none" strokeLinecap="round" strokeLinejoin="round">
+        <path d={outerSpiral} stroke="var(--gal-ink)" strokeWidth="1.32" strokeOpacity="0.86" />
+        <path d={innerArchTrunk} stroke="var(--gal-ink)" strokeWidth="1.38" strokeOpacity="0.88" />
+        <path d={coreEyeOuter} stroke="var(--gal-ink)" strokeWidth="1.34" strokeOpacity="0.9" />
+        <path d={coreEyeBraid} stroke="var(--gal-agent)" strokeWidth="1.08" strokeOpacity="0.8" />
+      </g>
+
+      {/* Disciplined traveling impulses gliding along the swirling arteries */}
+      {motion === "subtle" && (
+        <g fill="none" strokeLinecap="round">
+          <path
+            d={outerSpiral}
+            pathLength="100"
+            stroke="var(--gal-ink)"
+            strokeWidth="1.55"
+            strokeOpacity="0.96"
+            className={flowA}
+          />
+          <path
+            d={coreEyeOuter}
+            pathLength="100"
+            stroke="var(--gal-agent)"
+            strokeWidth="1.4"
+            strokeOpacity="0.94"
+            className={flowB}
+          />
+          <path
+            d={upperRightBridge}
+            pathLength="100"
+            stroke="var(--gal-cite)"
+            strokeWidth="1.35"
+            strokeOpacity="0.92"
+            className={flowC}
+          />
+        </g>
+      )}
+    </svg>
+  );
+}

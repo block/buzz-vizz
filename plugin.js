@@ -4,7 +4,7 @@ function bindReact(react) {
 	React = react;
 }
 // src/firehose-worker.cjs?raw
-var firehose_worker_default = "// Bundled Node firehose worker for Buzz Vizz (zero external dependencies; uses Node's built-in WebSocket + fetch).\n// Executed by the SHA-256 verified stdin bootstrap; receives `onCommand(fn)` and `emit(obj)` from the bootstrap.\nconst fs = require(\"node:fs\");\nconst path = require(\"node:path\");\nconst os = require(\"node:os\");\n\nconst PROVIDERS_DIR = path.join(os.homedir(), \".buzz-foundation\", \"credential-providers\");\nconst STORE_DIR = path.join(os.homedir(), \".buzz-vizz\");\nconst STORE_PATH = path.join(STORE_DIR, \"pairing.json\");\nconst CHANNELS_CACHE_PATH = path.join(STORE_DIR, \"channels-cache.json\");\nconst CLIENT_NAME = \"Buzz Vizz\";\n\nconst LIVE_CHANNEL_KINDS = [\n  // Chat, threads, reactions, deletions, file metadata, reports\n  9, 7, 5, 1111, 1063, 1984,\n  // Ephemeral channel signals (typing, huddle reaction bursts)\n  20002, 24810,\n  // NIP-29 membership, moderation, solo roles & channel state\n  9000, 9001, 9002, 9005, 9007, 9008, 9009, 9021, 9022,\n  9040, 9041, 9042, 9043, 9044, 9050,\n  39003, 39005, 39008, 39009,\n  // Stream v2, edits, pins, bookmarks, scheduled, reminders, diffs, system, canvas, pin list\n  40002, 40003, 40004, 40005, 40006, 40007, 40008, 40010, 40011, 40099, 40100, 30623,\n  // DM lifecycle\n  41001, 41010, 41011, 41012,\n  // Agent jobs\n  43001, 43002, 43003, 43004, 43005, 43006,\n  // Forum & NIP-AR artifacts (+ removal)\n  45001, 45002, 45003, 45010, 45011,\n  // Workflows\n  30620, 46001, 46002, 46003, 46004, 46005, 46006, 46007,\n  46010, 46011, 46012, 46020, 46030, 46031,\n  // Audit & huddles\n  48001, 48100, 48101, 48102, 48103, 48104, 48106,\n  // NIP-34 Git & multi-repo projects\n  1617, 1618, 1619, 1621, 1630, 1631, 1632, 1633, 30617, 30618, 30621,\n];\n// Public & shared-gated global kinds (explicitly excludes P-gated, engram, and author-only kinds\n// which are subscribed via dedicated self-scoped subscriptions below).\nconst LIVE_GLOBAL_KINDS = [\n  // Profiles, notes, contacts, deletions, reactions, metadata, files, reports\n  0, 1, 3, 5, 7, 41, 1063, 1984,\n  // NIP-43 membership, identity archival & workspace admin\n  8000, 8001, 8002, 8003, 9030, 9031, 9032, 9033, 9035, 9036, 13534, 13535, 28936,\n  // Lists & agent profiles\n  10000, 10001, 10002, 10003, 10030, 10100,\n  // Ephemeral global (presence, agent presence, pairing, operator listener)\n  20001, 20003, 24134, 24245,\n  // Sets, long-form notes, read state, personas/teams/agents, emojis, status, verified profiles\n  30000, 30003, 30023, 30030, 30078,\n  30175, 30176, 30177, 30178, 30180,\n  30315, 30382,\n  // NIP-34 Git, workflows, projects\n  1617, 1618, 1619, 1621, 1630, 1631, 1632, 1633,\n  30617, 30618, 30620, 30621,\n  // NIP-29 channel directory & group state\n  39000, 39001, 39002, 39003, 39005, 39006, 39007, 39008, 39009,\n  // Relay sidecars, DM creation, feedback, jobs, workflows, audit, huddles\n  40901, 40902, 41001, 42000,\n  43001, 43002, 43003, 43004, 43005, 43006,\n  46001, 46002, 46003, 46004, 46005, 46006, 46007, 46010, 46011, 46012,\n  48001, 48100, 48101, 48102, 48103, 48104, 48106,\n];\n// Author-only & private self-authored kinds (subscribed with authors=[self]).\nconst LIVE_AUTHOR_ONLY_KINDS = [30174, 30179, 30300, 30350];\n// Uniform IPC memory bound: keep short events zero-copy and trim oversized payloads (>2 KiB)\n// while preserving exact original `contentLength` and any trailing `buzz://` links for Trace.\nconst MAX_IPC_CONTENT_CHARS = 2048;\nconst BUZZ_LINK_RE = /buzz:\\/\\/[^\\s<>)\"'`\\]]+/g;\nconst LOOPBACK_HOSTS = new Set([\"127.0.0.1\", \"localhost\", \"::1\", \"[::1]\"]);\nconst H_PER_SUB = 2048;\nconst PAGE = 1000;\n\nconst nowSec = () => Math.floor(Date.now() / 1000);\n\nfunction isLoopbackHost(hostname) {\n  return LOOPBACK_HOSTS.has(String(hostname || \"\").toLowerCase());\n}\n\nfunction isAllowedCredentialUrl(rawUrl) {\n  try {\n    const u = new URL(rawUrl);\n    return (u.protocol === \"http:\" || u.protocol === \"https:\") && isLoopbackHost(u.hostname);\n  } catch {\n    return false;\n  }\n}\n\nfunction isAllowedRelayUrl(rawUrl) {\n  try {\n    const u = new URL(rawUrl);\n    if (u.protocol === \"wss:\") return true;\n    return u.protocol === \"ws:\" && isLoopbackHost(u.hostname);\n  } catch {\n    return false;\n  }\n}\n\nfunction trimEventForIpc(e) {\n  if (!e || typeof e.content !== \"string\" || e.content.length <= MAX_IPC_CONTENT_CHARS) {\n    return e;\n  }\n  const origLen = e.content.length;\n  let content = e.content.slice(0, MAX_IPC_CONTENT_CHARS);\n  // Fast native substring check before regex so large ciphertext / canvas blobs never scan via regex.\n  if (e.content.indexOf(\"buzz://\", MAX_IPC_CONTENT_CHARS) !== -1) {\n    const tailLinks = e.content.slice(MAX_IPC_CONTENT_CHARS).match(BUZZ_LINK_RE);\n    if (tailLinks && tailLinks.length) {\n      content = `${content}\\n${tailLinks.join(\" \")}`;\n    }\n  }\n  return { ...e, content, contentLength: origLen };\n}\n\nfunction discoverInstances() {\n  if (!fs.existsSync(PROVIDERS_DIR)) return [];\n  return fs\n    .readdirSync(PROVIDERS_DIR)\n    .filter((f) => f.endsWith(\".json\"))\n    .map((f) => {\n      try {\n        return JSON.parse(fs.readFileSync(path.join(PROVIDERS_DIR, f), \"utf8\"));\n      } catch {\n        return null;\n      }\n    })\n    .filter((x) => x && x.url && x.instance)\n    .sort((a, b) => (a.instance.includes(\".dev\") ? 1 : 0) - (b.instance.includes(\".dev\") ? 1 : 0));\n}\n\nclass Credentials {\n  constructor() {\n    this.n = 0;\n    this.mode = null;\n    this.provider = null;\n    this.pubkey = null;\n    this.relay = null;\n    const env = process.env.BUZZ_CREDENTIAL_PROVIDER;\n    if (env) {\n      try {\n        const p = JSON.parse(env);\n        this.provider = { url: p.url, token: p.token, instance: \"agent-env\" };\n        this.mode = \"agent\";\n        return;\n      } catch {}\n    }\n    this.loadPairing();\n  }\n\n  loadPairing() {\n    if (!fs.existsSync(STORE_PATH)) return;\n    try {\n      const saved = JSON.parse(fs.readFileSync(STORE_PATH, \"utf8\"));\n      if (!saved?.token) return;\n      const live = discoverInstances().find((i) => i.instance === saved.instance);\n      this.provider = { url: live?.url ?? saved.url, token: saved.token, instance: saved.instance };\n      this.pubkey = saved.pubkey ?? null;\n      this.relay = saved.relay ?? null;\n      this.mode = \"paired\";\n    } catch {\n      this.provider = null;\n    }\n  }\n\n  savePairing(saved) {\n    fs.mkdirSync(STORE_DIR, { recursive: true, mode: 0o700 });\n    fs.writeFileSync(STORE_PATH, JSON.stringify(saved), { mode: 0o600 });\n  }\n\n  forget() {\n    if (this.mode === \"paired\") {\n      try {\n        fs.rmSync(STORE_PATH, { force: true });\n      } catch {}\n    }\n    if (this.mode !== \"agent\") {\n      this.provider = null;\n      this.mode = null;\n      this.pubkey = null;\n    }\n  }\n\n  hasToken() {\n    return !!this.provider?.token;\n  }\n\n  async post(url, body, token, timeoutMs) {\n    if (!isAllowedCredentialUrl(url)) {\n      const err = new Error(`Refusing non-loopback credential service URL: ${url}`);\n      err.code = \"invalid_url\";\n      throw err;\n    }\n    const headers = { \"buzz-credential-provider\": \"1\", \"content-type\": \"application/json\" };\n    if (token) headers.authorization = `Bearer ${token}`;\n    let res;\n    try {\n      res = await fetch(url, {\n        method: \"POST\",\n        headers,\n        body: JSON.stringify(body),\n        signal: AbortSignal.timeout(timeoutMs),\n      });\n    } catch (e) {\n      const err = new Error(`Can't reach Buzz credential service at ${url} (${e.message})`);\n      err.code = \"unreachable\";\n      throw err;\n    }\n    let json;\n    try {\n      json = await res.json();\n    } catch {\n      const err = new Error(`Buzz credential service answered ${res.status} with no JSON`);\n      err.code = \"bad_response\";\n      throw err;\n    }\n    if (json.error) {\n      const err = new Error(json.message || json.error);\n      err.code = json.error;\n      throw err;\n    }\n    return json.result;\n  }\n\n  async pair(relayUrl) {\n    const instances = discoverInstances();\n    if (!instances.length) {\n      const err = new Error(\"No running Buzz credential service found.\");\n      err.code = \"unreachable\";\n      throw err;\n    }\n    let lastErr = null;\n    for (const inst of instances) {\n      try {\n        const result = await this.post(\n          inst.url,\n          { id: String(++this.n), method: \"pair\", params: [CLIENT_NAME, relayUrl] },\n          null,\n          150_000,\n        );\n        const r = JSON.parse(result);\n        this.provider = { url: inst.url, token: r.token, instance: r.instance ?? inst.instance };\n        this.pubkey = r.pubkey ?? null;\n        this.relay = relayUrl;\n        this.mode = \"paired\";\n        this.savePairing({ instance: this.provider.instance, url: inst.url, token: r.token, pubkey: this.pubkey, relay: relayUrl });\n        return r;\n      } catch (e) {\n        lastErr = e;\n        // Only fall through to another instance when the current one cannot be reached.\n        if (e?.code !== \"unreachable\" && e?.code !== \"invalid_url\") {\n          throw e;\n        }\n      }\n    }\n    throw lastErr || Object.assign(new Error(\"No reachable Buzz credential service found.\"), { code: \"unreachable\" });\n  }\n\n  async call(method, params = []) {\n    if (!this.provider?.token) {\n      const err = new Error(\"Not paired with Buzz yet\");\n      err.code = \"unpaired\";\n      throw err;\n    }\n    if (this.mode === \"paired\") {\n      const live = discoverInstances().find((i) => i.instance === this.provider.instance);\n      if (live) this.provider.url = live.url;\n    }\n    try {\n      return await this.post(this.provider.url, { id: String(++this.n), method, params }, this.provider.token, 30_000);\n    } catch (e) {\n      if (e.code === \"revoked\" && this.mode === \"paired\") this.forget();\n      throw e;\n    }\n  }\n}\n\nclass Firehose {\n  constructor() {\n    this.credentials = new Credentials();\n    this.url = this.credentials.relay || null;\n    this.ws = null;\n    this.status = \"idle\";\n    this.error = null;\n    this.pubkey = this.credentials.pubkey;\n    this.subs = new Map();\n    this.seq = 0;\n    this.channels = new Set();\n    this.channelsLastSync = 0;\n    this.seen = new Set();\n    this.liveQueue = [];\n    this.flushTimer = null;\n    this.backoff = 1000;\n    this.retryTimer = null;\n    this.stopped = false;\n    this.authId = null;\n    this.activeQueries = new Map();\n  }\n\n  directoryScopeKey() {\n    if (!this.url || !this.pubkey) return null;\n    return `${this.url}::${this.pubkey}`;\n  }\n\n  setStatus(status, error = null) {\n    this.status = status;\n    this.error = error;\n    emit({\n      type: \"status\",\n      status: this.status,\n      error: this.error,\n      relay: this.url,\n      pubkey: this.pubkey,\n      channels: this.channels.size,\n      paired: this.credentials.hasToken(),\n    });\n  }\n\n  async start(relayUrl, viewerPubkey) {\n    const nextUrl = relayUrl || this.url;\n    const relayChanged = Boolean(nextUrl && this.url && nextUrl !== this.url);\n    const viewerChanged = Boolean(viewerPubkey && this.pubkey && viewerPubkey !== this.pubkey);\n    const changed = relayChanged || viewerChanged;\n    if (nextUrl) this.url = nextUrl;\n    if (changed) {\n      this.stop();\n      this.channels.clear();\n      this.channelsLastSync = 0;\n      this.seen.clear();\n      if (viewerChanged) this.pubkey = viewerPubkey;\n    }\n    this.stopped = false;\n    this.backoff = 1000;\n    if (!this.url) {\n      this.setStatus(\"unpaired\");\n      return;\n    }\n    if (!this.credentials.hasToken()) {\n      this.setStatus(\"unpaired\");\n      return;\n    }\n    if (this.credentials.mode === \"paired\" && this.credentials.relay && this.credentials.relay !== this.url) {\n      this.setStatus(\"unpaired\");\n      return;\n    }\n    if (!changed && this.ws && (this.status === \"live\" || this.status === \"connecting\" || this.status === \"authenticating\")) {\n      return;\n    }\n    await this.connect();\n  }\n\n  async pair(relayUrl) {\n    if (relayUrl) this.url = relayUrl;\n    if (!this.url) {\n      this.setStatus(\"unpaired\", \"No active Buzz community relay URL.\");\n      return;\n    }\n    this.stopped = false;\n    this.backoff = 1000;\n    this.channels.clear();\n    this.channelsLastSync = 0;\n    this.seen.clear();\n    this.setStatus(\"pairing\");\n    try {\n      await this.credentials.pair(this.url);\n      if (this.stopped) return;\n      await this.connect();\n    } catch (e) {\n      if (this.stopped) return;\n      this.setStatus(\"unpaired\", `${e.code ?? \"error\"}: ${e.message}`);\n    }\n  }\n\n  unpair() {\n    this.stop();\n    this.credentials.forget();\n    this.channels.clear();\n    this.clearDirectoryCache();\n    this.setStatus(this.credentials.hasToken() ? \"offline\" : \"unpaired\");\n  }\n\n  stop() {\n    this.stopped = true;\n    clearTimeout(this.retryTimer);\n    clearTimeout(this.flushTimer);\n    this.flushTimer = null;\n    if (this.ws) {\n      const ws = this.ws;\n      this.ws = null;\n      try {\n        ws.close();\n      } catch {}\n    }\n    this.failPending(\"stopped\");\n  }\n\n  failPending(reason) {\n    for (const [, q] of this.activeQueries) q.cancel(reason);\n    this.activeQueries.clear();\n    for (const [, s] of this.subs) s.onClosed?.(reason);\n    this.subs.clear();\n  }\n\n  cancelQuery(queryId) {\n    const q = this.activeQueries.get(queryId);\n    if (!q) return;\n    this.activeQueries.delete(queryId);\n    q.cancel(\"Aborted\");\n  }\n\n  scheduleRetry(reason) {\n    if (this.stopped) return;\n    this.setStatus(\"offline\", reason);\n    const wait = this.backoff;\n    this.backoff = Math.min(this.backoff * 2, 30_000);\n    clearTimeout(this.retryTimer);\n    this.retryTimer = setTimeout(() => {\n      void this.connect();\n    }, wait);\n  }\n\n  async connect() {\n    if (this.stopped) return;\n    if (this.ws) {\n      const prev = this.ws;\n      this.ws = null;\n      try {\n        prev.close();\n      } catch {}\n    }\n    this.failPending(\"reconnecting\");\n    if (!isAllowedRelayUrl(this.url)) {\n      this.setStatus(\"error\", `Refusing non-TLS remote relay URL: ${this.url}`);\n      return;\n    }\n    this.setStatus(\"connecting\");\n    let assertion;\n    let authTag;\n    try {\n      this.pubkey = await this.credentials.call(\"get_public_key\");\n      assertion = await this.credentials.call(\"federated_identity\", [this.url]);\n      authTag = await this.credentials.call(\"auth_tag\");\n    } catch (e) {\n      if (this.stopped) return;\n      if (e.code === \"revoked\" || e.code === \"unpaired\") {\n        this.setStatus(\"unpaired\", e.message);\n        return;\n      }\n      this.scheduleRetry(`${e.code ?? \"error\"}: ${e.message}`);\n      return;\n    }\n    if (this.stopped) return;\n\n    const headers = assertion ? { \"Nostr-Federated-Identity\": `Bearer ${assertion}` } : {};\n    let ws;\n    try {\n      ws = new WebSocket(this.url, { headers });\n    } catch (e) {\n      this.scheduleRetry(`WebSocket init failed: ${e.message}`);\n      return;\n    }\n    this.ws = ws;\n    ws.addEventListener(\"open\", () => {\n      if (this.ws !== ws) return;\n      this.setStatus(\"authenticating\");\n    });\n    ws.addEventListener(\"error\", () => {\n      // Close handler schedules retry.\n    });\n    ws.addEventListener(\"close\", (ev) => {\n      if (this.ws !== ws) return;\n      this.ws = null;\n      this.failPending(\"closed\");\n      this.scheduleRetry(`Socket closed ${ev.code ?? \"\"} ${ev.reason ?? \"\"}`.trim());\n    });\n    ws.addEventListener(\"message\", (ev) => {\n      if (this.ws !== ws) return;\n      let msg;\n      try {\n        msg = JSON.parse(typeof ev.data === \"string\" ? ev.data : Buffer.from(ev.data).toString(\"utf8\"));\n      } catch {\n        return;\n      }\n      void this.onMessage(msg, authTag).catch((e) => {\n        this.setStatus(\"error\", e.message);\n      });\n    });\n  }\n\n  send(msg) {\n    if (this.ws && this.ws.readyState === WebSocket.OPEN) {\n      this.ws.send(JSON.stringify(msg));\n    }\n  }\n\n  async onMessage(msg, authTag) {\n    const [type] = msg;\n    if (type === \"AUTH\") {\n      const tags = [\n        [\"relay\", this.url],\n        [\"challenge\", msg[1]],\n      ];\n      if (authTag) tags.push(JSON.parse(authTag));\n      const signed = JSON.parse(\n        await this.credentials.call(\"sign_event\", [\n          JSON.stringify({ kind: 22242, tags, content: \"\", created_at: nowSec() }),\n        ]),\n      );\n      this.authId = signed.id;\n      this.send([\"AUTH\", signed]);\n    } else if (type === \"OK\") {\n      if (msg[1] !== this.authId) return;\n      if (!msg[2]) {\n        this.setStatus(\"error\", `Relay refused sign-in: ${msg[3] ?? \"\"}`);\n        return;\n      }\n      this.backoff = 1000;\n      this.setStatus(\"live\");\n      void this.afterAuth();\n    } else if (type === \"EVENT\") {\n      this.subs.get(msg[1])?.onEvent?.(msg[2]);\n    } else if (type === \"EOSE\") {\n      this.subs.get(msg[1])?.onEose?.();\n    } else if (type === \"CLOSED\") {\n      const s = this.subs.get(msg[1]);\n      this.subs.delete(msg[1]);\n      s?.onClosed?.(msg[2] ?? \"\");\n    }\n  }\n\n  subscribe(prefix, filters, handlers) {\n    const id = `${prefix}-${++this.seq}`;\n    this.subs.set(id, handlers);\n    this.send([\"REQ\", id, ...filters]);\n    return id;\n  }\n\n  unsubscribe(id) {\n    if (this.subs.delete(id)) this.send([\"CLOSE\", id]);\n  }\n\n  async query(filter, { max = PAGE, timeoutMs = 25_000, queryId = null } = {}) {\n    if (this.status !== \"live\") throw new Error(`Firehose not live (${this.status})`);\n    const out = new Map();\n    let until = filter.until;\n    const reqLimit = filter.limit ?? PAGE;\n    const pageSize = Math.min(PAGE, Math.max(1, reqLimit));\n    const hardMax = Math.max(1, max);\n    let cancelledReason = null;\n    let cancelCurrentPage = null;\n\n    if (queryId) {\n      this.activeQueries.set(queryId, {\n        cancel: (reason = \"Aborted\") => {\n          cancelledReason = reason;\n          if (cancelCurrentPage) cancelCurrentPage(reason);\n        },\n      });\n    }\n\n    try {\n      while (out.size < hardMax) {\n        if (cancelledReason) throw new Error(cancelledReason);\n        const remaining = hardMax - out.size;\n        const pageFilter = { ...filter, limit: Math.min(pageSize, remaining) };\n        if (until !== undefined) pageFilter.until = until;\n        const got = await new Promise((resolve, reject) => {\n          const events = [];\n          let settled = false;\n          const finish = (fn, val) => {\n            if (settled) return;\n            settled = true;\n            clearTimeout(timer);\n            cancelCurrentPage = null;\n            fn(val);\n          };\n          const timer = setTimeout(() => {\n            this.unsubscribe(id);\n            finish(reject, new Error(\"Firehose query timed out\"));\n          }, timeoutMs);\n          const id = this.subscribe(\"q\", [pageFilter], {\n            onEvent: (e) => events.push(trimEventForIpc(e)),\n            onEose: () => {\n              this.unsubscribe(id);\n              finish(resolve, events);\n            },\n            onClosed: (reason) => {\n              finish(reason ? reject : resolve, reason ? new Error(reason) : events);\n            },\n          });\n          cancelCurrentPage = (reason) => {\n            this.unsubscribe(id);\n            finish(reject, new Error(reason));\n          };\n        });\n\n        let oldest = Infinity;\n        let fresh = 0;\n        for (const e of got) {\n          if (e.created_at < oldest) oldest = e.created_at;\n          if (!out.has(e.id)) {\n            out.set(e.id, e);\n            fresh++;\n          }\n        }\n        if (got.length < pageFilter.limit || fresh === 0 || !Number.isFinite(oldest) || out.size >= hardMax) break;\n        until = oldest === until ? oldest - 1 : oldest;\n        if (filter.since !== undefined && until < filter.since) break;\n      }\n      return [...out.values()].sort((a, b) => b.created_at - a.created_at);\n    } finally {\n      cancelCurrentPage = null;\n      if (queryId) this.activeQueries.delete(queryId);\n    }\n  }\n\n  async afterAuth() {\n    const seeded = this.loadCachedDirectory();\n    if (seeded && this.channels.size > 0) {\n      // Subscribe immediately from local channel cache (<100ms), then refresh incrementally.\n      this.goLive();\n      this.setStatus(\"live\");\n      try {\n        await this.loadDirectory(Math.max(0, this.channelsLastSync - 60));\n      } catch {}\n      if (this.status === \"live\") this.setStatus(\"live\");\n      return;\n    }\n    try {\n      await this.loadDirectory(0);\n    } catch {}\n    if (this.status !== \"live\") return;\n    this.goLive();\n    this.setStatus(\"live\");\n  }\n\n  loadCachedDirectory() {\n    const scopeKey = this.directoryScopeKey();\n    if (!scopeKey || !fs.existsSync(CHANNELS_CACHE_PATH)) return false;\n    try {\n      const raw = JSON.parse(fs.readFileSync(CHANNELS_CACHE_PATH, \"utf8\"));\n      const entry = raw?.byScope?.[scopeKey];\n      if (!entry || !Array.isArray(entry.channels) || !entry.channels.length) return false;\n      for (const id of entry.channels) {\n        if (typeof id === \"string\" && id) this.channels.add(id);\n      }\n      this.channelsLastSync = typeof entry.syncedAt === \"number\" ? entry.syncedAt : 0;\n      return true;\n    } catch {\n      return false;\n    }\n  }\n\n  saveCachedDirectory() {\n    const scopeKey = this.directoryScopeKey();\n    if (!scopeKey || !this.channels.size) return;\n    try {\n      let existing = { byScope: {} };\n      if (fs.existsSync(CHANNELS_CACHE_PATH)) {\n        try {\n          const parsed = JSON.parse(fs.readFileSync(CHANNELS_CACHE_PATH, \"utf8\"));\n          if (parsed && typeof parsed === \"object\" && parsed.byScope && typeof parsed.byScope === \"object\") {\n            existing = { byScope: parsed.byScope };\n          }\n        } catch {}\n      }\n      existing.byScope[scopeKey] = {\n        syncedAt: this.channelsLastSync || nowSec(),\n        channels: [...this.channels],\n      };\n      fs.mkdirSync(STORE_DIR, { recursive: true, mode: 0o700 });\n      fs.writeFileSync(CHANNELS_CACHE_PATH, JSON.stringify(existing), { mode: 0o600 });\n    } catch {}\n  }\n\n  clearDirectoryCache() {\n    this.channelsLastSync = 0;\n    try {\n      fs.rmSync(CHANNELS_CACHE_PATH, { force: true });\n    } catch {}\n  }\n\n  ingestChannel(ev) {\n    const d = ev.tags.find((t) => t[0] === \"d\")?.[1];\n    if (!d || this.channels.has(d)) return false;\n    this.channels.add(d);\n    return true;\n  }\n\n  async loadDirectory(sinceSec = 0) {\n    let until;\n    let maxCreated = this.channelsLastSync;\n    const newlyAdded = [];\n    for (let page = 0; page < 50; page++) {\n      if (this.status !== \"live\") return;\n      const filter = { kinds: [39000], limit: PAGE };\n      if (sinceSec > 0) filter.since = sinceSec;\n      if (until !== undefined) filter.until = until;\n      let evs = await this.query(filter, { max: PAGE, timeoutMs: 20_000 });\n      for (let retry = 0; page === 0 && sinceSec === 0 && evs.length === 0 && retry < 2; retry++) {\n        evs = await this.query({ kinds: [39000], limit: PAGE }, { max: PAGE, timeoutMs: 12_000 });\n      }\n      for (const e of evs) {\n        if (e.created_at > maxCreated) maxCreated = e.created_at;\n        if (this.ingestChannel(e)) {\n          const d = e.tags.find((t) => t[0] === \"d\")?.[1];\n          if (d) newlyAdded.push(d);\n        }\n      }\n      if (evs.length < PAGE) break;\n      const oldest = Math.min(...evs.map((e) => e.created_at));\n      until = oldest === until ? oldest - 1 : oldest;\n    }\n    this.channelsLastSync = Math.max(maxCreated, nowSec());\n    this.saveCachedDirectory();\n    if (sinceSec > 0 && newlyAdded.length > 0 && this.status === \"live\") {\n      const onEvent = (e) => this.onLive(e);\n      const since = nowSec();\n      for (let i = 0; i < newlyAdded.length; i += H_PER_SUB) {\n        this.subscribe(\"live-ch\", [{ kinds: LIVE_CHANNEL_KINDS, \"#h\": newlyAdded.slice(i, i + H_PER_SUB), since }], { onEvent });\n      }\n    }\n  }\n\n  goLive() {\n    const since = nowSec();\n    const ids = [...this.channels];\n    const onEvent = (e) => this.onLive(e);\n    for (let i = 0; i < ids.length; i += H_PER_SUB) {\n      this.subscribe(\"live-ch\", [{ kinds: LIVE_CHANNEL_KINDS, \"#h\": ids.slice(i, i + H_PER_SUB), since }], { onEvent });\n    }\n    this.subscribe(\"live-global\", [{ kinds: LIVE_GLOBAL_KINDS, since }], { onEvent });\n    if (this.pubkey) {\n      // Kindless #p=[self] subscription with limit: 0 (no historical pull, no `since` cutoff)\n      // catches every live P-gated event addressed to you — including NIP-59 kind:1059 gift wraps\n      // whose created_at timestamps are intentionally fuzzed in the past, plus observer frames\n      // (24200), turn metrics (44200), membership notices (44100/44101), DM visibility (30622),\n      // agent engrams (30174), and any future #p-addressed kind.\n      this.subscribe(\"live-me-p\", [{ \"#p\": [this.pubkey], limit: 0 }], { onEvent });\n      // Author-only & private self-authored kinds (reminders, push leases, private agents, engrams).\n      this.subscribe(\"live-me-author\", [{ kinds: LIVE_AUTHOR_ONLY_KINDS, authors: [this.pubkey], limit: 0 }], { onEvent });\n    }\n  }\n\n  onLive(e) {\n    if (this.seen.has(e.id)) return;\n    this.seen.add(e.id);\n    if (this.seen.size > 50_000) {\n      const oldest = this.seen.values().next().value;\n      if (oldest !== undefined) this.seen.delete(oldest);\n    }\n    if (e.kind === 39000 && this.ingestChannel(e)) {\n      const d = e.tags.find((t) => t[0] === \"d\")?.[1];\n      if (d) {\n        this.subscribe(\"live-ch\", [{ kinds: LIVE_CHANNEL_KINDS, \"#h\": [d], since: nowSec() }], {\n          onEvent: (ev) => this.onLive(ev),\n        });\n      }\n    }\n    this.liveQueue.push(trimEventForIpc(e));\n    if (this.liveQueue.length >= 200) {\n      this.flushLive();\n    } else if (!this.flushTimer) {\n      this.flushTimer = setTimeout(() => this.flushLive(), 60);\n    }\n  }\n\n  flushLive() {\n    if (this.flushTimer) {\n      clearTimeout(this.flushTimer);\n      this.flushTimer = null;\n    }\n    if (!this.liveQueue.length) return;\n    const batch = this.liveQueue.splice(0, this.liveQueue.length);\n    emit({ type: \"events\", events: batch });\n  }\n}\n\nconst firehose = new Firehose();\n\nonCommand(async (msg) => {\n  if (!msg || typeof msg !== \"object\") return;\n  if (msg.cmd === \"start\") {\n    await firehose.start(msg.relay, msg.viewer);\n  } else if (msg.cmd === \"pair\") {\n    await firehose.pair(msg.relay);\n  } else if (msg.cmd === \"unpair\") {\n    firehose.unpair();\n  } else if (msg.cmd === \"clearCache\") {\n    firehose.clearDirectoryCache();\n    emit({ type: \"cacheCleared\" });\n  } else if (msg.cmd === \"cancelQuery\" && typeof msg.id === \"string\") {\n    firehose.cancelQuery(msg.id);\n  } else if (msg.cmd === \"query\") {\n    const id = msg.id;\n    try {\n      const events = await firehose.query(msg.filter || {}, {\n        max: msg.max,\n        timeoutMs: msg.timeoutMs,\n        queryId: id,\n      });\n      emit({ type: \"queryResult\", id, events });\n    } catch (e) {\n      emit({ type: \"queryError\", id, error: e instanceof Error ? e.message : String(e) });\n    }\n  }\n});\n\n// Wait for the host to send `{ cmd: \"start\", relay }` with the active community's relay URL.\n";
+var firehose_worker_default = "// Bundled Node firehose worker for Buzz Vizz (zero external dependencies; uses Node's built-in WebSocket + fetch).\n// Executed by the SHA-256 verified stdin bootstrap; receives `onCommand(fn)` and `emit(obj)` from the bootstrap.\nconst fs = require(\"node:fs\");\nconst path = require(\"node:path\");\nconst os = require(\"node:os\");\n\nconst PROVIDERS_DIR = path.join(os.homedir(), \".buzz-foundation\", \"credential-providers\");\nconst STORE_DIR = path.join(os.homedir(), \".buzz-vizz\");\nconst STORE_PATH = path.join(STORE_DIR, \"pairing.json\");\nconst CHANNELS_CACHE_PATH = path.join(STORE_DIR, \"channels-cache.json\");\nconst EXPORT_PREFS_PATH = path.join(STORE_DIR, \"export-prefs.json\");\nconst CLIENT_NAME = \"Buzz Vizz\";\n\n// Channel-scoped kinds requiring a `#h` filter. Strictly disjoint from LIVE_GLOBAL_KINDS\n// so the relay never sends duplicate WebSocket frames across `live-ch` and `live-global`.\nconst LIVE_CHANNEL_KINDS = [\n  // Chat & threads\n  9, 1111,\n  // Ephemeral channel signals (typing, huddle reaction bursts)\n  20002, 24810,\n  // NIP-29 membership, moderation & solo roles\n  9000, 9001, 9002, 9005, 9007, 9008, 9009, 9021, 9022,\n  9040, 9041, 9042, 9043, 9044, 9050,\n  // Stream v2, edits, pins, bookmarks, scheduled, reminders, diffs, system, canvas, pin list\n  40002, 40003, 40004, 40005, 40006, 40007, 40008, 40010, 40011, 40099, 40100, 30623,\n  // DM channel-scoped events (41001 is subscribed globally below)\n  41010, 41011, 41012,\n  // Forum & NIP-AR artifacts (+ removal)\n  45001, 45002, 45003, 45010, 45011,\n  // Channel-scoped workflow events (30620 and 46001..46012 are subscribed globally below)\n  46020, 46030, 46031,\n];\n// Public & shared-gated global kinds (explicitly excludes P-gated, engram, and author-only kinds\n// which are subscribed via dedicated self-scoped subscriptions below).\nconst LIVE_GLOBAL_KINDS = [\n  // Profiles, notes, contacts, deletions, reactions, metadata, files, reports\n  0, 1, 3, 5, 7, 41, 1063, 1984,\n  // NIP-43 membership, identity archival & workspace admin\n  8000, 8001, 8002, 8003, 9030, 9031, 9032, 9033, 9035, 9036, 13534, 13535, 28936,\n  // Lists & agent profiles\n  10000, 10001, 10002, 10003, 10030, 10100,\n  // Ephemeral global (presence, agent presence, pairing, operator listener)\n  20001, 20003, 24134, 24245,\n  // Sets, long-form notes, read state, personas/teams/agents, emojis, status, verified profiles\n  30000, 30003, 30023, 30030, 30078,\n  30175, 30176, 30177, 30178, 30180,\n  30315, 30382,\n  // NIP-34 Git, workflows, projects\n  1617, 1618, 1619, 1621, 1630, 1631, 1632, 1633,\n  30617, 30618, 30620, 30621,\n  // NIP-29 channel directory & group state\n  39000, 39001, 39002, 39003, 39005, 39006, 39007, 39008, 39009,\n  // Relay sidecars, DM creation, feedback, jobs, workflows, audit, huddles\n  40901, 40902, 41001, 42000,\n  43001, 43002, 43003, 43004, 43005, 43006,\n  46001, 46002, 46003, 46004, 46005, 46006, 46007, 46010, 46011, 46012,\n  48001, 48100, 48101, 48102, 48103, 48104, 48106,\n];\n// Author-only & private self-authored kinds (subscribed with authors=[self]).\nconst LIVE_AUTHOR_ONLY_KINDS = [30174, 30179, 30300, 30350];\n// Uniform IPC memory bound: keep short events zero-copy and trim oversized payloads (>2 KiB)\n// while preserving exact original `contentLength` and any trailing `buzz://` links for Trace.\nconst MAX_IPC_CONTENT_CHARS = 2048;\nconst BUZZ_LINK_RE = /buzz:\\/\\/[^\\s<>)\"'`\\]]+/g;\nconst LOOPBACK_HOSTS = new Set([\"127.0.0.1\", \"localhost\", \"::1\", \"[::1]\"]);\nconst H_PER_SUB = 2048;\nconst PAGE = 1000;\nconst FINE_SLOTS = 288;\nconst DIR_EMIT_CHUNK = 1500;\n\nconst nowSec = () => Math.floor(Date.now() / 1000);\n\nfunction fnv1a32(str) {\n  let h = 0x811c9dc5;\n  for (let i = 0; i < str.length; i++) h = Math.imul(h ^ str.charCodeAt(i), 0x01000193);\n  return h >>> 0;\n}\n\nfunction compileProjection(projection) {\n  if (!projection || typeof projection !== \"object\") return null;\n  const stripContent = Boolean(projection.stripContent);\n  const stripSig = Boolean(projection.stripSig);\n  const keepTags =\n    Array.isArray(projection.keepTags) && projection.keepTags.length > 0\n      ? new Set(projection.keepTags.filter((t) => typeof t === \"string\"))\n      : null;\n  if (!stripContent && !stripSig && !keepTags) return null;\n  return { stripContent, stripSig, keepTags };\n}\n\nfunction projectEventForIpc(e, proj) {\n  if (!proj) return trimEventForIpc(e);\n  if (!e || typeof e !== \"object\") return e;\n  let content = typeof e.content === \"string\" ? e.content : \"\";\n  let contentLength;\n  if (proj.stripContent) {\n    if (content.length > 0) contentLength = content.length;\n    content = \"\";\n  } else if (content.length > MAX_IPC_CONTENT_CHARS) {\n    contentLength = content.length;\n    let trimmed = content.slice(0, MAX_IPC_CONTENT_CHARS);\n    if (content.indexOf(\"buzz://\", MAX_IPC_CONTENT_CHARS) !== -1) {\n      const tailLinks = content.slice(MAX_IPC_CONTENT_CHARS).match(BUZZ_LINK_RE);\n      if (tailLinks && tailLinks.length) trimmed = `${trimmed}\\n${tailLinks.join(\" \")}`;\n    }\n    content = trimmed;\n  }\n  const tags =\n    proj.keepTags && Array.isArray(e.tags)\n      ? e.tags.filter((t) => Array.isArray(t) && proj.keepTags.has(t[0]))\n      : e.tags;\n  const out = {\n    id: e.id,\n    pubkey: e.pubkey,\n    created_at: e.created_at,\n    kind: e.kind,\n    tags,\n    content,\n  };\n  if (contentLength !== undefined) out.contentLength = contentLength;\n  if (!proj.stripSig && e.sig !== undefined) out.sig = e.sig;\n  return out;\n}\n\nfunction extractChannelMeta(ev) {\n  if (!ev || !Array.isArray(ev.tags)) return null;\n  let id = \"\";\n  let name;\n  let channelType;\n  let visibility;\n  let archived = false;\n  for (let i = 0; i < ev.tags.length; i++) {\n    const t = ev.tags[i];\n    if (!Array.isArray(t) || !t[0]) continue;\n    if (t[0] === \"d\" && t[1]) id = t[1];\n    else if (t[0] === \"name\" && t[1]) name = t[1];\n    else if ((t[0] === \"channel_type\" || t[0] === \"type\") && t[1]) {\n      if (t[1] === \"stream\" || t[1] === \"forum\" || t[1] === \"dm\" || t[1] === \"solo\" || t[1] === \"system\") {\n        channelType = t[1];\n      }\n    } else if (t[0] === \"private\") visibility = \"private\";\n    else if (t[0] === \"public\" && !visibility) visibility = \"public\";\n    else if (t[0] === \"archived\") archived = true;\n  }\n  if (!id) return null;\n  const meta = { id };\n  if (name) meta.name = name;\n  if (visibility) meta.visibility = visibility;\n  if (channelType) meta.channelType = channelType;\n  if (archived) meta.archived = true;\n  return meta;\n}\n\nfunction sameChannelMeta(a, b) {\n  if (!a && !b) return true;\n  if (!a || !b) return false;\n  return (\n    a.id === b.id &&\n    a.name === b.name &&\n    a.visibility === b.visibility &&\n    a.channelType === b.channelType &&\n    Boolean(a.archived) === Boolean(b.archived)\n  );\n}\n\nfunction isLoopbackHost(hostname) {\n  return LOOPBACK_HOSTS.has(String(hostname || \"\").toLowerCase());\n}\n\nfunction isAllowedCredentialUrl(rawUrl) {\n  try {\n    const u = new URL(rawUrl);\n    return (u.protocol === \"http:\" || u.protocol === \"https:\") && isLoopbackHost(u.hostname);\n  } catch {\n    return false;\n  }\n}\n\nfunction isAllowedRelayUrl(rawUrl) {\n  try {\n    const u = new URL(rawUrl);\n    if (u.protocol === \"wss:\") return true;\n    return u.protocol === \"ws:\" && isLoopbackHost(u.hostname);\n  } catch {\n    return false;\n  }\n}\n\nfunction trimEventForIpc(e) {\n  if (!e || typeof e.content !== \"string\" || e.content.length <= MAX_IPC_CONTENT_CHARS) {\n    return e;\n  }\n  const origLen = e.content.length;\n  let content = e.content.slice(0, MAX_IPC_CONTENT_CHARS);\n  // Fast native substring check before regex so large ciphertext / canvas blobs never scan via regex.\n  if (e.content.indexOf(\"buzz://\", MAX_IPC_CONTENT_CHARS) !== -1) {\n    const tailLinks = e.content.slice(MAX_IPC_CONTENT_CHARS).match(BUZZ_LINK_RE);\n    if (tailLinks && tailLinks.length) {\n      content = `${content}\\n${tailLinks.join(\" \")}`;\n    }\n  }\n  return { ...e, content, contentLength: origLen };\n}\n\nfunction discoverInstances() {\n  if (!fs.existsSync(PROVIDERS_DIR)) return [];\n  return fs\n    .readdirSync(PROVIDERS_DIR)\n    .filter((f) => f.endsWith(\".json\"))\n    .map((f) => {\n      try {\n        return JSON.parse(fs.readFileSync(path.join(PROVIDERS_DIR, f), \"utf8\"));\n      } catch {\n        return null;\n      }\n    })\n    .filter((x) => x && x.url && x.instance)\n    .sort((a, b) => (a.instance.includes(\".dev\") ? 1 : 0) - (b.instance.includes(\".dev\") ? 1 : 0));\n}\n\nclass Credentials {\n  constructor() {\n    this.n = 0;\n    this.mode = null;\n    this.provider = null;\n    this.pubkey = null;\n    this.relay = null;\n    const env = process.env.BUZZ_CREDENTIAL_PROVIDER;\n    if (env) {\n      try {\n        const p = JSON.parse(env);\n        this.provider = { url: p.url, token: p.token, instance: \"agent-env\" };\n        this.mode = \"agent\";\n        return;\n      } catch {}\n    }\n    this.loadPairing();\n  }\n\n  loadPairing() {\n    if (!fs.existsSync(STORE_PATH)) return;\n    try {\n      const saved = JSON.parse(fs.readFileSync(STORE_PATH, \"utf8\"));\n      if (!saved?.token) return;\n      const live = discoverInstances().find((i) => i.instance === saved.instance);\n      this.provider = { url: live?.url ?? saved.url, token: saved.token, instance: saved.instance };\n      this.pubkey = saved.pubkey ?? null;\n      this.relay = saved.relay ?? null;\n      this.mode = \"paired\";\n    } catch {\n      this.provider = null;\n    }\n  }\n\n  savePairing(saved) {\n    fs.mkdirSync(STORE_DIR, { recursive: true, mode: 0o700 });\n    fs.writeFileSync(STORE_PATH, JSON.stringify(saved), { mode: 0o600 });\n  }\n\n  forget() {\n    if (this.mode === \"paired\") {\n      try {\n        fs.rmSync(STORE_PATH, { force: true });\n      } catch {}\n    }\n    if (this.mode !== \"agent\") {\n      this.provider = null;\n      this.mode = null;\n      this.pubkey = null;\n    }\n  }\n\n  hasToken() {\n    return !!this.provider?.token;\n  }\n\n  async post(url, body, token, timeoutMs) {\n    if (!isAllowedCredentialUrl(url)) {\n      const err = new Error(`Refusing non-loopback credential service URL: ${url}`);\n      err.code = \"invalid_url\";\n      throw err;\n    }\n    const headers = { \"buzz-credential-provider\": \"1\", \"content-type\": \"application/json\" };\n    if (token) headers.authorization = `Bearer ${token}`;\n    let res;\n    try {\n      res = await fetch(url, {\n        method: \"POST\",\n        headers,\n        body: JSON.stringify(body),\n        signal: AbortSignal.timeout(timeoutMs),\n      });\n    } catch (e) {\n      const err = new Error(`Can't reach Buzz credential service at ${url} (${e.message})`);\n      err.code = \"unreachable\";\n      throw err;\n    }\n    let json;\n    try {\n      json = await res.json();\n    } catch {\n      const err = new Error(`Buzz credential service answered ${res.status} with no JSON`);\n      err.code = \"bad_response\";\n      throw err;\n    }\n    if (json.error) {\n      const err = new Error(json.message || json.error);\n      err.code = json.error;\n      throw err;\n    }\n    return json.result;\n  }\n\n  async pair(relayUrl) {\n    const instances = discoverInstances();\n    if (!instances.length) {\n      const err = new Error(\"No running Buzz credential service found.\");\n      err.code = \"unreachable\";\n      throw err;\n    }\n    let lastErr = null;\n    for (const inst of instances) {\n      try {\n        const result = await this.post(\n          inst.url,\n          { id: String(++this.n), method: \"pair\", params: [CLIENT_NAME, relayUrl] },\n          null,\n          150_000,\n        );\n        const r = JSON.parse(result);\n        this.provider = { url: inst.url, token: r.token, instance: r.instance ?? inst.instance };\n        this.pubkey = r.pubkey ?? null;\n        this.relay = relayUrl;\n        this.mode = \"paired\";\n        this.savePairing({ instance: this.provider.instance, url: inst.url, token: r.token, pubkey: this.pubkey, relay: relayUrl });\n        return r;\n      } catch (e) {\n        lastErr = e;\n        // Only fall through to another instance when the current one cannot be reached.\n        if (e?.code !== \"unreachable\" && e?.code !== \"invalid_url\") {\n          throw e;\n        }\n      }\n    }\n    throw lastErr || Object.assign(new Error(\"No reachable Buzz credential service found.\"), { code: \"unreachable\" });\n  }\n\n  async call(method, params = []) {\n    if (!this.provider?.token) {\n      const err = new Error(\"Not paired with Buzz yet\");\n      err.code = \"unpaired\";\n      throw err;\n    }\n    if (this.mode === \"paired\") {\n      const live = discoverInstances().find((i) => i.instance === this.provider.instance);\n      if (live) this.provider.url = live.url;\n    }\n    try {\n      return await this.post(this.provider.url, { id: String(++this.n), method, params }, this.provider.token, 30_000);\n    } catch (e) {\n      if (e.code === \"revoked\" && this.mode === \"paired\") this.forget();\n      throw e;\n    }\n  }\n}\n\nclass Firehose {\n  constructor() {\n    this.credentials = new Credentials();\n    this.url = this.credentials.relay || null;\n    this.ws = null;\n    this.status = \"idle\";\n    this.error = null;\n    this.pubkey = this.credentials.pubkey;\n    this.subs = new Map();\n    this.seq = 0;\n    this.channels = new Set();\n    this.channelMeta = new Map();\n    this.hasCachedMeta = false;\n    this.channelsLastSync = 0;\n    this.botPubkeys = new Set();\n    this.seen = new Set();\n    this.liveQueue = [];\n    this.flushTimer = null;\n    this.backoff = 1000;\n    this.retryTimer = null;\n    this.stopped = false;\n    this.authId = null;\n    this.activeQueries = new Map();\n  }\n\n  directoryScopeKey() {\n    if (!this.url || !this.pubkey) return null;\n    return `${this.url}::${this.pubkey}`;\n  }\n\n  setStatus(status, error = null) {\n    this.status = status;\n    this.error = error;\n    emit({\n      type: \"status\",\n      status: this.status,\n      error: this.error,\n      relay: this.url,\n      pubkey: this.pubkey,\n      channels: this.channels.size,\n      paired: this.credentials.hasToken(),\n    });\n  }\n\n  async start(relayUrl, viewerPubkey) {\n    const nextUrl = relayUrl || this.url;\n    const relayChanged = Boolean(nextUrl && this.url && nextUrl !== this.url);\n    const viewerChanged = Boolean(viewerPubkey && this.pubkey && viewerPubkey !== this.pubkey);\n    const changed = relayChanged || viewerChanged;\n    if (nextUrl) this.url = nextUrl;\n    if (changed) {\n      this.stop();\n      this.channels.clear();\n      this.channelMeta.clear();\n      this.hasCachedMeta = false;\n      this.channelsLastSync = 0;\n      this.seen.clear();\n      if (viewerChanged) this.pubkey = viewerPubkey;\n    }\n    this.stopped = false;\n    this.backoff = 1000;\n    if (!this.url) {\n      this.setStatus(\"unpaired\");\n      return;\n    }\n    if (!this.credentials.hasToken()) {\n      this.setStatus(\"unpaired\");\n      return;\n    }\n    if (this.credentials.mode === \"paired\" && this.credentials.relay && this.credentials.relay !== this.url) {\n      this.setStatus(\"unpaired\");\n      return;\n    }\n    if (!changed && this.ws && (this.status === \"live\" || this.status === \"connecting\" || this.status === \"authenticating\")) {\n      return;\n    }\n    await this.connect();\n  }\n\n  async pair(relayUrl) {\n    if (relayUrl) this.url = relayUrl;\n    if (!this.url) {\n      this.setStatus(\"unpaired\", \"No active Buzz community relay URL.\");\n      return;\n    }\n    this.stopped = false;\n    this.backoff = 1000;\n    this.channels.clear();\n    this.channelMeta.clear();\n    this.hasCachedMeta = false;\n    this.channelsLastSync = 0;\n    this.seen.clear();\n    this.setStatus(\"pairing\");\n    try {\n      await this.credentials.pair(this.url);\n      if (this.stopped) return;\n      await this.connect();\n    } catch (e) {\n      if (this.stopped) return;\n      this.setStatus(\"unpaired\", `${e.code ?? \"error\"}: ${e.message}`);\n    }\n  }\n\n  unpair() {\n    this.stop();\n    this.credentials.forget();\n    this.channels.clear();\n    this.channelMeta.clear();\n    this.hasCachedMeta = false;\n    this.clearDirectoryCache();\n    this.setStatus(this.credentials.hasToken() ? \"offline\" : \"unpaired\");\n  }\n\n  stop() {\n    this.stopped = true;\n    clearTimeout(this.retryTimer);\n    clearTimeout(this.flushTimer);\n    this.flushTimer = null;\n    if (this.ws) {\n      const ws = this.ws;\n      this.ws = null;\n      try {\n        ws.close();\n      } catch {}\n    }\n    this.failPending(\"stopped\");\n  }\n\n  failPending(reason) {\n    for (const [, q] of this.activeQueries) q.cancel(reason);\n    this.activeQueries.clear();\n    for (const [, s] of this.subs) s.onClosed?.(reason);\n    this.subs.clear();\n  }\n\n  cancelQuery(queryId) {\n    const q = this.activeQueries.get(queryId);\n    if (!q) return;\n    this.activeQueries.delete(queryId);\n    q.cancel(\"Aborted\");\n  }\n\n  scheduleRetry(reason) {\n    if (this.stopped) return;\n    this.setStatus(\"offline\", reason);\n    const wait = this.backoff;\n    this.backoff = Math.min(this.backoff * 2, 30_000);\n    clearTimeout(this.retryTimer);\n    this.retryTimer = setTimeout(() => {\n      void this.connect();\n    }, wait);\n  }\n\n  async connect() {\n    if (this.stopped) return;\n    if (this.ws) {\n      const prev = this.ws;\n      this.ws = null;\n      try {\n        prev.close();\n      } catch {}\n    }\n    this.failPending(\"reconnecting\");\n    if (!isAllowedRelayUrl(this.url)) {\n      this.setStatus(\"error\", `Refusing non-TLS remote relay URL: ${this.url}`);\n      return;\n    }\n    this.setStatus(\"connecting\");\n    let assertion;\n    let authTag;\n    try {\n      this.pubkey = await this.credentials.call(\"get_public_key\");\n      assertion = await this.credentials.call(\"federated_identity\", [this.url]);\n      authTag = await this.credentials.call(\"auth_tag\");\n    } catch (e) {\n      if (this.stopped) return;\n      if (e.code === \"revoked\" || e.code === \"unpaired\") {\n        this.setStatus(\"unpaired\", e.message);\n        return;\n      }\n      this.scheduleRetry(`${e.code ?? \"error\"}: ${e.message}`);\n      return;\n    }\n    if (this.stopped) return;\n\n    const headers = assertion ? { \"Nostr-Federated-Identity\": `Bearer ${assertion}` } : {};\n    let ws;\n    try {\n      ws = new WebSocket(this.url, { headers });\n    } catch (e) {\n      this.scheduleRetry(`WebSocket init failed: ${e.message}`);\n      return;\n    }\n    this.ws = ws;\n    ws.addEventListener(\"open\", () => {\n      if (this.ws !== ws) return;\n      this.setStatus(\"authenticating\");\n    });\n    ws.addEventListener(\"error\", () => {\n      // Close handler schedules retry.\n    });\n    ws.addEventListener(\"close\", (ev) => {\n      if (this.ws !== ws) return;\n      this.ws = null;\n      this.failPending(\"closed\");\n      this.scheduleRetry(`Socket closed ${ev.code ?? \"\"} ${ev.reason ?? \"\"}`.trim());\n    });\n    ws.addEventListener(\"message\", (ev) => {\n      if (this.ws !== ws) return;\n      let msg;\n      try {\n        msg = JSON.parse(typeof ev.data === \"string\" ? ev.data : Buffer.from(ev.data).toString(\"utf8\"));\n      } catch {\n        return;\n      }\n      void this.onMessage(msg, authTag).catch((e) => {\n        this.setStatus(\"error\", e.message);\n      });\n    });\n  }\n\n  send(msg) {\n    if (this.ws && this.ws.readyState === WebSocket.OPEN) {\n      this.ws.send(JSON.stringify(msg));\n    }\n  }\n\n  async onMessage(msg, authTag) {\n    const [type] = msg;\n    if (type === \"AUTH\") {\n      const tags = [\n        [\"relay\", this.url],\n        [\"challenge\", msg[1]],\n      ];\n      if (authTag) tags.push(JSON.parse(authTag));\n      const signed = JSON.parse(\n        await this.credentials.call(\"sign_event\", [\n          JSON.stringify({ kind: 22242, tags, content: \"\", created_at: nowSec() }),\n        ]),\n      );\n      this.authId = signed.id;\n      this.send([\"AUTH\", signed]);\n    } else if (type === \"OK\") {\n      if (msg[1] !== this.authId) return;\n      if (!msg[2]) {\n        this.setStatus(\"error\", `Relay refused sign-in: ${msg[3] ?? \"\"}`);\n        return;\n      }\n      this.backoff = 1000;\n      this.setStatus(\"live\");\n      void this.afterAuth();\n    } else if (type === \"EVENT\") {\n      this.subs.get(msg[1])?.onEvent?.(msg[2]);\n    } else if (type === \"EOSE\") {\n      this.subs.get(msg[1])?.onEose?.();\n    } else if (type === \"CLOSED\") {\n      const s = this.subs.get(msg[1]);\n      this.subs.delete(msg[1]);\n      s?.onClosed?.(msg[2] ?? \"\");\n    }\n  }\n\n  subscribe(prefix, filters, handlers) {\n    const id = `${prefix}-${++this.seq}`;\n    this.subs.set(id, handlers);\n    this.send([\"REQ\", id, ...filters]);\n    return id;\n  }\n\n  unsubscribe(id) {\n    if (this.subs.delete(id)) this.send([\"CLOSE\", id]);\n  }\n\n  setBotPubkeys(pubkeys) {\n    this.botPubkeys.clear();\n    if (!Array.isArray(pubkeys)) return;\n    for (let i = 0; i < pubkeys.length; i++) {\n      const pk = pubkeys[i];\n      if (typeof pk === \"string\" && pk) this.botPubkeys.add(pk);\n    }\n  }\n\n  async query(filter, { max = PAGE, timeoutMs = 25_000, queryId = null, projection = null, onPage = null } = {}) {\n    if (this.status !== \"live\") throw new Error(`Firehose not live (${this.status})`);\n    const streaming = typeof onPage === \"function\";\n    const proj = compileProjection(projection);\n    const out = streaming ? null : new Map();\n    const seenIds = streaming ? new Set() : null;\n    let totalSent = 0;\n    let until = filter.until;\n    const reqLimit = filter.limit ?? PAGE;\n    const pageSize = Math.min(PAGE, Math.max(1, reqLimit));\n    const hardMax = Math.max(1, max);\n    let cancelledReason = null;\n    let cancelCurrentPage = null;\n\n    if (queryId) {\n      this.activeQueries.set(queryId, {\n        cancel: (reason = \"Aborted\") => {\n          cancelledReason = reason;\n          if (cancelCurrentPage) cancelCurrentPage(reason);\n        },\n      });\n    }\n\n    try {\n      while ((streaming ? totalSent : out.size) < hardMax) {\n        if (cancelledReason) throw new Error(cancelledReason);\n        const remaining = hardMax - (streaming ? totalSent : out.size);\n        const pageFilter = { ...filter, limit: Math.min(pageSize, remaining) };\n        if (until !== undefined) pageFilter.until = until;\n        const got = await new Promise((resolve, reject) => {\n          const events = [];\n          let settled = false;\n          const finish = (fn, val) => {\n            if (settled) return;\n            settled = true;\n            clearTimeout(timer);\n            cancelCurrentPage = null;\n            fn(val);\n          };\n          const timer = setTimeout(() => {\n            this.unsubscribe(id);\n            finish(reject, new Error(\"Firehose query timed out\"));\n          }, timeoutMs);\n          const id = this.subscribe(\"q\", [pageFilter], {\n            onEvent: (e) => events.push(projectEventForIpc(e, proj)),\n            onEose: () => {\n              this.unsubscribe(id);\n              finish(resolve, events);\n            },\n            onClosed: (reason) => {\n              finish(reason ? reject : resolve, reason ? new Error(reason) : events);\n            },\n          });\n          cancelCurrentPage = (reason) => {\n            this.unsubscribe(id);\n            finish(reject, new Error(reason));\n          };\n        });\n\n        let oldest = Infinity;\n        let fresh = 0;\n        const pageOut = streaming ? [] : null;\n        for (const e of got) {\n          if (e.created_at < oldest) oldest = e.created_at;\n          if (streaming) {\n            if (!seenIds.has(e.id)) {\n              seenIds.add(e.id);\n              pageOut.push(e);\n              totalSent++;\n              fresh++;\n            }\n          } else if (!out.has(e.id)) {\n            out.set(e.id, e);\n            fresh++;\n          }\n        }\n        if (streaming && pageOut.length > 0) {\n          onPage(pageOut);\n        }\n        const collected = streaming ? totalSent : out.size;\n        if (got.length < pageFilter.limit || fresh === 0 || !Number.isFinite(oldest) || collected >= hardMax) break;\n        until = oldest === until ? oldest - 1 : oldest;\n        if (filter.since !== undefined && until < filter.since) break;\n      }\n      if (streaming) return [];\n      return [...out.values()].sort((a, b) => b.created_at - a.created_at);\n    } finally {\n      cancelCurrentPage = null;\n      if (queryId) this.activeQueries.delete(queryId);\n    }\n  }\n\n  async aggregateDays({ queryId, days, salt = \"\", botPubkeys = null, timeoutMs = 15_000 }) {\n    if (this.status !== \"live\") throw new Error(`Firehose not live (${this.status})`);\n    if (!Array.isArray(days) || days.length === 0) return;\n\n    const botSet =\n      Array.isArray(botPubkeys) && botPubkeys.length > 0\n        ? new Set(botPubkeys)\n        : this.botPubkeys;\n\n    // Normalize newest -> oldest to match reverse-chronological pagination.\n    const sorted = [...days]\n      .filter((d) => d && typeof d.start === \"number\" && typeof d.end === \"number\" && d.end > d.start)\n      .sort((a, b) => b.start - a.start);\n    if (!sorted.length) return;\n\n    const subStart = sorted[sorted.length - 1].start;\n    const subEnd = sorted[0].end;\n    const accs = sorted.map((d) => ({\n      start: d.start,\n      end: d.end,\n      span5m: Math.max(1, (d.end - d.start) / FINE_SLOTS),\n      human5m: new Uint16Array(FINE_SLOTS),\n      agent5m: new Uint16Array(FINE_SLOTS),\n      humans: new Set(),\n      agents: new Set(),\n      total: 0,\n      touched: false,\n      finalized: false,\n    }));\n\n    let until = subEnd - 1;\n    let seen = new Set();\n    let cancelledReason = null;\n    let cancelCurrentPage = null;\n\n    if (queryId) {\n      this.activeQueries.set(queryId, {\n        cancel: (reason = \"Aborted\") => {\n          cancelledReason = reason;\n          if (cancelCurrentPage) cancelCurrentPage(reason);\n        },\n      });\n    }\n\n    try {\n      for (;;) {\n        if (cancelledReason) throw new Error(cancelledReason);\n        const pageFilter = { kinds: [9], since: subStart, until, limit: PAGE };\n        const got = await new Promise((resolve, reject) => {\n          const events = [];\n          let settled = false;\n          const finish = (fn, val) => {\n            if (settled) return;\n            settled = true;\n            clearTimeout(timer);\n            cancelCurrentPage = null;\n            fn(val);\n          };\n          const timer = setTimeout(() => {\n            this.unsubscribe(id);\n            finish(reject, new Error(\"Firehose query timed out\"));\n          }, timeoutMs);\n          const id = this.subscribe(\"agg\", [pageFilter], {\n            onEvent: (e) => events.push(e),\n            onEose: () => {\n              this.unsubscribe(id);\n              finish(resolve, events);\n            },\n            onClosed: (reason) => {\n              finish(reason ? reject : resolve, reason ? new Error(reason) : events);\n            },\n          });\n          cancelCurrentPage = (reason) => {\n            this.unsubscribe(id);\n            finish(reject, new Error(reason));\n          };\n        });\n\n        let oldest = Infinity;\n        let fresh = 0;\n        const pageIds = new Set();\n\n        for (let i = 0; i < got.length; i++) {\n          const e = got[i];\n          if (!e || e.kind !== 9) continue;\n          pageIds.add(e.id);\n          if (e.created_at < oldest) oldest = e.created_at;\n          if (seen.has(e.id)) continue;\n          fresh++;\n          if (e.created_at < subStart || e.created_at >= subEnd) continue;\n          for (let k = 0; k < accs.length; k++) {\n            const d = accs[k];\n            if (e.created_at >= d.start && e.created_at < d.end) {\n              const slot5m = Math.min(FINE_SLOTS - 1, Math.max(0, Math.floor((e.created_at - d.start) / d.span5m)));\n              let isAgent = botSet.has(e.pubkey);\n              if (!isAgent && Array.isArray(e.tags)) {\n                for (let ti = 0; ti < e.tags.length; ti++) {\n                  if (e.tags[ti]?.[0] === \"auth\") {\n                    isAgent = true;\n                    break;\n                  }\n                }\n              }\n              const arr = isAgent ? d.agent5m : d.human5m;\n              arr[slot5m] = Math.min(65535, arr[slot5m] + 1);\n              (isAgent ? d.agents : d.humans).add(fnv1a32(salt + e.pubkey));\n              d.total++;\n              d.touched = true;\n              break;\n            }\n          }\n        }\n\n        const isLastPage = got.length < PAGE || fresh === 0 || !Number.isFinite(oldest);\n        const nextUntil = isLastPage ? subStart - 1 : oldest === until ? oldest - 1 : oldest;\n        const cursorSec = isLastPage ? subStart : Math.max(subStart, nextUntil);\n\n        const updates = [];\n        for (let k = 0; k < accs.length; k++) {\n          const d = accs[k];\n          const completedNow = !d.finalized && (isLastPage || nextUntil < d.start);\n          if (d.touched || completedNow) {\n            d.touched = false;\n            if (completedNow) d.finalized = true;\n            if (d.total === 0) {\n              updates.push({ start: d.start, total: 0, empty: true, completed: completedNow });\n            } else {\n              updates.push({\n                start: d.start,\n                human5m: Array.from(d.human5m),\n                agent5m: Array.from(d.agent5m),\n                total: d.total,\n                humans: [...d.humans],\n                agents: [...d.agents],\n                completed: completedNow,\n              });\n            }\n          }\n        }\n\n        emit({\n          type: \"aggregatePage\",\n          id: queryId,\n          cursorSec,\n          eventsFetched: fresh,\n          days: updates,\n        });\n\n        if (isLastPage || nextUntil < subStart) break;\n        seen = pageIds;\n        until = nextUntil;\n      }\n    } finally {\n      cancelCurrentPage = null;\n      if (queryId) this.activeQueries.delete(queryId);\n    }\n  }\n\n  emitDirectory(entries, replace = false) {\n    if (!Array.isArray(entries)) return;\n    if (!entries.length) {\n      if (replace) emit({ type: \"channelDirectory\", replace: true, channels: [] });\n      return;\n    }\n    for (let i = 0; i < entries.length; i += DIR_EMIT_CHUNK) {\n      emit({\n        type: \"channelDirectory\",\n        replace: replace && i === 0,\n        channels: entries.slice(i, i + DIR_EMIT_CHUNK),\n      });\n    }\n  }\n\n  async afterAuth() {\n    const seeded = this.loadCachedDirectory();\n    if (seeded && this.channels.size > 0) {\n      // Subscribe immediately from local channel cache (<100ms), then refresh incrementally\n      // (or full refresh once if migrating a legacy ID-only cache without metadata).\n      this.goLive();\n      this.setStatus(\"live\");\n      try {\n        await this.loadDirectory(this.hasCachedMeta ? Math.max(0, this.channelsLastSync - 60) : 0);\n      } catch {}\n      if (this.status === \"live\") this.setStatus(\"live\");\n      return;\n    }\n    try {\n      await this.loadDirectory(0);\n    } catch {}\n    if (this.status !== \"live\") return;\n    this.goLive();\n    this.setStatus(\"live\");\n  }\n\n  loadCachedDirectory() {\n    const scopeKey = this.directoryScopeKey();\n    if (!scopeKey || !fs.existsSync(CHANNELS_CACHE_PATH)) return false;\n    try {\n      const raw = JSON.parse(fs.readFileSync(CHANNELS_CACHE_PATH, \"utf8\"));\n      const entry = raw?.byScope?.[scopeKey];\n      if (!entry || !Array.isArray(entry.channels) || !entry.channels.length) return false;\n      for (const id of entry.channels) {\n        if (typeof id === \"string\" && id) this.channels.add(id);\n      }\n      this.hasCachedMeta = false;\n      if (Array.isArray(entry.meta) && entry.meta.length > 0) {\n        for (const m of entry.meta) {\n          if (m && typeof m.id === \"string\" && m.id) {\n            this.channels.add(m.id);\n            this.channelMeta.set(m.id, m);\n          }\n        }\n        this.hasCachedMeta = this.channelMeta.size > 0;\n        if (this.hasCachedMeta) {\n          this.emitDirectory([...this.channelMeta.values()], true);\n        }\n      }\n      this.channelsLastSync = typeof entry.syncedAt === \"number\" ? entry.syncedAt : 0;\n      return true;\n    } catch {\n      return false;\n    }\n  }\n\n  saveCachedDirectory() {\n    const scopeKey = this.directoryScopeKey();\n    if (!scopeKey || !this.channels.size) return;\n    try {\n      let existing = { byScope: {} };\n      if (fs.existsSync(CHANNELS_CACHE_PATH)) {\n        try {\n          const parsed = JSON.parse(fs.readFileSync(CHANNELS_CACHE_PATH, \"utf8\"));\n          if (parsed && typeof parsed === \"object\" && parsed.byScope && typeof parsed.byScope === \"object\") {\n            existing = { byScope: parsed.byScope };\n          }\n        } catch {}\n      }\n      existing.byScope[scopeKey] = {\n        syncedAt: this.channelsLastSync || nowSec(),\n        channels: [...this.channels],\n        meta: [...this.channelMeta.values()],\n      };\n      fs.mkdirSync(STORE_DIR, { recursive: true, mode: 0o700 });\n      fs.writeFileSync(CHANNELS_CACHE_PATH, JSON.stringify(existing), { mode: 0o600 });\n    } catch {}\n  }\n\n  clearDirectoryCache() {\n    this.channelsLastSync = 0;\n    this.hasCachedMeta = false;\n    this.channelMeta.clear();\n    try {\n      fs.rmSync(CHANNELS_CACHE_PATH, { force: true });\n    } catch {}\n  }\n\n  ingestChannel(ev) {\n    const meta = extractChannelMeta(ev);\n    if (!meta) return { isNew: false, metaChanged: false, id: null, meta: null };\n    const isNew = !this.channels.has(meta.id);\n    if (isNew) this.channels.add(meta.id);\n    const prev = this.channelMeta.get(meta.id);\n    const merged = prev ? { ...prev, ...meta } : meta;\n    const metaChanged = !sameChannelMeta(prev, merged);\n    if (metaChanged) this.channelMeta.set(meta.id, merged);\n    return { isNew, metaChanged, id: meta.id, meta: merged };\n  }\n\n  async loadDirectory(sinceSec = 0) {\n    let until;\n    let maxCreated = this.channelsLastSync;\n    const newlyAdded = [];\n    const updatedMeta = [];\n    for (let page = 0; page < 50; page++) {\n      if (this.status !== \"live\") return;\n      const filter = { kinds: [39000], limit: PAGE };\n      if (sinceSec > 0) filter.since = sinceSec;\n      if (until !== undefined) filter.until = until;\n      let evs = await this.query(filter, { max: PAGE, timeoutMs: 20_000 });\n      for (let retry = 0; page === 0 && sinceSec === 0 && evs.length === 0 && retry < 2; retry++) {\n        evs = await this.query({ kinds: [39000], limit: PAGE }, { max: PAGE, timeoutMs: 12_000 });\n      }\n      for (const e of evs) {\n        if (e.created_at > maxCreated) maxCreated = e.created_at;\n        const res = this.ingestChannel(e);\n        if (res.isNew && res.id) newlyAdded.push(res.id);\n        if (res.metaChanged && res.meta) updatedMeta.push(res.meta);\n      }\n      if (evs.length < PAGE) break;\n      const oldest = Math.min(...evs.map((e) => e.created_at));\n      until = oldest === until ? oldest - 1 : oldest;\n    }\n    this.channelsLastSync = Math.max(maxCreated, nowSec());\n    this.hasCachedMeta = this.channelMeta.size > 0;\n    this.saveCachedDirectory();\n    if (updatedMeta.length > 0 && this.status === \"live\") {\n      this.emitDirectory(sinceSec === 0 ? [...this.channelMeta.values()] : updatedMeta, sinceSec === 0);\n    }\n    if (sinceSec > 0 && newlyAdded.length > 0 && this.status === \"live\") {\n      const onEvent = (e) => this.onLive(e);\n      const since = nowSec();\n      for (let i = 0; i < newlyAdded.length; i += H_PER_SUB) {\n        this.subscribe(\"live-ch\", [{ kinds: LIVE_CHANNEL_KINDS, \"#h\": newlyAdded.slice(i, i + H_PER_SUB), since }], { onEvent });\n      }\n    }\n  }\n\n  goLive() {\n    const since = nowSec();\n    const ids = [...this.channels];\n    const onEvent = (e) => this.onLive(e);\n    for (let i = 0; i < ids.length; i += H_PER_SUB) {\n      this.subscribe(\"live-ch\", [{ kinds: LIVE_CHANNEL_KINDS, \"#h\": ids.slice(i, i + H_PER_SUB), since }], { onEvent });\n    }\n    this.subscribe(\"live-global\", [{ kinds: LIVE_GLOBAL_KINDS, since }], { onEvent });\n    if (this.pubkey) {\n      // Kindless #p=[self] subscription with limit: 0 (no historical pull, no `since` cutoff)\n      // catches every live P-gated event addressed to you — including NIP-59 kind:1059 gift wraps\n      // whose created_at timestamps are intentionally fuzzed in the past, plus observer frames\n      // (24200), turn metrics (44200), membership notices (44100/44101), DM visibility (30622),\n      // agent engrams (30174), and any future #p-addressed kind.\n      this.subscribe(\"live-me-p\", [{ \"#p\": [this.pubkey], limit: 0 }], { onEvent });\n      // Author-only & private self-authored kinds (reminders, push leases, private agents, engrams).\n      this.subscribe(\"live-me-author\", [{ kinds: LIVE_AUTHOR_ONLY_KINDS, authors: [this.pubkey], limit: 0 }], { onEvent });\n    }\n  }\n\n  onLive(e) {\n    if (this.seen.has(e.id)) return;\n    this.seen.add(e.id);\n    if (this.seen.size > 50_000) {\n      const oldest = this.seen.values().next().value;\n      if (oldest !== undefined) this.seen.delete(oldest);\n    }\n    if (e.kind === 39000) {\n      const res = this.ingestChannel(e);\n      if (res.isNew && res.id) {\n        this.subscribe(\"live-ch\", [{ kinds: LIVE_CHANNEL_KINDS, \"#h\": [res.id], since: nowSec() }], {\n          onEvent: (ev) => this.onLive(ev),\n        });\n      }\n      if (res.metaChanged && res.meta) {\n        this.emitDirectory([res.meta], false);\n      }\n    }\n    this.liveQueue.push(trimEventForIpc(e));\n    if (this.liveQueue.length >= 200) {\n      this.flushLive();\n    } else if (!this.flushTimer) {\n      this.flushTimer = setTimeout(() => this.flushLive(), 60);\n    }\n  }\n\n  flushLive() {\n    if (this.flushTimer) {\n      clearTimeout(this.flushTimer);\n      this.flushTimer = null;\n    }\n    if (!this.liveQueue.length) return;\n    const batch = this.liveQueue.splice(0, this.liveQueue.length);\n    emit({ type: \"events\", events: batch });\n  }\n}\n\nconst firehose = new Firehose();\n\n// Native desktop export helpers (Finder Save dialog, remembered last folder, chunked atomic writes, reveal in Finder)\nconst activeSaves = new Map();\nlet saveTmpSeq = 0;\n\nfunction isExistingDir(dirPath) {\n  if (!dirPath || typeof dirPath !== \"string\") return false;\n  try {\n    return fs.existsSync(dirPath) && fs.statSync(dirPath).isDirectory();\n  } catch {\n    return false;\n  }\n}\n\nfunction loadLastSaveDir() {\n  try {\n    if (fs.existsSync(EXPORT_PREFS_PATH)) {\n      const parsed = JSON.parse(fs.readFileSync(EXPORT_PREFS_PATH, \"utf8\"));\n      if (isExistingDir(parsed?.lastSaveDir)) {\n        return parsed.lastSaveDir;\n      }\n    }\n  } catch {\n    // ignore corrupt/unreadable prefs\n  }\n  const home = os.homedir();\n  const downloads = path.join(home, \"Downloads\");\n  if (isExistingDir(downloads)) return downloads;\n  const desktop = path.join(home, \"Desktop\");\n  if (isExistingDir(desktop)) return desktop;\n  return home;\n}\n\nfunction saveLastSaveDir(dirPath) {\n  if (!dirPath || typeof dirPath !== \"string\") return;\n  try {\n    fs.mkdirSync(STORE_DIR, { recursive: true, mode: 0o700 });\n    fs.writeFileSync(EXPORT_PREFS_PATH, JSON.stringify({ lastSaveDir: dirPath }), { mode: 0o600 });\n  } catch {\n    // ignore preference write failure\n  }\n}\n\nfunction sanitizeExportFilename(raw) {\n  const base = path.basename(String(raw || \"buzz-vizz-export.mp4\")).replace(/[\\u0000-\\u001f<>:\"/\\\\|?*]+/g, \"-\");\n  return base && base !== \".\" && base !== \"..\" ? base : \"buzz-vizz-export.mp4\";\n}\n\nfunction pickSaveDestination(filename, promptText) {\n  const safeName = sanitizeExportFilename(filename);\n  const defaultDir = loadLastSaveDir();\n  const prompt = typeof promptText === \"string\" && promptText.trim() ? promptText.trim() : \"Save Buzz Vizz export\";\n\n  if (process.platform === \"darwin\") {\n    const { execFile } = require(\"node:child_process\");\n    const script = [\n      \"on run argv\",\n      \"  set defaultName to item 1 of argv\",\n      \"  set defaultDir to item 2 of argv\",\n      \"  set promptText to item 3 of argv\",\n      \"  activate\",\n      '  if defaultDir is not \"\" then',\n      \"    set chosenFile to choose file name with prompt promptText default name defaultName default location (POSIX file defaultDir)\",\n      \"  else\",\n      \"    set chosenFile to choose file name with prompt promptText default name defaultName\",\n      \"  end if\",\n      \"  return POSIX path of chosenFile\",\n      \"end run\",\n    ].join(\"\\n\");\n    return new Promise((resolve, reject) => {\n      execFile(\n        \"osascript\",\n        [\"-e\", script, \"--\", safeName, defaultDir, prompt],\n        { maxBuffer: 1024 * 1024 },\n        (err, stdout, stderr) => {\n          if (err) {\n            const errText = `${stderr || \"\"} ${err.message || \"\"}`;\n            if (errText.includes(\"-128\") || errText.toLowerCase().includes(\"user canceled\")) {\n              resolve({ canceled: true });\n              return;\n            }\n            reject(new Error((stderr || err.message || \"Could not open Finder save dialog\").trim()));\n            return;\n          }\n          let chosenPath = String(stdout || \"\").trim();\n          if (!chosenPath) {\n            resolve({ canceled: true });\n            return;\n          }\n          const wantedExt = path.extname(safeName);\n          if (wantedExt && !path.extname(chosenPath)) {\n            chosenPath += wantedExt;\n          }\n          resolve({ canceled: false, path: chosenPath });\n        },\n      );\n    });\n  }\n\n  // Non-macOS fallback: save into remembered folder with non-colliding filename\n  const ext = path.extname(safeName);\n  const stem = ext ? safeName.slice(0, -ext.length) : safeName;\n  let candidate = path.join(defaultDir, safeName);\n  let suffix = 1;\n  while (fs.existsSync(candidate) && suffix < 1000) {\n    candidate = path.join(defaultDir, `${stem}-${suffix}${ext}`);\n    suffix += 1;\n  }\n  return Promise.resolve({ canceled: false, path: candidate });\n}\n\nfunction cleanupSaveSession(id) {\n  const s = activeSaves.get(id);\n  if (!s) return;\n  activeSaves.delete(id);\n  try {\n    if (s.fd !== null) fs.closeSync(s.fd);\n  } catch {\n    // ignore close error\n  }\n  s.fd = null;\n  try {\n    if (s.tmpPath && fs.existsSync(s.tmpPath)) fs.unlinkSync(s.tmpPath);\n  } catch {\n    // ignore temp unlink error\n  }\n}\n\nfunction revealPathInOs(targetPath) {\n  if (!targetPath || typeof targetPath !== \"string\" || !fs.existsSync(targetPath)) {\n    return Promise.reject(new Error(\"Saved file no longer exists at that location.\"));\n  }\n  const { execFile } = require(\"node:child_process\");\n  let cmd = \"open\";\n  let args = [\"-R\", targetPath];\n  if (process.platform === \"win32\") {\n    cmd = \"explorer\";\n    args = [`/select,${targetPath}`];\n  } else if (process.platform !== \"darwin\") {\n    cmd = \"xdg-open\";\n    args = [path.dirname(targetPath)];\n  }\n  return new Promise((resolve, reject) => {\n    execFile(cmd, args, (err) => {\n      if (err) {\n        reject(new Error(err.message || \"Could not reveal file.\"));\n        return;\n      }\n      resolve();\n    });\n  });\n}\n\nonCommand(async (msg) => {\n  if (!msg || typeof msg !== \"object\") return;\n  if (msg.cmd === \"start\") {\n    await firehose.start(msg.relay, msg.viewer);\n  } else if (msg.cmd === \"pair\") {\n    await firehose.pair(msg.relay);\n  } else if (msg.cmd === \"unpair\") {\n    firehose.unpair();\n  } else if (msg.cmd === \"clearCache\") {\n    firehose.clearDirectoryCache();\n    emit({ type: \"cacheCleared\" });\n  } else if (msg.cmd === \"setBotPubkeys\") {\n    firehose.setBotPubkeys(msg.pubkeys);\n  } else if (msg.cmd === \"cancelQuery\" && typeof msg.id === \"string\") {\n    firehose.cancelQuery(msg.id);\n  } else if (msg.cmd === \"saveFilePick\" && typeof msg.id === \"string\") {\n    try {\n      const picked = await pickSaveDestination(msg.filename, msg.prompt);\n      if (picked.canceled) {\n        emit({ type: \"saveFilePickResult\", id: msg.id, canceled: true });\n      } else {\n        emit({ type: \"saveFilePickResult\", id: msg.id, canceled: false, path: picked.path });\n      }\n    } catch (e) {\n      emit({\n        type: \"saveFilePickError\",\n        id: msg.id,\n        error: e instanceof Error ? e.message : String(e),\n      });\n    }\n  } else if (msg.cmd === \"saveFileStart\" && typeof msg.id === \"string\") {\n    try {\n      const finalPath = typeof msg.path === \"string\" ? msg.path : \"\";\n      if (!finalPath) throw new Error(\"Missing destination file path.\");\n      const dir = path.dirname(finalPath);\n      fs.mkdirSync(dir, { recursive: true });\n      const tmpPath = path.join(dir, `.${path.basename(finalPath)}.bv-tmp-${process.pid}-${Date.now()}-${++saveTmpSeq}`);\n      const fd = fs.openSync(tmpPath, \"w\");\n      activeSaves.set(msg.id, {\n        fd,\n        tmpPath,\n        finalPath,\n        startedAt: typeof msg.startedAt === \"number\" && Number.isFinite(msg.startedAt) ? msg.startedAt : null,\n        endedAt: typeof msg.endedAt === \"number\" && Number.isFinite(msg.endedAt) ? msg.endedAt : null,\n      });\n      emit({ type: \"saveFileAck\", id: msg.id });\n    } catch (e) {\n      cleanupSaveSession(msg.id);\n      emit({\n        type: \"saveFileError\",\n        id: msg.id,\n        error: e instanceof Error ? e.message : String(e),\n      });\n    }\n  } else if (msg.cmd === \"saveFileChunk\" && typeof msg.id === \"string\") {\n    const s = activeSaves.get(msg.id);\n    if (!s || s.fd === null) {\n      emit({ type: \"saveFileError\", id: msg.id, error: \"No active save session.\" });\n      return;\n    }\n    try {\n      const buf = Buffer.from(String(msg.b64 || \"\"), \"base64\");\n      let offset = 0;\n      while (offset < buf.length) {\n        const written = fs.writeSync(s.fd, buf, offset, buf.length - offset);\n        if (written <= 0) throw new Error(\"Short file write.\");\n        offset += written;\n      }\n      emit({ type: \"saveFileAck\", id: msg.id });\n    } catch (e) {\n      cleanupSaveSession(msg.id);\n      emit({\n        type: \"saveFileError\",\n        id: msg.id,\n        error: e instanceof Error ? e.message : String(e),\n      });\n    }\n  } else if (msg.cmd === \"saveFileFinish\" && typeof msg.id === \"string\") {\n    const s = activeSaves.get(msg.id);\n    if (!s || s.fd === null) {\n      emit({ type: \"saveFileError\", id: msg.id, error: \"No active save session.\" });\n      return;\n    }\n    activeSaves.delete(msg.id);\n    try {\n      fs.closeSync(s.fd);\n      s.fd = null;\n      if (s.endedAt !== null) {\n        const mtime = new Date(s.endedAt);\n        const atime = new Date(s.startedAt !== null ? s.startedAt : s.endedAt);\n        try {\n          fs.utimesSync(s.tmpPath, atime, mtime);\n        } catch {\n          // ignore filesystem timestamp restrictions\n        }\n      }\n      fs.renameSync(s.tmpPath, s.finalPath);\n      const dir = path.dirname(s.finalPath);\n      saveLastSaveDir(dir);\n      emit({\n        type: \"saveFileDone\",\n        id: msg.id,\n        path: s.finalPath,\n        dir,\n        name: path.basename(s.finalPath),\n      });\n    } catch (e) {\n      try {\n        if (s.fd !== null) fs.closeSync(s.fd);\n      } catch {\n        // ignore\n      }\n      try {\n        if (s.tmpPath && fs.existsSync(s.tmpPath)) fs.unlinkSync(s.tmpPath);\n      } catch {\n        // ignore\n      }\n      emit({\n        type: \"saveFileError\",\n        id: msg.id,\n        error: e instanceof Error ? e.message : String(e),\n      });\n    }\n  } else if (msg.cmd === \"saveFileAbort\" && typeof msg.id === \"string\") {\n    cleanupSaveSession(msg.id);\n    emit({ type: \"saveFileAck\", id: msg.id });\n  } else if (msg.cmd === \"revealFile\" && typeof msg.id === \"string\") {\n    try {\n      await revealPathInOs(msg.path);\n      emit({ type: \"revealFileResult\", id: msg.id, ok: true });\n    } catch (e) {\n      emit({\n        type: \"revealFileError\",\n        id: msg.id,\n        error: e instanceof Error ? e.message : String(e),\n      });\n    }\n  } else if (msg.cmd === \"query\") {\n    const id = msg.id;\n    try {\n      if (msg.stream === true) {\n        await firehose.query(msg.filter || {}, {\n          max: msg.max,\n          timeoutMs: msg.timeoutMs,\n          queryId: id,\n          projection: msg.projection,\n          onPage: (events) => emit({ type: \"queryPage\", id, events }),\n        });\n        emit({ type: \"queryDone\", id });\n      } else {\n        const events = await firehose.query(msg.filter || {}, {\n          max: msg.max,\n          timeoutMs: msg.timeoutMs,\n          queryId: id,\n          projection: msg.projection,\n        });\n        emit({ type: \"queryResult\", id, events });\n      }\n    } catch (e) {\n      emit({ type: \"queryError\", id, error: e instanceof Error ? e.message : String(e) });\n    }\n  } else if (msg.cmd === \"aggregateDays\") {\n    const id = msg.id;\n    try {\n      await firehose.aggregateDays({\n        queryId: id,\n        days: msg.days,\n        salt: typeof msg.salt === \"string\" ? msg.salt : \"\",\n        botPubkeys: Array.isArray(msg.botPubkeys) ? msg.botPubkeys : null,\n        timeoutMs: typeof msg.timeoutMs === \"number\" ? msg.timeoutMs : 15_000,\n      });\n      emit({ type: \"aggregateDone\", id });\n    } catch (e) {\n      emit({ type: \"aggregateError\", id, error: e instanceof Error ? e.message : String(e) });\n    }\n  }\n});\n\n// Wait for the host to send `{ cmd: \"start\", relay }` with the active community's relay URL.\n";
 // src/firehose-client.ts
 var FIREHOSE_READY_MIN_EVENTS = 25;
 var INITIAL_STATE = {
@@ -22,6 +22,7 @@ var firehoseLiveEvents = 0;
 var firehosePresenceSeen = false;
 var stateListeners$1 = /* @__PURE__ */ new Set();
 var proc = null;
+var configuredHost = void 0;
 var activeHost = void 0;
 var activeOnEvents = null;
 var relayUrlGetter = null;
@@ -30,8 +31,38 @@ var lastSentScope = null;
 var activeRunId = 0;
 var spawnPromise = null;
 var querySeq = 0;
+var fileOpSeq = 0;
+var lastBotPubkeysKey = null;
 var cacheClearedWaiters = /* @__PURE__ */ new Set();
+var pendingFileOps = /* @__PURE__ */ new Map();
+function setFirehoseHost(host) {
+	configuredHost = host;
+}
+var firehoseDirectory = /* @__PURE__ */ new Map();
+var directoryListeners = /* @__PURE__ */ new Set();
+function notifyDirectoryListeners() {
+	directoryListeners.forEach((cb) => {
+		try {
+			cb();
+		} catch {}
+	});
+}
+function clearFirehoseDirectory() {
+	if (firehoseDirectory.size === 0) return;
+	firehoseDirectory.clear();
+	notifyDirectoryListeners();
+}
+function getFirehoseChannelMeta(channelId) {
+	return firehoseDirectory.get(channelId);
+}
+function subscribeFirehoseDirectory(cb) {
+	directoryListeners.add(cb);
+	return () => {
+		directoryListeners.delete(cb);
+	};
+}
 var pendingQueries = /* @__PURE__ */ new Map();
+var pendingAggregations = /* @__PURE__ */ new Map();
 function setState(patch) {
 	const next = {
 		...state,
@@ -65,12 +96,14 @@ function useFirehoseState() {
 	}, []);
 	return s;
 }
-function toBase64Utf8(str) {
-	const bytes = new TextEncoder().encode(str);
+function bytesToBase64(bytes) {
 	let binary = "";
 	const chunk = 32768;
 	for (let i = 0; i < bytes.length; i += chunk) binary += String.fromCharCode(...bytes.subarray(i, i + chunk));
 	return btoa(binary);
+}
+function toBase64Utf8(str) {
+	return bytesToBase64(new TextEncoder().encode(str));
 }
 function rejectAllPending(reason) {
 	for (const [, p] of pendingQueries) {
@@ -78,6 +111,17 @@ function rejectAllPending(reason) {
 		p.reject(new Error(reason));
 	}
 	pendingQueries.clear();
+	for (const [, a] of pendingAggregations) {
+		clearTimeout(a.timer);
+		a.reject(new Error(reason));
+	}
+	pendingAggregations.clear();
+	for (const [, f] of pendingFileOps) {
+		if (f.timer) clearTimeout(f.timer);
+		f.reject(new Error(reason));
+	}
+	pendingFileOps.clear();
+	lastBotPubkeysKey = null;
 }
 function sendCmd(obj) {
 	if (!proc) return Promise.reject(/* @__PURE__ */ new Error("Firehose process is not running"));
@@ -89,6 +133,8 @@ function setFirehoseRelay(relayUrl, viewerPubkey) {
 	const scopeKey = `${relayUrl}::${viewer ?? ""}`;
 	if (scopeKey === lastSentScope) return;
 	lastSentScope = scopeKey;
+	lastBotPubkeysKey = null;
+	clearFirehoseDirectory();
 	sendCmd(viewer ? {
 		cmd: "start",
 		relay: relayUrl,
@@ -114,10 +160,12 @@ async function pairFirehose(relayUrl) {
 	} : { cmd: "pair" });
 }
 async function unpairFirehose() {
+	clearFirehoseDirectory();
 	if (!proc) return;
 	await sendCmd({ cmd: "unpair" });
 }
 async function clearFirehoseCache$1(hostOverride) {
+	clearFirehoseDirectory();
 	if (proc) {
 		await new Promise((resolve) => {
 			let done = false;
@@ -179,14 +227,206 @@ async function clearFirehoseCache$1(hostOverride) {
 		if (handle) await handle.kill().catch(() => {});
 	}
 }
+var SAVE_CHUNK_RAW_BYTES = 393216;
+function dispatchFileOpMessage(msg, map) {
+	const type = msg.type;
+	const id = typeof msg.id === "string" ? msg.id : "";
+	if (!id) return false;
+	if (type === "saveFilePickResult" || type === "saveFileAck" || type === "saveFileDone" || type === "revealFileResult") {
+		const p = map.get(id);
+		if (p) {
+			if (p.timer) clearTimeout(p.timer);
+			map.delete(id);
+			p.resolve(msg);
+		}
+		return true;
+	}
+	if (type === "saveFilePickError" || type === "saveFileError" || type === "revealFileError") {
+		const p = map.get(id);
+		if (p) {
+			if (p.timer) clearTimeout(p.timer);
+			map.delete(id);
+			p.reject(new Error(typeof msg.error === "string" ? msg.error : "Native file operation failed"));
+		}
+		return true;
+	}
+	return false;
+}
+async function openFileWorkerChannel(hostOverride) {
+	if (proc) return {
+		request(cmd, timeoutMs) {
+			const id = typeof cmd.id === "string" ? cmd.id : `f-${++fileOpSeq}`;
+			const payload = {
+				...cmd,
+				id
+			};
+			return new Promise((resolve, reject) => {
+				const timer = timeoutMs && timeoutMs > 0 ? setTimeout(() => {
+					pendingFileOps.delete(id);
+					reject(/* @__PURE__ */ new Error("File save timed out."));
+				}, timeoutMs) : null;
+				pendingFileOps.set(id, {
+					resolve,
+					reject,
+					timer
+				});
+				sendCmd(payload).catch((err) => {
+					if (timer) clearTimeout(timer);
+					pendingFileOps.delete(id);
+					reject(err instanceof Error ? err : new Error(String(err)));
+				});
+			});
+		},
+		async close() {}
+	};
+	const host = hostOverride ?? activeHost ?? configuredHost;
+	if (!host?.spawn) return null;
+	const localPending = /* @__PURE__ */ new Map();
+	let buf = "";
+	let exited = false;
+	const b64 = toBase64Utf8(firehose_worker_default);
+	const handle = await host.spawn("firehose", { onStdout(chunk) {
+		if (!chunk) return;
+		buf += chunk;
+		const nl = buf.lastIndexOf("\n");
+		if (nl === -1) return;
+		const lines = buf.slice(0, nl).split("\n");
+		buf = buf.slice(nl + 1);
+		for (const line of lines) {
+			if (!line.trim()) continue;
+			try {
+				dispatchFileOpMessage(JSON.parse(line), localPending);
+			} catch {}
+		}
+	} });
+	handle.exited.then(() => {
+		exited = true;
+		for (const [, p] of localPending) {
+			if (p.timer) clearTimeout(p.timer);
+			p.reject(/* @__PURE__ */ new Error("File export helper exited unexpectedly."));
+		}
+		localPending.clear();
+	});
+	await handle.write(`${b64}\n`);
+	return {
+		request(cmd, timeoutMs) {
+			if (exited) return Promise.reject(/* @__PURE__ */ new Error("File export helper is not running."));
+			const id = typeof cmd.id === "string" ? cmd.id : `f-${++fileOpSeq}`;
+			const payload = {
+				...cmd,
+				id
+			};
+			return new Promise((resolve, reject) => {
+				const timer = timeoutMs && timeoutMs > 0 ? setTimeout(() => {
+					localPending.delete(id);
+					reject(/* @__PURE__ */ new Error("File save timed out."));
+				}, timeoutMs) : null;
+				localPending.set(id, {
+					resolve,
+					reject,
+					timer
+				});
+				handle.write(`${JSON.stringify(payload)}\n`).catch((err) => {
+					if (timer) clearTimeout(timer);
+					localPending.delete(id);
+					reject(err instanceof Error ? err : new Error(String(err)));
+				});
+			});
+		},
+		async close() {
+			await handle.kill().catch(() => {});
+		}
+	};
+}
+/**
+* Save a Blob via Buzz Vizz's native desktop helper (macOS Finder Save dialog with
+* remembered last directory, atomic chunked write, and recording start/end mtime).
+* Returns `{ status: "unsupported" }` when running outside Buzz desktop so callers
+* can fall back to standard browser downloads.
+*/
+async function saveNativeFile(opts) {
+	opts.onStage?.("preparing");
+	const channel = await openFileWorkerChannel(opts.hostOverride);
+	if (!channel) return { status: "unsupported" };
+	const sessionId = `save-${++fileOpSeq}`;
+	let writeStarted = false;
+	try {
+		const picked = await channel.request({
+			cmd: "saveFilePick",
+			id: `${sessionId}-pick`,
+			filename: opts.filename,
+			prompt: opts.prompt
+		});
+		if (picked.canceled === true || typeof picked.path !== "string" || !picked.path) return { status: "canceled" };
+		const targetPath = picked.path;
+		opts.onStage?.("writing", 0);
+		const bytes = new Uint8Array(await opts.blob.arrayBuffer());
+		await channel.request({
+			cmd: "saveFileStart",
+			id: sessionId,
+			path: targetPath,
+			startedAt: opts.startedAt,
+			endedAt: opts.endedAt
+		}, 15e3);
+		writeStarted = true;
+		const total = Math.max(1, bytes.length);
+		for (let offset = 0; offset < bytes.length; offset += SAVE_CHUNK_RAW_BYTES) {
+			const end = Math.min(offset + SAVE_CHUNK_RAW_BYTES, bytes.length);
+			const slice = bytes.subarray(offset, end);
+			await channel.request({
+				cmd: "saveFileChunk",
+				id: sessionId,
+				b64: bytesToBase64(slice)
+			}, 3e4);
+			opts.onStage?.("writing", end / total);
+		}
+		const done = await channel.request({
+			cmd: "saveFileFinish",
+			id: sessionId
+		}, 15e3);
+		opts.onStage?.("writing", 1);
+		writeStarted = false;
+		return {
+			status: "saved",
+			path: typeof done.path === "string" ? done.path : targetPath,
+			dir: typeof done.dir === "string" ? done.dir : "",
+			name: typeof done.name === "string" ? done.name : opts.filename
+		};
+	} catch (err) {
+		if (writeStarted) await channel.request({
+			cmd: "saveFileAbort",
+			id: sessionId
+		}, 5e3).catch(() => {});
+		throw err;
+	} finally {
+		await channel.close();
+	}
+}
+/** Reveal a previously saved file in macOS Finder (or OS file manager). */
+async function revealNativeFile(filePath, hostOverride) {
+	if (!filePath) return false;
+	const channel = await openFileWorkerChannel(hostOverride);
+	if (!channel) return false;
+	try {
+		await channel.request({
+			cmd: "revealFile",
+			id: `reveal-${++fileOpSeq}`,
+			path: filePath
+		}, 1e4);
+		return true;
+	} finally {
+		await channel.close();
+	}
+}
 function firehoseQuery(filter, opts) {
 	if (!isFirehoseLive() || !proc) return Promise.reject(/* @__PURE__ */ new Error("Firehose is not live"));
 	const id = `fh-${++querySeq}`;
 	const timeoutMs = opts?.timeoutMs ?? 25e3;
 	const effectiveMax = opts?.max ?? filter.limit ?? 1e3;
+	const stream = effectiveMax > 1e3 || Boolean(opts?.onPage);
 	const pageSize = Math.max(1, Math.min(1e3, filter.limit ?? 1e3));
 	const estPages = Math.max(1, Math.ceil(effectiveMax / pageSize));
-	const ipcTimeoutMs = Math.min(12e4, timeoutMs * Math.min(4, estPages) + 4e3);
+	const ipcTimeoutMs = stream ? Math.min(12e4, timeoutMs + 6e3) : Math.min(12e4, timeoutMs * Math.min(4, estPages) + 4e3);
 	return new Promise((resolve, reject) => {
 		const onAbort = () => {
 			const entry = pendingQueries.get(id);
@@ -204,7 +444,7 @@ function firehoseQuery(filter, opts) {
 			return;
 		}
 		opts?.signal?.addEventListener("abort", onAbort, { once: true });
-		const timer = setTimeout(() => {
+		const makeTimer = () => setTimeout(() => {
 			opts?.signal?.removeEventListener("abort", onAbort);
 			pendingQueries.delete(id);
 			sendCmd({
@@ -213,7 +453,7 @@ function firehoseQuery(filter, opts) {
 			}).catch(() => {});
 			reject(/* @__PURE__ */ new Error("Firehose query timed out"));
 		}, ipcTimeoutMs);
-		pendingQueries.set(id, {
+		const entry = {
 			resolve: (events) => {
 				opts?.signal?.removeEventListener("abort", onAbort);
 				resolve(events);
@@ -222,20 +462,106 @@ function firehoseQuery(filter, opts) {
 				opts?.signal?.removeEventListener("abort", onAbort);
 				reject(err);
 			},
-			timer
-		});
-		sendCmd({
+			timer: makeTimer(),
+			resetTimer: () => {
+				clearTimeout(entry.timer);
+				entry.timer = makeTimer();
+			},
+			collected: [],
+			onPage: opts?.onPage
+		};
+		pendingQueries.set(id, entry);
+		const cmd = {
 			cmd: "query",
 			id,
 			filter,
 			max: effectiveMax,
 			timeoutMs
-		}).catch((err) => {
-			const entry = pendingQueries.get(id);
-			if (!entry) return;
-			clearTimeout(entry.timer);
+		};
+		if (stream) cmd.stream = true;
+		if (opts?.projection) cmd.projection = opts.projection;
+		sendCmd(cmd).catch((err) => {
+			const cur = pendingQueries.get(id);
+			if (!cur) return;
+			clearTimeout(cur.timer);
 			pendingQueries.delete(id);
 			opts?.signal?.removeEventListener("abort", onAbort);
+			reject(err instanceof Error ? err : new Error(String(err)));
+		});
+	});
+}
+async function firehoseAggregateDays(opts) {
+	if (!isFirehoseLive() || !proc) throw new Error("Firehose is not live");
+	if (!opts.days.length) return;
+	if (opts.signal?.aborted) throw new Error("Aborted");
+	if (opts.botPubkeys) {
+		const key = `${opts.botPubkeys.length}:${opts.botPubkeys[0] ?? ""}:${opts.botPubkeys[opts.botPubkeys.length - 1] ?? ""}`;
+		if (key !== lastBotPubkeysKey) {
+			lastBotPubkeysKey = key;
+			await sendCmd({
+				cmd: "setBotPubkeys",
+				pubkeys: opts.botPubkeys
+			});
+		}
+	}
+	const id = `agg-${++querySeq}`;
+	const timeoutMs = opts.timeoutMs ?? 15e3;
+	const ipcTimeoutMs = Math.min(12e4, timeoutMs + 6e3);
+	await new Promise((resolve, reject) => {
+		const onAbort = () => {
+			const entry = pendingAggregations.get(id);
+			if (!entry) return;
+			clearTimeout(entry.timer);
+			pendingAggregations.delete(id);
+			sendCmd({
+				cmd: "cancelQuery",
+				id
+			}).catch(() => {});
+			reject(/* @__PURE__ */ new Error("Aborted"));
+		};
+		if (opts.signal?.aborted) {
+			reject(/* @__PURE__ */ new Error("Aborted"));
+			return;
+		}
+		opts.signal?.addEventListener("abort", onAbort, { once: true });
+		const makeTimer = () => setTimeout(() => {
+			opts.signal?.removeEventListener("abort", onAbort);
+			pendingAggregations.delete(id);
+			sendCmd({
+				cmd: "cancelQuery",
+				id
+			}).catch(() => {});
+			reject(/* @__PURE__ */ new Error("Firehose query timed out"));
+		}, ipcTimeoutMs);
+		const entry = {
+			resolve: () => {
+				opts.signal?.removeEventListener("abort", onAbort);
+				resolve();
+			},
+			reject: (err) => {
+				opts.signal?.removeEventListener("abort", onAbort);
+				reject(err);
+			},
+			timer: makeTimer(),
+			resetTimer: () => {
+				clearTimeout(entry.timer);
+				entry.timer = makeTimer();
+			},
+			onPage: opts.onPage
+		};
+		pendingAggregations.set(id, entry);
+		sendCmd({
+			cmd: "aggregateDays",
+			id,
+			days: opts.days,
+			salt: opts.salt,
+			timeoutMs
+		}).catch((err) => {
+			const cur = pendingAggregations.get(id);
+			if (!cur) return;
+			clearTimeout(cur.timer);
+			pendingAggregations.delete(id);
+			opts.signal?.removeEventListener("abort", onAbort);
 			reject(err instanceof Error ? err : new Error(String(err)));
 		});
 	});
@@ -284,13 +610,50 @@ function spawnFirehoseProcess(runId, opts) {
 				if (patch.firstEventAt !== void 0 || patch.readyAt !== void 0) setState(patch);
 			}
 			onEvents(evs);
-		} else if (msg.type === "cacheCleared") for (const cb of [...cacheClearedWaiters]) cb();
-		else if (msg.type === "queryResult" && typeof msg.id === "string") {
+		} else if (msg.type === "channelDirectory" && Array.isArray(msg.channels)) {
+			if (msg.replace === true) firehoseDirectory.clear();
+			let changed = msg.replace === true;
+			for (const raw of msg.channels) {
+				if (!raw || typeof raw.id !== "string" || !raw.id) continue;
+				firehoseDirectory.set(raw.id, raw);
+				changed = true;
+			}
+			if (changed) notifyDirectoryListeners();
+		} else if (msg.type === "cacheCleared") {
+			clearFirehoseDirectory();
+			for (const cb of [...cacheClearedWaiters]) cb();
+		} else if (msg.type === "queryPage" && typeof msg.id === "string") {
+			const p = pendingQueries.get(msg.id);
+			if (p) {
+				p.resetTimer();
+				const pageEvents = Array.isArray(msg.events) ? msg.events : [];
+				if (pageEvents.length > 0) {
+					if (p.onPage) try {
+						p.onPage(pageEvents);
+					} catch {}
+					else for (let i = 0; i < pageEvents.length; i++) p.collected.push(pageEvents[i]);
+				}
+			}
+		} else if (msg.type === "queryDone" && typeof msg.id === "string") {
 			const p = pendingQueries.get(msg.id);
 			if (p) {
 				clearTimeout(p.timer);
 				pendingQueries.delete(msg.id);
-				p.resolve(Array.isArray(msg.events) ? msg.events : []);
+				if (!p.onPage && p.collected.length > 1) p.collected.sort((a, b) => b.created_at - a.created_at);
+				p.resolve(p.collected);
+			}
+		} else if (msg.type === "queryResult" && typeof msg.id === "string") {
+			const p = pendingQueries.get(msg.id);
+			if (p) {
+				clearTimeout(p.timer);
+				pendingQueries.delete(msg.id);
+				const evs = Array.isArray(msg.events) ? msg.events : [];
+				if (p.onPage && evs.length > 0) {
+					try {
+						p.onPage(evs);
+					} catch {}
+					p.resolve([]);
+				} else p.resolve(evs);
 			}
 		} else if (msg.type === "queryError" && typeof msg.id === "string") {
 			const p = pendingQueries.get(msg.id);
@@ -299,7 +662,33 @@ function spawnFirehoseProcess(runId, opts) {
 				pendingQueries.delete(msg.id);
 				p.reject(new Error(typeof msg.error === "string" ? msg.error : "Firehose query failed"));
 			}
-		}
+		} else if (msg.type === "aggregatePage" && typeof msg.id === "string") {
+			const a = pendingAggregations.get(msg.id);
+			if (a) {
+				a.resetTimer();
+				try {
+					a.onPage({
+						cursorSec: typeof msg.cursorSec === "number" ? msg.cursorSec : 0,
+						eventsFetched: typeof msg.eventsFetched === "number" ? msg.eventsFetched : 0,
+						days: Array.isArray(msg.days) ? msg.days : []
+					});
+				} catch {}
+			}
+		} else if (msg.type === "aggregateDone" && typeof msg.id === "string") {
+			const a = pendingAggregations.get(msg.id);
+			if (a) {
+				clearTimeout(a.timer);
+				pendingAggregations.delete(msg.id);
+				a.resolve();
+			}
+		} else if (msg.type === "aggregateError" && typeof msg.id === "string") {
+			const a = pendingAggregations.get(msg.id);
+			if (a) {
+				clearTimeout(a.timer);
+				pendingAggregations.delete(msg.id);
+				a.reject(new Error(typeof msg.error === "string" ? msg.error : "Firehose aggregation failed"));
+			}
+		} else dispatchFileOpMessage(msg, pendingFileOps);
 	};
 	firehoseLiveEvents = 0;
 	firehosePresenceSeen = false;
@@ -427,6 +816,7 @@ function startFirehose(host, onEvents, getRelayUrl, getViewerPubkey) {
 		lastSentScope = null;
 		firehoseLiveEvents = 0;
 		firehosePresenceSeen = false;
+		clearFirehoseDirectory();
 		rejectAllPending("Firehose stopped");
 		for (const cb of [...cacheClearedWaiters]) cb();
 		const active = proc;
@@ -454,6 +844,8 @@ function subscribeScopeChange(cb) {
 }
 function notifyScopeChange() {
 	resetLiveDedup();
+	invalidateChannelCache();
+	lastFirehosePresenceAt = 0;
 	scopeChangeListeners.forEach((cb) => {
 		try {
 			cb();
@@ -471,10 +863,12 @@ var bridgeController = null;
 var activeBridgeStop = null;
 var DEDUP_CAP = 16384;
 var seenEventIds = /* @__PURE__ */ new Set();
-var seenEventOrder = [];
+var lastFirehosePresenceAt = 0;
+function getLastFirehosePresenceAt() {
+	return lastFirehosePresenceAt;
+}
 function resetLiveDedup() {
 	seenEventIds.clear();
-	seenEventOrder.length = 0;
 }
 function mapStatus(snap) {
 	if (snap.status === "ready") return "live";
@@ -500,12 +894,11 @@ function emitLiveEvents(events) {
 	for (const e of events) {
 		if (e.kind !== 20001 && e.id) {
 			if (seenEventIds.has(e.id)) continue;
-			seenEventIds.add(e.id);
-			seenEventOrder.push(e.id);
-			if (seenEventOrder.length > DEDUP_CAP) {
-				const oldest = seenEventOrder.shift();
-				if (oldest) seenEventIds.delete(oldest);
+			if (seenEventIds.size >= DEDUP_CAP) {
+				const oldest = seenEventIds.values().next().value;
+				if (oldest !== void 0) seenEventIds.delete(oldest);
 			}
+			seenEventIds.add(e.id);
 		}
 		fresh.push(e);
 	}
@@ -523,8 +916,11 @@ function emitLiveEvents(events) {
 */
 function configureRelayBridge(relay, host, navigation) {
 	deactivateRelayBridge();
+	invalidateChannelCache();
+	lastFirehosePresenceAt = 0;
 	relayRef = relay;
 	hostRef = host;
+	setFirehoseHost(host);
 	navRef = navigation ?? null;
 	let lastScopeKey = extractCommunityScopeKey(relay.snapshot());
 	let lastSession = relay.snapshot()?.session ?? null;
@@ -546,9 +942,12 @@ function configureRelayBridge(relay, host, navigation) {
 		if (relayRef === relay) {
 			relayRef = null;
 			hostRef = void 0;
+			setFirehoseHost(void 0);
 			navRef = null;
 		}
 		resetLiveDedup();
+		invalidateChannelCache();
+		lastFirehosePresenceAt = 0;
 		updateState(null);
 	};
 }
@@ -571,28 +970,46 @@ function startActiveBridge(relay, host) {
 	bridgeController = controller;
 	let boundSession = null;
 	let stopLive = null;
+	let stopChannelsWatch = null;
 	const sync = () => {
 		const snap = relay.snapshot();
 		updateState(snap);
 		setFirehoseRelay(extractRelayUrl(snap), extractViewerPubkey(snap));
-		if (snap.session !== boundSession) {
+		const nextSession = snap?.session ?? null;
+		if (nextSession !== boundSession) {
 			stopLive?.();
 			stopLive = null;
-			boundSession = snap.session;
+			stopChannelsWatch?.();
+			stopChannelsWatch = null;
+			invalidateChannelCache();
+			boundSession = nextSession;
 			if (boundSession?.subscribeLive) stopLive = boundSession.subscribeLive((batch) => {
 				if (batch.events.length) emitLiveEvents(batch.events);
+			});
+			if (boundSession?.channels?.subscribeList) stopChannelsWatch = boundSession.channels.subscribeList(() => {
+				invalidateChannelCache();
 			});
 		}
 	};
 	sync();
 	const stopRelay = relay.subscribe(sync);
-	const stopFirehose = startFirehose(host, emitLiveEvents, getCurrentRelayUrl, getCurrentViewerPubkey);
+	const stopFirehose = startFirehose(host, (events) => {
+		for (const e of events) if (e.kind === 20001) {
+			lastFirehosePresenceAt = Date.now();
+			break;
+		}
+		emitLiveEvents(events);
+	}, getCurrentRelayUrl, getCurrentViewerPubkey);
 	return () => {
 		controller.abort();
 		if (bridgeController === controller) bridgeController = null;
 		stopFirehose();
 		stopLive?.();
 		stopLive = null;
+		stopChannelsWatch?.();
+		stopChannelsWatch = null;
+		invalidateChannelCache();
+		lastFirehosePresenceAt = 0;
 		stopRelay();
 	};
 }
@@ -623,7 +1040,7 @@ function extractRelayUrl(snap) {
 function extractViewerPubkey(snap) {
 	if (!snap) return null;
 	const raw = snap.viewer ?? snap.session?.viewer ?? parseCommunityScope(snap.scope)?.viewer ?? null;
-	return raw && HEX64$3.test(raw.toLowerCase()) ? raw.toLowerCase() : null;
+	return raw && HEX64$4.test(raw.toLowerCase()) ? raw.toLowerCase() : null;
 }
 function extractCommunityScopeKey(snap) {
 	const relayUrl = extractRelayUrl(snap);
@@ -685,7 +1102,7 @@ function useRelayState() {
 	}, []);
 	return state;
 }
-var HEX64$3 = /^[0-9a-f]{64}$/;
+var HEX64$4 = /^[0-9a-f]{64}$/;
 var lastQueryError = null;
 function getLastQueryError() {
 	return lastQueryError;
@@ -694,7 +1111,7 @@ function knownProfileKeys() {
 	const map = relayRef?.snapshot().session.profiles.snapshot();
 	if (!map) return [];
 	const out = [];
-	for (const k of map.keys()) if (HEX64$3.test(k)) out.push(k);
+	for (const k of map.keys()) if (HEX64$4.test(k)) out.push(k);
 	return out;
 }
 function peekProfile(pubkey) {
@@ -714,6 +1131,42 @@ function peekProfile(pubkey) {
 			owner: inferredOwner
 		} : { bot };
 	}
+}
+/**
+* Capture the current profiles snapshot once and memoize per-pubkey bot checks
+* for tight event loops (avoids repeated snapshot() calls across thousands of events).
+*/
+function createBotClassifier() {
+	const session = relayRef?.snapshot().session;
+	if (!session) return () => false;
+	const profilesMap = session.profiles.snapshot();
+	const ownerFn = session.profiles.owner;
+	const memo = /* @__PURE__ */ new Map();
+	return (pubkey) => {
+		const hit = memo.get(pubkey);
+		if (hit !== void 0) return hit;
+		let bot = false;
+		if (ownerFn?.(pubkey)) bot = true;
+		else {
+			const profile = profilesMap.get(pubkey);
+			bot = Boolean(profile && (profile.bot || profile.isAgent || profile.ownerPubkey));
+		}
+		memo.set(pubkey, bot);
+		return bot;
+	};
+}
+/**
+* Return all pubkeys currently classified as agents/bots from the cached profiles snapshot
+* (used to sync bot classification into the Node firehose worker for worker-side aggregation).
+*/
+function getKnownBotPubkeys() {
+	const session = relayRef?.snapshot().session;
+	if (!session) return [];
+	const profilesMap = session.profiles.snapshot();
+	const ownerFn = session.profiles.owner;
+	const out = [];
+	for (const [pk, profile] of profilesMap.entries()) if (ownerFn?.(pk) || profile && (profile.bot || profile.isAgent || profile.ownerPubkey)) out.push(pk);
+	return out;
 }
 function getProfileSummary(pubkey) {
 	const session = relayRef?.snapshot().session;
@@ -744,7 +1197,7 @@ function ensureProfiles(pubkeys) {
 	const session = relayRef?.snapshot().session;
 	if (!session?.profiles?.ensure) return;
 	const map = session.profiles.snapshot();
-	const missing = [...new Set(pubkeys)].filter((k) => HEX64$3.test(k) && !map.has(k));
+	const missing = [...new Set(pubkeys)].filter((k) => HEX64$4.test(k) && !map.has(k));
 	if (!missing.length) return;
 	session.profiles.ensure(missing).catch(() => {});
 }
@@ -767,37 +1220,82 @@ function listChannels() {
 		lastActivityAt: c.lastActivityAt
 	}));
 }
+var CHANNEL_INDEX_TTL_MS = 3e4;
+var cachedChannelsApi = null;
+var cachedChannelsListRef = null;
+var cachedChannelsBuiltAt = 0;
+var cachedChannelById = /* @__PURE__ */ new Map();
+function invalidateChannelCache() {
+	cachedChannelsApi = null;
+	cachedChannelsListRef = null;
+	cachedChannelsBuiltAt = 0;
+	cachedChannelById.clear();
+}
+function lookupChannelFromList(channelsApi, channelId) {
+	const arr = channelsApi.list?.().channels;
+	if (!arr?.length) return void 0;
+	const now = Date.now();
+	if (channelsApi !== cachedChannelsApi || arr !== cachedChannelsListRef || now - cachedChannelsBuiltAt > CHANNEL_INDEX_TTL_MS) {
+		cachedChannelById = /* @__PURE__ */ new Map();
+		for (let i = 0; i < arr.length; i++) {
+			const ch = arr[i];
+			if (ch?.id) cachedChannelById.set(ch.id, ch);
+		}
+		cachedChannelsApi = channelsApi;
+		cachedChannelsListRef = arr;
+		cachedChannelsBuiltAt = now;
+	}
+	return cachedChannelById.get(channelId);
+}
 function getChannelName(channelId) {
 	const channelsApi = (relayRef?.snapshot().session)?.channels;
-	if (!channelsApi) return void 0;
-	const direct = channelsApi.get?.(channelId);
-	if (direct?.name) return direct.name;
-	return (channelsApi.list?.().channels.find((c) => c.id === channelId))?.name;
+	if (channelsApi) {
+		const direct = channelsApi.get?.(channelId);
+		if (direct?.name) return direct.name;
+	}
+	const fhName = getFirehoseChannelMeta(channelId)?.name;
+	if (fhName) return fhName;
+	if (channelsApi) {
+		const fromList = lookupChannelFromList(channelsApi, channelId)?.name;
+		if (fromList) return fromList;
+	}
 }
 function getChannelMeta(channelId) {
 	const channelsApi = (relayRef?.snapshot().session)?.channels;
-	if (!channelsApi) return void 0;
-	const raw = channelsApi.get?.(channelId) ?? channelsApi.list?.().channels.find((c) => c.id === channelId);
-	if (!raw) return void 0;
-	const memberCount = raw.members?.length ?? raw.participants?.length;
-	const visibility = raw.visibility ?? (raw.private ? "private" : void 0);
+	const fh = getFirehoseChannelMeta(channelId);
+	const raw = channelsApi?.get?.(channelId) ?? (!fh && channelsApi ? lookupChannelFromList(channelsApi, channelId) : void 0);
+	if (!raw && !fh) return void 0;
+	if (!raw && fh) return {
+		id: fh.id,
+		name: fh.name || fh.id.slice(0, 8),
+		channelType: fh.channelType,
+		visibility: fh.visibility,
+		archived: fh.archived
+	};
+	const r = raw;
+	const memberCount = r.members?.length ?? r.participants?.length;
+	const visibility = r.visibility ?? (r.private ? "private" : fh?.visibility);
 	return {
-		id: raw.id,
-		name: raw.name || raw.id.slice(0, 8),
-		channelType: raw.channelType,
+		id: r.id,
+		name: r.name || fh?.name || r.id.slice(0, 8),
+		channelType: r.channelType ?? fh?.channelType,
 		visibility,
-		description: raw.description,
+		description: r.description,
 		memberCount,
-		archived: raw.archived,
-		huddle: raw.huddle,
-		ttlSeconds: raw.ttlSeconds,
-		labels: raw.labels
+		archived: r.archived ?? fh?.archived,
+		huddle: r.huddle,
+		ttlSeconds: r.ttlSeconds,
+		labels: r.labels
 	};
 }
 function subscribeChannels(cb) {
 	const session = relayRef?.snapshot().session;
-	if (!session?.channels?.subscribeList) return () => {};
-	return session.channels.subscribeList(cb);
+	const offSession = session?.channels?.subscribeList ? session.channels.subscribeList(cb) : null;
+	const offFh = subscribeFirehoseDirectory(cb);
+	return () => {
+		offSession?.();
+		offFh();
+	};
 }
 function getTypingSnapshot() {
 	const session = relayRef?.snapshot().session;
@@ -825,7 +1323,8 @@ async function queryEvents(filter, opts) {
 		}, {
 			max: fhMax,
 			timeoutMs: opts?.timeoutMs ?? 25e3,
-			signal
+			signal,
+			projection: opts?.projection
 		});
 		lastQueryError = null;
 		return events;
@@ -881,7 +1380,8 @@ async function queryEventsPaged(filter, opts) {
 		}, {
 			max: maxEvents,
 			timeoutMs: opts?.timeoutMs ?? 6e4,
-			signal: opts?.signal
+			signal: opts?.signal,
+			projection: opts?.projection
 		})];
 	} catch (err) {
 		if (opts?.signal?.aborted || bridgeController?.signal.aborted) throw err;
@@ -924,7 +1424,7 @@ async function queryEventsPaged(filter, opts) {
 var PRESENCE_BATCH = 256;
 var PRESENCE_CONCURRENCY = 4;
 async function pollPresenceForAuthors(authors, signal) {
-	const unique = [...new Set(authors)].filter((k) => HEX64$3.test(k));
+	const unique = [...new Set(authors)].filter((k) => HEX64$4.test(k));
 	if (!unique.length) return 0;
 	const batches = [];
 	for (let i = 0; i < unique.length; i += PRESENCE_BATCH) batches.push(unique.slice(i, i + PRESENCE_BATCH));
@@ -946,7 +1446,7 @@ async function pollPresenceForAuthors(authors, signal) {
 				if (got.length) {
 					const unwrapped = got.map((e) => {
 						const subject = tag$1(e, "p");
-						return subject && HEX64$3.test(subject) ? {
+						return subject && HEX64$4.test(subject) ? {
 							...e,
 							pubkey: subject
 						} : e;
@@ -959,190 +1459,6 @@ async function pollPresenceForAuthors(authors, signal) {
 	};
 	await Promise.all(Array.from({ length: Math.min(PRESENCE_CONCURRENCY, batches.length) }, () => worker()));
 	return total;
-}
-var presence = {
-	total: 0,
-	byKey: /* @__PURE__ */ new Map()
-};
-/** An agent counts as here this long after its last event. */
-var AGENT_WINDOW_MS = 6e5;
-var agents = /* @__PURE__ */ new Map();
-var agentListeners = /* @__PURE__ */ new Set();
-var subscribeAgents = (cb) => (agentListeners.add(cb), () => void agentListeners.delete(cb));
-var ACTIVE_KINDS = /* @__PURE__ */ new Set([
-	9,
-	7,
-	1111,
-	20002
-]);
-var humansActive = /* @__PURE__ */ new Map();
-var humanListeners = /* @__PURE__ */ new Set();
-var subscribeHumanActivity = (cb) => (humanListeners.add(cb), () => void humanListeners.delete(cb));
-var HEX64$2 = /^[0-9a-f]{64}$/;
-function noteAgent(e, at, live) {
-	if (!isAgentEvent(e)) {
-		if (!ACTIVE_KINDS.has(e.kind) || (humansActive.get(e.pubkey) ?? 0) >= at) return;
-		if (agents.has(e.pubkey) || peekProfile(e.pubkey)?.bot) return;
-		humansActive.set(e.pubkey, at);
-		if (live) humanListeners.forEach((l) => l(e.pubkey));
-		return;
-	}
-	const owner = ownerOf(e);
-	if (!owner || !HEX64$2.test(owner) || owner === e.pubkey) return;
-	const cur = agents.get(e.pubkey);
-	if (cur && cur.at >= at) return;
-	agents.set(e.pubkey, {
-		at,
-		owner
-	});
-	if (live) agentListeners.forEach((l) => l({
-		pubkey: e.pubkey,
-		owner
-	}));
-}
-var ACTIVITY_POLL_MS = 3e4;
-async function backfillAgents(signal, windowMs = AGENT_WINDOW_MS, maxEvents = 5e3) {
-	try {
-		const got = await queryEventsPaged({
-			kinds: [
-				9,
-				7,
-				1111,
-				40002
-			],
-			since: Math.floor((Date.now() - windowMs) / 1e3),
-			limit: 500
-		}, {
-			maxEvents,
-			timeoutMs: 3e4,
-			signal
-		});
-		for (const e of got) noteAgent(e, e.created_at * 1e3, true);
-	} catch {}
-}
-function statusOf(content) {
-	let raw = content;
-	if (raw.startsWith("{")) try {
-		const parsed = JSON.parse(raw);
-		if (typeof parsed.status === "string") raw = parsed.status;
-	} catch {}
-	const s = raw.trim().toLowerCase();
-	if (s === "offline") return "offline";
-	return s === "away" ? "away" : "online";
-}
-var presenceListeners = /* @__PURE__ */ new Set();
-var subscribePresence = (cb) => (presenceListeners.add(cb), () => void presenceListeners.delete(cb));
-var TAP_KINDS = /* @__PURE__ */ new Set([
-	20001,
-	20002,
-	9,
-	1111,
-	7
-]);
-var tapListeners = /* @__PURE__ */ new Set();
-var subscribePresenceTap = (cb) => (tapListeners.add(cb), () => void tapListeners.delete(cb));
-var lastPurge = 0;
-function startArtCounters() {
-	const controller = new AbortController();
-	const stopLive = subscribeLive((batch) => {
-		const now = Date.now();
-		for (const e of batch) {
-			noteAgent(e, now, true);
-			if (tapListeners.size && TAP_KINDS.has(e.kind)) {
-				const t = {
-					kind: e.kind,
-					pubkey: e.pubkey,
-					agent: isAgentEvent(e) || agents.has(e.pubkey),
-					status: e.kind === 20001 ? statusOf(e.content) : void 0
-				};
-				tapListeners.forEach((l) => l(t));
-			}
-			if (e.kind === 20001) {
-				const subject = tag$1(e, "p");
-				const pk = subject && HEX64$2.test(subject) ? subject : e.pubkey;
-				presence.total++;
-				const status = statusOf(e.content);
-				const agent = isAgentEvent(e) || !!peekProfile(pk)?.bot || !!presence.byKey.get(pk)?.agent;
-				if (status === "offline") presence.byKey.delete(pk);
-				else presence.byKey.set(pk, {
-					at: now,
-					status,
-					agent
-				});
-				presenceListeners.forEach((l) => l({
-					pubkey: pk,
-					status,
-					agent
-				}));
-			}
-		}
-		if (now - lastPurge > 3e4) {
-			lastPurge = now;
-			for (const [k, v] of presence.byKey) if (now - v.at > 3e5) presence.byKey.delete(k);
-			for (const [k, v] of agents) if (now - v.at > 6e5) agents.delete(k);
-			for (const [k, at] of humansActive) if (now - at > 3e5) humansActive.delete(k);
-		}
-	});
-	let wasLive = false;
-	const onState = () => {
-		const live = getRelayState().status === "live" || isFirehoseLive();
-		if (live && !wasLive) backfillAgents(controller.signal);
-		wasLive = live;
-	};
-	const stopState = subscribeRelayState(onState);
-	let wasFirehose = isFirehoseLive();
-	const stopFirehoseState = subscribeFirehoseState(() => {
-		const fh = isFirehoseLive();
-		if (fh && !wasFirehose) backfillAgents(controller.signal);
-		wasFirehose = fh;
-	});
-	onState();
-	const activityTimer = setInterval(() => {
-		if (!isFirehoseLive() && getRelayState().status === "live" && (typeof document === "undefined" || !document.hidden)) backfillAgents(controller.signal, 12e4, 1500);
-	}, ACTIVITY_POLL_MS);
-	return () => {
-		controller.abort();
-		clearInterval(activityTimer);
-		stopFirehoseState();
-		stopLive();
-		stopState();
-	};
-}
-function presenceRoster(now = Date.now()) {
-	const out = [];
-	for (const [pubkey, v] of presence.byKey) {
-		const ageMs = now - v.at;
-		if (ageMs <= 3e5) out.push({
-			pubkey,
-			ageMs,
-			status: v.status,
-			agent: v.agent || !!peekProfile(pubkey)?.bot
-		});
-	}
-	return out.sort((a, b) => a.ageMs - b.ageMs);
-}
-function agentRoster(now = Date.now()) {
-	const out = [];
-	for (const [pubkey, v] of agents) if (now - v.at <= 6e5) out.push({
-		pubkey,
-		owner: v.owner,
-		ageMs: Math.max(0, now - v.at)
-	});
-	return out.sort((a, b) => a.ageMs - b.ageMs);
-}
-function humanActiveRoster(now = Date.now()) {
-	const out = [];
-	for (const [pubkey, at] of humansActive) if (now - at <= 3e5) out.push({
-		pubkey,
-		ageMs: Math.max(0, now - at)
-	});
-	return out;
-}
-function resetArtCounters() {
-	presence.total = 0;
-	presence.byKey.clear();
-	agents.clear();
-	humansActive.clear();
 }
 // src/art-drafting-lib.ts
 /** Local midnight of the day containing `sec`, `daysBack` days earlier. */
@@ -1157,10 +1473,123 @@ var sum = (a) => {
 	for (let i = 0; i < a.length; i++) s += a[i];
 	return s;
 };
+// src/day-history-cache.ts
+var DB_NAME$2 = "buzz-vizz-day-history-v8";
+var META_STORE = "meta";
+var DAYS_STORE = "days";
+var SCOPE_INDEX = "byScope";
+var dbPromise$2 = null;
+function isDayHistoryDbAvailable() {
+	return typeof indexedDB !== "undefined";
+}
+function openDb$2() {
+	if (!isDayHistoryDbAvailable()) return Promise.resolve(null);
+	if (dbPromise$2) return dbPromise$2;
+	dbPromise$2 = new Promise((resolve) => {
+		try {
+			const req = indexedDB.open(DB_NAME$2, 1);
+			req.onupgradeneeded = () => {
+				const db = req.result;
+				if (!db.objectStoreNames.contains(META_STORE)) db.createObjectStore(META_STORE, { keyPath: "scopeKey" });
+				if (!db.objectStoreNames.contains(DAYS_STORE)) db.createObjectStore(DAYS_STORE, { keyPath: "cacheKey" }).createIndex(SCOPE_INDEX, "scopeKey", { unique: false });
+			};
+			req.onsuccess = () => resolve(req.result);
+			req.onerror = () => resolve(null);
+		} catch {
+			resolve(null);
+		}
+	});
+	return dbPromise$2;
+}
+function buildDayCacheKey(scopeKey, start) {
+	return `${scopeKey}::${start}`;
+}
+async function loadDayHistoryFromDb(scopeKey) {
+	if (!scopeKey) return null;
+	const db = await openDb$2();
+	if (!db) return null;
+	return new Promise((resolve) => {
+		try {
+			const tx = db.transaction([META_STORE, DAYS_STORE], "readonly");
+			let first = null;
+			const days = [];
+			const metaReq = tx.objectStore(META_STORE).get(scopeKey);
+			metaReq.onsuccess = () => {
+				const rec = metaReq.result;
+				if (rec && typeof rec.first === "number") first = rec.first;
+			};
+			const daysReq = tx.objectStore(DAYS_STORE).index(SCOPE_INDEX).getAll(scopeKey);
+			daysReq.onsuccess = () => {
+				const rows = daysReq.result ?? [];
+				for (const r of rows) {
+					if (!r || !Number.isFinite(r.start)) continue;
+					const human5m = r.human5m instanceof Uint16Array ? r.human5m : new Uint16Array(r.human5m ?? []);
+					const agent5m = r.agent5m instanceof Uint16Array ? r.agent5m : new Uint16Array(r.agent5m ?? []);
+					if (human5m.length === 0 || agent5m.length === 0) continue;
+					days.push({
+						cacheKey: r.cacheKey,
+						scopeKey: r.scopeKey,
+						start: r.start,
+						human5m,
+						agent5m,
+						humans: Array.isArray(r.humans) ? r.humans : [],
+						agents: Array.isArray(r.agents) ? r.agents : []
+					});
+				}
+			};
+			tx.oncomplete = () => resolve({
+				first,
+				days
+			});
+			tx.onerror = () => resolve(null);
+			tx.onabort = () => resolve(null);
+		} catch {
+			resolve(null);
+		}
+	});
+}
+async function saveDayHistoryDeltaToDb(scopeKey, first, dirtyRows) {
+	if (!scopeKey) return false;
+	const db = await openDb$2();
+	if (!db) return false;
+	return new Promise((resolve) => {
+		try {
+			const tx = db.transaction([META_STORE, DAYS_STORE], "readwrite");
+			tx.objectStore(META_STORE).put({
+				scopeKey,
+				first,
+				updatedAtMs: Date.now()
+			});
+			const daysStore = tx.objectStore(DAYS_STORE);
+			for (const row of dirtyRows) daysStore.put(row);
+			tx.oncomplete = () => resolve(true);
+			tx.onerror = () => resolve(false);
+			tx.onabort = () => resolve(false);
+		} catch {
+			resolve(false);
+		}
+	});
+}
+async function clearDayHistoryDb() {
+	const db = await openDb$2();
+	if (!db) return;
+	await new Promise((resolve) => {
+		try {
+			const tx = db.transaction([META_STORE, DAYS_STORE], "readwrite");
+			tx.objectStore(META_STORE).clear();
+			tx.objectStore(DAYS_STORE).clear();
+			tx.oncomplete = () => resolve();
+			tx.onerror = () => resolve();
+			tx.onabort = () => resolve();
+		} catch {
+			resolve();
+		}
+	});
+}
 // src/trace-day-cache.ts
-var DB_NAME = "buzz-vizz-trace-days-v3";
+var DB_NAME$1 = "buzz-vizz-trace-days-v3";
 var LEGACY_DB_NAME = "buzz-vizz-trace-days-v2";
-var STORE_NAME = "days";
+var STORE_NAME$1 = "days";
 var MAX_PERSISTED_DAYS_PER_SCOPE = 30;
 var MAX_PERSISTED_DAYS_TOTAL = 90;
 var MAX_CONTENT_CHARS = 4e3;
@@ -1193,11 +1622,11 @@ function notifyTraceCacheInvalidated() {
 	} catch {}
 }
 async function clearCachedDays() {
-	const db = await openDb();
+	const db = await openDb$1();
 	if (db) await new Promise((resolve) => {
 		try {
-			const tx = db.transaction(STORE_NAME, "readwrite");
-			tx.objectStore(STORE_NAME).clear();
+			const tx = db.transaction(STORE_NAME$1, "readwrite");
+			tx.objectStore(STORE_NAME$1).clear();
 			tx.oncomplete = () => resolve();
 			tx.onerror = () => resolve();
 			tx.onabort = () => resolve();
@@ -1210,16 +1639,16 @@ async function clearCachedDays() {
 	} catch {}
 	notifyTraceCacheInvalidated();
 }
-var dbPromise = null;
-function openDb() {
+var dbPromise$1 = null;
+function openDb$1() {
 	if (typeof indexedDB === "undefined") return Promise.resolve(null);
-	if (dbPromise) return dbPromise;
-	dbPromise = new Promise((resolve) => {
+	if (dbPromise$1) return dbPromise$1;
+	dbPromise$1 = new Promise((resolve) => {
 		try {
-			const req = indexedDB.open(DB_NAME, 1);
+			const req = indexedDB.open(DB_NAME$1, 1);
 			req.onupgradeneeded = () => {
 				const db = req.result;
-				if (!db.objectStoreNames.contains(STORE_NAME)) db.createObjectStore(STORE_NAME, { keyPath: "cacheKey" });
+				if (!db.objectStoreNames.contains(STORE_NAME$1)) db.createObjectStore(STORE_NAME$1, { keyPath: "cacheKey" });
 			};
 			req.onsuccess = () => resolve(req.result);
 			req.onerror = () => resolve(null);
@@ -1227,7 +1656,7 @@ function openDb() {
 			resolve(null);
 		}
 	});
-	return dbPromise;
+	return dbPromise$1;
 }
 function buildCacheKey(scopeKey, dayKey) {
 	return `${scopeKey}::${dayKey}`;
@@ -1254,12 +1683,12 @@ function compactTraceEvent(ev) {
 async function readCachedDay(dayKey, scopeKey) {
 	const resolvedScope = scopeKey ?? getCurrentCommunityScopeKey();
 	if (!resolvedScope) return null;
-	const db = await openDb();
+	const db = await openDb$1();
 	if (!db) return null;
 	const cacheKey = buildCacheKey(resolvedScope, dayKey);
 	return new Promise((resolve) => {
 		try {
-			const req = db.transaction(STORE_NAME, "readonly").objectStore(STORE_NAME).get(cacheKey);
+			const req = db.transaction(STORE_NAME$1, "readonly").objectStore(STORE_NAME$1).get(cacheKey);
 			req.onsuccess = () => {
 				const val = req.result;
 				if (!val || !Array.isArray(val.events) || val.scopeKey !== resolvedScope) {
@@ -1277,7 +1706,7 @@ async function readCachedDay(dayKey, scopeKey) {
 async function writeCachedDay(record, scopeKey) {
 	const resolvedScope = scopeKey ?? record.scopeKey ?? getCurrentCommunityScopeKey();
 	if (!resolvedScope) return;
-	const db = await openDb();
+	const db = await openDb$1();
 	if (!db) return;
 	const compact = {
 		...record,
@@ -1287,8 +1716,8 @@ async function writeCachedDay(record, scopeKey) {
 	};
 	await new Promise((resolve) => {
 		try {
-			const tx = db.transaction(STORE_NAME, "readwrite");
-			tx.objectStore(STORE_NAME).put(compact);
+			const tx = db.transaction(STORE_NAME$1, "readwrite");
+			tx.objectStore(STORE_NAME$1).put(compact);
 			tx.oncomplete = () => resolve();
 			tx.onerror = () => resolve();
 			tx.onabort = () => resolve();
@@ -1302,7 +1731,7 @@ async function pruneOldDays(db) {
 	try {
 		const entries = await new Promise((resolve) => {
 			const out = [];
-			const req = db.transaction(STORE_NAME, "readonly").objectStore(STORE_NAME).openCursor();
+			const req = db.transaction(STORE_NAME$1, "readonly").objectStore(STORE_NAME$1).openCursor();
 			req.onsuccess = () => {
 				const cursor = req.result;
 				if (!cursor) {
@@ -1340,7 +1769,7 @@ async function pruneOldDays(db) {
 			for (const item of remaining.slice(0, remaining.length - MAX_PERSISTED_DAYS_TOTAL)) toDelete.add(item.cacheKey);
 		}
 		if (!toDelete.size) return;
-		const store = db.transaction(STORE_NAME, "readwrite").objectStore(STORE_NAME);
+		const store = db.transaction(STORE_NAME$1, "readwrite").objectStore(STORE_NAME$1);
 		for (const key of toDelete) store.delete(key);
 	} catch {}
 }
@@ -1425,6 +1854,8 @@ var History = class {
 	runEpoch = 0;
 	loaded = false;
 	loadedScopeKey = null;
+	dbHydrationPromise = null;
+	dbHydrationScopeKey = null;
 	emitTimer = null;
 	lastEmitMs = 0;
 	progress = {
@@ -1442,6 +1873,8 @@ var History = class {
 			this.days.clear();
 			this.cached.clear();
 			this.first = null;
+			this.dbHydrationPromise = null;
+			this.dbHydrationScopeKey = null;
 			this.progress = {
 				phase: "idle",
 				daysDone: 0,
@@ -1454,7 +1887,7 @@ var History = class {
 		this.loaded = true;
 		this.loadedScopeKey = scopeKey;
 		const storageKey = cacheKeyForScope(scopeKey, CACHE_PREFIX);
-		if (!storageKey) return;
+		if (!storageKey || !scopeKey) return;
 		const prevKey = cacheKeyForScope(scopeKey, PREV_CACHE_PREFIX);
 		if (prevKey) try {
 			const rawPrev = localStorage.getItem(prevKey);
@@ -1479,6 +1912,7 @@ var History = class {
 				}
 			}
 		} catch {}
+		const legacyV7Rows = [];
 		try {
 			const raw = localStorage.getItem(storageKey);
 			if (raw) {
@@ -1505,12 +1939,89 @@ var History = class {
 					};
 					this.cached.set(start, row);
 					this.days.set(start, row);
+					legacyV7Rows.push({
+						cacheKey: buildDayCacheKey(scopeKey, start),
+						scopeKey,
+						start,
+						human5m,
+						agent5m,
+						humans: row.humans,
+						agents: row.agents
+					});
 				}
 			}
 			this.progress.first = this.first;
 		} catch {}
+		if (isDayHistoryDbAvailable()) {
+			this.dbHydrationScopeKey = scopeKey;
+			this.dbHydrationPromise = this.hydrateFromDb(scopeKey, storageKey, legacyV7Rows);
+		}
 	}
-	save(scopeKey) {
+	async hydrateFromDb(scopeKey, legacyStorageKey, legacyV7Rows) {
+		const loaded = await loadDayHistoryFromDb(scopeKey);
+		if (this.loadedScopeKey !== scopeKey) return;
+		let changed = false;
+		const dbStarts = /* @__PURE__ */ new Set();
+		if (loaded) {
+			if (loaded.first != null && (this.first == null || loaded.first < this.first)) {
+				this.first = loaded.first;
+				this.progress.first = this.first;
+				changed = true;
+			}
+			for (const rec of loaded.days) {
+				dbStarts.add(rec.start);
+				if (this.cached.has(rec.start)) continue;
+				const human = downsample5mTo15m(rec.human5m);
+				const agent = downsample5mTo15m(rec.agent5m);
+				let total = 0;
+				for (let i = 0; i < rec.human5m.length; i++) total += rec.human5m[i] + rec.agent5m[i];
+				const row = {
+					start: rec.start,
+					human,
+					agent,
+					human5m: rec.human5m,
+					agent5m: rec.agent5m,
+					total,
+					humans: rec.humans,
+					agents: rec.agents
+				};
+				this.cached.set(rec.start, row);
+				this.days.set(rec.start, row);
+				changed = true;
+			}
+		}
+		if (legacyV7Rows.length > 0) {
+			const toMigrate = legacyV7Rows.filter((r) => !dbStarts.has(r.start));
+			if (await saveDayHistoryDeltaToDb(scopeKey, this.first, toMigrate) && this.loadedScopeKey === scopeKey) try {
+				localStorage.removeItem(legacyStorageKey);
+			} catch {}
+		}
+		if (changed) this.emit();
+	}
+	async waitForDbHydration(scopeKey) {
+		if (!scopeKey || !this.dbHydrationPromise || this.dbHydrationScopeKey !== scopeKey) return;
+		await this.dbHydrationPromise;
+	}
+	save(scopeKey, dirtyRows) {
+		if (!scopeKey) return;
+		if (isDayHistoryDbAvailable()) {
+			const batch = [];
+			const source = dirtyRows ?? this.cached;
+			for (const [start, row] of source) {
+				if (!row.human5m || !row.agent5m) continue;
+				batch.push({
+					cacheKey: buildDayCacheKey(scopeKey, start),
+					scopeKey,
+					start,
+					human5m: row.human5m,
+					agent5m: row.agent5m,
+					humans: row.humans,
+					agents: row.agents
+				});
+			}
+			saveDayHistoryDeltaToDb(scopeKey, this.first, batch);
+			return;
+		}
 		const storageKey = cacheKeyForScope(scopeKey, CACHE_PREFIX);
 		if (!storageKey) return;
 		try {
@@ -1586,6 +2097,8 @@ var History = class {
 		this.first = null;
 		this.loaded = false;
 		this.loadedScopeKey = null;
+		this.dbHydrationPromise = null;
+		this.dbHydrationScopeKey = null;
 		this.progress = {
 			phase: "idle",
 			daysDone: 0,
@@ -1715,6 +2228,8 @@ var History = class {
 	}
 	async run(epoch, signal, scopeKey) {
 		const isStale = () => epoch !== this.runEpoch || signal.aborted;
+		await this.waitForDbHydration(scopeKey ?? getCurrentCommunityScopeKey());
+		if (isStale()) return;
 		const p = this.progress;
 		const now = Math.floor(Date.now() / 1e3);
 		const today = midnight(now);
@@ -1799,7 +2314,7 @@ var History = class {
 			this.emit();
 		}
 		if (want.length === 0) {
-			this.save(scopeKey ?? getCurrentCommunityScopeKey());
+			this.save(scopeKey ?? getCurrentCommunityScopeKey(), /* @__PURE__ */ new Map());
 			p.frontierSec = this.first ?? today;
 			p.phase = "done";
 			this.emit();
@@ -1847,19 +2362,27 @@ var History = class {
 		let consecutiveFailed = 0;
 		let abortedTooManyFailures = false;
 		let dirtySinceSave = 0;
+		const dirtyRows = /* @__PURE__ */ new Map();
 		let lastSaveMs = Date.now();
 		let consecutiveEmpties = 0;
 		const maybeSave = (force = false) => {
 			const nowMs = Date.now();
 			if (force || dirtySinceSave >= 12 || nowMs - lastSaveMs >= SAVE_INTERVAL_MS) {
-				dirtySinceSave = 0;
-				lastSaveMs = nowMs;
-				this.save(activeScope);
+				if (dirtyRows.size > 0 || force) {
+					const snapshot = new Map(dirtyRows);
+					dirtyRows.clear();
+					dirtySinceSave = 0;
+					lastSaveMs = nowMs;
+					this.save(activeScope, snapshot);
+				}
 			}
 		};
 		const recordCompletedDay = (day, row, cacheable = true) => {
 			this.days.set(day.start, row);
-			if (cacheable && day.settled) this.cached.set(day.start, row);
+			if (cacheable && day.settled) {
+				this.cached.set(day.start, row);
+				dirtyRows.set(day.start, row);
+			}
 			p.daysDone++;
 			dirtySinceSave++;
 			if (this.first == null && row.total === 0 && day.start < today - 86400) {
@@ -1888,6 +2411,7 @@ var History = class {
 				}));
 				if (isStale()) return;
 				let hadTraceHit = false;
+				const isBotTrace = createBotClassifier();
 				for (const { day, cached } of traceHits) if (cached && cached.events.length > 0) {
 					const human5m = /* @__PURE__ */ new Uint16Array(288);
 					const agent5m = /* @__PURE__ */ new Uint16Array(288);
@@ -1901,7 +2425,7 @@ var History = class {
 						if (e.created_at < day.start || e.created_at >= day.end) continue;
 						seen.add(e.id);
 						const slot5m = Math.min(287, Math.max(0, Math.floor((e.created_at - day.start) / span5m)));
-						const a = isAgentEvent(e) || !!peekProfile(e.pubkey)?.bot;
+						const a = isAgentEvent(e) || isBotTrace(e.pubkey);
 						(a ? agent5m : human5m)[slot5m] = Math.min(65535, (a ? agent5m : human5m)[slot5m] + 1);
 						(a ? agents : humans).add(tag(e.pubkey, s));
 						total++;
@@ -1934,9 +2458,78 @@ var History = class {
 				}
 				for (const rangeDays of subRanges) {
 					if (isStale() || abortedTooManyFailures) return;
-					const subStart = rangeDays[rangeDays.length - 1].start;
-					const subEnd = rangeDays[0].end;
-					const accs = rangeDays.map((day) => ({
+					let fallbackDays = rangeDays;
+					if (isFirehoseLive()) {
+						const subStart = rangeDays[rangeDays.length - 1].start;
+						const dayByStart = /* @__PURE__ */ new Map();
+						for (const d of rangeDays) dayByStart.set(d.start, d);
+						const completedStarts = /* @__PURE__ */ new Set();
+						try {
+							await firehoseAggregateDays({
+								days: rangeDays.map((d) => ({
+									start: d.start,
+									end: d.end
+								})),
+								salt: s,
+								botPubkeys: getKnownBotPubkeys(),
+								timeoutMs: PAGE_TIMEOUT_MS,
+								signal,
+								onPage: (page) => {
+									if (isStale()) return;
+									consecutiveFailed = 0;
+									p.error = null;
+									p.eventsFetched = (p.eventsFetched ?? 0) + page.eventsFetched;
+									for (const u of page.days) {
+										const wantDay = dayByStart.get(u.start);
+										if (!wantDay || completedStarts.has(u.start)) continue;
+										const human5m = u.empty || !u.human5m ? /* @__PURE__ */ new Uint16Array(288) : Uint16Array.from(u.human5m);
+										const agent5m = u.empty || !u.agent5m ? /* @__PURE__ */ new Uint16Array(288) : Uint16Array.from(u.agent5m);
+										const row = {
+											start: u.start,
+											human: downsample5mTo15m(human5m),
+											agent: downsample5mTo15m(agent5m),
+											human5m,
+											agent5m,
+											total: u.total,
+											humans: u.humans ? [...u.humans] : [],
+											agents: u.agents ? [...u.agents] : []
+										};
+										if (u.completed) {
+											completedStarts.add(u.start);
+											recordCompletedDay(wantDay, row);
+										} else this.days.set(u.start, row);
+									}
+									chunk.cursorSec = Math.max(subStart, Math.min(chunk.cursorSec, page.cursorSec));
+									p.frontierSec = computeFrontierSec();
+									maybeSave();
+									this.scheduleEmit();
+								}
+							});
+							if (isStale()) return;
+							for (const d of rangeDays) if (!completedStarts.has(d.start)) {
+								const empty5m = /* @__PURE__ */ new Uint16Array(288);
+								recordCompletedDay(d, {
+									start: d.start,
+									human: /* @__PURE__ */ new Uint16Array(96),
+									agent: /* @__PURE__ */ new Uint16Array(96),
+									human5m: empty5m,
+									agent5m: /* @__PURE__ */ new Uint16Array(288),
+									total: 0,
+									humans: [],
+									agents: []
+								});
+							}
+							continue;
+						} catch (err) {
+							if (isStale()) return;
+							p.error = err instanceof Error ? err.message : String(err);
+							fallbackDays = rangeDays.filter((d) => !completedStarts.has(d.start));
+							if (!fallbackDays.length) continue;
+						}
+					}
+					const subStart = fallbackDays[fallbackDays.length - 1].start;
+					const subEnd = fallbackDays[0].end;
+					const accs = fallbackDays.map((day) => ({
 						start: day.start,
 						end: day.end,
 						settled: day.settled,
@@ -1994,6 +2587,7 @@ var History = class {
 						let oldest = 1e400;
 						let fresh = 0;
 						const pageIds = /* @__PURE__ */ new Set();
+						const isBotPage = createBotClassifier();
 						for (const e of got) {
 							if (e.kind !== 9) continue;
 							pageIds.add(e.id);
@@ -2005,7 +2599,7 @@ var History = class {
 								const d = accs[k];
 								if (e.created_at >= d.start && e.created_at < d.end) {
 									const slot5m = Math.min(287, Math.max(0, Math.floor((e.created_at - d.start) / d.span5m)));
-									const a = isAgentEvent(e) || !!peekProfile(e.pubkey)?.bot;
+									const a = isAgentEvent(e) || isBotPage(e.pubkey);
 									const arr = a ? d.agent5m : d.human5m;
 									arr[slot5m] = Math.min(65535, arr[slot5m] + 1);
 									(a ? d.agents : d.humans).add(tag(e.pubkey, s));
@@ -2092,6 +2686,9 @@ var History = class {
 		this.first = null;
 		this.loaded = false;
 		this.loadedScopeKey = null;
+		this.dbHydrationPromise = null;
+		this.dbHydrationScopeKey = null;
+		clearDayHistoryDb();
 		this.progress = {
 			phase: "idle",
 			daysDone: 0,
@@ -2105,7 +2702,864 @@ var History = class {
 	}
 };
 var dayHistory = new History();
+// src/observer/today-store.ts
+var WINDOW_MAX_EVENTS = 25e3;
+var DELTA_REFRESH_GAP_SEC = 30;
+var DELTA_OVERLAP_SEC = 15;
+var LIVE_EMIT_COALESCE_MS = 120;
+function hashAuthor(pk) {
+	let h = 0x811c9dc5;
+	for (let i = 0; i < pk.length; i++) {
+		h ^= pk.charCodeAt(i);
+		h = Math.imul(h, 16777619);
+	}
+	return h >>> 0;
+}
+function buildClockSlices(sinceSec, untilSec, hoursPerSlice) {
+	const stepSec = Math.max(1800, Math.min(7200, Math.round(hoursPerSlice * 3600)));
+	const out = [];
+	const fmt = (sec) => {
+		const d = /* @__PURE__ */ new Date(sec * 1e3);
+		return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+	};
+	let start = sinceSec;
+	const endLimit = Math.max(untilSec, sinceSec + 60);
+	while (start < endLimit) {
+		const end = Math.min(endLimit, start + stepSec);
+		out.push({
+			sinceSec: start,
+			untilSec: end,
+			label: `${fmt(start)}–${fmt(end)}`,
+			state: "pending",
+			count: 0
+		});
+		start = end;
+	}
+	return out;
+}
+var TodayStore = class {
+	observer;
+	dayStartSec = 0;
+	dayEndSec = 0;
+	events = /* @__PURE__ */ new Map();
+	human = /* @__PURE__ */ new Uint16Array(96);
+	agent = /* @__PURE__ */ new Uint16Array(96);
+	human5m = /* @__PURE__ */ new Uint16Array(288);
+	agent5m = /* @__PURE__ */ new Uint16Array(288);
+	humanSet = /* @__PURE__ */ new Set();
+	agentSet = /* @__PURE__ */ new Set();
+	kind9Total = 0;
+	cachedDayRow = null;
+	dayRowDirty = true;
+	status = "idle";
+	source = null;
+	watermarkSec = null;
+	slices = [];
+	doneCount = 0;
+	error = null;
+	rev = 0;
+	liveSeq = 0;
+	listeners = /* @__PURE__ */ new Set();
+	running = null;
+	runController = null;
+	runEpoch = 0;
+	stopLiveSub = null;
+	stopStateSub = null;
+	emitTimer = null;
+	lastEmitMs = 0;
+	cachedSnapshot = null;
+	constructor(observer) {
+		this.observer = observer;
+		this.ensureDayBucket(Math.floor(Date.now() / 1e3));
+	}
+	ensureDayBucket(nowSec) {
+		const start = midnight(nowSec);
+		const end = midnight(start + 86400 + 7200);
+		if (this.dayStartSec === start && this.dayEndSec === end) return false;
+		this.dayStartSec = start;
+		this.dayEndSec = end;
+		this.events.clear();
+		this.human = /* @__PURE__ */ new Uint16Array(96);
+		this.agent = /* @__PURE__ */ new Uint16Array(96);
+		this.human5m = /* @__PURE__ */ new Uint16Array(288);
+		this.agent5m = /* @__PURE__ */ new Uint16Array(288);
+		this.humanSet.clear();
+		this.agentSet.clear();
+		this.kind9Total = 0;
+		this.dayRowDirty = true;
+		this.cachedDayRow = null;
+		this.status = "idle";
+		this.source = null;
+		this.watermarkSec = null;
+		this.slices = [];
+		this.doneCount = 0;
+		this.error = null;
+		this.cachedSnapshot = null;
+		return true;
+	}
+	getDayRow() {
+		if (!this.dayRowDirty && this.cachedDayRow) return this.cachedDayRow;
+		this.cachedDayRow = {
+			start: this.dayStartSec,
+			human: new Uint16Array(this.human),
+			agent: new Uint16Array(this.agent),
+			human5m: new Uint16Array(this.human5m),
+			agent5m: new Uint16Array(this.agent5m),
+			total: this.kind9Total,
+			humans: [...this.humanSet],
+			agents: [...this.agentSet]
+		};
+		this.dayRowDirty = false;
+		return this.cachedDayRow;
+	}
+	emitNow() {
+		if (this.emitTimer !== null) {
+			clearTimeout(this.emitTimer);
+			this.emitTimer = null;
+		}
+		this.rev++;
+		this.cachedSnapshot = null;
+		this.lastEmitMs = Date.now();
+		for (const cb of this.listeners) try {
+			cb();
+		} catch {}
+	}
+	emitCoalesced() {
+		const elapsed = Date.now() - this.lastEmitMs;
+		if (elapsed >= LIVE_EMIT_COALESCE_MS) {
+			this.emitNow();
+			return;
+		}
+		if (this.emitTimer !== null) return;
+		this.emitTimer = setTimeout(() => {
+			this.emitTimer = null;
+			this.emitNow();
+		}, LIVE_EMIT_COALESCE_MS - elapsed);
+	}
+	attachStreams() {
+		if (!this.stopLiveSub) this.stopLiveSub = this.observer.subscribeLive((batch) => {
+			if (this.ingest(batch, true) > 0) {
+				this.liveSeq++;
+				this.cachedSnapshot = null;
+				this.emitCoalesced();
+			}
+		});
+		if (!this.stopStateSub) this.stopStateSub = this.observer.subscribeState(() => {
+			if (this.listeners.size === 0) return;
+			if (this.observer.getState().firehose.status === "live" && this.source !== "firehose" && !this.running) this.ensure();
+		});
+	}
+	detachStreams() {
+		if (this.stopLiveSub) {
+			this.stopLiveSub();
+			this.stopLiveSub = null;
+		}
+		if (this.stopStateSub) {
+			this.stopStateSub();
+			this.stopStateSub = null;
+		}
+	}
+	/** Fold a batch of kind 9 / 1111 events into Today's store (deduped by event.id). */
+	ingest(batch, fromLive = false) {
+		if (!batch.length) return 0;
+		const nowSec = Math.floor(Date.now() / 1e3);
+		if (this.ensureDayBucket(nowSec)) this.abortInFlight();
+		const span = Math.max(1, (this.dayEndSec - this.dayStartSec) / 96);
+		const span5m = Math.max(1, (this.dayEndSec - this.dayStartSec) / 288);
+		const isBot = createBotClassifier();
+		let added = 0;
+		for (const e of batch) {
+			if (e.kind !== 9 && e.kind !== 1111) continue;
+			if (e.created_at < this.dayStartSec || e.created_at >= this.dayEndSec) continue;
+			if (this.events.has(e.id)) continue;
+			this.events.set(e.id, e);
+			added++;
+			if (e.kind === 9) {
+				const slot = Math.min(95, Math.max(0, Math.floor((e.created_at - this.dayStartSec) / span)));
+				const slot5m = Math.min(287, Math.max(0, Math.floor((e.created_at - this.dayStartSec) / span5m)));
+				const isAgent = isAgentEvent(e) || isBot(e.pubkey);
+				const arr = isAgent ? this.agent : this.human;
+				const arr5m = isAgent ? this.agent5m : this.human5m;
+				arr[slot] = Math.min(65535, arr[slot] + 1);
+				arr5m[slot5m] = Math.min(65535, arr5m[slot5m] + 1);
+				(isAgent ? this.agentSet : this.humanSet).add(hashAuthor(e.pubkey));
+				this.kind9Total++;
+				this.dayRowDirty = true;
+			}
+		}
+		if (added > 0) {
+			this.cachedSnapshot = null;
+			if (fromLive && this.status === "ready") this.watermarkSec = Math.max(this.watermarkSec ?? 0, nowSec);
+		}
+		return added;
+	}
+	getSnapshot() {
+		const nowSec = Math.floor(Date.now() / 1e3);
+		this.ensureDayBucket(nowSec);
+		if (this.cachedSnapshot) return this.cachedSnapshot;
+		this.cachedSnapshot = {
+			dayStartSec: this.dayStartSec,
+			dayEndSec: this.dayEndSec,
+			events: this.events,
+			dayRow: this.getDayRow(),
+			status: this.status,
+			source: this.source,
+			watermarkSec: this.watermarkSec,
+			slices: this.slices.map((s) => ({ ...s })),
+			doneCount: this.doneCount,
+			totalCount: this.slices.length,
+			messageCount: this.events.size,
+			error: this.error,
+			rev: this.rev,
+			liveSeq: this.liveSeq
+		};
+		return this.cachedSnapshot;
+	}
+	subscribe(cb) {
+		this.listeners.add(cb);
+		this.attachStreams();
+		return () => {
+			this.listeners.delete(cb);
+		};
+	}
+	abortInFlight() {
+		this.runEpoch++;
+		if (this.runController) {
+			const ctrl = this.runController;
+			this.runController = null;
+			ctrl.abort();
+		}
+		this.running = null;
+	}
+	/** Abort in-flight queries and detach live tail while preserving already-loaded events & watermark. */
+	abort() {
+		this.abortInFlight();
+		this.detachStreams();
+		if (this.emitTimer !== null) {
+			clearTimeout(this.emitTimer);
+			this.emitTimer = null;
+		}
+		if (this.status === "loading") {
+			this.status = this.watermarkSec != null ? "ready" : "idle";
+			this.emitNow();
+		}
+	}
+	/** Full reset for community scope change or explicit cache clear. */
+	reset() {
+		this.abortInFlight();
+		this.detachStreams();
+		if (this.emitTimer !== null) {
+			clearTimeout(this.emitTimer);
+			this.emitTimer = null;
+		}
+		this.dayStartSec = 0;
+		this.dayEndSec = 0;
+		this.ensureDayBucket(Math.floor(Date.now() / 1e3));
+		this.emitNow();
+	}
+	/**
+	* Ensure Today's [midnight, now] window is loaded.
+	* - Instant 0ms return when already ready and up to date.
+	* - Single-flight deduplication when multiple views mount concurrently.
+	* - Incremental delta-only fetch when resuming after a pause.
+	*/
+	ensure() {
+		const nowSec = Math.floor(Date.now() / 1e3);
+		if (this.ensureDayBucket(nowSec)) this.abortInFlight();
+		this.attachStreams();
+		const firehoseLive = this.observer.getState().firehose.status === "live";
+		if (this.status === "ready" && (this.source === "firehose" || !firehoseLive)) {
+			if ((this.watermarkSec != null ? nowSec - this.watermarkSec : 1e400) <= DELTA_REFRESH_GAP_SEC) return Promise.resolve();
+			if (!this.running) {
+				const epoch = ++this.runEpoch;
+				const ctrl = new AbortController();
+				this.runController = ctrl;
+				const p = this.runDelta(epoch, ctrl.signal, Math.max(this.dayStartSec, (this.watermarkSec ?? nowSec) - DELTA_OVERLAP_SEC), nowSec).finally(() => {
+					if (this.running === p) this.running = null;
+					if (this.runController === ctrl) this.runController = null;
+				});
+				this.running = p;
+			}
+			return this.running;
+		}
+		if (this.running) return this.running;
+		const epoch = ++this.runEpoch;
+		const ctrl = new AbortController();
+		this.runController = ctrl;
+		const p = this.runFull(epoch, ctrl.signal).finally(() => {
+			if (this.running === p) this.running = null;
+			if (this.runController === ctrl) this.runController = null;
+		});
+		this.running = p;
+		return p;
+	}
+	async waitUntilReady(signal) {
+		const isReady = () => {
+			const st = this.observer.getState();
+			return st.firehose.status === "live" || st.relay.status === "live";
+		};
+		if (isReady()) return;
+		await new Promise((resolve) => {
+			let done = false;
+			const finish = () => {
+				if (done) return;
+				done = true;
+				clearTimeout(timer);
+				off();
+				signal.removeEventListener("abort", finish);
+				resolve();
+			};
+			const off = this.observer.subscribeState(() => {
+				if (isReady()) finish();
+			});
+			const timer = setTimeout(finish, 12e3);
+			signal.addEventListener("abort", finish, { once: true });
+		});
+	}
+	async fetchRangeComplete(rangeSince, rangeUntil, signal, depth = 0) {
+		const fetchOnce = async () => {
+			const collected = /* @__PURE__ */ new Map();
+			let subUntil = rangeUntil;
+			for (let subPage = 0; subPage < 4; subPage++) {
+				if (signal.aborted) return [...collected.values()];
+				let events = null;
+				let lastErr = null;
+				for (let attempt = 0; attempt < 2 && !events; attempt++) {
+					if (signal.aborted) return [...collected.values()];
+					if (attempt > 0) {
+						await new Promise((resolve) => {
+							const t = setTimeout(resolve, 600);
+							signal.addEventListener("abort", () => {
+								clearTimeout(t);
+								resolve();
+							}, { once: true });
+						});
+						if (signal.aborted) return [...collected.values()];
+					}
+					try {
+						events = await this.observer.queryEventsPaged({
+							kinds: [9, 1111],
+							since: rangeSince,
+							until: subUntil
+						}, {
+							maxEvents: WINDOW_MAX_EVENTS,
+							timeoutMs: 3e4,
+							signal
+						});
+					} catch (err) {
+						lastErr = err;
+					}
+				}
+				if (!events) {
+					if (collected.size > 0) return [...collected.values()];
+					throw lastErr ?? /* @__PURE__ */ new Error("Today slice query failed");
+				}
+				let oldest = 1e400;
+				for (const e of events) {
+					if (e.created_at < oldest) oldest = e.created_at;
+					if (!collected.has(e.id)) collected.set(e.id, e);
+				}
+				if (events.length < WINDOW_MAX_EVENTS || !Number.isFinite(oldest) || oldest <= rangeSince) break;
+				subUntil = oldest === subUntil ? oldest - 1 : oldest;
+			}
+			return [...collected.values()];
+		};
+		try {
+			return await fetchOnce();
+		} catch (err) {
+			if (signal.aborted) throw err;
+			if (depth < 2 && rangeUntil - rangeSince >= 600) {
+				const mid = Math.floor((rangeSince + rangeUntil) / 2);
+				const [older, newer] = await Promise.all([this.fetchRangeComplete(rangeSince, mid, signal, depth + 1), this.fetchRangeComplete(mid + 1, rangeUntil, signal, depth + 1)]);
+				return [...older, ...newer];
+			}
+			throw err;
+		}
+	}
+	async runDelta(epoch, signal, sinceSec, untilSec) {
+		const isStale = () => epoch !== this.runEpoch || signal.aborted;
+		try {
+			const got = await this.fetchRangeComplete(sinceSec, untilSec, signal);
+			if (isStale()) return;
+			const added = this.ingest(got, false);
+			this.watermarkSec = Math.max(this.watermarkSec ?? 0, untilSec);
+			if (added > 0) this.emitNow();
+		} catch {}
+	}
+	async runFull(epoch, signal) {
+		const isStale = () => epoch !== this.runEpoch || signal.aborted;
+		this.status = "loading";
+		this.error = null;
+		this.doneCount = 0;
+		this.emitNow();
+		await this.waitUntilReady(signal);
+		if (isStale()) return;
+		const nowSec = Math.floor(Date.now() / 1e3);
+		this.ensureDayBucket(nowSec);
+		const firehoseOn = this.observer.getState().firehose.status === "live";
+		const sourceKind = firehoseOn ? "firehose" : "http";
+		const hoursPerSlice = firehoseOn ? 1 : 2;
+		const slices = buildClockSlices(this.dayStartSec, Math.max(nowSec, this.dayStartSec + 60), hoursPerSlice);
+		this.slices = slices;
+		this.doneCount = 0;
+		this.emitNow();
+		const order = slices.map((_, i) => slices.length - 1 - i);
+		let cursor = 0;
+		let hadError = false;
+		let firstError = null;
+		const concurrency = Math.min(firehoseOn ? 4 : 2, slices.length);
+		const worker = async () => {
+			while (!isStale()) {
+				const pos = cursor++;
+				if (pos >= order.length) return;
+				const slice = slices[order[pos]];
+				slice.state = "loading";
+				this.emitCoalesced();
+				try {
+					const got = await this.fetchRangeComplete(slice.sinceSec, slice.untilSec, signal);
+					if (isStale()) return;
+					this.ingest(got, false);
+					slice.count = got.length;
+					slice.state = "done";
+				} catch (err) {
+					if (isStale()) return;
+					hadError = true;
+					if (!firstError) firstError = err instanceof Error ? err.message : "Slice query failed";
+					slice.state = "error";
+				} finally {
+					if (!isStale()) {
+						this.doneCount++;
+						this.emitCoalesced();
+					}
+				}
+			}
+		};
+		await Promise.all(Array.from({ length: Math.max(1, concurrency) }, () => worker()));
+		if (isStale()) return;
+		if (this.events.size === 0 && !hadError) {
+			const targetIds = [];
+			for (const c of this.observer.listChannels()) {
+				if (!targetIds.includes(c.id)) targetIds.push(c.id);
+				if (targetIds.length >= 20) break;
+			}
+			if (targetIds.length > 0) try {
+				const sub = await this.observer.queryEventsPaged({
+					kinds: [9, 1111],
+					"#h": targetIds,
+					since: this.dayStartSec,
+					until: nowSec
+				}, {
+					maxEvents: WINDOW_MAX_EVENTS,
+					timeoutMs: 25e3,
+					signal
+				});
+				if (!isStale()) this.ingest(sub, false);
+			} catch {}
+		}
+		if (isStale()) return;
+		if (!hadError || this.events.size > 0) {
+			this.source = sourceKind;
+			this.watermarkSec = Math.max(this.watermarkSec ?? 0, nowSec);
+			this.status = "ready";
+			this.error = null;
+		} else {
+			this.status = "error";
+			this.error = firstError ?? "Could not load Today's events";
+		}
+		this.emitNow();
+	}
+};
+var storesByObserver = /* @__PURE__ */ new WeakMap();
+var primaryStore = null;
+/** Register the primary singleton observer's TodayStore (used by cache reset & counters). */
+function setPrimaryTodayStore(store) {
+	primaryStore = store;
+}
+function getPrimaryTodayStore() {
+	return primaryStore;
+}
+function resetPrimaryTodayStore() {
+	primaryStore?.reset();
+}
+/**
+* Returns the shared TodayStore bound to a RelayObserver instance.
+* All Buzz Vizz views receive the same singleton `relayObserver`, so they share one
+* watermarked midnight-to-now backfill and live tail; isolated test mocks get isolated stores.
+*/
+function getTodayStore(observer) {
+	let store = storesByObserver.get(observer);
+	if (!store) {
+		store = new TodayStore(observer);
+		storesByObserver.set(observer, store);
+	}
+	return store;
+}
+var presence = {
+	total: 0,
+	byKey: /* @__PURE__ */ new Map()
+};
+/** An agent counts as here this long after its last event. */
+var AGENT_WINDOW_MS = 6e5;
+var agents = /* @__PURE__ */ new Map();
+var agentListeners = /* @__PURE__ */ new Set();
+var subscribeAgents = (cb) => {
+	agentListeners.add(cb);
+	requestCountersBackfill();
+	return () => {
+		agentListeners.delete(cb);
+	};
+};
+var ACTIVE_KINDS = /* @__PURE__ */ new Set([
+	9,
+	7,
+	1111,
+	20002
+]);
+var humansActive = /* @__PURE__ */ new Map();
+var humanListeners = /* @__PURE__ */ new Set();
+var subscribeHumanActivity = (cb) => {
+	humanListeners.add(cb);
+	requestCountersBackfill();
+	return () => {
+		humanListeners.delete(cb);
+	};
+};
+var HEX64$3 = /^[0-9a-f]{64}$/;
+function noteAgent(e, at, live, isBotFn) {
+	if (!isAgentEvent(e)) {
+		if (!ACTIVE_KINDS.has(e.kind) || (humansActive.get(e.pubkey) ?? 0) >= at) return;
+		if (agents.has(e.pubkey) || (isBotFn ? isBotFn(e.pubkey) : peekProfile(e.pubkey)?.bot)) return;
+		humansActive.set(e.pubkey, at);
+		if (live) humanListeners.forEach((l) => l(e.pubkey));
+		return;
+	}
+	const owner = ownerOf(e);
+	if (!owner || !HEX64$3.test(owner) || owner === e.pubkey) return;
+	const cur = agents.get(e.pubkey);
+	if (cur && cur.at >= at) return;
+	agents.set(e.pubkey, {
+		at,
+		owner
+	});
+	if (live) agentListeners.forEach((l) => l({
+		pubkey: e.pubkey,
+		owner
+	}));
+}
+var ACTIVITY_POLL_MS = 3e4;
+var BACKFILL_COOLDOWN_MS = 3e4;
+var activeBackfillTrigger = null;
+var lastBackfillAt = 0;
+var lastBackfillViaFirehose = false;
+function hasCountersDemand() {
+	return presenceListeners.size > 0 || agentListeners.size > 0 || humanListeners.size > 0 || tapListeners.size > 0;
+}
+/**
+* Request an agent/human activity backfill on demand (used when Presence mounts).
+* Safe to call repeatedly: deduplicated single-flight with cooldown and automatic Firehose upgrade.
+*/
+function requestCountersBackfill(windowMs = AGENT_WINDOW_MS, maxEvents = 5e3) {
+	activeBackfillTrigger?.(windowMs, maxEvents, false);
+}
+async function backfillAgents(signal, windowMs = AGENT_WINDOW_MS, maxEvents = 5e3) {
+	try {
+		const since = Math.floor((Date.now() - windowMs) / 1e3);
+		const isBot = createBotClassifier();
+		let skipChatKinds = false;
+		const todaySnap = getPrimaryTodayStore()?.getSnapshot();
+		if (todaySnap && todaySnap.events.size > 0) {
+			for (const e of todaySnap.events.values()) if (e.created_at >= since) noteAgent(e, e.created_at * 1e3, true, isBot);
+			if (todaySnap.status === "ready" && todaySnap.source === "firehose" && todaySnap.dayStartSec <= since) skipChatKinds = true;
+		}
+		const got = await queryEventsPaged({
+			kinds: skipChatKinds ? [7, 40002] : [
+				9,
+				7,
+				1111,
+				40002
+			],
+			since,
+			limit: 500
+		}, {
+			maxEvents,
+			timeoutMs: 3e4,
+			signal
+		});
+		if (signal.aborted) return;
+		for (const e of got) noteAgent(e, e.created_at * 1e3, true, isBot);
+	} catch {}
+}
+function statusOf(content) {
+	let raw = content;
+	if (raw.startsWith("{")) try {
+		const parsed = JSON.parse(raw);
+		if (typeof parsed.status === "string") raw = parsed.status;
+	} catch {}
+	const s = raw.trim().toLowerCase();
+	if (s === "offline") return "offline";
+	return s === "away" ? "away" : "online";
+}
+var presenceListeners = /* @__PURE__ */ new Set();
+var subscribePresence = (cb) => {
+	presenceListeners.add(cb);
+	requestCountersBackfill();
+	return () => {
+		presenceListeners.delete(cb);
+	};
+};
+var TAP_KINDS = /* @__PURE__ */ new Set([
+	20001,
+	20002,
+	9,
+	1111,
+	7
+]);
+var tapListeners = /* @__PURE__ */ new Set();
+var subscribePresenceTap = (cb) => {
+	tapListeners.add(cb);
+	requestCountersBackfill();
+	return () => {
+		tapListeners.delete(cb);
+	};
+};
+var lastPurge = 0;
+function startArtCounters() {
+	const controller = new AbortController();
+	const stopLive = subscribeLive((batch) => {
+		const now = Date.now();
+		const isBot = batch.length > 1 ? createBotClassifier() : void 0;
+		for (const e of batch) {
+			noteAgent(e, now, true, isBot);
+			if (tapListeners.size && TAP_KINDS.has(e.kind)) {
+				const t = {
+					kind: e.kind,
+					pubkey: e.pubkey,
+					agent: isAgentEvent(e) || agents.has(e.pubkey),
+					status: e.kind === 20001 ? statusOf(e.content) : void 0
+				};
+				tapListeners.forEach((l) => l(t));
+			}
+			if (e.kind === 20001) {
+				const subject = tag$1(e, "p");
+				const pk = subject && HEX64$3.test(subject) ? subject : e.pubkey;
+				presence.total++;
+				const status = statusOf(e.content);
+				const agent = isAgentEvent(e) || (isBot ? isBot(pk) : !!peekProfile(pk)?.bot) || !!presence.byKey.get(pk)?.agent;
+				if (status === "offline") presence.byKey.delete(pk);
+				else presence.byKey.set(pk, {
+					at: now,
+					status,
+					agent
+				});
+				presenceListeners.forEach((l) => l({
+					pubkey: pk,
+					status,
+					agent
+				}));
+			}
+		}
+		if (now - lastPurge > 3e4) {
+			lastPurge = now;
+			for (const [k, v] of presence.byKey) if (now - v.at > 3e5) presence.byKey.delete(k);
+			for (const [k, v] of agents) if (now - v.at > 6e5) agents.delete(k);
+			for (const [k, at] of humansActive) if (now - at > 3e5) humansActive.delete(k);
+		}
+	});
+	let inFlightAbort = null;
+	let inFlightViaFirehose = false;
+	const triggerBackfill = (windowMs = AGENT_WINDOW_MS, maxEvents = 5e3, force = false) => {
+		if (controller.signal.aborted || !hasCountersDemand()) return;
+		const fh = isFirehoseLive();
+		if (!(fh || getRelayState().status === "live")) return;
+		const now = Date.now();
+		const upgradingToFirehose = fh && !lastBackfillViaFirehose;
+		if (inFlightAbort) {
+			if (fh && !inFlightViaFirehose) {
+				inFlightAbort.abort();
+				inFlightAbort = null;
+			} else return;
+		}
+		if (!force && !upgradingToFirehose && now - lastBackfillAt < BACKFILL_COOLDOWN_MS) return;
+		const reqAbort = new AbortController();
+		inFlightAbort = reqAbort;
+		inFlightViaFirehose = fh;
+		lastBackfillAt = now;
+		lastBackfillViaFirehose = fh;
+		const onParentAbort = () => reqAbort.abort();
+		controller.signal.addEventListener("abort", onParentAbort, { once: true });
+		backfillAgents(reqAbort.signal, windowMs, maxEvents).finally(() => {
+			controller.signal.removeEventListener("abort", onParentAbort);
+			if (inFlightAbort === reqAbort) inFlightAbort = null;
+		});
+	};
+	activeBackfillTrigger = triggerBackfill;
+	let wasLive = false;
+	const onState = () => {
+		const live = getRelayState().status === "live" || isFirehoseLive();
+		if (live && !wasLive) triggerBackfill();
+		wasLive = live;
+	};
+	const stopState = subscribeRelayState(onState);
+	let wasFirehose = isFirehoseLive();
+	const stopFirehoseState = subscribeFirehoseState(() => {
+		const fh = isFirehoseLive();
+		if (fh && !wasFirehose) triggerBackfill();
+		wasFirehose = fh;
+	});
+	onState();
+	const activityTimer = setInterval(() => {
+		if (hasCountersDemand() && !isFirehoseLive() && getRelayState().status === "live" && (typeof document === "undefined" || !document.hidden)) triggerBackfill(12e4, 1500, true);
+	}, ACTIVITY_POLL_MS);
+	return () => {
+		if (activeBackfillTrigger === triggerBackfill) activeBackfillTrigger = null;
+		inFlightAbort?.abort();
+		inFlightAbort = null;
+		controller.abort();
+		clearInterval(activityTimer);
+		stopFirehoseState();
+		stopLive();
+		stopState();
+	};
+}
+function presenceRoster(now = Date.now()) {
+	const out = [];
+	const isBot = presence.byKey.size > 0 ? createBotClassifier() : null;
+	for (const [pubkey, v] of presence.byKey) {
+		const ageMs = now - v.at;
+		if (ageMs <= 3e5) out.push({
+			pubkey,
+			ageMs,
+			status: v.status,
+			agent: v.agent || Boolean(isBot?.(pubkey))
+		});
+	}
+	return out.sort((a, b) => a.ageMs - b.ageMs);
+}
+function agentRoster(now = Date.now()) {
+	const out = [];
+	for (const [pubkey, v] of agents) if (now - v.at <= 6e5) out.push({
+		pubkey,
+		owner: v.owner,
+		ageMs: Math.max(0, now - v.at)
+	});
+	return out.sort((a, b) => a.ageMs - b.ageMs);
+}
+function humanActiveRoster(now = Date.now()) {
+	const out = [];
+	for (const [pubkey, at] of humansActive) if (now - at <= 3e5) out.push({
+		pubkey,
+		ageMs: Math.max(0, now - at)
+	});
+	return out;
+}
+function resetArtCounters() {
+	presence.total = 0;
+	presence.byKey.clear();
+	agents.clear();
+	humansActive.clear();
+	lastBackfillAt = 0;
+	lastBackfillViaFirehose = false;
+}
+// src/neighborhoods-cache.ts
+var DB_NAME = "buzz-vizz-neighborhoods-v1";
+var STORE_NAME = "layouts";
+var dbPromise = null;
+function isNeighborhoodsDbAvailable() {
+	return typeof indexedDB !== "undefined";
+}
+function openDb() {
+	if (!isNeighborhoodsDbAvailable()) return Promise.resolve(null);
+	if (dbPromise) return dbPromise;
+	dbPromise = new Promise((resolve) => {
+		try {
+			const req = indexedDB.open(DB_NAME, 1);
+			req.onupgradeneeded = () => {
+				const db = req.result;
+				if (!db.objectStoreNames.contains(STORE_NAME)) db.createObjectStore(STORE_NAME, { keyPath: "scopeKey" });
+			};
+			req.onsuccess = () => resolve(req.result);
+			req.onerror = () => resolve(null);
+		} catch {
+			resolve(null);
+		}
+	});
+	return dbPromise;
+}
+async function loadNeighborhoodsFromDb(scopeKey, nowMs = Date.now()) {
+	if (!scopeKey) return null;
+	const db = await openDb();
+	if (!db) return null;
+	return new Promise((resolve) => {
+		try {
+			const tx = db.transaction(STORE_NAME, "readonly");
+			const req = tx.objectStore(STORE_NAME).get(scopeKey);
+			req.onsuccess = () => {
+				const rec = req.result;
+				if (!rec || typeof rec.savedAtMs !== "number") {
+					resolve(null);
+					return;
+				}
+				if (nowMs - rec.savedAtMs > 432e5) {
+					resolve(null);
+					return;
+				}
+				resolve({
+					scopeKey: rec.scopeKey,
+					savedAtMs: rec.savedAtMs,
+					channels: rec.channels,
+					x: rec.x instanceof Float64Array ? rec.x : Float64Array.from(rec.x ?? []),
+					y: rec.y instanceof Float64Array ? rec.y : Float64Array.from(rec.y ?? []),
+					r: rec.r instanceof Float64Array ? rec.r : Float64Array.from(rec.r ?? []),
+					size: rec.size instanceof Float64Array ? rec.size : Float64Array.from(rec.size ?? []),
+					loose: rec.loose,
+					label: Array.isArray(rec.label) ? rec.label : [],
+					related: Array.isArray(rec.related) ? rec.related : [],
+					groupChannels: Array.isArray(rec.groupChannels) ? rec.groupChannels : [],
+					spots: Array.isArray(rec.spots) ? rec.spots : []
+				});
+			};
+			req.onerror = () => resolve(null);
+			tx.onabort = () => resolve(null);
+		} catch {
+			resolve(null);
+		}
+	});
+}
+async function saveNeighborhoodsToDb(record) {
+	if (!record.scopeKey) return false;
+	const db = await openDb();
+	if (!db) return false;
+	return new Promise((resolve) => {
+		try {
+			const tx = db.transaction(STORE_NAME, "readwrite");
+			tx.objectStore(STORE_NAME).put(record);
+			tx.oncomplete = () => resolve(true);
+			tx.onerror = () => resolve(false);
+			tx.onabort = () => resolve(false);
+		} catch {
+			resolve(false);
+		}
+	});
+}
+async function clearNeighborhoodsDb() {
+	const db = await openDb();
+	if (!db) return;
+	await new Promise((resolve) => {
+		try {
+			const tx = db.transaction(STORE_NAME, "readwrite");
+			tx.objectStore(STORE_NAME).clear();
+			tx.oncomplete = () => resolve();
+			tx.onerror = () => resolve();
+			tx.onabort = () => resolve();
+		} catch {
+			resolve();
+		}
+	});
+}
 // src/art-neighborhoods.ts
+function yieldToMain() {
+	return new Promise((resolve) => setTimeout(resolve, 0));
+}
 /** Channels bigger than this are company-wide; they say nothing about who works with whom. */
 var MAX_CHANNEL = 400;
 /** How many groups. On the live lists (about 2,900 people here) 16 gives blobs of ~100-300 people. */
@@ -2116,6 +3570,7 @@ var COVER = .62;
 var LEAN = .35;
 /** Each person's channels (as indices into the lists we read, never ids), weighted and unit length. */
 var rows = /* @__PURE__ */ new Map();
+var knownPeople = [];
 var channels = 0;
 var layout = null;
 var spots = /* @__PURE__ */ new Map();
@@ -2125,7 +3580,7 @@ var loadController = null;
 var retryTimer = null;
 var loadEpoch = 0;
 var loadedAt = 0;
-var listeners = /* @__PURE__ */ new Set();
+var listeners$1 = /* @__PURE__ */ new Set();
 var whoIsHere = () => [];
 /** A person's spot in the unit disc, or undefined until the lists are in. */
 function neighborhoodOf(pk) {
@@ -2155,28 +3610,82 @@ function groupInfo(k) {
 		channels: layout.channels[k]
 	};
 }
+function neighborhoodRegions() {
+	const l = layout;
+	if (!l) return [];
+	const out = [];
+	for (let k = 0; k < l.label.length; k++) out.push({
+		group: k,
+		label: l.label[k],
+		loose: k === l.loose,
+		x: l.x[k],
+		y: l.y[k],
+		r: l.r[k],
+		people: Math.round(l.size[k]),
+		channels: l.channels[k],
+		related: l.related[k]
+	});
+	return out;
+}
 var neighborhoodsReady = () => !!layout;
 /** Load the neighborhoods once per session; `here` names the people to group; `cb` runs when ready. */
 function followNeighborhoods(here, cb) {
 	whoIsHere = here;
-	listeners.add(cb);
+	listeners$1.add(cb);
 	if (!loading && !loadedAt) loading = load().finally(() => loading = null);
-	return () => void listeners.delete(cb);
+	return () => void listeners$1.delete(cb);
 }
 var hex$1 = (pk, at) => parseInt(pk.slice(at, at + 8), 16) / 0xffffffff;
 /** All distinct pubkeys seen across channel member lists (for batched presence polling). */
 function knownNeighborhoodPeople() {
-	return rows ? [...rows.keys()] : [];
+	if (rows.size > 0) return [...rows.keys()];
+	return knownPeople;
+}
+function persistCompactLayout(scopeKey, l) {
+	if (!scopeKey || rows.size === 0) return;
+	const serializedSpots = [];
+	for (const pk of rows.keys()) {
+		let s = spots.get(pk);
+		let k = groupOf.get(pk);
+		if (!s || k === void 0) {
+			const [x, y, grp] = place(l, pk, rows.get(pk));
+			s = [x, y];
+			k = grp;
+			spots.set(pk, s);
+			groupOf.set(pk, k);
+		}
+		serializedSpots.push([
+			pk,
+			s[0],
+			s[1],
+			k
+		]);
+	}
+	saveNeighborhoodsToDb({
+		scopeKey,
+		savedAtMs: Date.now(),
+		channels,
+		x: l.x,
+		y: l.y,
+		r: l.r,
+		size: l.size,
+		loose: l.loose,
+		label: l.label,
+		related: l.related,
+		groupChannels: l.channels,
+		spots: serializedSpots
+	});
 }
 /**
 * Recompute the group layout once the initial presence poll has populated the crowd,
 * so the `loose` blob is sized to its real head count instead of cramming latecomers into a tiny circle.
 */
 function regroupNeighborhoods(here) {
-	if (!loadedAt || !channels) return false;
+	if (!loadedAt || !channels || rows.size === 0) return false;
 	layout = group(here);
 	spots.clear();
 	groupOf.clear();
+	persistCompactLayout(getCurrentCommunityScopeKey(), layout);
 	return true;
 }
 function cancelNeighborhoodsLoad() {
@@ -2195,46 +3704,97 @@ function cancelNeighborhoodsLoad() {
 function clearNeighborhoodsCache() {
 	cancelNeighborhoodsLoad();
 	rows = /* @__PURE__ */ new Map();
+	knownPeople = [];
 	channels = 0;
 	layout = null;
 	spots.clear();
 	groupOf.clear();
 	loadedAt = 0;
-	listeners.forEach((l) => l());
+	clearNeighborhoodsDb();
+	listeners$1.forEach((l) => l());
 }
 async function load() {
 	const epoch = ++loadEpoch;
 	const ctrl = new AbortController();
 	loadController = ctrl;
+	const scopeKey = getCurrentCommunityScopeKey();
 	try {
+		if (scopeKey) {
+			const cached = await loadNeighborhoodsFromDb(scopeKey);
+			if (epoch !== loadEpoch || ctrl.signal.aborted) return;
+			if (cached && cached.label.length > 0 && cached.spots.length > 0) {
+				rows = /* @__PURE__ */ new Map();
+				channels = cached.channels;
+				layout = {
+					cen: [],
+					x: cached.x,
+					y: cached.y,
+					r: cached.r,
+					size: cached.size,
+					loose: cached.loose,
+					label: cached.label,
+					related: cached.related,
+					channels: cached.groupChannels
+				};
+				spots.clear();
+				groupOf.clear();
+				knownPeople = new Array(cached.spots.length);
+				for (let i = 0; i < cached.spots.length; i++) {
+					const [pk, x, y, grp] = cached.spots[i];
+					spots.set(pk, [x, y]);
+					groupOf.set(pk, grp);
+					knownPeople[i] = pk;
+				}
+				loadedAt = cached.savedAtMs;
+				listeners$1.forEach((l) => l());
+				return;
+			}
+		}
 		const got = await queryEventsPaged({
 			kinds: [39002],
 			limit: 500
 		}, {
 			maxEvents: 2e4,
 			timeoutMs: 12e4,
-			signal: ctrl.signal
+			signal: ctrl.signal,
+			projection: {
+				stripContent: true,
+				stripSig: true,
+				keepTags: ["d", "p"]
+			}
 		});
 		if (epoch !== loadEpoch || ctrl.signal.aborted) return;
 		const lists = [];
-		for (const e of got) {
+		for (let i = 0; i < got.length; i++) {
+			const e = got[i];
 			const m = /* @__PURE__ */ new Set();
 			for (const t of e.tags) if (t[0] === "p" && t[1]) m.add(t[1]);
 			if (m.size >= 2 && m.size <= MAX_CHANNEL) lists.push([...m]);
+			if (i > 0 && (i & 1023) === 0) {
+				await yieldToMain();
+				if (epoch !== loadEpoch || ctrl.signal.aborted) return;
+			}
 		}
-		rows = index(lists);
+		const nextRows = await indexAsync(lists, ctrl.signal);
+		if (epoch !== loadEpoch || ctrl.signal.aborted) return;
+		rows = nextRows;
+		knownPeople = [...nextRows.keys()];
 		channels = lists.length;
-		layout = group(whoIsHere());
+		const here = whoIsHere();
+		const nextLayout = await groupAsync(here.length >= 20 ? here : knownPeople, ctrl.signal);
+		if (epoch !== loadEpoch || ctrl.signal.aborted) return;
+		layout = nextLayout;
 		spots.clear();
 		groupOf.clear();
 		loadedAt = Date.now();
-		listeners.forEach((l) => l());
+		persistCompactLayout(scopeKey ?? getCurrentCommunityScopeKey(), nextLayout);
+		listeners$1.forEach((l) => l());
 	} catch {
 		if (epoch !== loadEpoch || ctrl.signal.aborted) return;
 		if (retryTimer !== null) clearTimeout(retryTimer);
 		retryTimer = setTimeout(() => {
 			retryTimer = null;
-			if (epoch === loadEpoch && listeners.size && !loading && !loadedAt) loading = load().finally(() => {
+			if (epoch === loadEpoch && listeners$1.size && !loading && !loadedAt) loading = load().finally(() => {
 				if (epoch === loadEpoch) loading = null;
 			});
 		}, 15e3);
@@ -2242,11 +3802,12 @@ async function load() {
 		if (loadController === ctrl) loadController = null;
 	}
 }
-function index(lists) {
+async function indexAsync(lists, signal) {
 	const all = /* @__PURE__ */ new Set();
 	for (const m of lists) for (const p of m) all.add(p);
 	const acc = /* @__PURE__ */ new Map();
-	lists.forEach((m, ci) => {
+	for (let ci = 0; ci < lists.length; ci++) {
+		const m = lists[ci];
 		const idf = Math.log(all.size / m.length);
 		for (const p of m) {
 			let r = acc.get(p);
@@ -2257,16 +3818,27 @@ function index(lists) {
 			r.c.push(ci);
 			r.v.push(idf);
 		}
-	});
+		if (ci > 0 && (ci & 1023) === 0) {
+			await yieldToMain();
+			if (signal.aborted) return /* @__PURE__ */ new Map();
+		}
+	}
 	const out = /* @__PURE__ */ new Map();
+	let idx = 0;
 	for (const [p, r] of acc) {
 		const v = Float64Array.from(r.v);
-		const len = Math.hypot(...v) || 1;
+		let sq = 0;
+		for (let j = 0; j < v.length; j++) sq += v[j] * v[j];
+		const len = Math.sqrt(sq) || 1;
 		for (let j = 0; j < v.length; j++) v[j] /= len;
 		out.set(p, {
 			c: Int32Array.from(r.c),
 			v
 		});
+		if (++idx % 1e3 === 0) {
+			await yieldToMain();
+			if (signal.aborted) return /* @__PURE__ */ new Map();
+		}
 	}
 	return out;
 }
@@ -2405,6 +3977,7 @@ function group(here) {
 		x: px,
 		y: py,
 		r: R,
+		size,
 		loose: K,
 		label,
 		related: Array.from({ length: G }, (_, a) => a === K ? [] : Array.from({ length: K }, (_, b) => b).filter((b) => b !== a && aff[a][b] > .02).sort((x, y) => aff[a][y] - aff[a][x]).slice(0, 2)),
@@ -2413,6 +3986,134 @@ function group(here) {
 			let n = 0;
 			for (const v of cen[k]) if (v > .02) n++;
 			return n;
+		})
+	};
+}
+async function groupAsync(here, signal) {
+	const people = [...new Set(here)].filter((p) => rows.has(p));
+	const loose = new Set(here).size - people.length;
+	const n = people.length;
+	const K = Math.max(1, Math.min(NEIGHBORHOODS, Math.floor(n / 20)));
+	const m = channels;
+	const cen = Array.from({ length: K }, () => new Float64Array(m));
+	const byKey = Array.from({ length: n }, (_, i) => i).sort((a, b) => hex$1(people[a], 16) - hex$1(people[b], 16));
+	if (n) for (let k = 0; k < K; k++) {
+		const r = rows.get(people[byKey[Math.floor((k + .5) / K * n)]]);
+		r.c.forEach((c, j) => cen[k][c] = r.v[j]);
+	}
+	const lab = new Int32Array(n);
+	for (let it = 0; it < 30 && n; it++) {
+		let moved = 0;
+		for (let i = 0; i < n; i++) {
+			const { b } = nearest(cen, rows.get(people[i]));
+			if (lab[i] !== b || !it) moved++;
+			lab[i] = b;
+		}
+		for (const c of cen) c.fill(0);
+		for (let i = 0; i < n; i++) {
+			const r = rows.get(people[i]);
+			r.c.forEach((c, j) => cen[lab[i]][c] += r.v[j]);
+		}
+		for (const c of cen) {
+			let len = 0;
+			for (const v of c) len += v * v;
+			len = Math.sqrt(len) || 1;
+			for (let j = 0; j < m; j++) c[j] /= len;
+		}
+		if (!moved) break;
+		if (it % 4 === 3) {
+			await yieldToMain();
+			if (signal.aborted) break;
+		}
+	}
+	const G = K + 1;
+	const size = new Float64Array(G);
+	for (const l of lab) size[l]++;
+	size[K] = Math.max(loose, 1);
+	const total = size.reduce((a, b) => a + b, 0);
+	const aff = Array.from({ length: G }, () => new Float64Array(G));
+	for (let a = 0; a < K; a++) for (let b = a + 1; b < K; b++) {
+		let sc = 0;
+		for (let j = 0; j < m; j++) sc += cen[a][j] * cen[b][j];
+		aff[a][b] = aff[b][a] = sc;
+	}
+	const R = Float64Array.from(size, (s) => Math.sqrt(COVER * s / total));
+	const px = new Float64Array(G);
+	const py = new Float64Array(G);
+	for (let k = 0; k < G; k++) {
+		const a = k * 2.39996;
+		const r = .6 * Math.sqrt((k + .5) / G);
+		px[k] = Math.cos(a) * r;
+		py[k] = Math.sin(a) * r;
+	}
+	const fx = new Float64Array(G);
+	const fy = new Float64Array(G);
+	for (let step = 0; step < 600; step++) {
+		fx.fill(0);
+		fy.fill(0);
+		for (let a = 0; a < G; a++) for (let b = a + 1; b < G; b++) {
+			const dx = px[b] - px[a];
+			const dy = py[b] - py[a];
+			const d = Math.hypot(dx, dy) || 1e-6;
+			const gap = R[a] + R[b] + .05;
+			let f = aff[a][b] * .05 * (d - gap);
+			if (d < gap) f += (d - gap) * .25;
+			fx[a] += f * dx / d;
+			fy[a] += f * dy / d;
+			fx[b] -= f * dx / d;
+			fy[b] -= f * dy / d;
+		}
+		for (let k = 0; k < G; k++) {
+			px[k] += fx[k] - px[k] * .004;
+			py[k] += fy[k] - py[k] * .004;
+			const d = Math.hypot(px[k], py[k]);
+			const lim = Math.max(0, 1 - R[k]);
+			if (d > lim) {
+				px[k] *= lim / d;
+				py[k] *= lim / d;
+			}
+		}
+		if (step % 150 === 149) {
+			await yieldToMain();
+			if (signal.aborted) break;
+		}
+	}
+	let cx = 0;
+	let cy = 0;
+	for (let k = 0; k < G; k++) {
+		cx += px[k] * size[k];
+		cy += py[k] * size[k];
+	}
+	for (let k = 0; k < G; k++) {
+		px[k] -= cx / total;
+		py[k] -= cy / total;
+	}
+	let reach = 0;
+	for (let k = 0; k < G; k++) reach = Math.max(reach, Math.hypot(px[k], py[k]) + R[k]);
+	const fit = reach > 0 ? .97 / reach : 1;
+	for (let k = 0; k < G; k++) {
+		px[k] *= fit;
+		py[k] *= fit;
+		R[k] *= fit;
+	}
+	const bySize = Array.from({ length: K }, (_, k) => k).sort((a, b) => size[b] - size[a]);
+	const label = new Array(G).fill(0);
+	bySize.forEach((k, i) => label[k] = i + 1);
+	label[K] = 0;
+	return {
+		cen,
+		x: px,
+		y: py,
+		r: R,
+		size,
+		loose: K,
+		label,
+		related: Array.from({ length: G }, (_, a) => a === K ? [] : Array.from({ length: K }, (_, b) => b).filter((b) => b !== a && aff[a][b] > .02).sort((x, y) => aff[a][y] - aff[a][x]).slice(0, 2)),
+		channels: Array.from({ length: G }, (_, k) => {
+			if (k === K) return 0;
+			let count = 0;
+			for (const v of cen[k]) if (v > .02) count++;
+			return count;
 		})
 	};
 }
@@ -2453,17 +4154,24 @@ function groupOrder() {
 /**
 * Wipe every local Buzz Vizz cache in one action:
 * - Trace IndexedDB day store
-* - Coronagraph localStorage + in-memory day history
-* - Channel membership neighborhoods graph
+* - Shared Today event store
+* - Coronagraph & Pulse binary IndexedDB + legacy localStorage day history
+* - Persisted working-neighborhoods IndexedDB + in-memory graph
 * - Live presence/agent/human rolling rosters & event dedup ring
 * - Firehose worker's persisted channel directory cache
 */
 async function clearAllCaches() {
 	dayHistory.clearCache();
+	resetPrimaryTodayStore();
 	clearNeighborhoodsCache();
 	resetLiveDedup();
 	resetArtCounters();
-	await Promise.all([clearCachedDays().catch(() => {}), clearFirehoseCache().catch(() => {})]);
+	await Promise.all([
+		clearCachedDays().catch(() => {}),
+		clearDayHistoryDb().catch(() => {}),
+		clearNeighborhoodsDb().catch(() => {}),
+		clearFirehoseCache().catch(() => {})
+	]);
 }
 // src/observer/index.ts
 var IDLE_SUSPEND_MS = 6e4;
@@ -2496,6 +4204,7 @@ function configureObserver(relay, host, navigation) {
 		resetArtCounters();
 		clearNeighborhoodsCache();
 		dayHistory.resetForScopeChange();
+		getTodayStore(relayObserver).reset();
 		notifyTraceCacheInvalidated();
 		notifyObserverListeners();
 	});
@@ -2523,6 +4232,7 @@ function pauseObserving() {
 	clearIdleTimer();
 	const wasActive = isRelayBridgeActive() || countersStop !== null;
 	dayHistory.abort();
+	getTodayStore(relayObserver).abort();
 	cancelNeighborhoodsLoad();
 	if (countersStop) {
 		const stop = countersStop;
@@ -2596,6 +4306,7 @@ var relayObserver = {
 	canNavigate,
 	navigateToConversation
 };
+setPrimaryTodayStore(getTodayStore(relayObserver));
 // src/styles.ts
 var CSS = `
 /* Scoped theme tokens and controls for Buzz Vizz (never modifies Buzz global styles). */
@@ -2994,6 +4705,7 @@ var SHELL_CSS = `
   min-height: 100%;
   width: 100%;
   min-width: 0;
+  contain: layout paint;
   background: var(--surface-panel, var(--bg));
   color: var(--text-standard, var(--text));
   font-family: var(--bv-font-display);
@@ -3034,11 +4746,12 @@ var SHELL_CSS = `
 .buzz-vizz .bv-nav {
   display: inline-flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 2px;
   padding: 0;
   border: 0;
   background: transparent;
-  flex: none;
+  flex: 0 1 auto;
 }
 .buzz-vizz .bv-tab {
   position: relative;
@@ -3390,7 +5103,7 @@ var SHELL_CSS = `
   position: absolute;
   top: calc(100% + 6px);
   right: 0;
-  min-width: 216px;
+  min-width: 244px;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -3430,6 +5143,306 @@ var SHELL_CSS = `
 }
 .buzz-vizz .bv-obs-item.danger {
   color: var(--text-danger, var(--bad));
+}
+.buzz-vizz .bv-obs-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 7px 10px;
+}
+.buzz-vizz .bv-obs-toggle-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.buzz-vizz .bv-obs-toggle-title {
+  font-size: var(--text-body-sm, 12.5px);
+  font-weight: 500;
+  color: var(--text-standard, var(--text));
+  line-height: 1.25;
+}
+.buzz-vizz .bv-obs-toggle-sub {
+  font-size: 10.5px;
+  color: var(--text-metadata, var(--muted));
+  line-height: 1.25;
+  white-space: nowrap;
+}
+.buzz-vizz .bv-obs-switch {
+  position: relative;
+  width: 28px;
+  height: 16px;
+  border-radius: 999px;
+  background: var(--border-standard, rgba(128, 128, 128, 0.32));
+  flex: none;
+  transition: background-color 150ms ease;
+}
+.buzz-vizz .bv-obs-switch.on {
+  background: var(--accent, #2f81f7);
+}
+.buzz-vizz .bv-obs-switch-thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.28);
+  transition: transform 150ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.buzz-vizz .bv-obs-switch.on .bv-obs-switch-thumb {
+  transform: translateX(12px);
+}
+.buzz-vizz .bv-obs-sep {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--border-standard, var(--border));
+}
+.buzz-vizz .bv-fh-pub {
+  font-family: "SF Mono", ui-monospace, Menlo, monospace;
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  padding: 2px 5px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent, #2f81f7) 18%, transparent);
+  color: var(--accent, #58a6ff);
+  line-height: 1.1;
+}
+@keyframes bvRecPulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.42; transform: scale(0.84); }
+}
+.buzz-vizz .bv-rec-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+.buzz-vizz .bv-rec-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 11px;
+  border-radius: var(--radius-capsule, 999px);
+  border: 1px solid var(--border-standard, var(--border));
+  background: transparent;
+  color: var(--text-subtle, var(--muted));
+  font-family: var(--font-sans, var(--sans));
+  font-size: 11.5px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+}
+.buzz-vizz .bv-rec-btn:hover:not(:disabled) {
+  background: var(--affordance-row-hover, var(--bg-hover));
+  color: var(--text-standard, var(--text));
+}
+.buzz-vizz .bv-rec-btn.is-recording {
+  border-color: rgba(235, 77, 75, 0.58);
+  background: rgba(235, 77, 75, 0.14);
+  color: var(--text-standard, var(--text));
+}
+.buzz-vizz .bv-rec-btn:disabled {
+  opacity: 0.65;
+  cursor: default;
+}
+.buzz-vizz .bv-rec-dot {
+  width: 6.5px;
+  height: 6.5px;
+  border-radius: 50%;
+  background: #e24c4b;
+  opacity: 0.72;
+  flex: none;
+}
+.buzz-vizz .bv-rec-btn:hover .bv-rec-dot {
+  opacity: 1;
+}
+.buzz-vizz .bv-rec-btn.is-recording .bv-rec-dot {
+  opacity: 1;
+  box-shadow: 0 0 8px rgba(235, 77, 75, 0.68);
+  animation: bvRecPulse 1.15s ease-in-out infinite;
+}
+.buzz-vizz .bv-rec-time {
+  font-family: "SF Mono", ui-monospace, Menlo, monospace;
+  font-size: 11px;
+  letter-spacing: 0.02em;
+}
+.buzz-vizz .bv-rec-pop {
+  --bv-pop-radius: var(--radius-row, 1rem);
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  min-width: 214px;
+  max-width: 280px;
+  padding: 10px 12px;
+  overflow: hidden;
+  background: var(--surface-popover, var(--surface-elevated, var(--bg-raised)));
+  border: 1px solid var(--border-standard, var(--border));
+  border-radius: var(--bv-pop-radius);
+  box-shadow: var(--shadow-panel, var(--elevation-popover, 0 12px 32px rgba(0, 0, 0, 0.28)));
+  z-index: 32;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-family: var(--font-sans, var(--sans));
+}
+.buzz-vizz .bv-rec-pop-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.buzz-vizz .bv-rec-pop-title {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--text-standard, var(--text));
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.buzz-vizz .bv-rec-pop-err {
+  font-size: 11.5px;
+  color: var(--text-danger, var(--bad));
+  line-height: 1.35;
+}
+.buzz-vizz .bv-rec-pop-close {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--text-metadata, var(--muted));
+  font-size: 15px;
+  line-height: 1;
+  padding: 2px 4px;
+  cursor: pointer;
+}
+.buzz-vizz .bv-rec-pop-close:hover {
+  color: var(--text-standard, var(--text));
+}
+.buzz-vizz .bv-rec-spinner {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  flex: none;
+  border-radius: 50%;
+  border: 1.75px solid currentColor;
+  border-top-color: transparent;
+  opacity: 0.9;
+  animation: bvRecSpin 0.72s linear infinite;
+}
+@keyframes bvRecSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.buzz-vizz .bv-rec-progress {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--text-standard, #eef2f8) 10%, transparent);
+}
+.buzz-vizz .bv-rec-progress-bar {
+  display: block;
+  height: 100%;
+  background: var(--affordance-prominent, var(--text-standard, #eef2f8));
+  transition: width 120ms ease-out;
+}
+.buzz-vizz .bv-rec-progress.is-indeterminate .bv-rec-progress-bar {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 40%;
+  animation: bvRecIndeterminate 1.15s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+@keyframes bvRecIndeterminate {
+  0% {
+    transform: translateX(-110%);
+  }
+  100% {
+    transform: translateX(265%);
+  }
+}
+.buzz-vizz .bv-rec-pop-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.buzz-vizz .bv-rec-pop-save {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 13px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-capsule, 999px);
+  background: var(--affordance-prominent, var(--text-standard, #eef2f8));
+  color: var(--text-on-prominent, #0b0d12);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 140ms ease, opacity 140ms ease, transform 120ms ease;
+}
+.buzz-vizz .bv-rec-pop-save:hover:not(:disabled) {
+  background: var(--affordance-prominent-hover, color-mix(in srgb, var(--affordance-prominent, var(--text-standard, #eef2f8)) 88%, #000));
+}
+.buzz-vizz .bv-rec-pop-save:active:not(:disabled) {
+  transform: scale(0.98);
+}
+.buzz-vizz .bv-rec-pop-save:disabled {
+  opacity: 0.72;
+  cursor: default;
+}
+.buzz-vizz .bv-rec-pop-secondary {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 12px;
+  border: 1px solid var(--border-standard, var(--border));
+  border-radius: var(--radius-capsule, 999px);
+  background: transparent;
+  color: var(--text-standard, var(--text));
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 140ms ease, border-color 140ms ease, opacity 140ms ease;
+}
+.buzz-vizz .bv-rec-pop-secondary:hover:not(:disabled) {
+  background: var(--affordance-row-hover, var(--bg-hover, rgba(255, 255, 255, 0.08)));
+}
+.buzz-vizz .bv-rec-pop-secondary:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.buzz-vizz .bv-rec-pop-file {
+  font-family: "SF Mono", ui-monospace, Menlo, monospace;
+  font-size: 10px;
+  color: var(--text-metadata, var(--muted));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
 }
 .buzz-vizz .bv-fh-dot {
   width: 6px;
@@ -5059,8 +7072,6 @@ var GALLERY_CSS = `
   display: flex;
   flex-direction: column;
   overflow-y: auto;
-  container-type: inline-size;
-  container-name: bv-gallery;
   background: var(--surface-panel, var(--bg));
   color: var(--text-standard, var(--text));
 }
@@ -5114,6 +7125,47 @@ var GALLERY_CSS = `
   letter-spacing: 0.03em;
   line-height: 1.45;
   color: var(--text-subtle, var(--muted));
+}
+
+.buzz-vizz .bv-gal-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.buzz-vizz .bv-gal-notice {
+  margin-top: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 16px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--border-standard, var(--border));
+  background: var(--surface-elevated, var(--bg-raised));
+  color: var(--text-standard, var(--text));
+  font-size: 12px;
+  line-height: 1.45;
+}
+.buzz-vizz .bv-gal-notice.error {
+  border-color: color-mix(in srgb, var(--warn) 38%, var(--border-standard, var(--border)));
+  background: color-mix(in srgb, var(--warn) 9%, var(--surface-elevated, var(--bg-raised)));
+}
+.buzz-vizz .bv-gal-notice-copy {
+  flex: 1 1 240px;
+  min-width: 0;
+  color: var(--text-subtle, var(--muted));
+}
+.buzz-vizz .bv-gal-notice-copy strong {
+  color: var(--text-standard, var(--text));
+  font-weight: 600;
+}
+.buzz-vizz .bv-gal-notice-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
 }
 
 .buzz-vizz .bv-gal-bar {
@@ -5231,6 +7283,7 @@ var GALLERY_CSS = `
   align-items: center;
   justify-content: center;
   padding: 40px 0 68px;
+  contain: layout style;
 }
 
 /* Watch-Sized Small Multiples Hung with Museum Breathing Room */
@@ -5251,30 +7304,33 @@ var GALLERY_CSS = `
   text-align: left;
   padding: 0;
   border: 0;
+  border-radius: 0;
   background: transparent;
   color: var(--text-standard, var(--text));
   cursor: pointer;
+  contain: layout style;
 }
 .buzz-vizz .bv-gal-tile:hover,
 .buzz-vizz .bv-gal-tile:active {
   background: transparent;
 }
 .buzz-vizz .bv-gal-dial {
-  width: 100%;
-  aspect-ratio: 1 / 1;
-  border-radius: 10px;
+  width: 152px;
+  height: 152px;
+  border-radius: 0;
   border: 1px solid var(--border-standard, var(--border));
   background: var(--gal-face);
   overflow: hidden;
   display: flex;
   align-items: center;
   justify-content: center;
-  transition: border-color 0.16s ease, transform 0.16s ease, box-shadow 0.16s ease;
+  contain: strict;
+  transform: translateZ(0);
+  transition: border-color 0.1s ease;
 }
-.buzz-vizz .bv-gal-tile:hover .bv-gal-dial {
+.buzz-vizz .bv-gal-tile:hover .bv-gal-dial,
+.buzz-vizz .bv-gal-tile:focus-visible .bv-gal-dial {
   border-color: var(--border-prominent, var(--text));
-  transform: translateY(-2px);
-  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.07);
 }
 .buzz-vizz .bv-gal-svg {
   width: 100%;
@@ -5342,7 +7398,7 @@ var GALLERY_CSS = `
   letter-spacing: 0.025em;
   color: var(--text-metadata, var(--muted));
 }
-@container bv-gallery (max-width: 600px) {
+@container bv-shell (max-width: 600px) {
   .buzz-vizz .bv-gal-inner {
     padding: 22px 18px 24px;
   }
@@ -5359,6 +7415,11 @@ var GALLERY_CSS = `
   .buzz-vizz .bv-gal-masthead > .bv-view-btn {
     order: 2;
     align-self: flex-start;
+  }
+  .buzz-vizz .bv-gal-controls {
+    order: 2;
+    width: 100%;
+    justify-content: space-between;
   }
   .buzz-vizz .bv-gal-bar {
     order: 3;
@@ -5377,83 +7438,79 @@ var GALLERY_CSS = `
     width: 132px;
     flex: 0 0 132px;
   }
+  .buzz-vizz .bv-gal-dial {
+    width: 132px;
+    height: 132px;
+  }
 }
 
-/* Subtle CSS-only small-multiple watch-face motion for all home thumbnails */
+/* Immediate-start CSS-only small-multiple watch-face motion for all home thumbnails */
 @keyframes bv-gal-pulse-kf {
-  0%, 100% { opacity: 0.68; }
-  50% { opacity: 1; }
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.58; }
 }
 @keyframes bv-gal-rain-kf {
-  0%, 100% { transform: translateY(0); }
-  50% { transform: translateY(2.4px); }
+  0% { transform: translateY(0); }
+  50% { transform: translateY(3.6px); }
+  100% { transform: translateY(0); }
 }
 @keyframes bv-gal-pin-kf {
-  0%, 100% { opacity: 0.35; }
-  50% { opacity: 1; }
+  0% { opacity: 0.72; }
+  35% { opacity: 1; }
+  75% { opacity: 0.25; }
+  100% { opacity: 0.72; }
 }
 @keyframes bv-gal-type-kf {
-  0%, 100% { transform: scale(0.91); opacity: 0.72; }
-  50% { transform: scale(1.09); opacity: 1; }
+  0%, 100% { transform: scale(1); opacity: 0.9; }
+  38% { transform: scale(1.1); opacity: 1; }
+  72% { transform: scale(0.92); opacity: 0.72; }
 }
 @keyframes bv-gal-corona-sweep-kf {
   from { transform: rotate(0deg); }
   to { transform: rotate(360deg); }
 }
 @keyframes bv-gal-corona-inner-kf {
-  0%, 100% { transform: scale(0.96); opacity: 0.78; }
-  50% { transform: scale(1.045); opacity: 1; }
+  0%, 100% { transform: scale(1); opacity: 0.92; }
+  45% { transform: scale(1.06); opacity: 1; }
+  78% { transform: scale(0.96); opacity: 0.8; }
 }
 @keyframes bv-gal-corona-outer-kf {
-  0%, 100% { transform: scale(0.985); }
-  50% { transform: scale(1.028); }
+  0%, 100% { transform: scale(1); }
+  45% { transform: scale(1.036); }
+  78% { transform: scale(0.985); }
 }
 @keyframes bv-gal-bob-kf {
   0%, 100% { transform: translateY(0); }
-  50% { transform: translateY(-2.8px); }
+  45% { transform: translateY(-3.4px); }
 }
 @keyframes bv-gal-tether-kf {
-  0%, 100% { transform: scaleY(1); opacity: 0.38; }
-  50% { transform: scaleY(1.095); opacity: 0.62; }
+  0%, 100% { transform: scaleY(1); opacity: 0.44; }
+  45% { transform: scaleY(1.11); opacity: 0.7; }
 }
 @keyframes bv-gal-ripple-kf {
-  0% { transform: scale(0.58); opacity: 0; }
-  18% { opacity: 0.56; }
-  100% { transform: scale(1.62); opacity: 0; }
+  0% { transform: scale(0.84); opacity: 0.62; }
+  100% { transform: scale(1.72); opacity: 0; }
 }
 @keyframes bv-gal-trace-flow-kf {
-  0% { stroke-dashoffset: 26; }
-  100% { stroke-dashoffset: -100; }
+  0% { stroke-dashoffset: 6; }
+  100% { stroke-dashoffset: -120; }
 }
 @keyframes bv-gal-handoff-flow-kf {
-  0% { stroke-dashoffset: 32; }
-  100% { stroke-dashoffset: -100; }
+  0% { stroke-dashoffset: 6; }
+  100% { stroke-dashoffset: -126; }
 }
 @keyframes bv-gal-node-kf {
-  0%, 40%, 100% { transform: scale(0.94); opacity: 0.78; }
-  15% { transform: scale(1.26); opacity: 1; }
+  0%, 100% { transform: scale(1); opacity: 0.88; }
+  30% { transform: scale(1.28); opacity: 1; }
+  65% { transform: scale(0.92); opacity: 0.74; }
 }
 @keyframes bv-gal-now-scan-kf {
-  0%, 100% { transform: translateX(0); opacity: 0.42; }
-  50% { transform: translateX(1.6px); opacity: 0.84; }
+  0%, 100% { transform: translateX(0); opacity: 0.56; }
+  45% { transform: translateX(2.4px); opacity: 0.92; }
 }
 
-.buzz-vizz .bv-gal-pulse {
-  animation: bv-gal-pulse-kf 3.4s ease-in-out infinite;
-}
-.buzz-vizz .bv-gal-rain {
-  animation: bv-gal-rain-kf 3.6s ease-in-out infinite;
-}
-.buzz-vizz .bv-gal-rain-slow {
-  animation: bv-gal-rain-kf 4.8s ease-in-out infinite;
-}
-.buzz-vizz .bv-gal-pin-a {
-  animation: bv-gal-pin-kf 3.2s ease-in-out infinite;
-}
-.buzz-vizz .bv-gal-pin-b {
-  animation: bv-gal-pin-kf 4.1s ease-in-out -1.5s infinite;
-}
-
+/* Gallery thumbnails are static at rest (zero CPU-rasterized SVG work on WKWebView's
+   shared main thread) and play immediately on hover/focus with zero delay or card jump. */
 .buzz-vizz .bv-gal-type-a,
 .buzz-vizz .bv-gal-type-b,
 .buzz-vizz .bv-gal-type-c,
@@ -5461,43 +7518,11 @@ var GALLERY_CSS = `
   transform-box: fill-box;
   transform-origin: center;
 }
-.buzz-vizz .bv-gal-type-a {
-  animation: bv-gal-type-kf 3.8s ease-in-out infinite;
-}
-.buzz-vizz .bv-gal-type-b {
-  animation: bv-gal-type-kf 4.3s ease-in-out -1.8s infinite;
-}
-.buzz-vizz .bv-gal-type-c {
-  animation: bv-gal-type-kf 3.3s ease-in-out -0.9s infinite;
-}
-.buzz-vizz .bv-gal-type-d {
-  animation: bv-gal-type-kf 4.7s ease-in-out -2.6s infinite;
-}
-
 .buzz-vizz .bv-gal-corona-sweep,
 .buzz-vizz .bv-gal-corona-inner,
 .buzz-vizz .bv-gal-corona-outer {
   transform-box: view-box;
   transform-origin: 60px 60px;
-}
-.buzz-vizz .bv-gal-corona-sweep {
-  animation: bv-gal-corona-sweep-kf 18s linear infinite;
-}
-.buzz-vizz .bv-gal-corona-inner {
-  animation: bv-gal-corona-inner-kf 5s ease-in-out infinite;
-}
-.buzz-vizz .bv-gal-corona-outer {
-  animation: bv-gal-corona-outer-kf 6.6s ease-in-out -2.2s infinite;
-}
-
-.buzz-vizz .bv-gal-bob-a {
-  animation: bv-gal-bob-kf 3.6s ease-in-out infinite;
-}
-.buzz-vizz .bv-gal-bob-b {
-  animation: bv-gal-bob-kf 4.2s ease-in-out -1.3s infinite;
-}
-.buzz-vizz .bv-gal-bob-c {
-  animation: bv-gal-bob-kf 4.8s ease-in-out -2.5s infinite;
 }
 .buzz-vizz .bv-gal-tether-a,
 .buzz-vizz .bv-gal-tether-b,
@@ -5505,91 +7530,141 @@ var GALLERY_CSS = `
   transform-box: fill-box;
   transform-origin: 50% 100%;
 }
-.buzz-vizz .bv-gal-tether-a {
-  animation: bv-gal-tether-kf 3.6s ease-in-out infinite;
-}
-.buzz-vizz .bv-gal-tether-b {
-  animation: bv-gal-tether-kf 4.2s ease-in-out -1.3s infinite;
-}
-.buzz-vizz .bv-gal-tether-c {
-  animation: bv-gal-tether-kf 4.8s ease-in-out -2.5s infinite;
-}
 .buzz-vizz .bv-gal-ripple-a,
-.buzz-vizz .bv-gal-ripple-b {
-  transform-box: fill-box;
-  transform-origin: center;
-}
-.buzz-vizz .bv-gal-ripple-a {
-  animation: bv-gal-ripple-kf 3.8s ease-out infinite;
-}
-.buzz-vizz .bv-gal-ripple-b {
-  animation: bv-gal-ripple-kf 3.8s ease-out -1.9s infinite;
-}
-
-.buzz-vizz .bv-gal-trace-flow {
-  stroke-dasharray: 26 100;
-  animation: bv-gal-trace-flow-kf 3.8s ease-in-out infinite;
-}
-.buzz-vizz .bv-gal-handoff-a {
-  stroke-dasharray: 32 100;
-  animation: bv-gal-handoff-flow-kf 4.4s ease-in-out -1.1s infinite;
-}
-.buzz-vizz .bv-gal-handoff-b {
-  stroke-dasharray: 32 100;
-  animation: bv-gal-handoff-flow-kf 5s ease-in-out -2.8s infinite;
-}
+.buzz-vizz .bv-gal-ripple-b,
 .buzz-vizz .bv-gal-node-a,
 .buzz-vizz .bv-gal-node-b,
 .buzz-vizz .bv-gal-node-c {
   transform-box: fill-box;
   transform-origin: center;
 }
-.buzz-vizz .bv-gal-node-a {
-  animation: bv-gal-node-kf 3.8s ease-in-out infinite;
+@keyframes bv-gal-spin-kf {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
 }
-.buzz-vizz .bv-gal-node-b {
-  animation: bv-gal-node-kf 3.8s ease-in-out -2.4s infinite;
+
+.buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-pulse {
+  animation: bv-gal-pulse-kf 1.8s cubic-bezier(0.22, 0.85, 0.36, 1) infinite;
 }
-.buzz-vizz .bv-gal-node-c {
-  animation: bv-gal-node-kf 3.8s ease-in-out -1.1s infinite;
+.buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-rain {
+  animation: bv-gal-rain-kf 1.8s cubic-bezier(0.25, 0.8, 0.45, 1) infinite;
 }
-.buzz-vizz .bv-gal-now-scan {
-  animation: bv-gal-now-scan-kf 3.6s ease-in-out infinite;
+.buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-rain-slow {
+  animation: bv-gal-rain-kf 2.4s cubic-bezier(0.25, 0.8, 0.45, 1) infinite;
+}
+.buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-pin-a {
+  animation: bv-gal-pin-kf 1.4s ease-out infinite;
+}
+.buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-pin-b {
+  animation: bv-gal-pin-kf 1.7s ease-out -0.65s infinite;
+}
+.buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-type-a {
+  animation: bv-gal-type-kf 1.7s cubic-bezier(0.22, 0.85, 0.36, 1) infinite;
+}
+.buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-type-b {
+  animation: bv-gal-type-kf 2.0s cubic-bezier(0.22, 0.85, 0.36, 1) -0.55s infinite;
+}
+.buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-type-c {
+  animation: bv-gal-type-kf 1.6s cubic-bezier(0.22, 0.85, 0.36, 1) -0.95s infinite;
+}
+.buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-type-d {
+  animation: bv-gal-type-kf 2.2s cubic-bezier(0.22, 0.85, 0.36, 1) -1.3s infinite;
+}
+.buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-corona-sweep {
+  animation: bv-gal-corona-sweep-kf 6s linear infinite;
+}
+.buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-corona-inner {
+  animation: bv-gal-corona-inner-kf 2.2s cubic-bezier(0.22, 0.85, 0.36, 1) infinite;
+}
+.buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-corona-outer {
+  animation: bv-gal-corona-outer-kf 2.8s cubic-bezier(0.22, 0.85, 0.36, 1) -0.8s infinite;
+}
+.buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-bob-a {
+  animation: bv-gal-bob-kf 1.8s cubic-bezier(0.22, 0.85, 0.36, 1) infinite;
+}
+.buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-bob-b {
+  animation: bv-gal-bob-kf 2.0s cubic-bezier(0.22, 0.85, 0.36, 1) -0.6s infinite;
+}
+.buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-bob-c {
+  animation: bv-gal-bob-kf 2.2s cubic-bezier(0.22, 0.85, 0.36, 1) -1.2s infinite;
+}
+.buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-tether-a {
+  animation: bv-gal-tether-kf 1.8s cubic-bezier(0.22, 0.85, 0.36, 1) infinite;
+}
+.buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-tether-b {
+  animation: bv-gal-tether-kf 2.0s cubic-bezier(0.22, 0.85, 0.36, 1) -0.6s infinite;
+}
+.buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-tether-c {
+  animation: bv-gal-tether-kf 2.2s cubic-bezier(0.22, 0.85, 0.36, 1) -1.2s infinite;
+}
+.buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-ripple-a {
+  animation: bv-gal-ripple-kf 1.8s ease-out infinite;
+}
+.buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-ripple-b {
+  animation: bv-gal-ripple-kf 1.8s ease-out -0.9s infinite;
+}
+.buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-trace-flow {
+  stroke-dasharray: 26 100;
+  animation: bv-gal-trace-flow-kf 1.8s linear infinite;
+}
+.buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-handoff-a {
+  stroke-dasharray: 32 100;
+  animation: bv-gal-handoff-flow-kf 2.0s linear -0.55s infinite;
+}
+.buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-handoff-b {
+  stroke-dasharray: 32 100;
+  animation: bv-gal-handoff-flow-kf 2.3s linear -1.25s infinite;
+}
+.buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-node-a {
+  animation: bv-gal-node-kf 1.8s ease-out infinite;
+}
+.buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-node-b {
+  animation: bv-gal-node-kf 1.8s ease-out -0.6s infinite;
+}
+.buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-node-c {
+  animation: bv-gal-node-kf 1.8s ease-out -1.2s infinite;
+}
+.buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-spin-slow {
+  animation: bv-gal-spin-kf 12s linear infinite;
+}
+.buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-now-scan {
+  animation: bv-gal-now-scan-kf 1.8s cubic-bezier(0.22, 0.85, 0.36, 1) infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .buzz-vizz .bv-gal-pulse,
-  .buzz-vizz .bv-gal-rain,
-  .buzz-vizz .bv-gal-rain-slow,
-  .buzz-vizz .bv-gal-pin-a,
-  .buzz-vizz .bv-gal-pin-b,
-  .buzz-vizz .bv-gal-type-a,
-  .buzz-vizz .bv-gal-type-b,
-  .buzz-vizz .bv-gal-type-c,
-  .buzz-vizz .bv-gal-type-d,
-  .buzz-vizz .bv-gal-corona-sweep,
-  .buzz-vizz .bv-gal-corona-inner,
-  .buzz-vizz .bv-gal-corona-outer,
-  .buzz-vizz .bv-gal-bob-a,
-  .buzz-vizz .bv-gal-bob-b,
-  .buzz-vizz .bv-gal-bob-c,
-  .buzz-vizz .bv-gal-tether-a,
-  .buzz-vizz .bv-gal-tether-b,
-  .buzz-vizz .bv-gal-tether-c,
-  .buzz-vizz .bv-gal-ripple-a,
-  .buzz-vizz .bv-gal-ripple-b,
-  .buzz-vizz .bv-gal-trace-flow,
-  .buzz-vizz .bv-gal-handoff-a,
-  .buzz-vizz .bv-gal-handoff-b,
-  .buzz-vizz .bv-gal-node-a,
-  .buzz-vizz .bv-gal-node-b,
-  .buzz-vizz .bv-gal-node-c,
-  .buzz-vizz .bv-gal-now-scan {
+  .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-spin-slow,
+  .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-pulse,
+  .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-rain,
+  .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-rain-slow,
+  .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-pin-a,
+  .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-pin-b,
+  .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-type-a,
+  .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-type-b,
+  .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-type-c,
+  .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-type-d,
+  .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-corona-sweep,
+  .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-corona-inner,
+  .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-corona-outer,
+  .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-bob-a,
+  .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-bob-b,
+  .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-bob-c,
+  .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-tether-a,
+  .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-tether-b,
+  .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-tether-c,
+  .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-ripple-a,
+  .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-ripple-b,
+  .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-trace-flow,
+  .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-handoff-a,
+  .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-handoff-b,
+  .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-node-a,
+  .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-node-b,
+  .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-node-c,
+  .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-now-scan {
     animation: none;
   }
-  .buzz-vizz .bv-gal-trace-flow,
-  .buzz-vizz .bv-gal-handoff-a,
-  .buzz-vizz .bv-gal-handoff-b {
+  .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-trace-flow,
+  .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-handoff-a,
+  .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-handoff-b {
     stroke-dasharray: none;
     stroke-dashoffset: 0;
   }
@@ -5651,7 +7726,6 @@ var GALLERY_CSS = `
   border-radius: 3px;
   border: 1px solid var(--str-hairline);
   background: var(--str-surface);
-  backdrop-filter: blur(10px);
   box-shadow: 0 12px 30px rgba(0, 0, 0, 0.34);
   color: var(--str-ink);
   pointer-events: none;
@@ -5733,7 +7807,6 @@ var GALLERY_CSS = `
   border-radius: 3px;
   border: 1px solid var(--str-hairline);
   background: var(--str-surface);
-  backdrop-filter: blur(8px);
   text-align: center;
   pointer-events: none;
   user-select: none;
@@ -5805,7 +7878,6 @@ var GALLERY_CSS = `
   border-radius: 3px;
   border: 1px solid var(--str-hairline);
   background: var(--str-surface);
-  backdrop-filter: blur(8px);
   font-family: var(--bv-font-tech);
   font-size: 10.5px;
   font-variant-numeric: tabular-nums;
@@ -5916,7 +7988,6 @@ var GALLERY_CSS = `
   border-radius: 3px;
   border: 1px solid var(--str-hairline);
   background: var(--str-surface);
-  backdrop-filter: blur(10px);
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.34);
   font-family: var(--bv-font-tech);
   font-size: 11px;
@@ -6062,6 +8133,1602 @@ var GALLERY_CSS = `
   letter-spacing: 0.14em;
   text-transform: uppercase;
   color: var(--str-muted);
+}
+
+/* ---- Rain & Metal WebGPU live-stream visualizations ---- */
+.buzz-vizz .bv-rain,
+.buzz-vizz .bv-rain-stage {
+  position: relative;
+  flex: 1 1 auto;
+  width: 100%;
+  height: 100%;
+  min-height: 360px;
+  overflow: hidden;
+  background: #04060c;
+  color: #e6eefc;
+  user-select: none;
+  -webkit-user-select: none;
+  outline: none;
+}
+.buzz-vizz .bv-rain.light {
+  background: #dce2e6;
+  color: #1c2732;
+}
+.buzz-vizz .bv-rain-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: crosshair;
+  touch-action: none;
+  contain: strict;
+}
+.buzz-vizz .bv-metal-stage {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #000000;
+}
+.buzz-vizz .bv-res-frame {
+  position: relative;
+  flex: none;
+  max-width: 100%;
+  max-height: 100%;
+  aspect-ratio: 16 / 9;
+}
+.buzz-vizz .bv-metal-stage .bv-rain-canvas {
+  cursor: default;
+}
+.buzz-vizz .bv-rain-controls {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.buzz-vizz .bv-seg {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  height: 28px;
+  box-sizing: border-box;
+  border-radius: 6px;
+  border: 1px solid var(--border-standard, var(--border));
+  background: var(--surface-panel, var(--bg));
+}
+.buzz-vizz .bv-seg-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 22px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-subtle, var(--muted));
+  font-family: var(--bv-font-tech);
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+.buzz-vizz .bv-seg-btn:hover {
+  background: var(--affordance-row-hover, var(--bg-hover));
+  color: var(--text-standard, var(--text));
+}
+.buzz-vizz .bv-seg-btn.is-active {
+  background: var(--surface-elevated, var(--bg-active));
+  color: var(--text-standard, var(--text));
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.16);
+}
+.buzz-vizz .bv-btn.is-active {
+  background: var(--affordance-selected, var(--bg-active));
+  color: var(--text-standard, var(--text));
+  font-weight: 600;
+}
+.buzz-vizz .bv-rain-error {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  background: rgba(6, 10, 18, 0.92);
+  color: #e6eefc;
+  font-size: 13px;
+  padding: 28px;
+  text-align: center;
+}
+.buzz-vizz .bv-rain-error-kicker {
+  font-family: "SF Mono", ui-monospace, Menlo, monospace;
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.16em;
+  color: rgba(196, 214, 242, 0.56);
+}
+.buzz-vizz .bv-rain-error-title {
+  font-weight: 500;
+  font-size: 15px;
+  letter-spacing: -0.01em;
+}
+.buzz-vizz .bv-rain-error-body {
+  margin: 0;
+  max-width: 360px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: rgba(196, 214, 242, 0.72);
+}
+.buzz-vizz .bv-rain-error-btn {
+  margin-top: 6px;
+  appearance: none;
+  background: transparent;
+  border: 1px solid rgba(210, 224, 248, 0.24);
+  border-radius: 6px;
+  padding: 6px 14px;
+  font-size: 12px;
+  color: #e6eefc;
+  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+.buzz-vizz .bv-rain-error-btn:hover {
+  border-color: rgba(210, 224, 248, 0.48);
+  background: rgba(210, 224, 248, 0.08);
+}
+.buzz-vizz .bv-rain-hud {
+  position: absolute;
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  pointer-events: none;
+  font-family: "SF Mono", ui-monospace, Menlo, monospace;
+  font-size: 11px;
+  color: rgba(230, 238, 252, 0.88);
+}
+.buzz-vizz .bv-rain-hud-tl {
+  top: 14px;
+  left: 16px;
+  right: 16px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+.buzz-vizz .bv-rain-hud-br {
+  right: 16px;
+  bottom: 14px;
+  padding: 6px 11px;
+  border-radius: 10px;
+  background: rgba(7, 11, 20, 0.84);
+  border: 1px solid rgba(180, 210, 255, 0.14);
+}
+.buzz-vizz .bv-rain-whisper,
+.buzz-vizz .bv-rain-meta {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 6px 11px;
+  border-radius: 10px;
+  background: rgba(7, 11, 20, 0.84);
+  border: 1px solid rgba(180, 210, 255, 0.14);
+  color: rgba(230, 238, 252, 0.88);
+  max-width: min(640px, 100%);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.buzz-vizz .bv-rain-legend {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 5px 10px;
+  border-radius: 9px;
+  background: rgba(7, 11, 20, 0.82);
+  border: 1px solid rgba(180, 210, 255, 0.11);
+  color: rgba(215, 226, 245, 0.80);
+  font-size: 10px;
+}
+.buzz-vizz .bv-rain-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.buzz-vizz .bv-rain-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  display: inline-block;
+  flex: none;
+}
+.buzz-vizz .bv-rain-dot.is-typing { background: #38e8ff; }
+.buzz-vizz .bv-rain-dot.is-agent { background: #f5b942; }
+.buzz-vizz .bv-rain-dot.is-presence { background: #6aa0ff; }
+.buzz-vizz .bv-rain-dot.is-huddle { background: #ff5488; }
+.buzz-vizz .bv-rain-dot.is-private { background: #a86bff; }
+.buzz-vizz .bv-rain-dot.is-message { background: #edf2ff; }
+.buzz-vizz .bv-rain-dot.is-artifact { background: #38a8ff; }
+.buzz-vizz .bv-rain-dot.is-reaction { background: #ff8b2b; }
+.buzz-vizz .bv-rain-dot.is-status { background: #ffd266; }
+.buzz-vizz .bv-mix-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: rgba(215, 226, 245, 0.72);
+  transition: color 0.35s ease, text-shadow 0.35s ease;
+}
+.buzz-vizz .bv-mix-chip b {
+  font-weight: 600;
+  color: rgba(235, 243, 255, 0.92);
+  font-variant-numeric: tabular-nums;
+}
+.buzz-vizz .bv-mix-chip.is-lit {
+  color: #ffffff;
+  text-shadow: 0 0 10px rgba(180, 220, 255, 0.75);
+}
+.buzz-vizz .bv-rain-sep {
+  opacity: 0.35;
+}
+.buzz-vizz .bv-rain-hw {
+  opacity: 0.65;
+}
+
+/* ==========================================================================
+   Resonator — Whisper Abstract-Art HUD, Soft Hover Tooltip & About Overlay
+   (Zero backdrop-filter on live layers to keep Retina WKWebView at 60 FPS)
+   ========================================================================== */
+@keyframes bvResPulse {
+  0%, 100% { opacity: 0.95; transform: scale(1); }
+  50% { opacity: 0.35; transform: scale(0.8); }
+}
+@keyframes bvAboutIn {
+  from { opacity: 0; transform: translateY(8px) scale(0.985); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+/* Top-Left: Buzz Mark + Quiet Title + Micro Pulse Wave + Single Redacted Line */
+.buzz-vizz .bv-res-tl {
+  position: absolute;
+  top: 22px;
+  left: 24px;
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 13px;
+  width: min(390px, calc(100% - 140px));
+  max-width: min(390px, calc(100% - 140px));
+  pointer-events: none;
+  z-index: 4;
+  contain: layout style;
+  transform: translateZ(0);
+}
+.buzz-vizz .bv-res-brand {
+  flex: none;
+  display: block;
+  opacity: 0.92;
+}
+.buzz-vizz .bv-metal-stage .bv-res-brand .art-logo-fill {
+  fill: #eef4ff;
+}
+.buzz-vizz .bv-res-brand-rule {
+  width: 1px;
+  height: 32px;
+  flex: none;
+  background: linear-gradient(
+    180deg,
+    rgba(215, 232, 255, 0.05) 0%,
+    rgba(215, 232, 255, 0.3) 50%,
+    rgba(215, 232, 255, 0.05) 100%
+  );
+}
+.buzz-vizz .bv-metal-stage.is-compact .bv-res-brand-rule {
+  height: 26px;
+}
+.buzz-vizz .bv-res-tl-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.buzz-vizz .bv-res-idbar {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-family: "SF Mono", ui-monospace, Menlo, monospace;
+  font-size: 10px;
+  letter-spacing: 0.2em;
+  color: rgba(236, 244, 255, 0.86);
+}
+.buzz-vizz .bv-res-beacon {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #f4f8ff;
+  box-shadow: 0 0 9px rgba(210, 232, 255, 0.9);
+  animation: bvResPulse 2.4s ease-in-out infinite;
+}
+.buzz-vizz .bv-res-idbar strong {
+  font-weight: 500;
+  color: rgba(244, 248, 255, 0.92);
+}
+.buzz-vizz .bv-res-wave {
+  width: 112px;
+  height: 22px;
+  overflow: visible;
+  opacity: 0.85;
+  contain: strict;
+  transform: translateZ(0);
+}
+.buzz-vizz .bv-res-wave-base {
+  stroke: rgba(210, 228, 255, 0.12);
+  stroke-width: 1;
+}
+.buzz-vizz .bv-res-wave-line {
+  fill: none;
+  stroke: rgba(236, 244, 255, 0.88);
+  stroke-width: 1.25;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+.buzz-vizz .bv-res-latest {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+  font-size: 11.5px;
+  color: rgba(226, 236, 252, 0.72);
+  text-shadow: 0 1px 10px rgba(0, 0, 0, 0.95);
+}
+.buzz-vizz .bv-res-latest-pip {
+  width: 2px;
+  height: 11px;
+  border-radius: 1px;
+  flex: none;
+  background: var(--lane-col, #f0f4ff);
+  box-shadow: 0 0 8px var(--lane-col, #f0f4ff);
+}
+.buzz-vizz .bv-res-latest-text {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Top-Right: Minimal About Trigger (bare architectural text matching top-left HUD) */
+.buzz-vizz .bv-res-tr {
+  position: absolute;
+  top: 24px;
+  right: 24px;
+  display: flex;
+  align-items: center;
+  z-index: 5;
+  contain: layout style;
+  transform: translateZ(0);
+}
+.buzz-vizz .bv-res-about-btn {
+  pointer-events: auto;
+  appearance: none;
+  border: 0;
+  background: transparent;
+  padding: 5px 2px;
+  margin: -5px -2px;
+  position: relative;
+  font-family: "SF Mono", ui-monospace, Menlo, monospace;
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: rgba(220, 234, 255, 0.58);
+  text-shadow: 0 1px 10px rgba(0, 0, 0, 0.9);
+  cursor: pointer;
+  transition: color 180ms ease;
+}
+.buzz-vizz .bv-res-about-btn::after {
+  content: "";
+  position: absolute;
+  left: 2px;
+  right: 4px;
+  bottom: 1px;
+  height: 1px;
+  background: rgba(232, 244, 255, 0.45);
+  opacity: 0;
+  transform: scaleX(0.6);
+  transform-origin: center;
+  transition: opacity 180ms ease, transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.buzz-vizz .bv-res-about-btn:hover,
+.buzz-vizz .bv-res-about-btn:focus-visible,
+.buzz-vizz .bv-res-about-btn.is-active {
+  color: rgba(246, 250, 255, 0.96);
+  outline: none;
+}
+.buzz-vizz .bv-res-about-btn:hover::after,
+.buzz-vizz .bv-res-about-btn:focus-visible::after,
+.buzz-vizz .bv-res-about-btn.is-active::after {
+  opacity: 1;
+  transform: scaleX(1);
+}
+
+/* Bottom-Left: Live Event Telemetry (6-Band Equalizer + Events/sec Counter) */
+.buzz-vizz .bv-res-bl {
+  position: absolute;
+  left: 24px;
+  bottom: 20px;
+  z-index: 5;
+  display: inline-flex;
+  align-items: center;
+  gap: 14px;
+  pointer-events: none;
+  contain: layout style;
+  transform: translateZ(0);
+}
+.buzz-vizz .bv-res-bl-rule {
+  width: 1px;
+  height: 26px;
+  flex: none;
+  background: linear-gradient(
+    180deg,
+    rgba(215, 232, 255, 0.05) 0%,
+    rgba(215, 232, 255, 0.28) 50%,
+    rgba(215, 232, 255, 0.05) 100%
+  );
+}
+.buzz-vizz .bv-res-eq {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 8px;
+  padding: 7px 11px 6px;
+  border-radius: 6px;
+  border: 1px solid rgba(215, 232, 255, 0.12);
+  background: rgba(6, 9, 16, 0.72);
+}
+.buzz-vizz .bv-res-eq-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  width: 30px;
+  cursor: pointer;
+  opacity: 0.78;
+  transition: opacity 180ms ease;
+}
+.buzz-vizz .bv-res-eq-col:hover,
+.buzz-vizz .bv-res-eq-col.is-lit {
+  opacity: 1;
+}
+.buzz-vizz .bv-res-eq-track {
+  position: relative;
+  width: 4px;
+  height: 26px;
+  border-radius: 2px;
+  background: rgba(215, 232, 255, 0.1);
+  overflow: hidden;
+}
+.buzz-vizz .bv-res-eq-fill {
+  position: absolute;
+  inset: 0;
+  border-radius: 2px;
+  background: var(--lane-col, #f0f4ff);
+  opacity: 0.72;
+  transform-origin: bottom;
+  transform: scaleY(0.08);
+  transition: transform 130ms ease-out;
+}
+.buzz-vizz .bv-res-eq-col.is-lit .bv-res-eq-fill {
+  opacity: 1;
+}
+.buzz-vizz .bv-res-eq-label {
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+  font-size: 9.5px;
+  color: rgba(206, 222, 246, 0.66);
+  letter-spacing: 0.01em;
+  transition: color 180ms ease;
+}
+.buzz-vizz .bv-res-eq-col.is-lit .bv-res-eq-label,
+.buzz-vizz .bv-res-eq-col:hover .bv-res-eq-label {
+  color: #f4f8ff;
+}
+
+/* Bottom-Right: Solo Mute / Unmute Control */
+.buzz-vizz .bv-res-br {
+  position: absolute;
+  right: 24px;
+  bottom: 22px;
+  z-index: 5;
+  display: inline-flex;
+  align-items: center;
+  pointer-events: none;
+  contain: layout style;
+  transform: translateZ(0);
+}
+.buzz-vizz .bv-res-mute-btn {
+  pointer-events: auto;
+  appearance: none;
+  border: 0;
+  background: transparent;
+  padding: 7px;
+  margin: -7px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: rgba(204, 220, 246, 0.44);
+  cursor: pointer;
+  transition: color 180ms ease;
+}
+.buzz-vizz .bv-res-mute-btn.is-on {
+  color: rgba(232, 242, 255, 0.78);
+}
+.buzz-vizz .bv-res-mute-btn:hover,
+.buzz-vizz .bv-res-mute-btn:focus-visible {
+  color: rgba(248, 251, 255, 0.98);
+  outline: none;
+}
+.buzz-vizz .bv-res-tempo {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 175px;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+  white-space: nowrap;
+}
+.buzz-vizz .bv-res-rate-num {
+  font-family: "SF Pro Display", -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
+  font-size: 28px;
+  font-weight: 200;
+  letter-spacing: -0.03em;
+  color: rgba(242, 247, 255, 0.88);
+  font-variant-numeric: tabular-nums;
+  text-shadow: 0 1px 14px rgba(0, 0, 0, 0.9);
+}
+.buzz-vizz .bv-res-rate-unit {
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  color: rgba(196, 214, 242, 0.56);
+  text-shadow: 0 1px 10px rgba(0, 0, 0, 0.9);
+}
+
+/* Editorial Plain-English About Overlay (zero boxed callouts) */
+.buzz-vizz .bv-about-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(3, 5, 10, 0.82);
+}
+.buzz-vizz .bv-about-sheet {
+  width: min(680px, 100%);
+  max-height: 100%;
+  overflow-y: auto;
+  padding: 24px 28px 20px;
+  border-radius: 4px;
+  border: 1px solid rgba(215, 232, 255, 0.14);
+  background: rgba(8, 11, 18, 0.96);
+  box-shadow: 0 28px 72px rgba(0, 0, 0, 0.78);
+  color: #e8f0fc;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+  animation: bvAboutIn 190ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+.buzz-vizz .bv-about-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding-bottom: 15px;
+  border-bottom: 1px solid rgba(215, 232, 255, 0.10);
+}
+.buzz-vizz .bv-about-kicker {
+  font-family: "SF Mono", ui-monospace, Menlo, monospace;
+  font-size: 9.5px;
+  letter-spacing: 0.2em;
+  color: rgba(185, 212, 248, 0.62);
+  margin-bottom: 5px;
+}
+.buzz-vizz .bv-about-title {
+  margin: 0;
+  font-family: "SF Pro Display", -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
+  font-size: 20px;
+  font-weight: 300;
+  letter-spacing: -0.02em;
+  color: #f6faff;
+}
+.buzz-vizz .bv-about-close {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  padding: 5px 2px;
+  margin: -5px -2px;
+  font-family: "SF Mono", ui-monospace, Menlo, monospace;
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.2em;
+  text-transform: uppercase;
+  color: rgba(210, 226, 250, 0.64);
+  cursor: pointer;
+  transition: color 180ms ease;
+}
+.buzz-vizz .bv-about-close:hover,
+.buzz-vizz .bv-about-close:focus-visible {
+  color: #ffffff;
+  outline: none;
+}
+
+.buzz-vizz .bv-about-body {
+  display: grid;
+  grid-template-columns: 1.12fr 1fr;
+  gap: 28px;
+  margin-top: 18px;
+}
+@media (max-width: 680px) {
+  .buzz-vizz .bv-about-body {
+    grid-template-columns: 1fr;
+    gap: 20px;
+  }
+}
+.buzz-vizz .bv-about-story > p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.58;
+  color: rgba(224, 234, 248, 0.86);
+}
+.buzz-vizz .bv-about-rule {
+  height: 1px;
+  margin: 16px 0 14px;
+  background: rgba(215, 232, 255, 0.09);
+}
+.buzz-vizz .bv-about-notes {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.buzz-vizz .bv-about-note {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.buzz-vizz .bv-about-note-label {
+  font-family: "SF Mono", ui-monospace, Menlo, monospace;
+  font-size: 9px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: rgba(185, 210, 245, 0.56);
+}
+.buzz-vizz .bv-about-note p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: rgba(214, 226, 244, 0.78);
+}
+.buzz-vizz .bv-about-note strong {
+  color: #f0f6ff;
+  font-weight: 500;
+}
+
+.buzz-vizz .bv-about-legend {
+  display: flex;
+  flex-direction: column;
+  padding-left: 24px;
+  border-left: 1px solid rgba(215, 232, 255, 0.09);
+}
+@media (max-width: 680px) {
+  .buzz-vizz .bv-about-legend {
+    padding-left: 0;
+    border-left: 0;
+    padding-top: 16px;
+    border-top: 1px solid rgba(215, 232, 255, 0.09);
+  }
+}
+.buzz-vizz .bv-about-sec {
+  font-family: "SF Mono", ui-monospace, Menlo, monospace;
+  font-size: 9px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: rgba(185, 210, 245, 0.56);
+  margin-bottom: 10px;
+}
+.buzz-vizz .bv-about-row {
+  display: grid;
+  grid-template-columns: 10px 96px 1fr;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 0;
+  border-bottom: 1px solid rgba(215, 232, 255, 0.06);
+}
+.buzz-vizz .bv-about-row:last-child {
+  border-bottom: 0;
+}
+.buzz-vizz .bv-about-swatch {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--lane-col, #f0f4ff);
+  box-shadow: 0 0 8px var(--lane-col, #f0f4ff);
+}
+.buzz-vizz .bv-about-lane-name {
+  font-size: 12px;
+  font-weight: 500;
+  color: #f2f7ff;
+}
+.buzz-vizz .bv-about-lane-desc {
+  font-size: 11.5px;
+  color: rgba(196, 214, 240, 0.68);
+  text-align: right;
+}
+
+/* Compact panel adaptation */
+.buzz-vizz .bv-metal-stage.is-compact .bv-res-tl {
+  top: 12px;
+  left: 12px;
+  gap: 10px;
+  width: min(390px, calc(100% - 92px));
+  max-width: min(390px, calc(100% - 92px));
+}
+.buzz-vizz .bv-metal-stage.is-compact .bv-res-latest {
+  font-size: 11px;
+  gap: 6px;
+}
+.buzz-vizz .bv-metal-stage.is-compact .bv-res-tr {
+  top: 12px;
+  right: 12px;
+}
+.buzz-vizz .bv-metal-stage.is-compact .bv-res-bl {
+  left: 12px;
+  bottom: 12px;
+  max-width: calc(100% - 56px);
+  gap: 8px 10px;
+  flex-wrap: wrap-reverse;
+}
+.buzz-vizz .bv-metal-stage.is-compact .bv-res-eq {
+  gap: 5px;
+  padding: 5px 8px 4px;
+}
+.buzz-vizz .bv-metal-stage.is-compact .bv-res-eq-col {
+  width: 28px;
+  gap: 4px;
+}
+.buzz-vizz .bv-metal-stage.is-compact .bv-res-eq-track {
+  width: 3.5px;
+  height: 20px;
+}
+.buzz-vizz .bv-metal-stage.is-compact .bv-res-eq-label {
+  font-size: 9px;
+}
+.buzz-vizz .bv-metal-stage.is-compact .bv-res-bl-rule {
+  height: 20px;
+}
+.buzz-vizz .bv-metal-stage.is-compact .bv-res-tempo {
+  min-width: 0;
+  gap: 5px;
+}
+.buzz-vizz .bv-metal-stage.is-compact .bv-res-br {
+  right: 12px;
+  bottom: 12px;
+}
+.buzz-vizz .bv-metal-stage.is-compact .bv-res-wave {
+  width: 72px;
+  height: 18px;
+}
+.buzz-vizz .bv-metal-stage.is-compact .bv-res-rate-num {
+  font-size: 20px;
+}
+.buzz-vizz .bv-metal-stage.is-compact .bv-res-rate-unit {
+  font-size: 10.5px;
+}
+
+/* Resonator Light Mode — Archival Sumi-Ink on Gallery Alabaster */
+.buzz-vizz .bv-metal-stage.is-light {
+  background: #f6f5f2;
+  color: #161d29;
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-brand {
+  opacity: 0.9;
+  filter: none;
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-brand .art-logo-fill {
+  fill: #18202c;
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-brand-rule,
+.buzz-vizz .bv-metal-stage.is-light .bv-res-bl-rule {
+  background: linear-gradient(
+    180deg,
+    rgba(22, 30, 44, 0.04) 0%,
+    rgba(22, 30, 44, 0.24) 50%,
+    rgba(22, 30, 44, 0.04) 100%
+  );
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-idbar {
+  color: rgba(20, 28, 42, 0.84);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-beacon {
+  background: #1b2638;
+  box-shadow: 0 0 7px rgba(24, 38, 64, 0.35);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-idbar strong {
+  color: rgba(16, 22, 34, 0.92);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-wave-base {
+  stroke: rgba(22, 32, 48, 0.14);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-wave-line {
+  stroke: rgba(20, 28, 44, 0.84);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-latest {
+  color: rgba(24, 34, 50, 0.72);
+  text-shadow: 0 1px 8px rgba(246, 245, 242, 0.92);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-latest-pip {
+  box-shadow: none;
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-about-btn {
+  color: rgba(24, 34, 50, 0.58);
+  text-shadow: 0 1px 8px rgba(246, 245, 242, 0.92);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-about-btn::after {
+  background: rgba(20, 30, 46, 0.45);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-about-btn:hover,
+.buzz-vizz .bv-metal-stage.is-light .bv-res-about-btn:focus-visible,
+.buzz-vizz .bv-metal-stage.is-light .bv-res-about-btn.is-active {
+  color: rgba(12, 18, 28, 0.96);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-eq {
+  border-color: rgba(22, 32, 48, 0.12);
+  background: rgba(250, 249, 246, 0.82);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-eq-track {
+  background: rgba(22, 32, 48, 0.10);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-eq-col.is-lit .bv-res-eq-fill {
+  opacity: 1;
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-eq-label {
+  color: rgba(28, 38, 54, 0.66);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-eq-col.is-lit .bv-res-eq-label,
+.buzz-vizz .bv-metal-stage.is-light .bv-res-eq-col:hover .bv-res-eq-label {
+  color: #101826;
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-rate-num {
+  color: rgba(18, 26, 40, 0.88);
+  text-shadow: 0 1px 10px rgba(246, 245, 242, 0.92);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-rate-unit {
+  color: rgba(34, 46, 66, 0.56);
+  text-shadow: 0 1px 8px rgba(246, 245, 242, 0.92);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-mute-btn {
+  color: rgba(26, 36, 52, 0.44);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-mute-btn.is-on {
+  color: rgba(18, 28, 44, 0.82);
+  filter: none;
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-mute-btn:hover,
+.buzz-vizz .bv-metal-stage.is-light .bv-res-mute-btn:focus-visible {
+  color: #0c121d;
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-about-backdrop {
+  background: rgba(236, 234, 228, 0.76);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-about-sheet {
+  border-color: rgba(22, 32, 48, 0.14);
+  background: rgba(251, 250, 247, 0.97);
+  box-shadow: 0 24px 64px rgba(18, 26, 40, 0.16);
+  color: #1a2230;
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-about-head {
+  border-bottom-color: rgba(22, 32, 48, 0.10);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-about-kicker {
+  color: rgba(38, 52, 74, 0.62);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-about-title {
+  color: #101826;
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-about-close {
+  color: rgba(28, 40, 58, 0.64);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-about-close:hover,
+.buzz-vizz .bv-metal-stage.is-light .bv-about-close:focus-visible {
+  color: #0b111c;
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-about-story > p {
+  color: rgba(24, 34, 50, 0.86);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-about-rule {
+  background: rgba(22, 32, 48, 0.09);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-about-note-label,
+.buzz-vizz .bv-metal-stage.is-light .bv-about-sec {
+  color: rgba(38, 52, 74, 0.60);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-about-note p {
+  color: rgba(28, 40, 58, 0.78);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-about-legend {
+  border-left-color: rgba(22, 32, 48, 0.09);
+}
+@media (max-width: 680px) {
+  .buzz-vizz .bv-metal-stage.is-light .bv-about-legend {
+    border-top-color: rgba(22, 32, 48, 0.09);
+  }
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-about-row {
+  border-bottom-color: rgba(22, 32, 48, 0.07);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-about-swatch {
+  box-shadow: none;
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-about-lane-name {
+  color: #121a28;
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-about-lane-desc {
+  color: rgba(38, 52, 74, 0.68);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-rain-error {
+  background: rgba(246, 245, 240, 0.94);
+  color: #1c2638;
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-rain-error-kicker {
+  color: rgba(38, 52, 74, 0.56);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-rain-error-body {
+  color: rgba(38, 52, 74, 0.72);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-rain-error-btn {
+  border-color: rgba(28, 38, 56, 0.22);
+  color: #1c2638;
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-rain-error-btn:hover {
+  border-color: rgba(28, 38, 56, 0.44);
+  background: rgba(28, 38, 56, 0.06);
+}
+
+/* ==========================================================================
+   RESONATOR CLICK-TO-PAUSE FIELD INTERPRETER OVERLAY (HUD-NATIVE)
+   Uses the exact architectural HUD grammar of Resonator: bare monospace indices,
+   whisper optical hairlines, translucent bottom-left readout matching bv-res-eq,
+   and integrated top-left/top-right HUD state.
+   ========================================================================== */
+@keyframes bvInterpIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+.buzz-vizz .bv-metal-stage.is-interpreting .bv-res-tl,
+.buzz-vizz .bv-metal-stage.is-interpreting .bv-res-tr,
+.buzz-vizz .bv-metal-stage.is-interpreting .bv-res-br {
+  z-index: 12;
+}
+.buzz-vizz .bv-metal-stage.is-interpreting .bv-res-wave {
+  display: none;
+}
+.buzz-vizz .bv-metal-stage.is-interpreting .bv-res-beacon {
+  background: #f5be4f;
+  box-shadow: 0 0 8px rgba(245, 190, 79, 0.55);
+  animation: none;
+}
+.buzz-vizz .bv-res-paused-flag {
+  font-family: "SF Mono", ui-monospace, Menlo, monospace;
+  font-size: 9.5px;
+  font-weight: 500;
+  letter-spacing: 0.2em;
+  color: rgba(245, 198, 102, 0.84);
+  margin-left: 2px;
+}
+.buzz-vizz .bv-res-resume-btn {
+  color: rgba(240, 246, 255, 0.86);
+}
+.buzz-vizz .bv-metal-stage.is-interpreting .bv-res-bl {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 160ms ease;
+}
+
+.buzz-vizz .bv-res-interp {
+  position: absolute;
+  inset: 0;
+  z-index: 9;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(2, 5, 11, 0.18);
+  animation: bvInterpIn 180ms ease-out;
+}
+.buzz-vizz .bv-res-interp-plate {
+  position: relative;
+  flex: none;
+  max-width: 100%;
+  max-height: 100%;
+}
+.buzz-vizz .bv-res-interp-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.buzz-vizz .bv-res-interp-affinity {
+  stroke: rgba(210, 228, 255, 0.2);
+  stroke-width: 0.8;
+  stroke-dasharray: 2 5;
+  pointer-events: none;
+}
+.buzz-vizz .bv-res-interp-bridge {
+  pointer-events: none;
+}
+.buzz-vizz .bv-res-interp-bridge path {
+  fill: none;
+  stroke: var(--lane-col, #f0f4ff);
+  stroke-opacity: 0.08;
+  stroke-width: 0.8;
+}
+.buzz-vizz .bv-res-interp-bridge.is-hot path {
+  stroke-opacity: 0.62;
+  stroke-width: 1.05;
+}
+.buzz-vizz .bv-res-interp-bridge circle {
+  fill: var(--lane-col, #f0f4ff);
+  fill-opacity: 0.9;
+}
+.buzz-vizz .bv-res-interp-region {
+  cursor: pointer;
+}
+.buzz-vizz .bv-res-interp-fill {
+  fill: var(--reg-col, #f0f4ff);
+  fill-opacity: 0;
+  transition: fill-opacity 160ms ease;
+}
+.buzz-vizz .bv-res-interp-region:hover .bv-res-interp-fill {
+  fill-opacity: 0.03;
+}
+.buzz-vizz .bv-res-interp-region.is-selected .bv-res-interp-fill {
+  fill-opacity: 0.05;
+}
+.buzz-vizz .bv-res-interp-ring {
+  fill: none;
+  stroke: rgba(212, 228, 252, 0.14);
+  stroke-width: 0.75;
+  stroke-dasharray: 1.5 4.5;
+  transition: stroke-opacity 160ms ease, stroke-width 160ms ease;
+}
+.buzz-vizz .bv-res-interp-region.is-active .bv-res-interp-ring {
+  stroke: var(--reg-col, #e4eeff);
+  stroke-opacity: 0.3;
+  stroke-width: 0.85;
+  stroke-dasharray: 3 4;
+}
+.buzz-vizz .bv-res-interp-region.is-related .bv-res-interp-ring {
+  stroke: rgba(226, 238, 255, 0.42);
+  stroke-opacity: 0.45;
+  stroke-dasharray: 2.5 3.5;
+}
+.buzz-vizz .bv-res-interp-region.is-selected .bv-res-interp-ring {
+  stroke: var(--reg-col, #f4f8ff);
+  stroke-opacity: 0.82;
+  stroke-width: 1.1;
+  stroke-dasharray: none;
+}
+.buzz-vizz .bv-res-interp-ticks line {
+  stroke: var(--reg-col, #f4f8ff);
+  stroke-width: 0.95;
+  stroke-opacity: 0.78;
+}
+.buzz-vizz .bv-res-interp-dot {
+  fill: var(--lane-col, #f0f4ff);
+  fill-opacity: 0.2;
+  pointer-events: none;
+}
+.buzz-vizz .bv-res-interp-dot.is-selected-ev {
+  fill-opacity: 0.65;
+}
+.buzz-vizz .bv-res-interp-dot.is-selected-ev.is-hero {
+  fill-opacity: 0.92;
+}
+.buzz-vizz .bv-res-interp-dot.is-fresh {
+  fill-opacity: 1;
+}
+
+/* Bare Monospace HUD Neighborhood Indices (zero pill capsules) */
+.buzz-vizz .bv-res-interp-tags {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.buzz-vizz .bv-res-interp-tag {
+  pointer-events: auto;
+  position: absolute;
+  transform: translate(-50%, -50%);
+  appearance: none;
+  border: 0;
+  background: transparent;
+  padding: 4px 5px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: rgba(202, 218, 244, 0.46);
+  font-family: "SF Mono", ui-monospace, Menlo, monospace;
+  font-size: 9.5px;
+  font-weight: 500;
+  letter-spacing: 0.14em;
+  line-height: 1;
+  text-shadow: 0 1px 10px rgba(0, 0, 0, 0.95), 0 0 18px rgba(0, 0, 0, 0.88);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color 150ms ease, opacity 150ms ease;
+}
+.buzz-vizz .bv-res-interp-tag::after {
+  content: "";
+  position: absolute;
+  left: 5px;
+  right: 5px;
+  bottom: 0;
+  height: 1px;
+  background: var(--reg-col, rgba(232, 244, 255, 0.7));
+  opacity: 0;
+  transform: scaleX(0.5);
+  transform-origin: center;
+  transition: opacity 150ms ease, transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.buzz-vizz .bv-res-interp-tag:hover,
+.buzz-vizz .bv-res-interp-tag:focus-visible {
+  color: rgba(246, 250, 255, 0.96);
+  outline: none;
+}
+.buzz-vizz .bv-res-interp-tag:hover::after,
+.buzz-vizz .bv-res-interp-tag.is-selected::after {
+  opacity: 0.85;
+  transform: scaleX(1);
+}
+.buzz-vizz .bv-res-interp-tag.is-active {
+  color: rgba(232, 242, 255, 0.8);
+}
+.buzz-vizz .bv-res-interp-tag.is-selected {
+  color: #ffffff;
+  z-index: 3;
+}
+.buzz-vizz .bv-res-interp-tag-pip {
+  width: 2px;
+  height: 9px;
+  border-radius: 1px;
+  background: var(--reg-col, #f0f4ff);
+  box-shadow: 0 0 6px var(--reg-col, #f0f4ff);
+  flex: none;
+}
+.buzz-vizz .bv-res-interp-tag-num {
+  font-variant-numeric: tabular-nums;
+  opacity: 0.68;
+}
+
+/* Bottom-Left HUD Neighborhood Readout (styled identically to bv-res-eq) */
+.buzz-vizz .bv-res-interp-hud {
+  position: absolute;
+  left: 24px;
+  bottom: 20px;
+  width: min(352px, calc(100% - 88px));
+  max-height: min(312px, calc(100% - 110px));
+  z-index: 12;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 12px 14px 11px;
+  border-radius: 6px;
+  border: 1px solid rgba(215, 232, 255, 0.12);
+  background: rgba(6, 9, 16, 0.90);
+  color: #eaf1ff;
+  overflow: hidden;
+}
+.buzz-vizz .bv-res-interp-hud-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex: none;
+}
+.buzz-vizz .bv-res-interp-hud-id {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.buzz-vizz .bv-res-interp-hud-kicker {
+  font-family: "SF Mono", ui-monospace, Menlo, monospace;
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: rgba(242, 247, 255, 0.92);
+}
+.buzz-vizz .bv-res-interp-hud-sub {
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+  font-size: 11px;
+  color: rgba(196, 214, 242, 0.62);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.buzz-vizz .bv-res-interp-hud-chans {
+  color: rgba(232, 241, 255, 0.86);
+}
+.buzz-vizz .bv-res-interp-hud-right {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 10px;
+  flex: none;
+}
+.buzz-vizz .bv-res-interp-hud-count {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+}
+.buzz-vizz .bv-res-interp-hud-num {
+  font-family: "SF Pro Display", -apple-system, BlinkMacSystemFont, "Helvetica Neue", sans-serif;
+  font-size: 21px;
+  font-weight: 200;
+  letter-spacing: -0.025em;
+  line-height: 1;
+  color: rgba(242, 247, 255, 0.9);
+  font-variant-numeric: tabular-nums;
+}
+.buzz-vizz .bv-res-interp-hud-unit {
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+  font-size: 10px;
+  letter-spacing: 0.03em;
+  color: rgba(196, 214, 242, 0.52);
+}
+.buzz-vizz .bv-res-interp-step {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding-left: 8px;
+  border-left: 1px solid rgba(215, 232, 255, 0.12);
+}
+.buzz-vizz .bv-res-interp-step-btn {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  padding: 2px 5px;
+  color: rgba(206, 222, 246, 0.56);
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+  transition: color 140ms ease;
+}
+.buzz-vizz .bv-res-interp-step-btn:hover,
+.buzz-vizz .bv-res-interp-step-btn:focus-visible {
+  color: #ffffff;
+  outline: none;
+}
+
+/* Hairline Signal Mix Spectrum */
+.buzz-vizz .bv-res-interp-mix {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: none;
+}
+.buzz-vizz .bv-res-interp-mix-bar {
+  display: flex;
+  gap: 1.5px;
+  height: 2px;
+  border-radius: 1px;
+  overflow: hidden;
+  background: rgba(215, 232, 255, 0.08);
+}
+.buzz-vizz .bv-res-interp-mix-items {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+}
+.buzz-vizz .bv-res-interp-mix-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+  font-size: 10px;
+  color: rgba(216, 230, 250, 0.74);
+}
+.buzz-vizz .bv-res-interp-mix-item.is-muted {
+  color: rgba(186, 206, 236, 0.52);
+}
+.buzz-vizz .bv-res-interp-mix-item strong {
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  color: rgba(242, 247, 255, 0.9);
+}
+.buzz-vizz .bv-res-interp-mix-pip {
+  width: 2px;
+  height: 8px;
+  border-radius: 1px;
+  background: var(--lane-col, #f0f4ff);
+  flex: none;
+}
+
+/* Bare Inline Causal Links Strip */
+.buzz-vizz .bv-res-interp-links {
+  display: flex;
+  align-items: baseline;
+  gap: 9px;
+  padding-top: 7px;
+  border-top: 1px solid rgba(215, 232, 255, 0.08);
+  flex: none;
+}
+.buzz-vizz .bv-res-interp-links-label {
+  font-family: "SF Mono", ui-monospace, Menlo, monospace;
+  font-size: 9px;
+  font-weight: 500;
+  letter-spacing: 0.16em;
+  color: rgba(186, 206, 236, 0.5);
+  flex: none;
+}
+.buzz-vizz .bv-res-interp-peers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  min-width: 0;
+}
+.buzz-vizz .bv-res-interp-peer {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  padding: 1px 0;
+  position: relative;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  color: rgba(226, 238, 255, 0.8);
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+  font-size: 10.5px;
+  cursor: pointer;
+  transition: color 140ms ease;
+}
+.buzz-vizz .bv-res-interp-peer::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 1px;
+  background: rgba(232, 244, 255, 0.45);
+  opacity: 0;
+  transition: opacity 140ms ease;
+}
+.buzz-vizz .bv-res-interp-peer:hover,
+.buzz-vizz .bv-res-interp-peer:focus-visible {
+  color: #ffffff;
+  outline: none;
+}
+.buzz-vizz .bv-res-interp-peer:hover::after,
+.buzz-vizz .bv-res-interp-peer:focus-visible::after {
+  opacity: 1;
+}
+.buzz-vizz .bv-res-interp-peer-idx {
+  font-family: "SF Mono", ui-monospace, Menlo, monospace;
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  color: rgba(244, 248, 255, 0.94);
+}
+.buzz-vizz .bv-res-interp-peer-kind {
+  color: rgba(196, 214, 242, 0.64);
+}
+
+/* Recent Events Ticker (exact bv-res-latest pip + text language) */
+.buzz-vizz .bv-res-interp-feed {
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  min-height: 0;
+  max-height: 142px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(215, 232, 255, 0.08);
+  padding-right: 2px;
+}
+.buzz-vizz .bv-res-interp-ev {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4.5px 0;
+  border-bottom: 1px solid rgba(215, 232, 255, 0.055);
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+  font-size: 11px;
+}
+.buzz-vizz .bv-res-interp-ev:last-of-type {
+  border-bottom: none;
+}
+.buzz-vizz .bv-res-interp-ev-pip {
+  width: 2px;
+  height: 10px;
+  border-radius: 1px;
+  background: var(--lane-col, #f0f4ff);
+  box-shadow: 0 0 6px var(--lane-col, #f0f4ff);
+  flex: none;
+}
+.buzz-vizz .bv-res-interp-ev-label {
+  color: rgba(236, 243, 255, 0.88);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.buzz-vizz .bv-res-interp-ev-kind {
+  color: rgba(192, 212, 242, 0.56);
+  white-space: nowrap;
+  flex: none;
+}
+.buzz-vizz .bv-res-interp-ev-ago {
+  margin-left: auto;
+  font-family: "SF Mono", ui-monospace, Menlo, monospace;
+  font-size: 9px;
+  color: rgba(182, 202, 234, 0.48);
+  font-variant-numeric: tabular-nums;
+  flex: none;
+}
+.buzz-vizz .bv-res-interp-feed-foot {
+  padding-top: 5px;
+  font-size: 10px;
+  color: rgba(182, 202, 234, 0.48);
+}
+.buzz-vizz .bv-res-interp-empty-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.buzz-vizz .bv-res-interp-empty {
+  margin: 2px 0 0;
+  font-size: 11px;
+  line-height: 1.45;
+  color: rgba(196, 214, 242, 0.62);
+}
+
+/* Compact Side-Panel & Narrow Viewport Layout */
+.buzz-vizz .bv-metal-stage.is-compact .bv-res-interp-hud {
+  left: 12px;
+  right: 12px;
+  bottom: 12px;
+  width: auto;
+  max-height: 46%;
+  padding: 10px 12px 9px;
+  gap: 7px;
+}
+.buzz-vizz .bv-metal-stage.is-compact .bv-res-interp-feed {
+  max-height: 108px;
+}
+@media (max-width: 680px) {
+  .buzz-vizz .bv-res-interp-hud {
+    left: 14px;
+    right: 14px;
+    bottom: 14px;
+    width: auto;
+    max-height: 46%;
+  }
+}
+
+/* Field Interpreter — Archival Alabaster & Sumi-Ink Light Mode */
+.buzz-vizz .bv-metal-stage.is-light.is-interpreting .bv-res-beacon {
+  background: #b57206;
+  box-shadow: 0 0 7px rgba(181, 114, 6, 0.35);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-paused-flag {
+  color: rgba(168, 102, 6, 0.88);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-resume-btn {
+  color: rgba(16, 24, 38, 0.88);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp {
+  background: rgba(246, 245, 242, 0.16);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-affinity {
+  stroke: rgba(22, 34, 54, 0.2);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-region:hover .bv-res-interp-fill {
+  fill-opacity: 0.035;
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-region.is-selected .bv-res-interp-fill {
+  fill-opacity: 0.06;
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-ring {
+  stroke: rgba(22, 34, 54, 0.16);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-region.is-active .bv-res-interp-ring {
+  stroke: var(--reg-col, #1b3358);
+  stroke-opacity: 0.36;
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-region.is-related .bv-res-interp-ring {
+  stroke: rgba(22, 34, 54, 0.44);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-region.is-selected .bv-res-interp-ring {
+  stroke: var(--reg-col, #121c2c);
+  stroke-opacity: 0.86;
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-ticks line {
+  stroke: var(--reg-col, #121c2c);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-tag {
+  color: rgba(34, 46, 66, 0.56);
+  text-shadow: 0 1px 8px rgba(246, 245, 242, 0.96), 0 0 14px rgba(246, 245, 242, 0.9);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-tag:hover,
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-tag.is-selected {
+  color: #0e1522;
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-tag.is-active {
+  color: rgba(20, 30, 46, 0.82);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-tag-pip,
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-ev-pip {
+  box-shadow: none;
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-hud {
+  border-color: rgba(22, 32, 48, 0.12);
+  background: rgba(250, 249, 246, 0.86);
+  color: #161e2c;
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-hud-kicker {
+  color: #121a28;
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-hud-sub,
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-hud-unit,
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-links-label,
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-ev-kind,
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-ev-ago,
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-feed-foot,
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-empty {
+  color: rgba(38, 52, 74, 0.66);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-hud-num {
+  color: #101826;
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-hud-chans {
+  color: rgba(16, 26, 44, 0.88);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-step {
+  border-left-color: rgba(22, 32, 48, 0.14);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-step-btn {
+  color: rgba(28, 40, 58, 0.56);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-step-btn:hover {
+  color: #0e1522;
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-mix-bar {
+  background: rgba(22, 32, 48, 0.08);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-mix-item {
+  color: rgba(28, 40, 58, 0.76);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-mix-item strong {
+  color: #101826;
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-links,
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-feed {
+  border-top-color: rgba(22, 32, 48, 0.09);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-peer {
+  color: rgba(22, 32, 48, 0.8);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-peer::after {
+  background: rgba(20, 30, 46, 0.45);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-peer:hover {
+  color: #0e1522;
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-peer-idx {
+  color: #0e1522;
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-peer-kind {
+  color: rgba(38, 52, 74, 0.68);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-ev {
+  border-bottom-color: rgba(22, 32, 48, 0.07);
+}
+.buzz-vizz .bv-metal-stage.is-light .bv-res-interp-ev-label {
+  color: #121a28;
 }
 `;
 var PULSAR_CSS = `
@@ -6279,8 +9946,6 @@ var PULSAR_CSS = `
   line-height: 1.45;
   color: var(--pul-muted);
   font-variant-numeric: tabular-nums;
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28);
   display: flex;
   flex-direction: column;
@@ -7318,34 +10983,40 @@ var PULSAR_CSS = `
   50% { opacity: 0.85; transform: scaleX(1.06); }
 }
 
-/* Subtle CSS-only thumbnail motion for PulsarThumbnail */
+/* Immediate-start CSS-only thumbnail motion for PulsarThumbnail (hover/focus only) */
 .buzz-vizz .bv-gal-pul-a {
   transform-origin: 60px 70px;
-  animation: bv-gal-pul-wave 5.6s ease-in-out infinite;
 }
 .buzz-vizz .bv-gal-pul-b {
   transform-origin: 60px 98px;
-  animation: bv-gal-pul-wave 4.2s ease-in-out infinite 0.9s;
 }
 .buzz-vizz .bv-gal-pul-beacon {
   transform-origin: center;
-  animation: bv-gal-pul-pip 2.8s ease-in-out infinite;
+}
+.buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-pul-a {
+  animation: bv-gal-pul-wave 2.0s cubic-bezier(0.22, 0.85, 0.36, 1) infinite;
+}
+.buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-pul-b {
+  animation: bv-gal-pul-wave 1.8s cubic-bezier(0.22, 0.85, 0.36, 1) -0.55s infinite;
+}
+.buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-pul-beacon {
+  animation: bv-gal-pul-pip 1.4s ease-out infinite;
 }
 @keyframes bv-gal-pul-wave {
   0%, 100% { transform: scaleY(1); }
-  50% { transform: scaleY(1.06); }
+  45% { transform: scaleY(1.12); }
 }
 @keyframes bv-gal-pul-pip {
-  0%, 100% { opacity: 0.95; }
-  50% { opacity: 0.35; }
+  0%, 100% { opacity: 1; }
+  45% { opacity: 0.28; }
 }
 @media (prefers-reduced-motion: reduce) {
   .buzz-vizz .bv-pul-empty-line,
   .buzz-vizz .bv-pul-rail-inner,
   .buzz-vizz .bv-pul-inspector:not(.docked),
-  .buzz-vizz .bv-gal-pul-a,
-  .buzz-vizz .bv-gal-pul-b,
-  .buzz-vizz .bv-gal-pul-beacon {
+  .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-pul-a,
+  .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-pul-b,
+  .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-pul-beacon {
     animation: none;
   }
   .buzz-vizz .bv-pul-rail {
@@ -7377,6 +11048,333 @@ function mountStyles() {
 		style.remove();
 	};
 }
+// src/art-audio.ts
+var PREF_PREFIX = "buzz-vizz:pref:";
+var artPref = {
+	get(key, fallback) {
+		try {
+			const v = window.localStorage?.getItem(PREF_PREFIX + key);
+			return v === null || v === void 0 ? fallback : v;
+		} catch {
+			return fallback;
+		}
+	},
+	set(key, value) {
+		try {
+			window.localStorage?.setItem(PREF_PREFIX + key, value);
+		} catch {}
+	}
+};
+/** Stable 32-bit FNV-1a hash, for pan, pitch, and deterministic jitter. */
+function hashStr(s) {
+	let h = 0x811c9dc5;
+	for (let i = 0; i < s.length; i++) {
+		h ^= s.charCodeAt(i);
+		h = Math.imul(h, 16777619);
+	}
+	return h >>> 0;
+}
+/**
+* Spread `n` events across one delivery window. Each event gets its own slice of
+* the window and a random place inside it, so a batch reads as a run of
+* keystrokes instead of one burst at the start. Returned ascending, in ms.
+*/
+function planOffsets(n, windowMs, rand = Math.random) {
+	const out = [];
+	const slice = windowMs / Math.max(1, n);
+	for (let i = 0; i < n; i++) out.push(Math.min(windowMs - 1, (i + rand()) * slice));
+	return out;
+}
+/**
+* Caps sounds per second (token bucket) and polyphony (live voices). Low
+* priority sounds (agent ticks) must leave `reserve` tokens for high priority
+* ones (humans), so a flood of agent pulses can't mask someone typing.
+* Times are in seconds and may be a little in the future.
+*/
+var RateGate = class {
+	perSec;
+	burst;
+	reserve;
+	maxVoices;
+	tokens;
+	last = 0;
+	ends = [];
+	recent = [];
+	constructor(perSec = 26, burst = 8, reserve = 3, maxVoices = 16) {
+		this.perSec = perSec;
+		this.burst = burst;
+		this.reserve = reserve;
+		this.maxVoices = maxVoices;
+		this.tokens = burst;
+	}
+	allow(t, priority, duration) {
+		t = Math.max(t, this.last);
+		this.tokens = Math.min(this.burst, this.tokens + (t - this.last) * this.perSec);
+		this.last = t;
+		this.ends = this.ends.filter((e) => e > t);
+		const need = priority === "high" ? 1 : 1 + this.reserve;
+		if (this.tokens < need) return false;
+		if (this.ends.length >= (priority === "high" ? this.maxVoices + 4 : this.maxVoices)) return false;
+		this.tokens -= 1;
+		this.ends.push(t + duration);
+		this.recent.push(t);
+		return true;
+	}
+	/** Accepted sounds per second over the last second, for loudness scaling. */
+	rate(t) {
+		const from = t - 1;
+		this.recent = this.recent.filter((r) => r > from);
+		return this.recent.length;
+	}
+};
+/**
+* Shared AudioContext output for Buzz Vizz vignettes. Starts muted and only
+* creates the AudioContext inside a user click (autoplay policy).
+*/
+var ArtAudio = class {
+	muted = true;
+	volume = ((v) => Number.isFinite(v) && v >= .05 ? Math.min(1, v) : .6)(Number(artPref.get("volume", "0.6")));
+	played = 0;
+	wantsSound = artPref.get("sound", "0") === "1";
+	ctx = null;
+	bus = null;
+	noise = null;
+	master = null;
+	subs = /* @__PURE__ */ new Set();
+	disposed = false;
+	suspendTimer = null;
+	constructor() {
+		if (typeof document !== "undefined") document.addEventListener("visibilitychange", this.onVisibility);
+	}
+	subscribe(cb) {
+		this.subs.add(cb);
+		return () => {
+			this.subs.delete(cb);
+		};
+	}
+	emit() {
+		this.subs.forEach((s) => s());
+	}
+	/** True when sounds can be scheduled right now. */
+	get ready() {
+		return !!this.ctx && !this.muted && this.ctx.state === "running" && !document.hidden && !this.disposed;
+	}
+	get supported() {
+		return typeof window !== "undefined" && typeof window.AudioContext === "function";
+	}
+	build() {
+		if (!this.supported) return;
+		const ctx = new AudioContext({ latencyHint: "interactive" });
+		this.ctx = ctx;
+		ctx.onstatechange = () => this.emit();
+		const bus = ctx.createGain();
+		const comp = ctx.createDynamicsCompressor();
+		comp.threshold.value = -16;
+		comp.knee.value = 12;
+		comp.ratio.value = 4;
+		comp.attack.value = .003;
+		comp.release.value = .15;
+		const master = ctx.createGain();
+		master.gain.value = 0;
+		const verb = ctx.createConvolver();
+		const len = Math.floor(ctx.sampleRate * 1.2);
+		const ir = ctx.createBuffer(2, len, ctx.sampleRate);
+		for (let c = 0; c < 2; c++) {
+			const d = ir.getChannelData(c);
+			for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 3.2);
+		}
+		verb.buffer = ir;
+		const wet = ctx.createGain();
+		wet.gain.value = .16;
+		bus.connect(comp);
+		bus.connect(verb);
+		verb.connect(wet);
+		wet.connect(comp);
+		comp.connect(master);
+		master.connect(ctx.destination);
+		this.bus = bus;
+		this.master = master;
+		const n = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
+		const d = n.getChannelData(0);
+		for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+		this.noise = n;
+	}
+	level() {
+		return Math.min(1.4, this.volume * this.volume * 1.5);
+	}
+	get status() {
+		if (this.muted || !this.ctx) return "off";
+		return this.ctx.state;
+	}
+	enable() {
+		if (this.disposed || !this.supported) return;
+		if (!this.ctx || this.ctx.state === "closed") this.build();
+		const ctx = this.ctx;
+		if (!ctx || !this.master) return;
+		if (this.suspendTimer) clearTimeout(this.suspendTimer);
+		const resumed = ctx.resume();
+		this.muted = false;
+		this.wantsSound = true;
+		artPref.set("sound", "1");
+		this.master.gain.cancelScheduledValues(ctx.currentTime);
+		this.master.gain.setValueAtTime(this.level(), ctx.currentTime);
+		this.emit();
+		resumed.then(() => this.emit());
+	}
+	disable() {
+		this.muted = true;
+		this.wantsSound = false;
+		artPref.set("sound", "0");
+		const ctx = this.ctx;
+		if (ctx && this.master) {
+			this.master.gain.setTargetAtTime(0, ctx.currentTime, .03);
+			this.suspendTimer = setTimeout(() => {
+				if (this.muted && ctx.state === "running") ctx.suspend();
+			}, 250);
+		}
+		this.emit();
+	}
+	toggle() {
+		if (this.muted) this.enable();
+		else this.disable();
+	}
+	setVolume(v) {
+		this.volume = Math.min(1, Math.max(0, v));
+		artPref.set("volume", String(this.volume));
+		if (this.ctx && this.master && !this.muted) this.master.gain.setTargetAtTime(this.level(), this.ctx.currentTime, .02);
+		this.emit();
+	}
+	onVisibility = () => {
+		const ctx = this.ctx;
+		if (!ctx || this.disposed) return;
+		if (document.hidden) ctx.suspend();
+		else if (!this.muted) ctx.resume();
+	};
+	dispose() {
+		this.disposed = true;
+		if (typeof document !== "undefined") document.removeEventListener("visibilitychange", this.onVisibility);
+		if (this.suspendTimer) clearTimeout(this.suspendTimer);
+		const ctx = this.ctx;
+		this.ctx = this.bus = this.master = this.noise = null;
+		if (ctx && ctx.state !== "closed") ctx.close();
+		this.subs.clear();
+	}
+};
+var SCALE = [
+	146.83,
+	174.61,
+	196,
+	220,
+	261.63,
+	293.66
+];
+var rnd = (a, b) => a + Math.random() * (b - a);
+/**
+* Humans: a crisp mechanical click (bright noise burst, a high transient) over a
+* short triangle "thock". Agents: a soft felted tap with the note an octave up.
+* A send, from either, is a heavy Enter key. Both pitch from the same scale, chosen by
+* channel, and pan by channel, so each channel keeps its own voice and place.
+*/
+var TypingSynth = class {
+	audio;
+	gate = new RateGate();
+	sendGate = new RateGate(2.5, 3, 0, 4);
+	constructor(audio) {
+		this.audio = audio;
+	}
+	strike(s, delayMs = 0) {
+		const a = this.audio;
+		if (!a.ready) return false;
+		const at = a.ctx.currentTime + .015 + delayMs / 1e3;
+		const h = hashStr(s.channel);
+		const human = s.kind === "human";
+		if (!this.gate.allow(at, human ? "high" : "low", .2)) return false;
+		a.played++;
+		const density = 1 / (1 + this.gate.rate(at) / 30);
+		const vel = rnd(.7, 1) * density;
+		const pan = (h >>> 5) % 1e3 / 999 * 1.6 - .8;
+		const note = SCALE[(h >>> 11) % SCALE.length];
+		const space = human && Math.random() < .08;
+		if (human) this.click(at, pan, vel, note, space);
+		else this.tick(at, pan, vel, note);
+		return true;
+	}
+	send(s) {
+		const a = this.audio;
+		if (!a.ready) return false;
+		const at = a.ctx.currentTime + .02;
+		if (!this.sendGate.allow(at, "high", .6)) return false;
+		a.played++;
+		const h = hashStr(s.channel);
+		const pan = (h >>> 5) % 1e3 / 999 * 1.6 - .8;
+		const note = SCALE[(h >>> 11) % SCALE.length];
+		this.enterKey(at, pan, note, s.kind === "human" ? 1 : .7);
+		return true;
+	}
+	out(pan) {
+		const p = this.audio.ctx.createStereoPanner();
+		p.pan.value = pan;
+		p.connect(this.audio.bus);
+		return p;
+	}
+	burst(dest, at, type, freq, q, peak, attack, decay) {
+		const ctx = this.audio.ctx;
+		const src = ctx.createBufferSource();
+		src.buffer = this.audio.noise;
+		const f = ctx.createBiquadFilter();
+		f.type = type;
+		f.frequency.value = freq;
+		f.Q.value = q;
+		const g = ctx.createGain();
+		g.gain.setValueAtTime(1e-4, at);
+		g.gain.linearRampToValueAtTime(peak, at + attack);
+		g.gain.exponentialRampToValueAtTime(1e-4, at + attack + decay);
+		src.connect(f);
+		f.connect(g);
+		g.connect(dest);
+		src.start(at, Math.random() * 1.8, attack + decay + .02);
+	}
+	tone(dest, at, type, f0, f1, peak, attack, decay, sweep = .02) {
+		const ctx = this.audio.ctx;
+		const o = ctx.createOscillator();
+		o.type = type;
+		o.frequency.setValueAtTime(f0, at);
+		if (f1 !== f0) o.frequency.exponentialRampToValueAtTime(f1, at + sweep);
+		const g = ctx.createGain();
+		g.gain.setValueAtTime(1e-4, at);
+		g.gain.linearRampToValueAtTime(peak, at + attack);
+		g.gain.exponentialRampToValueAtTime(1e-4, at + attack + decay);
+		o.connect(g);
+		g.connect(dest);
+		o.start(at);
+		o.stop(at + attack + decay + .02);
+	}
+	click(at, pan, vel, note, space) {
+		const d = this.out(pan);
+		if (space) {
+			this.burst(d, at, "bandpass", rnd(1100, 1600), .8, .45 * vel, .001, .05);
+			this.tone(d, at, "triangle", note * .62 * 1.5, note * .62, .42 * vel, .002, .11, .03);
+			return;
+		}
+		this.burst(d, at, "bandpass", rnd(2300, 4600), 1.3, .8 * vel, 7e-4, rnd(.014, .026));
+		this.burst(d, at, "highpass", rnd(5200, 7200), .7, .2 * vel, 4e-4, .006);
+		this.tone(d, at, "triangle", note * 1.5 * rnd(.99, 1.01), note, .5 * vel, .0015, rnd(.045, .075));
+	}
+	tick(at, pan, vel, note) {
+		const d = this.out(pan);
+		this.burst(d, at, "bandpass", rnd(1800, 2600), 1.6, .22 * vel, .0015, .018);
+		this.tone(d, at, "sine", note * 2 * 1.04, note * 2, .22 * vel, .002, rnd(.06, .09), .015);
+		this.tone(d, at, "sine", note * 3, note * 3, .05 * vel, .002, .04);
+	}
+	enterKey(at, pan, note, weight) {
+		const d = this.out(pan);
+		this.tone(d, at, "sine", 170, 62, .75 * weight, .002, .13, .06);
+		this.burst(d, at, "bandpass", rnd(850, 1050), .8, .8 * weight, 8e-4, .06);
+		this.burst(d, at, "highpass", 4800, .7, .18 * weight, 4e-4, .012);
+		this.tone(d, at, "triangle", note * .5 * 1.3, note * .5, .28 * weight, .002, .14, .03);
+		this.burst(d, at + .05, "bandpass", rnd(2200, 2800), 1.2, .25 * weight, 6e-4, .018);
+	}
+};
 // src/art-logo.tsx
 var BLINK = {
 	values: "27;2;27;2;27;27",
@@ -7385,13 +11383,13 @@ var BLINK = {
 	begin: "2s",
 	repeatCount: "indefinite"
 };
-function BuzzLogo() {
+function BuzzLogo({ className = "art-logo", width = 44, height = 29 } = {}) {
 	const maskId = React.useId();
 	return /* @__PURE__ */ React.createElement("svg", {
-		className: "art-logo",
+		className,
 		viewBox: "0 0 466 309",
-		width: "44",
-		height: "29",
+		width,
+		height,
 		"aria-label": "Buzz",
 		role: "img",
 		focusable: "false"
@@ -7453,28 +11451,531 @@ function BuzzLogo() {
 		mask: `url(#${maskId})`
 	}));
 }
-// src/keyboard-scope.ts
-function isEditableTarget(target) {
-	if (!(target instanceof HTMLElement)) return false;
-	if (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable) return true;
-	if (typeof target.closest === "function") {
-		if (target.closest("[contenteditable=\"\"], [contenteditable=\"true\"], [role=\"textbox\"]")) return true;
+// src/art-recorder.ts
+var EXPORT_WIDTH = 1280;
+var EXPORT_VIDEO_BPS = 8e6;
+var EXPORT_AUDIO_BPS = 128e3;
+var activeBridges = /* @__PURE__ */ new Map();
+/** Register a visualization's live capture hooks while mounted. */
+function registerActiveCaptureBridge(vizId, bridge) {
+	activeBridges.set(vizId, bridge);
+	return () => {
+		if (activeBridges.get(vizId) === bridge) activeBridges.delete(vizId);
+	};
+}
+function getActiveCaptureBridge(vizId) {
+	return activeBridges.get(vizId);
+}
+var AUDIO_VIDEO_MIME_CANDIDATES = [
+	{
+		mimeType: "video/mp4;codecs=avc1.640028,mp4a.40.2",
+		ext: "mp4",
+		formatLabel: "MP4"
+	},
+	{
+		mimeType: "video/mp4;codecs=avc1.42E01E,mp4a.40.2",
+		ext: "mp4",
+		formatLabel: "MP4"
+	},
+	{
+		mimeType: "video/mp4;codecs=avc1,mp4a.40.2",
+		ext: "mp4",
+		formatLabel: "MP4"
+	},
+	{
+		mimeType: "video/mp4",
+		ext: "mp4",
+		formatLabel: "MP4"
+	},
+	{
+		mimeType: "video/webm;codecs=vp9,opus",
+		ext: "webm",
+		formatLabel: "WebM"
+	},
+	{
+		mimeType: "video/webm;codecs=vp8,opus",
+		ext: "webm",
+		formatLabel: "WebM"
+	},
+	{
+		mimeType: "video/webm",
+		ext: "webm",
+		formatLabel: "WebM"
 	}
-	return false;
+];
+var VIDEO_ONLY_MIME_CANDIDATES = [
+	{
+		mimeType: "video/mp4;codecs=avc1.640028",
+		ext: "mp4",
+		formatLabel: "MP4"
+	},
+	{
+		mimeType: "video/mp4;codecs=avc1.42E01E",
+		ext: "mp4",
+		formatLabel: "MP4"
+	},
+	{
+		mimeType: "video/mp4;codecs=avc1",
+		ext: "mp4",
+		formatLabel: "MP4"
+	},
+	{
+		mimeType: "video/mp4",
+		ext: "mp4",
+		formatLabel: "MP4"
+	},
+	{
+		mimeType: "video/webm;codecs=vp9",
+		ext: "webm",
+		formatLabel: "WebM"
+	},
+	{
+		mimeType: "video/webm;codecs=vp8",
+		ext: "webm",
+		formatLabel: "WebM"
+	},
+	{
+		mimeType: "video/webm",
+		ext: "webm",
+		formatLabel: "WebM"
+	}
+];
+/**
+* Pick the highest-compatibility MIME type for Twitter/X sharing.
+* Strongly prefers H.264 MP4 (native on macOS WKWebView/Safari & modern Chrome)
+* and falls back cleanly to VP9/VP8 WebM.
+*/
+function pickTwitterMimeType(hasAudio) {
+	if (typeof MediaRecorder === "undefined") return null;
+	const list = hasAudio ? AUDIO_VIDEO_MIME_CANDIDATES : VIDEO_ONLY_MIME_CANDIDATES;
+	if (typeof MediaRecorder.isTypeSupported !== "function") return {
+		mimeType: "",
+		ext: "mp4",
+		formatLabel: "MP4"
+	};
+	for (const cand of list) try {
+		if (MediaRecorder.isTypeSupported(cand.mimeType)) return cand;
+	} catch {}
+	return {
+		mimeType: "",
+		ext: "webm",
+		formatLabel: "WebM"
+	};
+}
+function isRecordingSupported() {
+	if (typeof MediaRecorder === "undefined") return false;
+	if (typeof HTMLCanvasElement === "undefined") return false;
+	return typeof HTMLCanvasElement.prototype.captureStream === "function";
+}
+function formatRecordDuration(ms) {
+	const totalSec = Math.max(0, Math.floor(ms / 1e3));
+	const m = Math.floor(totalSec / 60);
+	const s = totalSec % 60;
+	return `${m}:${s < 10 ? "0" : ""}${s}`;
+}
+function formatFileSize(bytes) {
+	if (bytes < 1024) return `${bytes} B`;
+	if (bytes < 1048576) return `${(bytes / 1024).toFixed(0)} KB`;
+	return `${(bytes / 1048576).toFixed(1)} MB`;
+}
+function formatStampDate(d) {
+	const pad = (n) => n < 10 ? `0${n}` : String(n);
+	return `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}`;
+}
+function formatStampTime(d) {
+	const pad = (n) => n < 10 ? `0${n}` : String(n);
+	return `${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
+}
+function buildExportFilename(vizId, ext, startedAt = /* @__PURE__ */ new Date(), endedAt) {
+	const slug = vizId.toLowerCase().replace(/[^a-z0-9-]+/g, "-") || "vizz";
+	const startDate = formatStampDate(startedAt);
+	const startTime = formatStampTime(startedAt);
+	if (!endedAt) return `buzz-${slug}-${startDate}-${startTime}.${ext}`;
+	const endDate = formatStampDate(endedAt);
+	const endTime = formatStampTime(endedAt);
+	if (endDate === startDate && endTime === startTime) return `buzz-${slug}-${startDate}-${startTime}.${ext}`;
+	return `buzz-${slug}-${startDate}-${startTime}-to-${endDate === startDate ? endTime : `${endDate}-${endTime}`}.${ext}`;
+}
+function triggerClipDownload(clip) {
+	if (typeof document === "undefined") return false;
+	try {
+		const a = document.createElement("a");
+		a.href = clip.url;
+		a.download = clip.filename;
+		a.rel = "noopener";
+		a.style.display = "none";
+		document.body.appendChild(a);
+		a.click();
+		document.body.removeChild(a);
+		return true;
+	} catch {
+		return false;
+	}
+}
+async function saveRecordedClip(clip, onStage) {
+	const nativeRes = await saveNativeFile({
+		blob: clip.blob,
+		filename: clip.filename,
+		prompt: `Save ${clip.formatLabel} recording`,
+		startedAt: clip.startedAt,
+		endedAt: clip.endedAt,
+		onStage
+	});
+	if (nativeRes.status === "saved") return {
+		status: "saved",
+		path: nativeRes.path,
+		dir: nativeRes.dir,
+		name: nativeRes.name
+	};
+	if (nativeRes.status === "canceled") return { status: "canceled" };
+	const picker = typeof window !== "undefined" ? window.showSaveFilePicker : void 0;
+	if (typeof picker === "function") try {
+		const handle = await picker({
+			suggestedName: clip.filename,
+			types: [{
+				description: `${clip.formatLabel} Video`,
+				accept: { [clip.ext === "mp4" ? "video/mp4" : "video/webm"]: [`.${clip.ext}`] }
+			}]
+		});
+		const writable = await handle.createWritable();
+		await writable.write(clip.blob);
+		await writable.close();
+		return {
+			status: "saved",
+			name: handle.name || clip.filename
+		};
+	} catch (err) {
+		if (err instanceof DOMException && err.name === "AbortError") return { status: "canceled" };
+		throw err;
+	}
+	if (triggerClipDownload(clip)) return {
+		status: "saved",
+		name: clip.filename
+	};
+	throw new Error("Could not save recording in this environment.");
+}
+function revealSavedClip(filePath) {
+	return revealNativeFile(filePath);
+}
+function revokeClipUrl(clip) {
+	if (!clip?.url) return;
+	try {
+		URL.revokeObjectURL(clip.url);
+	} catch {}
+}
+function findPrimaryCanvas(stageEl) {
+	const canvases = stageEl.querySelectorAll("canvas");
+	let best = null;
+	let bestArea = 0;
+	canvases.forEach((c) => {
+		const area = (c.width || c.clientWidth || 0) * (c.height || c.clientHeight || 0);
+		if (area >= bestArea) {
+			bestArea = area;
+			best = c;
+		}
+	});
+	return best;
+}
+function findPrimarySvg(stageEl) {
+	const svgs = stageEl.querySelectorAll("svg");
+	let best = null;
+	let bestArea = 0;
+	svgs.forEach((s) => {
+		if (s.classList.contains("corona-defs")) return;
+		const rect = s.getBoundingClientRect();
+		const area = rect.width * rect.height;
+		if (area > bestArea) {
+			bestArea = area;
+			best = s;
+		}
+	});
+	return best;
+}
+function resolveStageBackground(stageEl, isLight) {
+	try {
+		const bg = window.getComputedStyle(stageEl).backgroundColor;
+		if (bg && bg !== "rgba(0, 0, 0, 0)" && bg !== "transparent") return bg;
+	} catch {}
+	return isLight ? "#f6f5f0" : "#0b0d12";
+}
+function drawSourceFitted(ctx, source, srcW, srcH, fitMode) {
+	if (srcW <= 0 || srcH <= 0) return;
+	const exportAspect = EXPORT_WIDTH / 720;
+	const isNear16x9 = Math.abs(srcW / srcH - exportAspect) < .03;
+	const pad = fitMode === "contain" && !isNear16x9 ? 28 : 0;
+	const availW = EXPORT_WIDTH - pad * 2;
+	const availH = 720 - pad * 2;
+	const scale = fitMode === "cover" ? Math.max(availW / srcW, availH / srcH) : Math.min(availW / srcW, availH / srcH);
+	const drawW = srcW * scale;
+	const drawH = srcH * scale;
+	const dx = (EXPORT_WIDTH - drawW) * .5;
+	const dy = (720 - drawH) * .5;
+	ctx.drawImage(source, dx, dy, drawW, drawH);
 }
 /**
-* Returns true only when the keyboard event originated inside or while focus is within
-* the given plugin container (or its enclosing `.buzz-vizz` shell).
+* Draw a whisper-quiet architectural Buzz mark & view title in the bottom-left corner
+* of the 1280x720 export frame so shared Twitter clips look clean and intentional.
 */
-function isEventInPluginScope(e, container) {
-	if (!container) return false;
-	const scope = container.closest?.(".buzz-vizz") ?? container;
-	const target = e.target;
-	if (target instanceof Node && scope.contains(target)) return true;
-	const active = typeof document !== "undefined" ? document.activeElement : null;
-	if (active instanceof Node && scope.contains(active)) return true;
-	return false;
+function drawEditorialPlate(ctx, title, telemetry, isLight) {
+	ctx.save();
+	const x = 32;
+	const y = 692;
+	const fg = isLight ? "rgba(18, 28, 46, 0.78)" : "rgba(234, 241, 255, 0.82)";
+	const muted = isLight ? "rgba(38, 52, 74, 0.54)" : "rgba(186, 206, 238, 0.56)";
+	ctx.shadowColor = isLight ? "rgba(246, 245, 240, 0.65)" : "rgba(0, 0, 0, 0.72)";
+	ctx.shadowBlur = 10;
+	ctx.textBaseline = "alphabetic";
+	ctx.font = "600 13px \"SF Mono\", ui-monospace, Menlo, monospace";
+	ctx.fillStyle = fg;
+	const label = `BUZZ · ${title.toUpperCase()}`;
+	ctx.fillText(label, x, y);
+	if (telemetry) {
+		const labelW = ctx.measureText(label).width;
+		ctx.font = "400 12px -apple-system, BlinkMacSystemFont, \"SF Pro Text\", sans-serif";
+		ctx.fillStyle = muted;
+		ctx.fillText(`  ·  ${telemetry}`, x + labelW, y);
+	}
+	ctx.restore();
 }
+/**
+* Resolve CSS custom properties inside a cloned SVG string so standalone SVG -> Image
+* rasterization preserves exact light/dark theme colors (used for Coronagraph).
+*/
+function serializeThemedSvg(svgEl, stageEl) {
+	const clone = svgEl.cloneNode(true);
+	const rect = svgEl.getBoundingClientRect();
+	const w = Math.max(320, Math.round(rect.width || 1280));
+	const h = Math.max(200, Math.round(rect.height || 720));
+	clone.setAttribute("xmlns", "http://www.w3.org/2000/svg");
+	clone.setAttribute("width", String(w));
+	clone.setAttribute("height", String(h));
+	const cs = window.getComputedStyle(stageEl);
+	let xml = new XMLSerializer().serializeToString(clone);
+	xml = xml.replace(/var\(\s*(--[a-zA-Z0-9_-]+)(?:\s*,\s*([^)]+))?\)/g, (_m, name, fallback) => {
+		const resolved = cs.getPropertyValue(name).trim();
+		if (resolved) return resolved;
+		return fallback ? fallback.trim() : "#888888";
+	});
+	return xml;
+}
+var ViewVideoRecorder = class {
+	compositor;
+	ctx2d;
+	recorder = null;
+	chunks = [];
+	stream = null;
+	startedAt = 0;
+	rafId = 0;
+	tickTimer = 0;
+	unsubBridgeFrame = null;
+	lastSvgImage = null;
+	svgRasterizing = false;
+	lastSvgTick = 0;
+	stopPromise = null;
+	resolveStop = null;
+	rejectStop = null;
+	activeOptions = null;
+	mime = {
+		mimeType: "",
+		ext: "mp4",
+		formatLabel: "MP4"
+	};
+	hasAudio = false;
+	stopped = false;
+	constructor() {
+		this.compositor = document.createElement("canvas");
+		this.compositor.width = EXPORT_WIDTH;
+		this.compositor.height = 720;
+		const ctx = this.compositor.getContext("2d");
+		if (!ctx) throw new Error("Could not initialize 2D compositor canvas for recording.");
+		this.ctx2d = ctx;
+	}
+	start(options) {
+		if (!isRecordingSupported()) throw new Error("Video recording is not supported in this browser environment.");
+		this.activeOptions = options;
+		this.stopped = false;
+		this.chunks = [];
+		const bridge = getActiveCaptureBridge(options.vizId);
+		const fitMode = bridge?.fitMode ?? "contain";
+		const audioStream = bridge?.getAudioStream?.() ?? null;
+		const audioTracks = audioStream ? audioStream.getAudioTracks().filter((t) => t.readyState === "live") : [];
+		this.hasAudio = audioTracks.length > 0;
+		const mime = pickTwitterMimeType(this.hasAudio);
+		if (!mime) throw new Error("No supported MP4 or WebM video encoder found.");
+		this.mime = mime;
+		this.compositeFrame(options, bridge, fitMode);
+		const combinedTracks = [...this.compositor.captureStream(60).getVideoTracks(), ...audioTracks];
+		this.stream = new MediaStream(combinedTracks);
+		const recOptions = { videoBitsPerSecond: EXPORT_VIDEO_BPS };
+		if (mime.mimeType) recOptions.mimeType = mime.mimeType;
+		if (this.hasAudio) recOptions.audioBitsPerSecond = EXPORT_AUDIO_BPS;
+		const recorder = new MediaRecorder(this.stream, recOptions);
+		this.recorder = recorder;
+		recorder.ondataavailable = (ev) => {
+			if (ev.data && ev.data.size > 0) this.chunks.push(ev.data);
+		};
+		recorder.onerror = () => {
+			const err = /* @__PURE__ */ new Error("Video recording encountered an encoding error.");
+			this.cleanupCapture();
+			if (this.rejectStop) this.rejectStop(err);
+			else options.onError?.(err.message);
+		};
+		recorder.onstop = () => {
+			const endedAt = Math.max(this.startedAt, Date.now());
+			const durationMs = Math.max(250, endedAt - this.startedAt);
+			const outMime = recorder.mimeType || this.mime.mimeType || (this.mime.ext === "mp4" ? "video/mp4" : "video/webm");
+			const outExt = outMime.toLowerCase().includes("mp4") ? "mp4" : this.mime.ext;
+			const outLabel = outExt === "mp4" ? "MP4" : "WebM";
+			const blob = new Blob(this.chunks, { type: outMime });
+			const clip = {
+				blob,
+				url: URL.createObjectURL(blob),
+				filename: buildExportFilename(options.vizId, outExt, new Date(this.startedAt), new Date(endedAt)),
+				mimeType: outMime,
+				ext: outExt,
+				formatLabel: outLabel,
+				startedAt: this.startedAt,
+				endedAt,
+				durationMs,
+				sizeBytes: blob.size,
+				width: EXPORT_WIDTH,
+				height: 720,
+				hasAudio: this.hasAudio
+			};
+			this.cleanupCapture();
+			if (this.resolveStop) this.resolveStop(clip);
+			else options.onAutoStop?.(clip);
+		};
+		this.startedAt = Date.now();
+		recorder.start(250);
+		if (bridge?.subscribeCanvasFrame) this.unsubBridgeFrame = bridge.subscribeCanvasFrame((sourceCanvas) => {
+			if (this.stopped) return;
+			this.compositeExplicitCanvas(sourceCanvas, options, bridge, fitMode);
+		});
+		else {
+			const loop = () => {
+				if (this.stopped) return;
+				this.compositeFrame(options, bridge, fitMode);
+				this.rafId = requestAnimationFrame(loop);
+			};
+			this.rafId = requestAnimationFrame(loop);
+		}
+		this.tickTimer = window.setInterval(() => {
+			if (this.stopped) return;
+			const elapsed = Date.now() - this.startedAt;
+			options.onTick?.(elapsed);
+			if (elapsed >= 14e4) this.stop().catch(() => {});
+		}, 250);
+	}
+	stop() {
+		if (this.stopPromise) return this.stopPromise;
+		this.stopped = true;
+		const rec = this.recorder;
+		if (!rec || rec.state === "inactive") {
+			this.cleanupCapture();
+			return Promise.reject(/* @__PURE__ */ new Error("No active recording to stop."));
+		}
+		this.stopPromise = new Promise((resolve, reject) => {
+			this.resolveStop = resolve;
+			this.rejectStop = reject;
+			try {
+				rec.stop();
+			} catch (err) {
+				this.cleanupCapture();
+				reject(err instanceof Error ? err : /* @__PURE__ */ new Error("Could not stop video recorder."));
+			}
+		});
+		return this.stopPromise;
+	}
+	abort() {
+		this.stopped = true;
+		this.resolveStop = null;
+		this.rejectStop = null;
+		try {
+			if (this.recorder && this.recorder.state !== "inactive") {
+				this.recorder.onstop = null;
+				this.recorder.onerror = null;
+				this.recorder.stop();
+			}
+		} catch {}
+		this.cleanupCapture();
+	}
+	compositeExplicitCanvas(sourceCanvas, options, bridge, fitMode) {
+		const ctx = this.ctx2d;
+		ctx.fillStyle = bridge?.getBackgroundColor?.() ?? resolveStageBackground(options.stageEl, options.isLight);
+		ctx.fillRect(0, 0, EXPORT_WIDTH, 720);
+		try {
+			drawSourceFitted(ctx, sourceCanvas, sourceCanvas.width || sourceCanvas.clientWidth, sourceCanvas.height || sourceCanvas.clientHeight, fitMode);
+		} catch {}
+		drawEditorialPlate(ctx, options.title, bridge?.getLiveTelemetry?.() ?? null, options.isLight);
+	}
+	compositeFrame(options, bridge, fitMode) {
+		const ctx = this.ctx2d;
+		ctx.fillStyle = bridge?.getBackgroundColor?.() ?? resolveStageBackground(options.stageEl, options.isLight);
+		ctx.fillRect(0, 0, EXPORT_WIDTH, 720);
+		const canvas = findPrimaryCanvas(options.stageEl);
+		if (canvas && (canvas.width > 0 || canvas.clientWidth > 0)) try {
+			drawSourceFitted(ctx, canvas, canvas.width || canvas.clientWidth, canvas.height || canvas.clientHeight, fitMode);
+		} catch {}
+		else {
+			if (this.lastSvgImage && this.lastSvgImage.complete && this.lastSvgImage.naturalWidth > 0) drawSourceFitted(ctx, this.lastSvgImage, this.lastSvgImage.naturalWidth, this.lastSvgImage.naturalHeight, "contain");
+			const now = performance.now();
+			if (!this.svgRasterizing && now - this.lastSvgTick >= 80) {
+				const svg = findPrimarySvg(options.stageEl);
+				if (svg) {
+					this.svgRasterizing = true;
+					this.lastSvgTick = now;
+					try {
+						const xml = serializeThemedSvg(svg, options.stageEl);
+						const blob = new Blob([xml], { type: "image/svg+xml;charset=utf-8" });
+						const url = URL.createObjectURL(blob);
+						const img = new Image();
+						img.onload = () => {
+							this.lastSvgImage = img;
+							this.svgRasterizing = false;
+							URL.revokeObjectURL(url);
+						};
+						img.onerror = () => {
+							this.svgRasterizing = false;
+							URL.revokeObjectURL(url);
+						};
+						img.src = url;
+					} catch {
+						this.svgRasterizing = false;
+					}
+				}
+			}
+		}
+		drawEditorialPlate(ctx, options.title, bridge?.getLiveTelemetry?.() ?? null, options.isLight);
+	}
+	cleanupCapture() {
+		this.stopped = true;
+		if (this.rafId) {
+			cancelAnimationFrame(this.rafId);
+			this.rafId = 0;
+		}
+		if (this.tickTimer) {
+			window.clearInterval(this.tickTimer);
+			this.tickTimer = 0;
+		}
+		if (this.unsubBridgeFrame) {
+			try {
+				this.unsubBridgeFrame();
+			} catch {}
+			this.unsubBridgeFrame = null;
+		}
+		if (this.stream) {
+			this.stream.getVideoTracks().forEach((t) => {
+				try {
+					t.stop();
+				} catch {}
+			});
+			this.stream = null;
+		}
+		this.recorder = null;
+		this.activeOptions = null;
+	}
+};
 // src/host-theme.ts
 function parseExplicitTheme(el) {
 	if (!el) return null;
@@ -7573,38 +12074,209 @@ function isHostLightTheme(el) {
 	if (typeof window !== "undefined" && typeof window.matchMedia === "function") return Boolean(window.matchMedia("(prefers-color-scheme: light)")?.matches);
 	return false;
 }
-/** Subscribe to both Buzz host theme mutations and OS prefers-color-scheme changes. */
-function subscribeHostTheme(cb, el) {
-	let last = isHostLightTheme(el);
-	const check = () => {
-		const next = isHostLightTheme(el);
-		if (next !== last) {
-			last = next;
-			cb(next);
+/** Read only inline theme-relevant style properties (zero style recalc / zero layout flush). */
+function readInlineThemeStyleSignature(el) {
+	const style = el?.style;
+	if (!style) return "";
+	return [
+		style.colorScheme || "",
+		style.backgroundColor || "",
+		style.getPropertyValue("--surface-panel") || "",
+		style.getPropertyValue("--surface-canvas") || "",
+		style.getPropertyValue("--surface-base") || ""
+	].join("|");
+}
+var THEME_ATTRS = [
+	"data-theme",
+	"data-color-scheme",
+	"data-mode",
+	"class"
+];
+var ROOT_THEME_ATTRS = [
+	"data-theme",
+	"data-color-scheme",
+	"data-mode",
+	"class",
+	"style"
+];
+var subscribers = /* @__PURE__ */ new Set();
+var sharedDocObserver = null;
+var sharedMq = null;
+var lastRootInlineSig = "";
+var parentObservers = /* @__PURE__ */ new Map();
+function notifyAllSubscribers() {
+	for (const sub of [...subscribers]) {
+		if (!subscribers.has(sub)) continue;
+		const next = isHostLightTheme(sub.el);
+		if (next !== sub.last) {
+			sub.last = next;
+			try {
+				sub.cb(next);
+			} catch {}
 		}
-	};
-	const mq = typeof window !== "undefined" && typeof window.matchMedia === "function" ? window.matchMedia("(prefers-color-scheme: light)") : null;
-	mq?.addEventListener?.("change", check);
-	let mo = null;
-	if (typeof MutationObserver !== "undefined" && typeof document !== "undefined") {
-		mo = new MutationObserver(check);
-		const opts = {
+	}
+}
+function handleDocMutations(records) {
+	let relevant = false;
+	for (let i = 0; i < records.length; i++) {
+		const rec = records[i];
+		if (rec.attributeName === "style") {
+			if (rec.target === document.documentElement) {
+				const nextSig = readInlineThemeStyleSignature(document.documentElement);
+				if (nextSig !== lastRootInlineSig) {
+					lastRootInlineSig = nextSig;
+					relevant = true;
+				}
+			}
+			continue;
+		}
+		relevant = true;
+	}
+	if (relevant) notifyAllSubscribers();
+}
+function ensureSharedListeners() {
+	if (typeof window !== "undefined" && typeof window.matchMedia === "function" && !sharedMq) {
+		sharedMq = window.matchMedia("(prefers-color-scheme: light)");
+		sharedMq?.addEventListener?.("change", notifyAllSubscribers);
+	}
+	if (typeof MutationObserver !== "undefined" && typeof document !== "undefined" && !sharedDocObserver) {
+		lastRootInlineSig = readInlineThemeStyleSignature(document.documentElement);
+		sharedDocObserver = new MutationObserver(handleDocMutations);
+		if (document.documentElement) sharedDocObserver.observe(document.documentElement, {
 			attributes: true,
-			attributeFilter: [
-				"data-theme",
-				"data-color-scheme",
-				"data-mode",
-				"class",
-				"style"
-			]
-		};
-		if (document.documentElement) mo.observe(document.documentElement, opts);
-		if (document.body) mo.observe(document.body, opts);
-		if (el?.parentElement && el.parentElement !== document.body && el.parentElement !== document.documentElement) mo.observe(el.parentElement, opts);
+			attributeFilter: ROOT_THEME_ATTRS
+		});
+		if (document.body) sharedDocObserver.observe(document.body, {
+			attributes: true,
+			attributeFilter: THEME_ATTRS
+		});
+	}
+}
+function teardownSharedListenersIfEmpty() {
+	if (subscribers.size > 0) return;
+	sharedMq?.removeEventListener?.("change", notifyAllSubscribers);
+	sharedMq = null;
+	sharedDocObserver?.disconnect();
+	sharedDocObserver = null;
+}
+function attachParentObserver(parent) {
+	if (!parent || typeof MutationObserver === "undefined" || typeof document === "undefined" || parent === document.body || parent === document.documentElement) return null;
+	const existing = parentObservers.get(parent);
+	if (existing) existing.count++;
+	else {
+		const mo = new MutationObserver(() => notifyAllSubscribers());
+		mo.observe(parent, {
+			attributes: true,
+			attributeFilter: THEME_ATTRS
+		});
+		parentObservers.set(parent, {
+			count: 1,
+			mo
+		});
 	}
 	return () => {
-		mq?.removeEventListener?.("change", check);
-		mo?.disconnect();
+		const entry = parentObservers.get(parent);
+		if (!entry) return;
+		entry.count--;
+		if (entry.count <= 0) {
+			entry.mo.disconnect();
+			parentObservers.delete(parent);
+		}
+	};
+}
+/** Subscribe to both Buzz host theme mutations and OS prefers-color-scheme changes. */
+function subscribeHostTheme(cb, el) {
+	const sub = {
+		el,
+		last: isHostLightTheme(el),
+		cb
+	};
+	subscribers.add(sub);
+	ensureSharedListeners();
+	const detachParent = attachParentObserver(el?.parentElement);
+	return () => {
+		subscribers.delete(sub);
+		detachParent?.();
+		teardownSharedListenersIfEmpty();
+	};
+}
+// src/keyboard-scope.ts
+function isEditableTarget(target) {
+	if (!(target instanceof HTMLElement)) return false;
+	if (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable) return true;
+	if (typeof target.closest === "function") {
+		if (target.closest("[contenteditable=\"\"], [contenteditable=\"true\"], [role=\"textbox\"]")) return true;
+	}
+	return false;
+}
+/**
+* Returns true only when the keyboard event originated inside or while focus is within
+* the given plugin container (or its enclosing `.buzz-vizz` shell).
+*/
+function isEventInPluginScope(e, container) {
+	if (!container) return false;
+	const scope = container.closest?.(".buzz-vizz") ?? container;
+	const target = e.target;
+	if (target instanceof Node && scope.contains(target)) return true;
+	const active = typeof document !== "undefined" ? document.activeElement : null;
+	if (active instanceof Node && scope.contains(active)) return true;
+	return false;
+}
+// src/visibility.ts
+function observeElementVisibility(el, onChange) {
+	let docVisible = typeof document === "undefined" ? true : !document.hidden;
+	let ioVisible = true;
+	let sizeVisible = true;
+	let last = docVisible;
+	const emit = () => {
+		const next = docVisible && ioVisible && sizeVisible;
+		if (next !== last) {
+			last = next;
+			onChange(next);
+		}
+	};
+	const onVis = () => {
+		docVisible = !document.hidden;
+		emit();
+	};
+	if (typeof document !== "undefined") document.addEventListener("visibilitychange", onVis);
+	let io = null;
+	if (el && typeof IntersectionObserver !== "undefined") try {
+		io = new IntersectionObserver((entries) => {
+			const entry = entries[entries.length - 1];
+			if (!entry) return;
+			const r = entry.boundingClientRect;
+			ioVisible = entry.isIntersecting && r.width > 0 && r.height > 0;
+			emit();
+		}, { threshold: 0 });
+		io.observe(el);
+	} catch {
+		io = null;
+	}
+	let ro = null;
+	if (el && typeof ResizeObserver !== "undefined") try {
+		ro = new ResizeObserver((entries) => {
+			const entry = entries[entries.length - 1];
+			if (!entry) return;
+			const { width, height } = entry.contentRect;
+			if (width === 0 && height === 0) {
+				if (io !== null) {
+					sizeVisible = false;
+					emit();
+				}
+			} else {
+				sizeVisible = true;
+				emit();
+			}
+		});
+		ro.observe(el);
+	} catch {
+		ro = null;
+	}
+	return () => {
+		if (typeof document !== "undefined") document.removeEventListener("visibilitychange", onVis);
+		io?.disconnect();
+		ro?.disconnect();
 	};
 }
 // src/art-stream-types.ts
@@ -8298,24 +12970,54 @@ function drawCardBodyAndShadows(ctx, layout, pal, cardBottomY, hasLeadingEdge) {
 	ctx.beginPath();
 	ctx.rect(0, headH, w, h - headH);
 	ctx.clip();
-	ctx.save();
-	ctx.shadowColor = pal.light ? "rgba(24, 24, 22, 0.14)" : "rgba(0, 0, 0, 0.78)";
-	ctx.shadowBlur = 18;
-	ctx.shadowOffsetX = 0;
-	ctx.shadowOffsetY = pal.light ? 4 : 5;
+	const shadowColor = pal.light ? "24, 24, 22" : "0, 0, 0";
+	const layers = pal.light ? [
+		[
+			10,
+			4,
+			.045
+		],
+		[
+			5,
+			2,
+			.07
+		],
+		[
+			2,
+			1,
+			.095
+		]
+	] : [
+		[
+			12,
+			5,
+			.24
+		],
+		[
+			6,
+			3,
+			.34
+		],
+		[
+			2,
+			1.5,
+			.44
+		]
+	];
+	for (let i = 0; i < layers.length; i++) {
+		const [lw, oy, alpha] = layers[i];
+		ctx.save();
+		ctx.translate(0, oy);
+		cardSilhouettePath(ctx, cardX, cardW, headH - 24, cardBottomY, hasLeadingEdge);
+		ctx.strokeStyle = `rgba(${shadowColor}, ${alpha})`;
+		ctx.lineWidth = lw;
+		ctx.lineJoin = "round";
+		ctx.stroke();
+		ctx.restore();
+	}
 	cardSilhouettePath(ctx, cardX, cardW, headH - 24, cardBottomY, hasLeadingEdge);
 	ctx.fillStyle = pal.card;
 	ctx.fill();
-	ctx.restore();
-	ctx.save();
-	ctx.shadowColor = pal.light ? "rgba(24, 24, 22, 0.10)" : "rgba(0, 0, 0, 0.62)";
-	ctx.shadowBlur = pal.light ? 3 : 4;
-	ctx.shadowOffsetX = 0;
-	ctx.shadowOffsetY = pal.light ? 1 : 1.5;
-	cardSilhouettePath(ctx, cardX, cardW, headH - 24, cardBottomY, hasLeadingEdge);
-	ctx.fillStyle = pal.card;
-	ctx.fill();
-	ctx.restore();
 	cardSilhouettePath(ctx, cardX, cardW, headH, cardBottomY, hasLeadingEdge);
 	ctx.strokeStyle = pal.cardEdge;
 	ctx.lineWidth = 1;
@@ -9200,7 +13902,7 @@ function makeColTallies() {
 	});
 	return arr;
 }
-function StreamVignette({ observer, compact = false, onControls }) {
+function StreamVignette({ observer, compact = false, publicMode = false, onControls }) {
 	const initFh = observer.getState().firehose;
 	const initWaitingForFirehose = FIREHOSE_WARMING_STATUSES.has(initFh.status) || initFh.status === "live" && initFh.readyAt === null;
 	const initSettleUntil = initFh.status === "live" && initFh.readyAt !== null ? initFh.readyAt + FIREHOSE_EOSE_SETTLE_MS : 0;
@@ -9219,6 +13921,8 @@ function StreamVignette({ observer, compact = false, onControls }) {
 	const [hoveredHeader, setHoveredHeader] = React.useState(null);
 	const canvasRef = React.useRef(null);
 	const hostRef = React.useRef(null);
+	const paletteRef = React.useRef(readStreamPalette());
+	const requestFrameRef = React.useRef(() => {});
 	const punchesRef = React.useRef([]);
 	const colPulsesRef = React.useRef(makeColPulses());
 	const colTalliesRef = React.useRef(makeColTallies());
@@ -9414,6 +14118,14 @@ function StreamVignette({ observer, compact = false, onControls }) {
 		});
 	}, [observer, makePunch]);
 	React.useEffect(() => {
+		const sync = () => {
+			paletteRef.current = readStreamPalette(hostRef.current);
+			requestFrameRef.current();
+		};
+		sync();
+		return subscribeHostTheme(sync, hostRef.current);
+	}, []);
+	React.useEffect(() => {
 		return observer.subscribeProfiles(() => {
 			const punches = punchesRef.current;
 			for (let i = 0; i < punches.length; i++) {
@@ -9423,6 +14135,7 @@ function StreamVignette({ observer, compact = false, onControls }) {
 				if (prof.isAgent) p.isAgent = true;
 				if (prof.owner) p.hasOwner = true;
 			}
+			requestFrameRef.current();
 		});
 	}, [observer]);
 	React.useEffect(() => {
@@ -9443,23 +14156,78 @@ function StreamVignette({ observer, compact = false, onControls }) {
 			canvas.style.height = `${h}px`;
 			const ctx = canvas.getContext("2d");
 			if (ctx) ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+			requestFrameRef.current();
 		};
 		resize();
-		const ro = new ResizeObserver(resize);
+		let resizeRaf = 0;
+		const scheduleResize = () => {
+			if (typeof requestAnimationFrame !== "function") {
+				resize();
+				return;
+			}
+			if (resizeRaf) return;
+			resizeRaf = requestAnimationFrame(() => {
+				resizeRaf = 0;
+				resize();
+			});
+		};
+		const ro = new ResizeObserver(scheduleResize);
 		ro.observe(host);
-		return () => ro.disconnect();
+		return () => {
+			if (resizeRaf && typeof cancelAnimationFrame === "function") cancelAnimationFrame(resizeRaf);
+			ro.disconnect();
+		};
 	}, []);
 	React.useEffect(() => {
 		let raf = 0;
+		let pausedTimer = null;
+		let visible = typeof document === "undefined" ? true : !document.hidden;
 		let lastTs = performance.now();
 		let lastStatsMs = 0;
-		const frame = (now) => {
+		const stopPausedTimer = () => {
+			if (pausedTimer !== null) {
+				clearInterval(pausedTimer);
+				pausedTimer = null;
+			}
+		};
+		const syncPausedMetrics = () => {
+			if (!visible) return;
+			const wallMs = Date.now();
+			const liveTargetMs = wallMs - LIVE_LAG_MS;
+			const paperClockMs = paperClockMsRef.current ?? liveTargetMs;
+			const cutoff = wallMs - 5e3;
+			const ts = recentTimestampsRef.current;
+			while (ts.length > 0 && ts[0] < cutoff) ts.shift();
+			const nextBehindSec = feedStartedRef.current ? Math.max(0, Math.floor((liveTargetMs - paperClockMs) / 1e3)) : 0;
+			if (nextBehindSec !== behindSecRef.current) {
+				behindSecRef.current = nextBehindSec;
+				setBehindSec(nextBehindSec);
+			}
+		};
+		const ensurePausedTimer = () => {
+			if (pausedTimer === null && visible && pausedRef.current) pausedTimer = setInterval(syncPausedMetrics, 500);
+		};
+		const scheduleFrame = () => {
+			if (!visible || raf) return;
+			lastTs = performance.now();
 			raf = requestAnimationFrame(frame);
+		};
+		requestFrameRef.current = () => {
+			if (!pausedRef.current) stopPausedTimer();
+			else ensurePausedTimer();
+			scheduleFrame();
+		};
+		const frame = (now) => {
+			raf = 0;
+			if (!visible) return;
 			const rawDt = Math.min(.1, Math.max(.001, (now - lastTs) / 1e3));
 			lastTs = now;
 			const canvas = canvasRef.current;
 			const ctx = canvas?.getContext("2d");
-			if (!canvas || !ctx) return;
+			if (!canvas || !ctx) {
+				if (!pausedRef.current) raf = requestAnimationFrame(frame);
+				return;
+			}
 			const { w, h } = sizeRef.current;
 			const dpr = Math.min(window.devicePixelRatio || 1, 2);
 			const targetW = Math.floor(w * dpr);
@@ -9472,7 +14240,7 @@ function StreamVignette({ observer, compact = false, onControls }) {
 			const wallMs = Date.now();
 			const liveTargetMs = wallMs - LIVE_LAG_MS;
 			const isPaused = pausedRef.current;
-			const pal = readStreamPalette(hostRef.current);
+			const pal = paletteRef.current;
 			const layout = computeCardLayout(w, h, compactRef.current);
 			const prevPaperClockMs = paperClockMsRef.current;
 			if (feedStartedRef.current) {
@@ -9593,9 +14361,11 @@ function StreamVignette({ observer, compact = false, onControls }) {
 					if (punches[i].isAgent) agents++;
 					else humans++;
 				}
-				setStats({
-					perSec: Math.round(ts.length / 5 * 10) / 10,
-					active: humans + agents,
+				const nextPerSec = Math.round(ts.length / 5 * 10) / 10;
+				const nextActive = humans + agents;
+				setStats((prev) => prev.perSec === nextPerSec && prev.active === nextActive && prev.humans === humans && prev.agents === agents ? prev : {
+					perSec: nextPerSec,
+					active: nextActive,
 					humans,
 					agents
 				});
@@ -9608,9 +14378,10 @@ function StreamVignette({ observer, compact = false, onControls }) {
 				if (hc != null) {
 					const t = colTalliesRef.current[hc];
 					const col = layout.columns[hc];
-					setHoveredHeader({
+					const anchorX = col.x + col.w * .5;
+					setHoveredHeader((prev) => prev && prev.colIndex === hc && prev.anchorX === anchorX && prev.tally.total === t.total && prev.tally.humans === t.humans && prev.tally.agents === t.agents ? prev : {
 						colIndex: hc,
-						anchorX: col.x + col.w * .5,
+						anchorX,
 						tally: {
 							total: t.total,
 							humans: t.humans,
@@ -9619,9 +14390,37 @@ function StreamVignette({ observer, compact = false, onControls }) {
 					});
 				}
 			}
+			if (visible) {
+				if (isPaused) ensurePausedTimer();
+				else {
+					stopPausedTimer();
+					raf = requestAnimationFrame(frame);
+				}
+			}
 		};
-		raf = requestAnimationFrame(frame);
-		return () => cancelAnimationFrame(raf);
+		const offVis = observeElementVisibility(hostRef.current, (nextVisible) => {
+			visible = nextVisible;
+			if (!visible) {
+				if (raf) {
+					cancelAnimationFrame(raf);
+					raf = 0;
+				}
+				stopPausedTimer();
+			} else if (pausedRef.current) {
+				ensurePausedTimer();
+				scheduleFrame();
+			} else {
+				stopPausedTimer();
+				scheduleFrame();
+			}
+		});
+		if (visible) raf = requestAnimationFrame(frame);
+		return () => {
+			offVis();
+			stopPausedTimer();
+			if (raf) cancelAnimationFrame(raf);
+			requestFrameRef.current = () => {};
+		};
 	}, [observer]);
 	const adjustPanY = React.useCallback((deltaY) => {
 		const { h } = sizeRef.current;
@@ -9632,6 +14431,7 @@ function StreamVignette({ observer, compact = false, onControls }) {
 		const targetBottomY = Math.max(90, h - clearance);
 		const minPanY = Math.min(0, targetBottomY - deepestY);
 		panYRef.current = Math.max(minPanY, Math.min(0, panYRef.current - deltaY));
+		requestFrameRef.current();
 	}, []);
 	React.useEffect(() => {
 		const canvas = canvasRef.current;
@@ -9656,6 +14456,7 @@ function StreamVignette({ observer, compact = false, onControls }) {
 			pausedRef.current = false;
 			setPaused(false);
 		} else if (!shouldResume) autoPausedBySelectRef.current = false;
+		requestFrameRef.current();
 	}, []);
 	const togglePause = React.useCallback(() => {
 		if (pausedRef.current) {
@@ -9670,6 +14471,7 @@ function StreamVignette({ observer, compact = false, onControls }) {
 			pausedRef.current = true;
 			setPaused(true);
 		}
+		requestFrameRef.current();
 	}, []);
 	const jumpToLive = React.useCallback(() => {
 		const liveTargetMs = Date.now() - LIVE_LAG_MS;
@@ -9684,6 +14486,7 @@ function StreamVignette({ observer, compact = false, onControls }) {
 		if (originClockMsRef.current === null) originClockMsRef.current = liveTargetMs;
 		behindSecRef.current = 0;
 		setBehindSec(0);
+		requestFrameRef.current();
 	}, []);
 	React.useEffect(() => {
 		const onKey = (e) => {
@@ -9732,6 +14535,7 @@ function StreamVignette({ observer, compact = false, onControls }) {
 			x: e.clientX - rect.left,
 			y: e.clientY - rect.top
 		};
+		if (pausedRef.current) requestFrameRef.current();
 	};
 	const onPointerLeave = () => {
 		pointerRef.current = null;
@@ -9743,6 +14547,7 @@ function StreamVignette({ observer, compact = false, onControls }) {
 			hoveredHeaderColRef.current = null;
 			setHoveredHeader(null);
 		}
+		if (pausedRef.current) requestFrameRef.current();
 	};
 	const onClick = (e) => {
 		const rect = e.currentTarget.getBoundingClientRect();
@@ -9767,6 +14572,7 @@ function StreamVignette({ observer, compact = false, onControls }) {
 		selectedUidRef.current = target.uid;
 		setSelected(target);
 		observer.ensureProfiles([target.event.pubkey]);
+		requestFrameRef.current();
 	};
 	const inspected = selected ?? hovered;
 	const isPinned = selected !== null;
@@ -9872,12 +14678,12 @@ function StreamVignette({ observer, compact = false, onControls }) {
 	}, /* @__PURE__ */ React.createElement("div", { className: "bv-str-card-top" }, /* @__PURE__ */ React.createElement("span", { className: `bv-str-badge${inspected.isAgent ? " agent" : ""}` }, /* @__PURE__ */ React.createElement("span", {
 		className: `bv-str-swatch ${inspected.isAgent ? "agent" : "human"}`,
 		"aria-hidden": true
-	}), inspected.isAgent ? "Agent" : "Human"), /* @__PURE__ */ React.createElement("span", { className: "bv-str-author" }, inspectedProfile?.name || inspected.event.pubkey.slice(0, 10)), inspectedOwner && /* @__PURE__ */ React.createElement("span", { className: "bv-str-owner" }, "by ", inspectedOwner.name), /* @__PURE__ */ React.createElement("span", { className: "bv-str-meta" }, kindLabel(inspected.event.kind), inspectedChannel ? ` · #${inspectedChannel}` : "", " · ", inspectedTime), isPinned && /* @__PURE__ */ React.createElement("button", {
+	}), inspected.isAgent ? "Agent" : "Human"), /* @__PURE__ */ React.createElement("span", { className: "bv-str-author" }, publicMode ? "Redacted" : inspectedProfile?.name || inspected.event.pubkey.slice(0, 10)), !publicMode && inspectedOwner && /* @__PURE__ */ React.createElement("span", { className: "bv-str-owner" }, "by ", inspectedOwner.name), /* @__PURE__ */ React.createElement("span", { className: "bv-str-meta" }, kindLabel(inspected.event.kind), !publicMode && inspectedChannel ? ` · #${inspectedChannel}` : "", " · ", inspectedTime), isPinned && /* @__PURE__ */ React.createElement("button", {
 		type: "button",
 		className: "bv-str-card-close",
 		"aria-label": "Close event details and resume",
 		onClick: () => dismissSelection(true)
-	}, "×")), inspectedContent && /* @__PURE__ */ React.createElement("div", { className: `bv-str-body${isPinned ? " full" : ""}` }, inspectedContent), isPinned && /* @__PURE__ */ React.createElement("div", { className: "bv-str-card-meta-row" }, /* @__PURE__ */ React.createElement("span", null, "id ", inspected.event.id.slice(0, 12)), /* @__PURE__ */ React.createElement("span", null, "·"), /* @__PURE__ */ React.createElement("span", null, "pubkey ", inspected.event.pubkey.slice(0, 10)), inspected.bytes > 0 && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("span", null, "·"), /* @__PURE__ */ React.createElement("span", null, inspected.bytes, " B")), inspectedTags.length > 0 && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("span", null, "·"), /* @__PURE__ */ React.createElement("span", null, inspectedTags.join(" ")))), isPinned ? /* @__PURE__ */ React.createElement("div", { className: "bv-str-card-actions" }, canOpenInBuzz && inspected.channelId && /* @__PURE__ */ React.createElement("button", {
+	}, "×")), !publicMode && inspectedContent && /* @__PURE__ */ React.createElement("div", { className: `bv-str-body${isPinned ? " full" : ""}` }, inspectedContent), isPinned && /* @__PURE__ */ React.createElement("div", { className: "bv-str-card-meta-row" }, publicMode ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("span", null, "kind ", inspected.event.kind), inspected.bytes > 0 && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("span", null, "·"), /* @__PURE__ */ React.createElement("span", null, inspected.bytes, " B")), /* @__PURE__ */ React.createElement("span", null, "·"), /* @__PURE__ */ React.createElement("span", null, "Anonymous mode (names & content hidden)")) : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("span", null, "id ", inspected.event.id.slice(0, 12)), /* @__PURE__ */ React.createElement("span", null, "·"), /* @__PURE__ */ React.createElement("span", null, "pubkey ", inspected.event.pubkey.slice(0, 10)), inspected.bytes > 0 && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("span", null, "·"), /* @__PURE__ */ React.createElement("span", null, inspected.bytes, " B")), inspectedTags.length > 0 && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("span", null, "·"), /* @__PURE__ */ React.createElement("span", null, inspectedTags.join(" "))))), isPinned ? /* @__PURE__ */ React.createElement("div", { className: "bv-str-card-actions" }, !publicMode && canOpenInBuzz && inspected.channelId && /* @__PURE__ */ React.createElement("button", {
 		type: "button",
 		className: "bv-str-card-btn primary",
 		onClick: () => {
@@ -9889,333 +14695,6 @@ function StreamVignette({ observer, compact = false, onControls }) {
 		onClick: () => dismissSelection(true)
 	}, autoPausedBySelectRef.current ? "Resume" : "Close"), /* @__PURE__ */ React.createElement("span", { className: "bv-str-hint" }, "Paused · scroll paper · click another mark or Esc")) : /* @__PURE__ */ React.createElement("div", { className: "bv-str-hint" }, "Click to pause & read details")));
 }
-// src/art-audio.ts
-var PREF_PREFIX = "buzz-vizz:pref:";
-var artPref = {
-	get(key, fallback) {
-		try {
-			const v = window.localStorage?.getItem(PREF_PREFIX + key);
-			return v === null || v === void 0 ? fallback : v;
-		} catch {
-			return fallback;
-		}
-	},
-	set(key, value) {
-		try {
-			window.localStorage?.setItem(PREF_PREFIX + key, value);
-		} catch {}
-	}
-};
-/** Stable 32-bit FNV-1a hash, for pan, pitch, and deterministic jitter. */
-function hashStr(s) {
-	let h = 0x811c9dc5;
-	for (let i = 0; i < s.length; i++) {
-		h ^= s.charCodeAt(i);
-		h = Math.imul(h, 16777619);
-	}
-	return h >>> 0;
-}
-/**
-* Spread `n` events across one delivery window. Each event gets its own slice of
-* the window and a random place inside it, so a batch reads as a run of
-* keystrokes instead of one burst at the start. Returned ascending, in ms.
-*/
-function planOffsets(n, windowMs, rand = Math.random) {
-	const out = [];
-	const slice = windowMs / Math.max(1, n);
-	for (let i = 0; i < n; i++) out.push(Math.min(windowMs - 1, (i + rand()) * slice));
-	return out;
-}
-/**
-* Caps sounds per second (token bucket) and polyphony (live voices). Low
-* priority sounds (agent ticks) must leave `reserve` tokens for high priority
-* ones (humans), so a flood of agent pulses can't mask someone typing.
-* Times are in seconds and may be a little in the future.
-*/
-var RateGate = class {
-	perSec;
-	burst;
-	reserve;
-	maxVoices;
-	tokens;
-	last = 0;
-	ends = [];
-	recent = [];
-	constructor(perSec = 26, burst = 8, reserve = 3, maxVoices = 16) {
-		this.perSec = perSec;
-		this.burst = burst;
-		this.reserve = reserve;
-		this.maxVoices = maxVoices;
-		this.tokens = burst;
-	}
-	allow(t, priority, duration) {
-		t = Math.max(t, this.last);
-		this.tokens = Math.min(this.burst, this.tokens + (t - this.last) * this.perSec);
-		this.last = t;
-		this.ends = this.ends.filter((e) => e > t);
-		const need = priority === "high" ? 1 : 1 + this.reserve;
-		if (this.tokens < need) return false;
-		if (this.ends.length >= (priority === "high" ? this.maxVoices + 4 : this.maxVoices)) return false;
-		this.tokens -= 1;
-		this.ends.push(t + duration);
-		this.recent.push(t);
-		return true;
-	}
-	/** Accepted sounds per second over the last second, for loudness scaling. */
-	rate(t) {
-		const from = t - 1;
-		this.recent = this.recent.filter((r) => r > from);
-		return this.recent.length;
-	}
-};
-/**
-* Shared AudioContext output for Buzz Vizz vignettes. Starts muted and only
-* creates the AudioContext inside a user click (autoplay policy).
-*/
-var ArtAudio = class {
-	muted = true;
-	volume = ((v) => Number.isFinite(v) && v >= .05 ? Math.min(1, v) : .6)(Number(artPref.get("volume", "0.6")));
-	played = 0;
-	wantsSound = artPref.get("sound", "0") === "1";
-	ctx = null;
-	bus = null;
-	noise = null;
-	master = null;
-	subs = /* @__PURE__ */ new Set();
-	disposed = false;
-	suspendTimer = null;
-	constructor() {
-		if (typeof document !== "undefined") document.addEventListener("visibilitychange", this.onVisibility);
-	}
-	subscribe(cb) {
-		this.subs.add(cb);
-		return () => {
-			this.subs.delete(cb);
-		};
-	}
-	emit() {
-		this.subs.forEach((s) => s());
-	}
-	/** True when sounds can be scheduled right now. */
-	get ready() {
-		return !!this.ctx && !this.muted && this.ctx.state === "running" && !document.hidden && !this.disposed;
-	}
-	get supported() {
-		return typeof window !== "undefined" && typeof window.AudioContext === "function";
-	}
-	build() {
-		if (!this.supported) return;
-		const ctx = new AudioContext({ latencyHint: "interactive" });
-		this.ctx = ctx;
-		ctx.onstatechange = () => this.emit();
-		const bus = ctx.createGain();
-		const comp = ctx.createDynamicsCompressor();
-		comp.threshold.value = -16;
-		comp.knee.value = 12;
-		comp.ratio.value = 4;
-		comp.attack.value = .003;
-		comp.release.value = .15;
-		const master = ctx.createGain();
-		master.gain.value = 0;
-		const verb = ctx.createConvolver();
-		const len = Math.floor(ctx.sampleRate * 1.2);
-		const ir = ctx.createBuffer(2, len, ctx.sampleRate);
-		for (let c = 0; c < 2; c++) {
-			const d = ir.getChannelData(c);
-			for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 3.2);
-		}
-		verb.buffer = ir;
-		const wet = ctx.createGain();
-		wet.gain.value = .16;
-		bus.connect(comp);
-		bus.connect(verb);
-		verb.connect(wet);
-		wet.connect(comp);
-		comp.connect(master);
-		master.connect(ctx.destination);
-		this.bus = bus;
-		this.master = master;
-		const n = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
-		const d = n.getChannelData(0);
-		for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
-		this.noise = n;
-	}
-	level() {
-		return Math.min(1.4, this.volume * this.volume * 1.5);
-	}
-	get status() {
-		if (this.muted || !this.ctx) return "off";
-		return this.ctx.state;
-	}
-	enable() {
-		if (this.disposed || !this.supported) return;
-		if (!this.ctx || this.ctx.state === "closed") this.build();
-		const ctx = this.ctx;
-		if (!ctx || !this.master) return;
-		if (this.suspendTimer) clearTimeout(this.suspendTimer);
-		const resumed = ctx.resume();
-		this.muted = false;
-		this.wantsSound = true;
-		artPref.set("sound", "1");
-		this.master.gain.cancelScheduledValues(ctx.currentTime);
-		this.master.gain.setValueAtTime(this.level(), ctx.currentTime);
-		this.emit();
-		resumed.then(() => this.emit());
-	}
-	disable() {
-		this.muted = true;
-		this.wantsSound = false;
-		artPref.set("sound", "0");
-		const ctx = this.ctx;
-		if (ctx && this.master) {
-			this.master.gain.setTargetAtTime(0, ctx.currentTime, .03);
-			this.suspendTimer = setTimeout(() => {
-				if (this.muted && ctx.state === "running") ctx.suspend();
-			}, 250);
-		}
-		this.emit();
-	}
-	toggle() {
-		if (this.muted) this.enable();
-		else this.disable();
-	}
-	setVolume(v) {
-		this.volume = Math.min(1, Math.max(0, v));
-		artPref.set("volume", String(this.volume));
-		if (this.ctx && this.master && !this.muted) this.master.gain.setTargetAtTime(this.level(), this.ctx.currentTime, .02);
-		this.emit();
-	}
-	onVisibility = () => {
-		const ctx = this.ctx;
-		if (!ctx || this.disposed) return;
-		if (document.hidden) ctx.suspend();
-		else if (!this.muted) ctx.resume();
-	};
-	dispose() {
-		this.disposed = true;
-		if (typeof document !== "undefined") document.removeEventListener("visibilitychange", this.onVisibility);
-		if (this.suspendTimer) clearTimeout(this.suspendTimer);
-		const ctx = this.ctx;
-		this.ctx = this.bus = this.master = this.noise = null;
-		if (ctx && ctx.state !== "closed") ctx.close();
-		this.subs.clear();
-	}
-};
-var SCALE = [
-	146.83,
-	174.61,
-	196,
-	220,
-	261.63,
-	293.66
-];
-var rnd = (a, b) => a + Math.random() * (b - a);
-/**
-* Humans: a crisp mechanical click (bright noise burst, a high transient) over a
-* short triangle "thock". Agents: a soft felted tap with the note an octave up.
-* A send, from either, is a heavy Enter key. Both pitch from the same scale, chosen by
-* channel, and pan by channel, so each channel keeps its own voice and place.
-*/
-var TypingSynth = class {
-	audio;
-	gate = new RateGate();
-	sendGate = new RateGate(2.5, 3, 0, 4);
-	constructor(audio) {
-		this.audio = audio;
-	}
-	strike(s, delayMs = 0) {
-		const a = this.audio;
-		if (!a.ready) return false;
-		const at = a.ctx.currentTime + .015 + delayMs / 1e3;
-		const h = hashStr(s.channel);
-		const human = s.kind === "human";
-		if (!this.gate.allow(at, human ? "high" : "low", .2)) return false;
-		a.played++;
-		const density = 1 / (1 + this.gate.rate(at) / 30);
-		const vel = rnd(.7, 1) * density;
-		const pan = (h >>> 5) % 1e3 / 999 * 1.6 - .8;
-		const note = SCALE[(h >>> 11) % SCALE.length];
-		const space = human && Math.random() < .08;
-		if (human) this.click(at, pan, vel, note, space);
-		else this.tick(at, pan, vel, note);
-		return true;
-	}
-	send(s) {
-		const a = this.audio;
-		if (!a.ready) return false;
-		const at = a.ctx.currentTime + .02;
-		if (!this.sendGate.allow(at, "high", .6)) return false;
-		a.played++;
-		const h = hashStr(s.channel);
-		const pan = (h >>> 5) % 1e3 / 999 * 1.6 - .8;
-		const note = SCALE[(h >>> 11) % SCALE.length];
-		this.enterKey(at, pan, note, s.kind === "human" ? 1 : .7);
-		return true;
-	}
-	out(pan) {
-		const p = this.audio.ctx.createStereoPanner();
-		p.pan.value = pan;
-		p.connect(this.audio.bus);
-		return p;
-	}
-	burst(dest, at, type, freq, q, peak, attack, decay) {
-		const ctx = this.audio.ctx;
-		const src = ctx.createBufferSource();
-		src.buffer = this.audio.noise;
-		const f = ctx.createBiquadFilter();
-		f.type = type;
-		f.frequency.value = freq;
-		f.Q.value = q;
-		const g = ctx.createGain();
-		g.gain.setValueAtTime(1e-4, at);
-		g.gain.linearRampToValueAtTime(peak, at + attack);
-		g.gain.exponentialRampToValueAtTime(1e-4, at + attack + decay);
-		src.connect(f);
-		f.connect(g);
-		g.connect(dest);
-		src.start(at, Math.random() * 1.8, attack + decay + .02);
-	}
-	tone(dest, at, type, f0, f1, peak, attack, decay, sweep = .02) {
-		const ctx = this.audio.ctx;
-		const o = ctx.createOscillator();
-		o.type = type;
-		o.frequency.setValueAtTime(f0, at);
-		if (f1 !== f0) o.frequency.exponentialRampToValueAtTime(f1, at + sweep);
-		const g = ctx.createGain();
-		g.gain.setValueAtTime(1e-4, at);
-		g.gain.linearRampToValueAtTime(peak, at + attack);
-		g.gain.exponentialRampToValueAtTime(1e-4, at + attack + decay);
-		o.connect(g);
-		g.connect(dest);
-		o.start(at);
-		o.stop(at + attack + decay + .02);
-	}
-	click(at, pan, vel, note, space) {
-		const d = this.out(pan);
-		if (space) {
-			this.burst(d, at, "bandpass", rnd(1100, 1600), .8, .45 * vel, .001, .05);
-			this.tone(d, at, "triangle", note * .62 * 1.5, note * .62, .42 * vel, .002, .11, .03);
-			return;
-		}
-		this.burst(d, at, "bandpass", rnd(2300, 4600), 1.3, .8 * vel, 7e-4, rnd(.014, .026));
-		this.burst(d, at, "highpass", rnd(5200, 7200), .7, .2 * vel, 4e-4, .006);
-		this.tone(d, at, "triangle", note * 1.5 * rnd(.99, 1.01), note, .5 * vel, .0015, rnd(.045, .075));
-	}
-	tick(at, pan, vel, note) {
-		const d = this.out(pan);
-		this.burst(d, at, "bandpass", rnd(1800, 2600), 1.6, .22 * vel, .0015, .018);
-		this.tone(d, at, "sine", note * 2 * 1.04, note * 2, .22 * vel, .002, rnd(.06, .09), .015);
-		this.tone(d, at, "sine", note * 3, note * 3, .05 * vel, .002, .04);
-	}
-	enterKey(at, pan, note, weight) {
-		const d = this.out(pan);
-		this.tone(d, at, "sine", 170, 62, .75 * weight, .002, .13, .06);
-		this.burst(d, at, "bandpass", rnd(850, 1050), .8, .8 * weight, 8e-4, .06);
-		this.burst(d, at, "highpass", 4800, .7, .18 * weight, 4e-4, .012);
-		this.tone(d, at, "triangle", note * .5 * 1.3, note * .5, .28 * weight, .002, .14, .03);
-		this.burst(d, at + .05, "bandpass", rnd(2200, 2800), 1.2, .25 * weight, 6e-4, .018);
-	}
-};
 // src/art-nostr.tsx
 function NostrCard({ title, kinds, tag, live, children }) {
 	const lines = Array.isArray(tag) ? tag : [tag ?? title];
@@ -10381,7 +14860,9 @@ var TypingScene = class {
 	theme;
 	themeTarget;
 	pal;
-	themeAt = 0;
+	dirty = true;
+	forcePaint = true;
+	lastPaintAt = -1e400;
 	reduced = false;
 	keys = /* @__PURE__ */ new Map();
 	pending = [];
@@ -10404,6 +14885,11 @@ var TypingScene = class {
 	setReducedMotion(v) {
 		this.reduced = v;
 	}
+	refreshTheme() {
+		this.themeTarget = readTheme$1(this.canvas);
+		this.dirty = true;
+		this.forcePaint = true;
+	}
 	resize(w, h, dpr) {
 		this.w = w;
 		this.h = h;
@@ -10411,10 +14897,12 @@ var TypingScene = class {
 		this.canvas.width = Math.max(1, Math.round(w * dpr));
 		this.canvas.height = Math.max(1, Math.round(h * dpr));
 		this.px = w * h > 17e5 ? 3 : 2.25;
+		this.forcePaint = true;
 		this.bw = Math.max(1, Math.ceil(w / this.px));
 		this.bh = Math.max(1, Math.ceil(h / this.px));
 		this.buf.width = this.bw;
 		this.buf.height = this.bh;
+		this.dirty = true;
 	}
 	/** Queue a keystroke to land `delayMs` from `now` (the batch's jitter). */
 	schedule(s, now, delayMs) {
@@ -10422,6 +14910,7 @@ var TypingScene = class {
 			at: now + delayMs,
 			s
 		});
+		this.dirty = true;
 	}
 	stats(now) {
 		const from = now - WINDOW_MS;
@@ -10496,11 +14985,9 @@ var TypingScene = class {
 		const t0 = performance.now();
 		const dt = this.last ? Math.min(.1, (now - this.last) / 1e3) : .016;
 		this.last = now;
-		if (now - this.themeAt > 150) {
-			this.themeTarget = readTheme$1(this.canvas);
-			this.themeAt = now;
-		}
+		let needsPaint = this.dirty;
 		if (this.theme !== this.themeTarget) {
+			needsPaint = true;
 			const k = 1 - Math.exp(-dt / .35);
 			const a = this.theme;
 			const b = this.themeTarget;
@@ -10522,45 +15009,55 @@ var TypingScene = class {
 			this.pal = buildPalette(this.theme);
 		}
 		if (this.pending.length) {
+			needsPaint = true;
 			const due = this.pending.filter((p) => p.at <= now);
 			if (due.length) {
 				this.pending = this.pending.filter((p) => p.at > now);
 				for (const p of due) this.fire(p.s, now);
 			}
 		}
-		const scoreDecay = Math.exp(-dt / SCORE_TAU);
-		const heatDecay = Math.exp(-dt / HEAT_TAU);
-		const pressDecay = Math.exp(-dt / (this.reduced ? PRESS_TAU * 2.2 : PRESS_TAU));
-		for (const k of [...this.keys.values()]) {
-			const quiet = now - k.lastAt;
-			if (quiet > RETIRE_MS) {
-				this.drop(k);
-				continue;
+		if (this.keys.size > 0 || this.ripples.length > 0 || Math.abs(this.nSmooth - 6) > .02) {
+			needsPaint = true;
+			const scoreDecay = Math.exp(-dt / SCORE_TAU);
+			const heatDecay = Math.exp(-dt / HEAT_TAU);
+			const pressDecay = Math.exp(-dt / (this.reduced ? PRESS_TAU * 2.2 : PRESS_TAU));
+			for (const k of [...this.keys.values()]) {
+				const quiet = now - k.lastAt;
+				if (quiet > RETIRE_MS) {
+					this.drop(k);
+					continue;
+				}
+				if (k.run >= 2 && quiet > SEND_GAP_MS) {
+					k.run = 0;
+					k.heat = Math.min(1, k.heat + .5);
+					if (!this.reduced) this.ripples.push({
+						x: k.x,
+						y: k.y,
+						t: now,
+						agent: k.agent
+					});
+					this.onSend?.(k.channel, k.agent);
+				} else if (k.run > 0 && quiet > SEND_GAP_MS) k.run = 0;
+				k.score *= scoreDecay;
+				k.heat *= heatDecay;
+				k.press *= pressDecay;
+				k.vis = quiet < ACTIVE_MS$1 ? 1 : 1 - smooth$3(ACTIVE_MS$1, 7e4, quiet);
 			}
-			if (k.run >= 2 && quiet > SEND_GAP_MS) {
-				k.run = 0;
-				k.heat = Math.min(1, k.heat + .5);
-				if (!this.reduced) this.ripples.push({
-					x: k.x,
-					y: k.y,
-					t: now,
-					agent: k.agent
-				});
-				this.onSend?.(k.channel, k.agent);
-			} else if (k.run > 0 && quiet > SEND_GAP_MS) k.run = 0;
-			k.score *= scoreDecay;
-			k.heat *= heatDecay;
-			k.press *= pressDecay;
-			k.vis = quiet < ACTIVE_MS$1 ? 1 : 1 - smooth$3(ACTIVE_MS$1, 7e4, quiet);
+			this.layout(dt, now);
+			if (this.keys.size === 0 && Math.abs(this.nSmooth - 6) <= .02) this.nSmooth = 6;
 		}
-		this.layout(dt, now);
 		const from = now - WINDOW_MS - 1e3;
 		while (this.recent.length && this.recent[0].t < from) this.recent.shift();
-		this.ripples = this.ripples.filter((r) => now - r.t < 1400);
-		if (this.g && this.b) {
-			this.paint(now);
-			this.dither();
-			this.present();
+		if (this.ripples.length) this.ripples = this.ripples.filter((r) => now - r.t < 1400);
+		if (needsPaint && this.g && this.b) {
+			if (this.forcePaint || now - this.lastPaintAt >= 32) {
+				this.forcePaint = false;
+				this.lastPaintAt = now;
+				this.paint(now);
+				this.dither();
+				this.present();
+				this.dirty = this.keys.size > 0 || this.ripples.length > 0 || this.pending.length > 0 || this.theme !== this.themeTarget || Math.abs(this.nSmooth - 6) > .02;
+			} else this.dirty = true;
 		}
 		this.frameMs += (performance.now() - t0 - this.frameMs) * .05;
 	}
@@ -10775,10 +15272,22 @@ function TypingVignette({ onControls }) {
 		motion?.addEventListener?.("change", onMotion);
 		const fit = () => {
 			const r = el.getBoundingClientRect();
-			scene.resize(Math.max(1, r.width), Math.max(1, r.height), window.devicePixelRatio || 1);
+			scene.resize(Math.max(1, r.width), Math.max(1, r.height), Math.min(window.devicePixelRatio || 1, 2));
 		};
 		fit();
-		const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(fit) : null;
+		let fitRaf = 0;
+		const scheduleFit = () => {
+			if (typeof requestAnimationFrame !== "function") {
+				fit();
+				return;
+			}
+			if (fitRaf) return;
+			fitRaf = requestAnimationFrame(() => {
+				fitRaf = 0;
+				fit();
+			});
+		};
+		const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(scheduleFit) : null;
 		ro?.observe(el);
 		const agents = /* @__PURE__ */ new Set();
 		const isAgent = (e) => {
@@ -10812,8 +15321,10 @@ function TypingVignette({ onControls }) {
 				}, offs[i]);
 			});
 		});
+		const offTheme = subscribeHostTheme(() => scene.refreshTheme(), cv);
+		let visible = !document.hidden;
 		const feedSnapshot = () => {
-			if (document.hidden) return;
+			if (!visible) return;
 			const entries = getTypingSnapshot();
 			if (!entries.length) return;
 			const now = performance.now();
@@ -10839,35 +15350,44 @@ function TypingVignette({ onControls }) {
 		const typingPulse = window.setInterval(feedSnapshot, 2600);
 		let raf = 0;
 		const loop = (t) => {
+			if (!visible) {
+				raf = 0;
+				return;
+			}
 			scene.frame(t);
 			raf = requestAnimationFrame(loop);
 		};
 		const start = () => {
-			if (!raf && !document.hidden) raf = requestAnimationFrame(loop);
+			if (!raf && visible) raf = requestAnimationFrame(loop);
 		};
 		const stop = () => {
 			if (raf) cancelAnimationFrame(raf);
 			raf = 0;
 		};
-		const onVis = () => document.hidden ? stop() : start();
-		document.addEventListener("visibilitychange", onVis);
+		const offVis = observeElementVisibility(wrap.current ?? el, (nextVisible) => {
+			visible = nextVisible;
+			if (visible) start();
+			else stop();
+		});
 		start();
 		const poll = window.setInterval(() => {
-			if (!document.hidden) {
+			if (visible) {
 				setStats(scene.stats(performance.now()));
 				setMs(scene.frameMs);
 			}
 		}, 500);
 		return () => {
 			stop();
+			offVis();
+			offTheme();
 			window.clearInterval(poll);
 			window.clearInterval(typingPulse);
 			unsubLive();
 			unsubTyping();
 			unsubAudio();
+			if (fitRaf && typeof cancelAnimationFrame === "function") cancelAnimationFrame(fitRaf);
 			ro?.disconnect();
 			motion?.removeEventListener?.("change", onMotion);
-			document.removeEventListener("visibilitychange", onVis);
 			audio.dispose();
 			if (audioRef.current === audio) audioRef.current = null;
 		};
@@ -11283,15 +15803,26 @@ function SectionPlate({ stage = false }) {
 		lo,
 		hi
 	};
+	const [isVisible, setIsVisible] = React.useState(() => typeof document === "undefined" ? true : !document.hidden);
 	React.useEffect(() => {
+		return observeElementVisibility(fig.current, (next) => setIsVisible(next));
+	}, [grid, n > 0]);
+	React.useEffect(() => {
+		if (!isVisible) return;
+		if (!(playing && hi > lo || Math.abs(target - posRef.current) >= .002)) return;
 		let raf = 0;
 		let last = performance.now();
+		let lastCommit = 0;
+		const COMMIT_MS = 42;
 		const tick = (now) => {
+			raf = 0;
 			const dt = Math.min(.1, (now - last) / 1e3);
 			last = now;
 			const { target: t, playing: pl, playDir: dir, lo: a, hi: b } = live.current;
 			let p = posRef.current;
+			let stillMoving = false;
 			if (pl && b > a) {
+				stillMoving = true;
 				if (dir < 0) {
 					p = Math.min(b, p - dt * PLAY_DAYS_PER_SEC);
 					if (p <= a) {
@@ -11299,6 +15830,7 @@ function SectionPlate({ stage = false }) {
 						if (!stage) {
 							setPlaying(false);
 							setCut(a);
+							stillMoving = false;
 						} else if ((live.current.hold += dt) > LOOP_HOLD) {
 							live.current.hold = 0;
 							p = b;
@@ -11311,6 +15843,7 @@ function SectionPlate({ stage = false }) {
 						if (!stage) {
 							setPlaying(false);
 							setCut(null);
+							stillMoving = false;
 						} else if ((live.current.hold += dt) > LOOP_HOLD) {
 							live.current.hold = 0;
 							p = a;
@@ -11319,17 +15852,35 @@ function SectionPlate({ stage = false }) {
 				}
 			} else {
 				const gap = t - p;
-				p = Math.abs(gap) < .002 ? t : p + gap * (1 - Math.exp(-dt * EASE));
+				if (Math.abs(gap) < .002) {
+					p = t;
+					stillMoving = false;
+				} else {
+					p = p + gap * (1 - Math.exp(-dt * EASE));
+					stillMoving = true;
+				}
 			}
 			if (p !== posRef.current) {
 				posRef.current = p;
-				setPos(p);
+				if (!stillMoving || now - lastCommit >= COMMIT_MS) {
+					lastCommit = now;
+					setPos(p);
+				}
 			}
-			raf = requestAnimationFrame(tick);
+			if (stillMoving) raf = requestAnimationFrame(tick);
 		};
 		raf = requestAnimationFrame(tick);
-		return () => cancelAnimationFrame(raf);
-	}, []);
+		return () => {
+			if (raf) cancelAnimationFrame(raf);
+		};
+	}, [
+		playing,
+		target,
+		lo,
+		hi,
+		isVisible,
+		stage
+	]);
 	const at = Math.max(0, Math.min(n - 1, Math.round(pos)));
 	const play = () => {
 		if (playing) {
@@ -12896,19 +17447,18 @@ var ThemeEase = class {
 	el;
 	theme;
 	target;
-	at = 0;
 	constructor(el) {
 		this.el = el;
 		this.theme = readTheme(el);
 		this.target = this.theme;
 	}
+	/** Re-read computed CSS variables on host theme change (never polled inside rAF). */
+	refresh() {
+		const t = readTheme(this.el);
+		if (apart(this.theme, t) > .5 || apart(this.target, t) > .5) this.target = t;
+	}
 	/** Returns true while the palette is still moving (callers rebuild anything derived from it). */
-	step(now, dt) {
-		if (now - this.at > 150) {
-			const t = readTheme(this.el);
-			if (apart(this.theme, t) > .5 || apart(this.target, t) > .5) this.target = t;
-			this.at = now;
-		}
+	step(_now, dt) {
 		if (this.theme === this.target) return false;
 		const a = this.theme;
 		const b = this.target;
@@ -12950,31 +17500,11 @@ var ME = [
 	136,
 	255
 ];
-/** Depth of field: blur radius (px) per unit of log-scale away from the focal plane, and its cap. */
-var BOKEH_PX = 10;
-var BOKEH_MAX = 5;
 var GATHER = .4;
 var TIGHTEN_LIT = .5;
-var FOCUS_EASE_S = .5;
 /** Hover crossfade: time constant, and how many tint levels it steps through. */
 var HOVER_FADE_MS = 90;
 var HOVER_LEVELS = 64;
-/**
-* The blur steps a defocused dot snaps to (px). Each is its own offscreen layer laid on through a
-* Gaussian blur, so the steps are fine enough to read as a smooth falloff from the focal plane.
-*/
-var BLUR_STEPS = [
-	.6,
-	1.1,
-	1.7,
-	2.5,
-	3.4,
-	4.6,
-	6,
-	7.6
-];
-/** Below this blur (px) a dot is in focus and drawn sharp on the stage itself. */
-var BLUR_FROM = .4;
 /** Past this tilt (radians) the view is "across the planes", and a saved zoom-in is let go. */
 var EDGE_TILT = 1.3;
 var Z_EASE_S = .9;
@@ -13052,13 +17582,6 @@ var PresenceScene = class {
 	dirty = true;
 	trailing = /* @__PURE__ */ new Set();
 	arcOnly = location.hash.includes("parc");
-	/** Depth of field: B toggles it; `#art&pdof=0` / `=1` forces it, for snapshots. */
-	dof = /pdof=([01])/.exec(location.hash)?.[1] ? /pdof=1/.test(location.hash) : artPref.get("presence-dof", "1") === "1";
-	toggleDof() {
-		this.dof = !this.dof;
-		artPref.set("presence-dof", this.dof ? "1" : "0");
-		return this.dof;
-	}
 	/** Hover: the pointer (stage px), the person under it, and their neighborhood (-1: none). */
 	pointer = ((m) => m ? {
 		x: +m[1],
@@ -13095,11 +17618,6 @@ var PresenceScene = class {
 	scatter = 0;
 	/** Every cluster, for the gather before the tour (the tour itself visits only the biggest). */
 	seqAll = [];
-	/** Where the lens focuses: the scale of the lit cluster's middle (1: the disc's middle), eased. */
-	focusPf = 1;
-	focusSum = 0;
-	focusN = 0;
-	focusGroup = -1;
 	/** The tour's pull: each lit neighborhood draws in toward its middle, eased with a little snap. */
 	tighten = /* @__PURE__ */ new Map();
 	seqIndex = /* @__PURE__ */ new Map();
@@ -13150,7 +17668,6 @@ var PresenceScene = class {
 		this.seqCard = 0;
 		if (!natural) this.seqGather = 0;
 		this.scatter = 0;
-		this.focusGroup = -1;
 		this.zs = 1;
 		this.tighten.clear();
 		this.rate = 1;
@@ -13328,18 +17845,6 @@ var PresenceScene = class {
 		}
 	}
 	/**
-	* Pull focus: during the tour the lens racks onto the lit cluster (the mean scale of its people,
-	* measured last frame), and back to the disc's middle otherwise.
-	*/
-	stepFocus(dt) {
-		const target = this.focusN ? this.focusSum / this.focusN : 1;
-		this.focusPf += (target - this.focusPf) * (this.reduced ? 1 : 1 - Math.exp(-dt / FOCUS_EASE_S));
-		this.focusSum = 0;
-		this.focusN = 0;
-		const i = this.seqPulse >= 0 ? pulseLead(this.seqPulse, this.seqPulses) : -1;
-		this.focusGroup = i >= 0 ? this.seqGroups[i] ?? -1 : -1;
-	}
-	/**
 	* Where `d` sits in the opening star field, as an offset from where it really is (scx, scy): a
 	* spot spread evenly over the disc, fixed per key so it doesn't jump between frames.
 	*/
@@ -13444,54 +17949,6 @@ var PresenceScene = class {
 			g.stroke();
 		}
 	}
-	pf = 1;
-	/** Offscreen layers for out-of-focus dots: drawn sharp, then laid on the stage through a blur. */
-	/** Offscreen layers for out-of-focus dots, half resolution (they're blurred anyway): far steps, then near. */
-	blurLayers = [];
-	layerUsed = [];
-	layer(i) {
-		let c = this.blurLayers[i];
-		if (!c) {
-			c = this.blurLayers[i] = document.createElement("canvas");
-			c.width = Math.max(1, Math.round(this.W * this.dpr * .5));
-			c.height = Math.max(1, Math.round(this.H * this.dpr * .5));
-		}
-		const g = c.getContext("2d");
-		if (!this.layerUsed[i]) {
-			this.layerUsed[i] = true;
-			g.setTransform(1, 0, 0, 1, 0, 0);
-			g.clearRect(0, 0, c.width, c.height);
-			g.setTransform(this.dpr * .5, 0, 0, this.dpr * .5, 0, 0);
-		}
-		return g;
-	}
-	/**
-	* A thin lens focused on the disc's middle: the blur circle grows with how far a point is from
-	* the focal plane, (D - F) / D, which in this projection is 1 - scale. Signed: positive in front
-	* of the focal plane, negative behind. Top-down every dot is at the same depth, so nothing blurs.
-	*/
-	bokeh() {
-		if (!this.dof && !this.seqAt) return 0;
-		const c = BOKEH_PX * (this.pf - this.focusPf) * this.zoom * Math.sqrt(this.userZoom);
-		return Math.max(-5, Math.min(BOKEH_MAX, c));
-	}
-	/** Lay the blur layers on: behind-focus ones under everything (farthest lowest), in-front ones on top. */
-	compositeBlur() {
-		const g = this.g;
-		const n = BLUR_STEPS.length;
-		g.save();
-		g.setTransform(1, 0, 0, 1, 0, 0);
-		const lay = (i, op) => {
-			if (!this.layerUsed[i]) return;
-			g.globalCompositeOperation = op;
-			g.filter = `blur(${(BLUR_STEPS[i % n] * this.dpr * .75).toFixed(2)}px)`;
-			g.drawImage(this.blurLayers[i], 0, 0, this.canvas.width, this.canvas.height);
-		};
-		for (let i = 0; i < n; i++) lay(i, "destination-over");
-		for (let i = 0; i < n; i++) lay(n + i, "source-over");
-		g.restore();
-		this.layerUsed.fill(false);
-	}
 	placed = false;
 	cx = 0;
 	cy = 0;
@@ -13502,7 +17959,7 @@ var PresenceScene = class {
 	reach = 30;
 	orbit = 20;
 	step = 50;
-	tiltT = clamp(Number(/ptilt=([\d.]+)/.exec(location.hash)?.[1] ?? num("presence-tilt2", DEFAULT_TILT)), 0, MAX_TILT);
+	tiltT = clamp$1(Number(/ptilt=([\d.]+)/.exec(location.hash)?.[1] ?? num("presence-tilt2", DEFAULT_TILT)), 0, MAX_TILT);
 	spinT = num("presence-spin", 0);
 	tilt = this.tiltT;
 	dragging = () => false;
@@ -13515,7 +17972,7 @@ var PresenceScene = class {
 	oy = 0;
 	zoom = 1;
 	fitting = false;
-	userZoomT = clamp(Number(/pzoom=([\d.]+)/.exec(location.hash)?.[1] ?? num("presence-zoom", 1)), MIN_ZOOM, MAX_ZOOM);
+	userZoomT = clamp$1(Number(/pzoom=([\d.]+)/.exec(location.hash)?.[1] ?? num("presence-zoom", 1)), MIN_ZOOM, MAX_ZOOM);
 	userZoom = (this.fitEdgeOn(), this.userZoomT);
 	mid = 0;
 	px = 0;
@@ -13530,6 +17987,9 @@ var PresenceScene = class {
 	setReducedMotion(v) {
 		this.reduced = v;
 	}
+	refreshTheme() {
+		this.te.refresh();
+	}
 	/** While false (tab hidden) heartbeats still update dots but spawn no rings. */
 	setActive(v) {
 		this.active = v;
@@ -13541,8 +18001,6 @@ var PresenceScene = class {
 		this.dpr = dpr;
 		this.canvas.width = Math.max(1, Math.round(w * dpr));
 		this.canvas.height = Math.max(1, Math.round(h * dpr));
-		this.blurLayers = [];
-		this.layerUsed = [];
 		this.dirty = true;
 	}
 	wireDrag() {
@@ -13569,7 +18027,7 @@ var PresenceScene = class {
 				y: e.clientY - r.top
 			};
 			if (!drag || e.pointerId !== drag.id) return;
-			this.tiltT = clamp(this.tiltT - (e.clientY - drag.y) * DRAG_RAD_PER_PX, 0, MAX_TILT);
+			this.tiltT = clamp$1(this.tiltT - (e.clientY - drag.y) * DRAG_RAD_PER_PX, 0, MAX_TILT);
 			this.spinT -= (e.clientX - drag.x) * DRAG_RAD_PER_PX;
 			this.fitEdgeOn();
 			drag.x = e.clientX;
@@ -13595,7 +18053,7 @@ var PresenceScene = class {
 			e.preventDefault();
 			this.stopSequence();
 			const dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
-			this.userZoomT = clamp(this.userZoomT * Math.exp(-dy * (e.ctrlKey ? .01 : .0015)), MIN_ZOOM, MAX_ZOOM);
+			this.userZoomT = clamp$1(this.userZoomT * Math.exp(-dy * (e.ctrlKey ? .01 : .0015)), MIN_ZOOM, MAX_ZOOM);
 			clearTimeout(saveAt);
 			saveAt = window.setTimeout(() => this.savePose(), 300);
 		}, { passive: false });
@@ -13703,7 +18161,6 @@ var PresenceScene = class {
 		const raw = this.cy + sy * s;
 		this.py = this.mid ? this.oy + (raw - this.mid) * this.zoom * uz : raw;
 		this.ps = s * Math.sqrt(uz);
-		this.pf = s;
 	}
 	layout() {
 		this.dirty = false;
@@ -13802,8 +18259,7 @@ var PresenceScene = class {
 			r: 0,
 			dx: 0,
 			dy: 0,
-			ds: 1,
-			bk: 0
+			ds: 1
 		};
 		if (this.dirty) this.layout();
 		if (agent) {
@@ -14017,8 +18473,6 @@ var PresenceScene = class {
 		const t = this.clock;
 		const wob = calm ? 0 : Math.min(2.4, this.d0 * .2);
 		this.stepTighten(people, dt);
-		this.stepFocus(dt);
-		const fg = this.focusGroup;
 		for (const d of people) {
 			let wx = d.x + Math.sin(t * .31 + d.ph1) * wob;
 			let wy = d.y + Math.cos(t * .23 + d.ph2) * wob;
@@ -14037,11 +18491,6 @@ var PresenceScene = class {
 			d.dx = this.px;
 			d.dy = this.py;
 			d.ds = this.ps;
-			d.bk = this.bokeh();
-			if (fg >= 0 && neighborhoodGroup(d.pk) === fg) {
-				this.focusSum += this.pf;
-				this.focusN++;
-			}
 		}
 		const buzz = calm ? 0 : Math.min(3, this.d0 * .22);
 		const swell = calm ? 0 : this.step * .14;
@@ -14071,7 +18520,6 @@ var PresenceScene = class {
 			d.dx = this.px;
 			d.dy = this.py;
 			d.ds = this.ps;
-			d.bk = this.bokeh();
 		}
 		this.findHover(people);
 		const tiltK = smooth(.05, .5, this.tilt);
@@ -14119,7 +18567,6 @@ var PresenceScene = class {
 		}
 		this.drawRings(now, th, true);
 		this.drawDots(agents, th, now, () => 1);
-		this.compositeBlur();
 		if (this.me.size) this.drawMe(now);
 		this.frameMs = this.frameMs * .9 + (performance.now() - t0) * .1;
 	}
@@ -14317,10 +18764,9 @@ var PresenceScene = class {
 		}
 		this.rings.length = w;
 	}
-	/** Dots, batched: one path per (color, alpha bucket). Fresh heartbeats get a halo on top. */
+	/** Dots, batched: one path per (hover tint, alpha bucket). Fresh heartbeats swell on top. */
 	drawDots(list, th, now, level, hollow = false) {
-		const main = this.g;
-		const n = BLUR_STEPS.length;
+		const g = this.g;
 		const buckets = /* @__PURE__ */ new Map();
 		const flashing = [];
 		const hg = this.hoverGroup;
@@ -14329,13 +18775,6 @@ var PresenceScene = class {
 			const al = Math.min(1, d.a * 4) * Math.min(1, level(d));
 			if (al < .01) continue;
 			const step = Math.max(1, Math.round(al * ALPHA_STEPS));
-			const b = Math.abs(d.bk);
-			let li = -1;
-			if (b >= BLUR_FROM) {
-				let s = 0;
-				while (s < n - 1 && Math.abs(BLUR_STEPS[s + 1] - b) < Math.abs(BLUR_STEPS[s] - b)) s++;
-				li = (d.bk > 0 ? n : 0) + s;
-			}
 			const pulsing = this.seqPulse >= 0;
 			const pi = pulsing ? this.seqIndex.get(neighborhoodGroup(d.agent ? d.owner : d.pk)) : void 0;
 			const target = pulsing ? dimIn * (1 - (pi === void 0 ? 0 : pulseAt(this.seqPulse, pi, this.seqPulses))) : hg >= 0 && this.tierOf(d, hg) ? 1 : 0;
@@ -14343,10 +18782,9 @@ var PresenceScene = class {
 			d.hvAt = now;
 			const hv = (d.hv ?? 0) + (target - (d.hv ?? 0)) * (1 - Math.exp(-dt / (pulsing ? 10 : HOVER_FADE_MS)));
 			d.hv = Math.abs(hv - target) < .004 ? target : hv;
-			const tier = Math.round(d.hv * 63);
-			const key = ((li + 1) * HOVER_LEVELS + tier) * 64 + step;
-			const bk = buckets.get(key);
-			if (bk) bk.push(d);
+			const key = Math.round(d.hv * 63) * 64 + step;
+			const bucket = buckets.get(key);
+			if (bucket) bucket.push(d);
 			else buckets.set(key, [d]);
 			if (now - d.lastAt < FLASH_MS * 4) flashing.push(d);
 		}
@@ -14354,26 +18792,12 @@ var PresenceScene = class {
 		for (const key of [...buckets.keys()].sort((a, b) => a % 64 - b % 64 || a - b)) {
 			const step = key % 64;
 			const tier = Math.floor(key / 64) % HOVER_LEVELS;
-			const li = Math.floor(key / 4096) - 1;
-			const g = li < 0 ? main : this.layer(li);
-			const focus = li < 0 ? 1 : 1 - .32 * (li % n + 1) / n;
-			const col = mix(th.bg, base, focus * (1 - .78 * tier / 63));
+			const col = mix(th.bg, base, 1 - .78 * tier / 63);
 			g.beginPath();
 			for (const d of buckets.get(key)) {
 				const rr = d.r * d.ds;
-				if (li >= 0) {
-					const big = rr + Math.abs(d.bk) * .35;
-					const ox = d.dx - this.W / 2;
-					const oy = d.dy - this.H / 2;
-					const off = Math.min(1, Math.hypot(ox, oy) / (.5 * Math.hypot(this.W, this.H)));
-					const squash = 1 - .25 * off * off;
-					const rot = Math.atan2(oy, ox);
-					g.moveTo(d.dx + Math.cos(rot) * big * squash, d.dy + Math.sin(rot) * big * squash);
-					g.ellipse(d.dx, d.dy, big * squash, big, rot, 0, Math.PI * 2);
-				} else {
-					g.moveTo(d.dx + rr, d.dy);
-					g.arc(d.dx, d.dy, rr, 0, Math.PI * 2);
-				}
+				g.moveTo(d.dx + rr, d.dy);
+				g.arc(d.dx, d.dy, rr, 0, Math.PI * 2);
 			}
 			if (hollow) {
 				g.strokeStyle = rgba(col, step / ALPHA_STEPS);
@@ -14384,11 +18808,10 @@ var PresenceScene = class {
 				g.fill();
 			}
 		}
-		const g = main;
 		for (const d of flashing) {
 			const k = Math.exp(-(now - d.lastAt) / FLASH_MS);
 			if (k < .02) continue;
-			if (Math.abs(d.bk) >= BLUR_FROM || d.a < .5 || (d.hv ?? 0) > .05) continue;
+			if (d.a < .5 || (d.hv ?? 0) > .05) continue;
 			const rr = d.r * d.ds;
 			g.fillStyle = rgba(base, 1);
 			g.beginPath();
@@ -14397,7 +18820,7 @@ var PresenceScene = class {
 		}
 	}
 };
-function clamp(x, lo, hi) {
+function clamp$1(x, lo, hi) {
 	return x < lo ? lo : x > hi ? hi : x;
 }
 // src/art-presence-telemetry.tsx
@@ -14428,9 +18851,10 @@ var KINDS = [
 		wire: "regular"
 	}
 ];
-var STREAM = 80;
+var STREAM = 40;
 var RATE_WINDOW_MS = 6e4;
-var PIP_GAP_MS = 90;
+var PIP_GAP_MS = 180;
+var TELEMETRY_TICK_MS = 500;
 var what = (t) => {
 	if (t.kind === 20001) return t.status || "ping";
 	return KINDS.find((x) => x.kind === t.kind)?.label ?? String(t.kind);
@@ -14444,6 +18868,7 @@ function PresenceTelemetry() {
 	const [rates, setRates] = React.useState({});
 	const [stream, setStream] = React.useState([]);
 	React.useEffect(() => {
+		const pipResetTimers = /* @__PURE__ */ new Map();
 		const off = subscribePresenceTap((t) => {
 			const now = performance.now();
 			const arr = times.current.get(t.kind) ?? [];
@@ -14453,21 +18878,13 @@ function PresenceTelemetry() {
 				firedAt.current.set(t.kind, now);
 				const el = pips.current.get(t.kind);
 				if (el) {
-					const reduced = typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches;
-					if (typeof el.animate === "function") el.animate([{
-						opacity: 1,
-						transform: "scale(1.35)"
-					}, {
-						opacity: .12,
-						transform: "scale(1)"
-					}], {
-						duration: reduced ? 1 : 600,
-						easing: "ease-out"
-					});
-					else {
+					el.classList.add("on");
+					const prevTimer = pipResetTimers.get(t.kind);
+					if (prevTimer) clearTimeout(prevTimer);
+					pipResetTimers.set(t.kind, setTimeout(() => {
 						el.classList.remove("on");
-						requestAnimationFrame(() => el.classList.add("on"));
-					}
+						pipResetTimers.delete(t.kind);
+					}, 320));
 				}
 			}
 			pending.current.push({
@@ -14480,6 +18897,7 @@ function PresenceTelemetry() {
 			if (pending.current.length > STREAM) pending.current.splice(0, pending.current.length - STREAM);
 		});
 		const tick = setInterval(() => {
+			if (typeof document !== "undefined" && document.hidden) return;
 			const now = performance.now();
 			const next = {};
 			for (const k of KINDS) {
@@ -14487,16 +18905,21 @@ function PresenceTelemetry() {
 				times.current.set(k.kind, arr);
 				next[k.kind] = arr.length;
 			}
-			setRates(next);
+			setRates((prev) => {
+				for (const k of KINDS) if ((prev[k.kind] ?? 0) !== next[k.kind]) return next;
+				return prev;
+			});
 			if (pending.current.length) {
 				const fresh = pending.current;
 				pending.current = [];
-				setStream((s) => [...s, ...fresh].slice(-80));
+				setStream((s) => [...s, ...fresh].slice(-40));
 			}
-		}, 250);
+		}, TELEMETRY_TICK_MS);
 		return () => {
 			off();
 			clearInterval(tick);
+			for (const timer of pipResetTimers.values()) clearTimeout(timer);
+			pipResetTimers.clear();
 		};
 	}, []);
 	return /* @__PURE__ */ React.createElement("div", {
@@ -14519,34 +18942,42 @@ var PRESENCE_EMPTY = {
 	busy: 0
 };
 var PRESENCE_POLL_MS = 45e3;
+var FIREHOSE_PRESENCE_FRESH_MS = 9e4;
 var perf = () => location.hash.includes("perf");
-function PresenceVignette({ onControls }) {
+function PresenceVignette({ onControls, publicMode = false }) {
 	const stage = React.useRef(null);
 	const body = React.useRef(null);
 	const canvas = React.useRef(null);
 	const sceneRef = React.useRef(null);
+	const visibleRef = React.useRef(typeof document === "undefined" ? true : !document.hidden);
 	const [stats, setStats] = React.useState(PRESENCE_EMPTY);
 	const [ms, setMs] = React.useState(0);
 	const relayState = useRelayState();
 	const myKey = /pme=([0-9a-f]{64})/.exec(location.hash)?.[1] ?? relayState.pubkey ?? null;
 	const [findMe, setFindMe] = React.useState(() => artPref.get("presence-me", "0") === "1");
+	const effectiveFindMe = findMe && !publicMode;
 	React.useEffect(() => {
-		sceneRef.current?.setMe(findMe && myKey ? [myKey] : []);
-	}, [findMe, myKey]);
+		sceneRef.current?.setMe(effectiveFindMe && myKey ? [myKey] : []);
+	}, [effectiveFindMe, myKey]);
 	const [hover, setHover] = React.useState(null);
 	const [grouped, setGrouped] = React.useState(false);
 	const [seq, setSeq] = React.useState(false);
 	const [caption, setCaption] = React.useState(null);
 	React.useEffect(() => {
+		const sameHover = (a, b) => a === b || a !== null && b !== null && a.label === b.label && a.loose === b.loose && a.here === b.here && a.active === b.active && a.online === b.online && a.away === b.away && a.agents === b.agents && a.busy === b.busy && a.channels === b.channels && Math.abs(a.x - b.x) < 1 && Math.abs(a.y - b.y) < 1;
 		const t = setInterval(() => {
+			if (!visibleRef.current) return;
 			const sc = sceneRef.current;
-			const h = sc?.hoverInfo(performance.now()) ?? null;
-			setHover((cur) => !h && !cur ? cur : h);
-			setSeq(!!sc?.sequencing);
-			if (sc) setGrouped(sc.isGrouped);
-			const cap = sc?.seqCaption() ?? null;
+			if (!sc) return;
+			const h = sc.hoverInfo(performance.now());
+			setHover((cur) => sameHover(cur, h) ? cur : h);
+			const nextSeq = !!sc.sequencing;
+			setSeq((cur) => cur === nextSeq ? cur : nextSeq);
+			const nextGrouped = sc.isGrouped;
+			setGrouped((cur) => cur === nextGrouped ? cur : nextGrouped);
+			const cap = sc.seqCaption();
 			setCaption((cur) => cur?.card === cap?.card && cur?.clusters === cap?.clusters ? cur : cap);
-		}, 50);
+		}, 150);
 		return () => clearInterval(t);
 	}, []);
 	const title = React.useRef(null);
@@ -14554,9 +18985,11 @@ function PresenceVignette({ onControls }) {
 		if (!caption?.card) return;
 		let raf = 0;
 		const tick = () => {
-			const at = sceneRef.current?.titleAt;
-			const el = title.current;
-			if (at && el) el.style.transform = `translate(${at.x.toFixed(1)}px, ${((72 + at.y) / 2).toFixed(1)}px) translate(-50%, -50%)`;
+			if (visibleRef.current) {
+				const at = sceneRef.current?.titleAt;
+				const el = title.current;
+				if (at && el) el.style.transform = `translate(${at.x.toFixed(1)}px, ${((72 + at.y) / 2).toFixed(1)}px) translate(-50%, -50%)`;
+			}
 			raf = requestAnimationFrame(tick);
 		};
 		tick();
@@ -14580,11 +19013,12 @@ function PresenceVignette({ onControls }) {
 		setGrouped(sc.isGrouped);
 	}, []);
 	const flipMe = React.useCallback(() => {
+		if (publicMode) return;
 		setFindMe((v) => {
 			artPref.set("presence-me", v ? "0" : "1");
 			return !v;
 		});
-	}, []);
+	}, [publicMode]);
 	React.useEffect(() => {
 		if (!onControls) return;
 		onControls(/* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", {
@@ -14608,11 +19042,11 @@ function PresenceVignette({ onControls }) {
 			"aria-hidden": true
 		}), /* @__PURE__ */ React.createElement("button", {
 			type: "button",
-			className: `bv-btn${findMe ? " on" : ""}`,
-			"aria-pressed": findMe,
-			disabled: !myKey,
+			className: `bv-btn${effectiveFindMe ? " on" : ""}`,
+			"aria-pressed": effectiveFindMe,
+			disabled: !myKey || publicMode,
 			onClick: flipMe,
-			title: "Mark your own dot in blue (M)"
+			title: publicMode ? "Hidden in Anonymous mode" : "Mark your own dot in blue (M)"
 		}, "Find me"), /* @__PURE__ */ React.createElement("button", {
 			type: "button",
 			className: `bv-btn${seq ? " on" : ""}`,
@@ -14624,8 +19058,9 @@ function PresenceVignette({ onControls }) {
 		onControls,
 		grouped,
 		applyGrouping,
-		findMe,
+		effectiveFindMe,
 		myKey,
+		publicMode,
 		seq,
 		flipMe,
 		playSeq
@@ -14637,10 +19072,9 @@ function PresenceVignette({ onControls }) {
 		const onKey = (e) => {
 			if (!isEventInPluginScope(e, stage.current)) return;
 			const key = e.key.toLowerCase();
-			if (key !== "b" && key !== "g" && key !== "m" && key !== "p" || e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
+			if (key !== "g" && key !== "m" && key !== "p" || e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
 			if (isEditableTarget(e.target)) return;
-			if (key === "b") sceneRef.current?.toggleDof();
-			else if (key === "g") applyGrouping(!sceneRef.current?.isGrouped);
+			if (key === "g") applyGrouping(!sceneRef.current?.isGrouped);
 			else if (key === "p") playSeq();
 			else flipMe();
 		};
@@ -14653,19 +19087,32 @@ function PresenceVignette({ onControls }) {
 	]);
 	React.useEffect(() => {
 		const el = body.current;
-		const scene = new PresenceScene(canvas.current);
+		const cv = canvas.current;
+		const scene = new PresenceScene(cv);
 		sceneRef.current = scene;
-		if (artPref.get("presence-me", "0") === "1" && myKey) scene.setMe([myKey]);
+		if (!publicMode && artPref.get("presence-me", "0") === "1" && myKey) scene.setMe([myKey]);
 		const motion = window.matchMedia?.("(prefers-reduced-motion: reduce)");
 		const onMotion = () => scene.setReducedMotion(Boolean(motion?.matches));
 		onMotion();
 		motion?.addEventListener?.("change", onMotion);
 		const fit = () => {
 			const r = el.getBoundingClientRect();
-			scene.resize(Math.max(1, r.width), Math.max(1, r.height), window.devicePixelRatio || 1);
+			scene.resize(Math.max(1, r.width), Math.max(1, r.height), Math.min(window.devicePixelRatio || 1, 2));
 		};
 		fit();
-		const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(fit) : null;
+		let fitRaf = 0;
+		const scheduleFit = () => {
+			if (typeof requestAnimationFrame !== "function") {
+				fit();
+				return;
+			}
+			if (fitRaf) return;
+			fitRaf = requestAnimationFrame(() => {
+				fitRaf = 0;
+				fit();
+			});
+		};
+		const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(scheduleFit) : null;
 		ro?.observe(el);
 		if (stage.current) ro?.observe(stage.current);
 		const now = performance.now();
@@ -14674,18 +19121,32 @@ function PresenceVignette({ onControls }) {
 		scene.seedActive(humanActiveRoster(), now);
 		const pollController = new AbortController();
 		let regroupedAfterPoll = false;
+		let pollInFlight = false;
+		let pollQueued = false;
 		const runPresencePoll = () => {
+			if (pollController.signal.aborted) return;
+			if (pollInFlight) {
+				pollQueued = true;
+				return;
+			}
 			const authors = new Set(knownNeighborhoodPeople());
 			for (const pk of knownProfileKeys()) authors.add(pk);
 			if (myKey) authors.add(myKey);
 			for (const h of humanActiveRoster()) authors.add(h.pubkey);
 			for (const a of agentRoster()) authors.add(a.owner);
 			if (!authors.size) return;
+			pollInFlight = true;
 			pollPresenceForAuthors([...authors], pollController.signal).then((count) => {
 				if (pollController.signal.aborted) return;
 				if (!regroupedAfterPoll && count > 0 && neighborhoodsReady()) {
 					regroupedAfterPoll = true;
 					if (regroupNeighborhoods(scene.humanKeys())) scene.regroup();
+				}
+			}).finally(() => {
+				pollInFlight = false;
+				if (pollQueued && !pollController.signal.aborted) {
+					pollQueued = false;
+					runPresencePoll();
 				}
 			});
 		};
@@ -14701,27 +19162,38 @@ function PresenceVignette({ onControls }) {
 			runPresencePoll();
 		} else runPresencePoll();
 		const presenceTimer = setInterval(() => {
-			if (!document.hidden) runPresencePoll();
+			if (!visibleRef.current) return;
+			if (isFirehoseLive() && Date.now() - getLastFirehosePresenceAt() < FIREHOSE_PRESENCE_FRESH_MS) return;
+			runPresencePoll();
 		}, PRESENCE_POLL_MS);
+		const offTheme = subscribeHostTheme(() => scene.refreshTheme(), cv);
 		let raf = 0;
 		const loop = (t) => {
+			if (!visibleRef.current) {
+				raf = 0;
+				return;
+			}
 			scene.frame(t);
 			raf = requestAnimationFrame(loop);
 		};
 		const start = () => {
 			scene.setActive(true);
-			if (!raf && !document.hidden) raf = requestAnimationFrame(loop);
+			if (!raf && visibleRef.current) raf = requestAnimationFrame(loop);
 		};
 		const stop = () => {
 			scene.setActive(false);
 			if (raf) cancelAnimationFrame(raf);
 			raf = 0;
 		};
-		const onVis = () => document.hidden ? stop() : start();
-		document.addEventListener("visibilitychange", onVis);
-		start();
+		const offVis = observeElementVisibility(stage.current ?? el, (nextVisible) => {
+			visibleRef.current = nextVisible;
+			if (nextVisible) start();
+			else stop();
+		});
+		visibleRef.current = typeof document === "undefined" ? true : !document.hidden;
+		if (visibleRef.current) start();
 		const tick = () => {
-			if (document.hidden) return;
+			if (!visibleRef.current) return;
 			setStats(scene.stats(performance.now()));
 			setMs(scene.frameMs);
 		};
@@ -14731,14 +19203,16 @@ function PresenceVignette({ onControls }) {
 			pollController.abort();
 			clearInterval(presenceTimer);
 			stop();
+			offVis();
+			offTheme();
 			clearInterval(poll);
 			offN();
 			offP();
 			offA();
 			offH();
+			if (fitRaf && typeof cancelAnimationFrame === "function") cancelAnimationFrame(fitRaf);
 			ro?.disconnect();
 			motion?.removeEventListener?.("change", onMotion);
-			document.removeEventListener("visibilitychange", onVis);
 			sceneRef.current = null;
 		};
 	}, []);
@@ -14825,23 +19299,23 @@ function PresenceVignette({ onControls }) {
 	}, "Ephemeral (20000–29999): the relay forwards it to whoever is subscribed right now and never stores it. Drag to tip and spin the disc; double-click for top-down."));
 }
 // src/art-connectome-model.ts
-var HEX64$1 = /^[0-9a-f]{64}$/;
+var HEX64$2 = /^[0-9a-f]{64}$/;
 var UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-var BUZZ_MSG_RE = /buzz:\/\/message\?([^\s<>)\]"']+)/gi;
-var BUZZ_CHAN_RE = /buzz:\/\/channel\/([0-9a-f-]{8,64})(?:\/([0-9a-f]{64}))?/gi;
+var BUZZ_MSG_RE$1 = /buzz:\/\/message\?([^\s<>)\]"']+)/gi;
+var BUZZ_CHAN_RE$1 = /buzz:\/\/channel\/([0-9a-f-]{8,64})(?:\/([0-9a-f]{64}))?/gi;
 var DAY_MS = 864e5;
 var SPARK_WINDOW_MS = DAY_MS;
 /** Parse a `buzz-vizz:trace:<id>?h=<ch>`, `buzz://` link, or bare 64-hex event ID. */
 function parseTraceInput(raw) {
 	const s = raw.trim();
 	if (!s) return null;
-	if (HEX64$1.test(s)) return { eventId: s };
+	if (HEX64$2.test(s)) return { eventId: s };
 	if (s.startsWith("buzz-vizz:trace:")) {
 		const [idPart, queryPart] = s.slice(16).split("?");
 		const params = queryPart ? new URLSearchParams(queryPart) : null;
 		const ch = params?.get("h") ?? params?.get("channel") ?? void 0;
 		return {
-			eventId: idPart && HEX64$1.test(idPart) ? idPart : void 0,
+			eventId: idPart && HEX64$2.test(idPart) ? idPart : void 0,
 			channelId: ch && (UUID_RE.test(ch) || ch.length >= 6) ? ch : void 0
 		};
 	}
@@ -14854,11 +19328,11 @@ function parseTraceInput(raw) {
 				const parts = url.pathname.replace(/^\/+/, "").split("/").filter(Boolean);
 				return {
 					channelId: parts[0] || ch,
-					eventId: parts[1] && HEX64$1.test(parts[1]) ? parts[1] : id && HEX64$1.test(id) ? id : void 0
+					eventId: parts[1] && HEX64$2.test(parts[1]) ? parts[1] : id && HEX64$2.test(id) ? id : void 0
 				};
 			}
 			if (id || ch) return {
-				eventId: id && HEX64$1.test(id) ? id : void 0,
+				eventId: id && HEX64$2.test(id) ? id : void 0,
 				channelId: ch || void 0
 			};
 		}
@@ -14875,15 +19349,15 @@ function extractBuzzLinks(content) {
 	if (!content || !content.includes("buzz://")) return [];
 	const out = [];
 	const seen = /* @__PURE__ */ new Set();
-	BUZZ_MSG_RE.lastIndex = 0;
+	BUZZ_MSG_RE$1.lastIndex = 0;
 	let m;
-	while ((m = BUZZ_MSG_RE.exec(content)) !== null) {
+	while ((m = BUZZ_MSG_RE$1.exec(content)) !== null) {
 		const params = new URLSearchParams(m[1]);
 		const channelId = params.get("channel") ?? params.get("h") ?? void 0;
 		const eventId = params.get("id") ?? void 0;
 		const threadId = params.get("thread") ?? void 0;
-		const cleanId = eventId && HEX64$1.test(eventId) ? eventId : void 0;
-		const cleanThread = threadId && HEX64$1.test(threadId) ? threadId : void 0;
+		const cleanId = eventId && HEX64$2.test(eventId) ? eventId : void 0;
+		const cleanThread = threadId && HEX64$2.test(threadId) ? threadId : void 0;
 		if (!channelId && !cleanId) continue;
 		const key = `${channelId ?? ""}|${cleanId ?? ""}|${cleanThread ?? ""}`;
 		if (seen.has(key)) continue;
@@ -14894,10 +19368,10 @@ function extractBuzzLinks(content) {
 			threadId: cleanThread
 		});
 	}
-	BUZZ_CHAN_RE.lastIndex = 0;
-	while ((m = BUZZ_CHAN_RE.exec(content)) !== null) {
+	BUZZ_CHAN_RE$1.lastIndex = 0;
+	while ((m = BUZZ_CHAN_RE$1.exec(content)) !== null) {
 		const channelId = m[1];
-		const eventId = m[2] && HEX64$1.test(m[2]) ? m[2] : void 0;
+		const eventId = m[2] && HEX64$2.test(m[2]) ? m[2] : void 0;
 		const key = `${channelId}|${eventId ?? ""}|`;
 		if (seen.has(key)) continue;
 		seen.add(key);
@@ -14926,14 +19400,14 @@ function parseCausalTags(e) {
 	const mentions = [];
 	const seenMention = /* @__PURE__ */ new Set();
 	const extraETags = [];
-	for (const t of e.tags) if (t[0] === "buzz:request" && t[1] && HEX64$1.test(t[1]) && !requestId) requestId = t[1];
-	else if (t[0] === "e" && t[1] && HEX64$1.test(t[1])) {
+	for (const t of e.tags) if (t[0] === "buzz:request" && t[1] && HEX64$2.test(t[1]) && !requestId) requestId = t[1];
+	else if (t[0] === "e" && t[1] && HEX64$2.test(t[1])) {
 		const marker = t[3];
 		if (marker === "reply" && !replyId) replyId = t[1];
 		else if (marker === "root" && !rootId) rootId = t[1];
 		else if (marker === "mention") extraETags.push(t[1]);
 		else if (!marker) fallbackE = t[1];
-	} else if (t[0] === "p" && t[1] && HEX64$1.test(t[1]) && !seenMention.has(t[1])) {
+	} else if (t[0] === "p" && t[1] && HEX64$2.test(t[1]) && !seenMention.has(t[1])) {
 		seenMention.add(t[1]);
 		mentions.push(t[1]);
 	}
@@ -15063,7 +19537,7 @@ function buildConnectomeGraph(rawEvents, opts) {
 			let target = null;
 			for (let i = e.tags.length - 1; i >= 0; i--) {
 				const t = e.tags[i];
-				if (t[0] === "e" && t[1] && HEX64$1.test(t[1])) {
+				if (t[0] === "e" && t[1] && HEX64$2.test(t[1])) {
 					target = t[1];
 					break;
 				}
@@ -15350,7 +19824,7 @@ function buildConnectomeGraph(rawEvents, opts) {
 	}
 	let typingCount = 0;
 	if (cutoffMs === void 0) for (const sig of typingSignals) {
-		if (!sig.channelId || !HEX64$1.test(sig.pubkey)) continue;
+		if (!sig.channelId || !HEX64$2.test(sig.pubkey)) continue;
 		if (effectiveNowMs - sig.atMs > 18e3) continue;
 		const reg = ensureChannel(sig.channelId);
 		reg.typingActors.add(sig.pubkey);
@@ -17882,7 +22356,7 @@ function TraceReader({ pathway, graph, focusedEventId, hoveredEventId, mindFocus
 	}, /* @__PURE__ */ React.createElement("header", { className: "bv-ls-head" }, /* @__PURE__ */ React.createElement("div", { className: "bv-ls-head-row" }, /* @__PURE__ */ React.createElement("div", { className: "bv-ls-title" }, /* @__PURE__ */ React.createElement("span", { className: `bv-ls-arch type-${archetype.primary}` }, TRACE_TYPE_META[archetype.primary].label), secondaryTags.map((t) => /* @__PURE__ */ React.createElement("span", {
 		key: t,
 		className: "bv-ls-arch-sub"
-	}, "· ", TRACE_TYPE_META[t].shortLabel)), redact && /* @__PURE__ */ React.createElement("span", { className: "bv-ls-redact-mark" }, "PUBLIC")), /* @__PURE__ */ React.createElement("div", { className: "bv-ls-head-actions" }, canStep && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("button", {
+	}, "· ", TRACE_TYPE_META[t].shortLabel)), redact && /* @__PURE__ */ React.createElement("span", { className: "bv-ls-redact-mark" }, "ANON")), /* @__PURE__ */ React.createElement("div", { className: "bv-ls-head-actions" }, canStep && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("button", {
 		type: "button",
 		className: "bv-ls-btn",
 		disabled: focusedIdx <= 0,
@@ -17906,7 +22380,7 @@ function TraceReader({ pathway, graph, focusedEventId, hoveredEventId, mindFocus
 		className: `bv-ls-btn${peekEnabled ? " on" : ""}`,
 		onClick: () => setPeek((v) => !v),
 		"aria-pressed": peekEnabled,
-		title: "Local-only opt-in preview of event text (hidden in Public mode)"
+		title: "Local-only opt-in preview of event text (hidden in Anonymous mode)"
 	}, peekEnabled ? "Hide text" : "Peek"), /* @__PURE__ */ React.createElement("button", {
 		type: "button",
 		className: `bv-ls-btn${showGuide ? " on" : ""}`,
@@ -18063,7 +22537,7 @@ function TraceReader({ pathway, graph, focusedEventId, hoveredEventId, mindFocus
 	}, "Open in Buzz ↗"))));
 }
 // src/art-trace.tsx
-var HEX64 = /^[0-9a-f]{64}$/;
+var HEX64$1 = /^[0-9a-f]{64}$/;
 var MAX_CACHED_DAYS = 14;
 var UNBOUNDED_SLICE_MAX = 1e6;
 var IDLE_LOAD_PROGRESS = {
@@ -18305,7 +22779,8 @@ function TraceDateControl({ selectedDayStartMs, isToday, dayFullLabel, onSelectD
 		onClick: () => pickDay(shiftLocalDayMs(todayStart, -7))
 	}, "7d ago"))));
 }
-function TraceVignette({ channelId, channelName, focusEventId, compact = false, onControls }) {
+function TraceVignette({ observer = relayObserver, channelId, channelName, focusEventId, compact = false, publicMode, onControls }) {
+	const todayStore = React.useMemo(() => getTodayStore(observer), [observer]);
 	const relayState = useRelayState();
 	const firehose = useFirehoseState();
 	const viewerPk = relayState.pubkey ?? null;
@@ -18323,7 +22798,7 @@ function TraceVignette({ channelId, channelName, focusEventId, compact = false, 
 		return saved === "score" || saved === "cascade" ? saved : "dial";
 	});
 	const [traceTypeFilter, setTraceTypeFilter] = React.useState("all");
-	const [redact, setRedact] = React.useState(() => artPref.get("trace-redact", "0") === "1");
+	const redact = publicMode ?? artPref.get("public-mode", artPref.get("trace-redact", "0")) === "1";
 	const [cacheEpoch, setCacheEpoch] = React.useState(0);
 	const [isLight, setIsLight] = React.useState(() => readIsLight());
 	const rootRef = React.useRef(null);
@@ -18422,9 +22897,24 @@ function TraceVignette({ channelId, channelName, focusEventId, compact = false, 
 			});
 		};
 		measure();
-		const ro = new ResizeObserver(measure);
+		let resizeRaf = 0;
+		const scheduleMeasure = () => {
+			if (typeof requestAnimationFrame !== "function") {
+				measure();
+				return;
+			}
+			if (resizeRaf) return;
+			resizeRaf = requestAnimationFrame(() => {
+				resizeRaf = 0;
+				measure();
+			});
+		};
+		const ro = new ResizeObserver(scheduleMeasure);
 		ro.observe(el);
-		return () => ro.disconnect();
+		return () => {
+			if (resizeRaf && typeof cancelAnimationFrame === "function") cancelAnimationFrame(resizeRaf);
+			ro.disconnect();
+		};
 	}, []);
 	const switchPlate = React.useCallback((next) => {
 		setPlateMode(next);
@@ -18507,7 +22997,7 @@ function TraceVignette({ channelId, channelName, focusEventId, compact = false, 
 			}
 			if (e.kind === 20002) {
 				const ch = channelOf(e);
-				if (ch && HEX64.test(e.pubkey)) {
+				if (ch && HEX64$1.test(e.pubkey)) {
 					const thRoot = tag$1(e, "e");
 					typingRef.current.set(`${ch}:${e.pubkey}`, {
 						channelId: ch,
@@ -18547,7 +23037,7 @@ function TraceVignette({ channelId, channelName, focusEventId, compact = false, 
 				}
 			}
 			pks.push(e.pubkey);
-			for (const t of e.tags) if ((t[0] === "p" || t[0] === "auth") && t[1] && HEX64.test(t[1])) pks.push(t[1]);
+			for (const t of e.tags) if ((t[0] === "p" || t[0] === "auth") && t[1] && HEX64$1.test(t[1])) pks.push(t[1]);
 		}
 		if (pks.length) ensureProfiles(pks);
 		if (visibleChanged) setDataRev((v) => v + 1);
@@ -18572,7 +23062,21 @@ function TraceVignette({ channelId, channelName, focusEventId, compact = false, 
 				limit: batch.length
 			}, {
 				timeoutMs: 1e4,
-				signal
+				signal,
+				projection: {
+					stripContent: true,
+					stripSig: true,
+					keepTags: [
+						"d",
+						"name",
+						"channel_type",
+						"type",
+						"private",
+						"public",
+						"archived",
+						"about"
+					]
+				}
 			}).catch(() => []);
 			if (!signal?.aborted && meta.length) ingestEvents(meta, false);
 		}
@@ -18625,6 +23129,68 @@ function TraceVignette({ channelId, channelName, focusEventId, compact = false, 
 		if (relayState.status !== "live" && firehose.status !== "live") return;
 		const ctrl = new AbortController();
 		let active = true;
+		if (isToday) {
+			const loadScopeKey = getCurrentCommunityScopeKey();
+			const bucket = getOrCreateBucket(selectedDayStartMs);
+			bucket.lastAccessedMs = Date.now();
+			const sourceKind = isFirehoseLive() ? "firehose" : "http";
+			const syncFromTodayStore = (snap) => {
+				if (!active || ctrl.signal.aborted || getCurrentCommunityScopeKey() !== loadScopeKey) return;
+				if (snap.status === "loading") {
+					if (bucket.events.size === 0) setLoading(true);
+					setLoadError(null);
+					setLoadProgress({
+						active: true,
+						source: snap.source ?? sourceKind,
+						slices: snap.slices.map((s, idx) => {
+							const h0 = (/* @__PURE__ */ new Date(s.sinceSec * 1e3)).getHours();
+							const shortLabel = Math.max(1, Math.round((s.untilSec - s.sinceSec) / 3600)) <= 1 ? idx % 3 === 0 ? String(h0).padStart(2, "0") : "" : s.label;
+							return {
+								...s,
+								shortLabel
+							};
+						}),
+						doneCount: snap.doneCount,
+						totalCount: snap.totalCount,
+						messageCount: snap.messageCount
+					});
+					return;
+				}
+				if (snap.status === "error" && snap.events.size === 0) {
+					setLoading(false);
+					setLoadProgress(IDLE_LOAD_PROGRESS);
+					setLoadError(snap.error ?? "Failed to load Today's events");
+					return;
+				}
+				if (snap.status === "ready" || snap.events.size > 0) {
+					const freshEvents = [];
+					const pks = [];
+					for (const ev of snap.events.values()) {
+						if (bucket.events.has(ev.id)) continue;
+						bucket.events.set(ev.id, ev);
+						freshEvents.push(ev);
+						pks.push(ev.pubkey);
+						for (const t of ev.tags) if ((t[0] === "p" || t[0] === "auth") && t[1] && HEX64$1.test(t[1])) pks.push(t[1]);
+					}
+					if (pks.length) ensureProfiles(pks);
+					if (freshEvents.length) resolveMissingChannelNames(freshEvents, ctrl.signal);
+					bucket.complete = snap.status === "ready";
+					bucket.source = snap.source ?? sourceKind;
+					setLoading(false);
+					setLoadError(null);
+					setLoadProgress(IDLE_LOAD_PROGRESS);
+					if (freshEvents.length > 0 || !bucket.complete || snap.status === "ready") setDataRev((v) => v + 1);
+				}
+			};
+			const off = todayStore.subscribe(() => syncFromTodayStore(todayStore.getSnapshot()));
+			syncFromTodayStore(todayStore.getSnapshot());
+			todayStore.ensure();
+			return () => {
+				active = false;
+				ctrl.abort();
+				off();
+			};
+		}
 		const loadDay = async () => {
 			const loadScopeKey = getCurrentCommunityScopeKey();
 			const bucket = getOrCreateBucket(selectedDayStartMs);
@@ -18658,7 +23224,7 @@ function TraceVignette({ channelId, channelName, focusEventId, compact = false, 
 					for (const ev of cached.events) if (!bucket.events.has(ev.id)) {
 						bucket.events.set(ev.id, ev);
 						pks.push(ev.pubkey);
-						for (const t of ev.tags) if ((t[0] === "p" || t[0] === "auth") && t[1] && HEX64.test(t[1])) pks.push(t[1]);
+						for (const t of ev.tags) if ((t[0] === "p" || t[0] === "auth") && t[1] && HEX64$1.test(t[1])) pks.push(t[1]);
 					}
 					bucket.complete = true;
 					bucket.source = cached.source;
@@ -18809,7 +23375,7 @@ function TraceVignette({ channelId, channelName, focusEventId, compact = false, 
 				const persistedEvents = [...bucket.events.values()];
 				for (const ev of persistedEvents) {
 					pks.push(ev.pubkey);
-					for (const t of ev.tags) if ((t[0] === "p" || t[0] === "auth") && t[1] && HEX64.test(t[1])) pks.push(t[1]);
+					for (const t of ev.tags) if ((t[0] === "p" || t[0] === "auth") && t[1] && HEX64$1.test(t[1])) pks.push(t[1]);
 				}
 				if (pks.length) ensureProfiles(pks);
 				resolveMissingChannelNames(persistedEvents, ctrl.signal);
@@ -18854,6 +23420,7 @@ function TraceVignette({ channelId, channelName, focusEventId, compact = false, 
 			ctrl.abort();
 		};
 	}, [
+		todayStore,
 		selectedDayStartMs,
 		selectedDayEndMs,
 		isToday,
@@ -19286,13 +23853,6 @@ function TraceVignette({ channelId, channelName, focusEventId, compact = false, 
 		selectedDayEndMs,
 		plateMode
 	]);
-	const toggleRedact = React.useCallback(() => {
-		setRedact((cur) => {
-			const next = !cur;
-			artPref.set("trace-redact", next ? "1" : "0");
-			return next;
-		});
-	}, []);
 	const handleFindSubmit = React.useCallback(async (e) => {
 		e.preventDefault();
 		const parsed = parseTraceInput(findInput);
@@ -19661,13 +24221,7 @@ function TraceVignette({ channelId, channelName, focusEventId, compact = false, 
 				setLens((cur) => cur === "fleet" ? "relay" : "fleet");
 			},
 			title: "Isolate your and your agents' traces on this day"
-		}, "My Fleet"), /* @__PURE__ */ React.createElement("button", {
-			type: "button",
-			className: `bv-btn${redact ? " on" : ""}`,
-			"aria-pressed": redact,
-			onClick: toggleRedact,
-			title: "Public mode: pseudonymize channel names, actors, and event IDs for safe sharing and screenshots"
-		}, "Public"), isZoomed && /* @__PURE__ */ React.createElement("button", {
+		}, "My Fleet"), isZoomed && /* @__PURE__ */ React.createElement("button", {
 			type: "button",
 			className: "bv-btn",
 			onClick: resetZoom,
@@ -19695,8 +24249,6 @@ function TraceVignette({ channelId, channelName, focusEventId, compact = false, 
 		lens,
 		mindTarget,
 		viewerPk,
-		redact,
-		toggleRedact,
 		isZoomed,
 		resetZoom,
 		findOpen
@@ -19736,7 +24288,7 @@ function TraceVignette({ channelId, channelName, focusEventId, compact = false, 
 			title: meta.description,
 			onClick: () => setTraceTypeFilter((cur) => cur === key && key !== "all" ? "all" : key)
 		}, /* @__PURE__ */ React.createElement("span", { className: "bv-type-btn-name" }, meta.shortLabel), /* @__PURE__ */ React.createElement("span", { className: "bv-type-btn-count" }, count.toLocaleString()));
-	})), redact && /* @__PURE__ */ React.createElement("span", { className: "bv-type-bar-redact" }, "Public mode · redacted")), /* @__PURE__ */ React.createElement("div", {
+	})), redact && /* @__PURE__ */ React.createElement("span", { className: "bv-type-bar-redact" }, "Anonymous · redacted")), /* @__PURE__ */ React.createElement("div", {
 		className: "bv-plate-stage",
 		ref: stageRef
 	}, /* @__PURE__ */ React.createElement("canvas", {
@@ -20834,7 +25386,7 @@ function PulsarInspector({ row, rowIndex, allRows, activeSlot, grain, scale, cei
 	return /* @__PURE__ */ React.createElement("aside", {
 		className: `bv-pul-inspector${docked ? " docked" : ""}${isPinned ? " pinned" : ""}`,
 		"aria-label": grain === "week" ? "Selected week details" : "Selected day details"
-	}, /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-top" }, /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-title-group" }, /* @__PURE__ */ React.createElement("strong", { className: "bv-pul-insp-date" }, row.labelFull), !row.isPending && row.rank > 0 && loadedRowCount > 1 && /* @__PURE__ */ React.createElement("span", { className: "bv-pul-insp-rank" }, "#", row.rank, " of ", loadedRowCount, row.vsAvgPct !== null && /* @__PURE__ */ React.createElement("span", { className: `bv-pul-insp-delta${row.vsAvgPct >= 0 ? " up" : " dn"}` }, " ", row.vsAvgPct >= 0 ? `+${row.vsAvgPct}%` : `${row.vsAvgPct}%`, " avg"))), isPinned && /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-actions" }, redact && /* @__PURE__ */ React.createElement("span", { className: "bv-pul-insp-public" }, "PUBLIC"), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-insp-pin" }, "PINNED"), /* @__PURE__ */ React.createElement("button", {
+	}, /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-top" }, /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-title-group" }, /* @__PURE__ */ React.createElement("strong", { className: "bv-pul-insp-date" }, row.labelFull), !row.isPending && row.rank > 0 && loadedRowCount > 1 && /* @__PURE__ */ React.createElement("span", { className: "bv-pul-insp-rank" }, "#", row.rank, " of ", loadedRowCount, row.vsAvgPct !== null && /* @__PURE__ */ React.createElement("span", { className: `bv-pul-insp-delta${row.vsAvgPct >= 0 ? " up" : " dn"}` }, " ", row.vsAvgPct >= 0 ? `+${row.vsAvgPct}%` : `${row.vsAvgPct}%`, " avg"))), isPinned && /* @__PURE__ */ React.createElement("div", { className: "bv-pul-insp-actions" }, redact && /* @__PURE__ */ React.createElement("span", { className: "bv-pul-insp-public" }, "ANON"), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-insp-pin" }, "PINNED"), /* @__PURE__ */ React.createElement("button", {
 		type: "button",
 		className: "bv-pul-insp-close",
 		"aria-label": "Unpin ridge",
@@ -21868,7 +26420,7 @@ function buildPosterFilename(params) {
 		params.grain,
 		win || "all"
 	];
-	if (params.redact) parts.push("public");
+	if (params.redact) parts.push("anon");
 	if (params.light) parts.push("light");
 	parts.push(`${yyyy}-${mm}-${dd}`, params.scale, reliefTag, sortTag);
 	return `${parts.join("-")}.png`;
@@ -22304,22 +26856,32 @@ async function exportPulsePoster(params) {
 		optimized
 	};
 }
-/** Trigger a local file download for a generated raster poster blob. */
+/** Trigger a local file save for a generated raster poster blob (native Finder dialog on desktop). */
 function triggerBlobDownload(blob, filename) {
-	const url = URL.createObjectURL(blob);
-	const a = document.createElement("a");
-	a.href = url;
-	a.download = filename;
-	a.rel = "noopener";
-	a.style.display = "none";
-	document.body.appendChild(a);
-	a.click();
-	a.remove();
-	window.setTimeout(() => {
-		try {
-			URL.revokeObjectURL(url);
-		} catch {}
-	}, 15e3);
+	const now = Date.now();
+	saveNativeFile({
+		blob,
+		filename,
+		prompt: "Save Pulse poster",
+		startedAt: now,
+		endedAt: now
+	}).then((res) => {
+		if (res.status !== "unsupported") return;
+		const url = URL.createObjectURL(blob);
+		const a = document.createElement("a");
+		a.href = url;
+		a.download = filename;
+		a.rel = "noopener";
+		a.style.display = "none";
+		document.body.appendChild(a);
+		a.click();
+		a.remove();
+		window.setTimeout(() => {
+			try {
+				URL.revokeObjectURL(url);
+			} catch {}
+		}, 15e3);
+	}).catch(() => {});
 }
 /** Format byte size compactly for button confirmation feedback (e.g. "96 KB"). */
 function formatExportBytes(bytes) {
@@ -22398,45 +26960,22 @@ var SCALE_OPTIONS = [
 		title: "Logarithmic amplitude (reveals quiet periods)"
 	}
 ];
-function createEmptyTodayRow(dayStart) {
-	return {
-		start: dayStart,
-		human: /* @__PURE__ */ new Uint16Array(96),
-		agent: /* @__PURE__ */ new Uint16Array(96),
-		human5m: /* @__PURE__ */ new Uint16Array(288),
-		agent5m: /* @__PURE__ */ new Uint16Array(288),
-		total: 0,
-		humans: [],
-		agents: []
-	};
-}
-function hashAuthor(pubkey) {
-	let h = 0x811c9dc5;
-	for (let i = 0; i < pubkey.length; i++) h = Math.imul(h ^ pubkey.charCodeAt(i), 16777619);
-	return h >>> 0;
-}
-function PulsarVignette({ observer, compact = false, onControls }) {
+function PulsarVignette({ observer, compact = false, publicMode, onControls }) {
+	const todayStore = React.useMemo(() => getTodayStore(observer), [observer]);
 	const wrapRef = React.useRef(null);
 	const mainRef = React.useRef(null);
 	const canvasRef = React.useRef(null);
 	const layoutRef = React.useRef(null);
 	const [historyDays, setHistoryDays] = React.useState(() => dayHistory.list());
 	const [progress, setProgress] = React.useState(() => ({ ...dayHistory.progress }));
-	const [todayRow, setTodayRow] = React.useState(null);
-	const [todayLoading, setTodayLoading] = React.useState(false);
+	const [todayRow, setTodayRow] = React.useState(() => todayStore.getSnapshot().dayRow);
+	const [todayLoading, setTodayLoading] = React.useState(() => todayStore.getSnapshot().status === "loading");
 	const [grain, setGrain] = React.useState("week");
 	const [windowCount, setWindowCount] = React.useState(0);
 	const [scale, setScale] = React.useState("linear");
 	const [relief, setRelief] = React.useState(7);
 	const [order, setOrder] = React.useState("newest-front");
-	const [redact, setRedact] = React.useState(() => artPref.get("pulse-redact", "0") === "1");
-	const toggleRedact = React.useCallback(() => {
-		setRedact((cur) => {
-			const next = !cur;
-			artPref.set("pulse-redact", next ? "1" : "0");
-			return next;
-		});
-	}, []);
+	const redact = publicMode ?? artPref.get("public-mode", artPref.get("pulse-redact", "0")) === "1";
 	const [hoverIdx, setHoverIdx] = React.useState(null);
 	const [hoverSlot, setHoverSlot] = React.useState(null);
 	const [pinnedIdx, setPinnedIdx] = React.useState(null);
@@ -22467,7 +27006,8 @@ function PulsarVignette({ observer, compact = false, onControls }) {
 	const earliestStartRef = React.useRef(progress.first);
 	const displayCeilingRef = React.useRef(0);
 	const targetCeilingRef = React.useRef(1);
-	const todayAccRef = React.useRef(null);
+	const lastLiveSeqRef = React.useRef(todayStore.getSnapshot().liveSeq);
+	const triggerLivePulseRef = React.useRef(() => {});
 	const selectGrain = React.useCallback((next) => {
 		setGrain((cur) => {
 			if (cur === next) return cur;
@@ -22481,66 +27021,6 @@ function PulsarVignette({ observer, compact = false, onControls }) {
 			return next;
 		});
 	}, []);
-	const snapshotToday = React.useCallback(() => {
-		const acc = todayAccRef.current;
-		if (!acc) return;
-		setTodayRow({
-			start: acc.start,
-			human: new Uint16Array(acc.human),
-			agent: new Uint16Array(acc.agent),
-			human5m: new Uint16Array(acc.human5m),
-			agent5m: new Uint16Array(acc.agent5m),
-			total: acc.total,
-			humans: [...acc.humanSet],
-			agents: [...acc.agentSet]
-		});
-	}, []);
-	const ensureTodayBucket = React.useCallback((nowSec) => {
-		const start = midnight(nowSec);
-		todayStartSecRef.current = start;
-		const end = midnight(start + 86400 + 7200);
-		if (!todayAccRef.current || todayAccRef.current.start !== start) todayAccRef.current = {
-			start,
-			end,
-			human: /* @__PURE__ */ new Uint16Array(96),
-			agent: /* @__PURE__ */ new Uint16Array(96),
-			human5m: /* @__PURE__ */ new Uint16Array(288),
-			agent5m: /* @__PURE__ */ new Uint16Array(288),
-			humanSet: /* @__PURE__ */ new Set(),
-			agentSet: /* @__PURE__ */ new Set(),
-			seenIds: /* @__PURE__ */ new Set(),
-			total: 0
-		};
-		return todayAccRef.current;
-	}, []);
-	const foldEventsIntoToday = React.useCallback((events) => {
-		const nowSec = Math.floor(Date.now() / 1e3);
-		const acc = ensureTodayBucket(nowSec);
-		const span = Math.max(1, (acc.end - acc.start) / 96);
-		const span5m = Math.max(1, (acc.end - acc.start) / 288);
-		let added = 0;
-		for (const e of events) {
-			if (e.kind !== 9) continue;
-			if (e.created_at < acc.start || e.created_at >= acc.end) continue;
-			if (acc.seenIds.has(e.id)) continue;
-			acc.seenIds.add(e.id);
-			const slot = Math.min(95, Math.max(0, Math.floor((e.created_at - acc.start) / span)));
-			const slot5m = Math.min(287, Math.max(0, Math.floor((e.created_at - acc.start) / span5m)));
-			const isAgent = isAgentEvent(e) || !!peekProfile(e.pubkey)?.bot;
-			const arr = isAgent ? acc.agent : acc.human;
-			const arr5m = isAgent ? acc.agent5m : acc.human5m;
-			arr[slot] = Math.min(65535, arr[slot] + 1);
-			arr5m[slot5m] = Math.min(65535, arr5m[slot5m] + 1);
-			(isAgent ? acc.agentSet : acc.humanSet).add(hashAuthor(e.pubkey));
-			acc.total++;
-			added++;
-		}
-		if (added > 0) {
-			snapshotToday();
-			return true;
-		}
-		return false;
-	}, [ensureTodayBucket, snapshotToday]);
 	React.useEffect(() => {
 		const mq = window.matchMedia?.("(prefers-reduced-motion: reduce)");
 		reducedMotionRef.current = !!mq?.matches;
@@ -22568,107 +27048,22 @@ function PulsarVignette({ observer, compact = false, onControls }) {
 		return dayHistory.subscribe(sync);
 	}, []);
 	React.useEffect(() => {
-		const controller = new AbortController();
-		const nowSec = Math.floor(Date.now() / 1e3);
-		const todayStart = midnight(nowSec);
-		ensureTodayBucket(nowSec);
-		setTodayRow((prev) => prev ?? createEmptyTodayRow(todayStart));
-		setTodayLoading(true);
-		let active = true;
-		const WINDOW_SEC = 7200;
-		const WINDOW_MAX_EVENTS = 25e3;
-		const windows = [];
-		for (let end = Math.max(nowSec, todayStart + 60); end > todayStart; end -= WINDOW_SEC) windows.push({
-			since: Math.max(todayStart, end - WINDOW_SEC),
-			until: end
-		});
-		const waitUntilReady = async () => {
-			const isReady = () => {
-				const st = observer.getState();
-				return st.firehose.status === "live" || st.relay.status === "live";
-			};
-			if (isReady()) return;
-			await new Promise((resolve) => {
-				let done = false;
-				const finish = () => {
-					if (done) return;
-					done = true;
-					clearTimeout(timer);
-					off();
-					controller.signal.removeEventListener("abort", finish);
-					resolve();
-				};
-				const off = observer.subscribeState(() => {
-					if (isReady()) finish();
-				});
-				const timer = window.setTimeout(finish, 12e3);
-				controller.signal.addEventListener("abort", finish, { once: true });
-			});
-		};
-		const fetchWindow = async (w) => {
-			let subUntil = w.until;
-			for (let subPage = 0; subPage < 4; subPage++) {
-				if (!active || controller.signal.aborted) return;
-				let events = null;
-				for (let attempt = 0; attempt < 3 && !events; attempt++) {
-					if (!active || controller.signal.aborted) return;
-					if (attempt > 0) {
-						await new Promise((resolve) => {
-							const t = window.setTimeout(resolve, 700 * attempt);
-							controller.signal.addEventListener("abort", () => {
-								clearTimeout(t);
-								resolve();
-							}, { once: true });
-						});
-						if (!active || controller.signal.aborted) return;
-					}
-					try {
-						events = await observer.queryEventsPaged({
-							kinds: [9],
-							since: w.since,
-							until: subUntil
-						}, {
-							maxEvents: WINDOW_MAX_EVENTS,
-							timeoutMs: 3e4,
-							signal: controller.signal
-						});
-					} catch {}
-				}
-				if (!active || controller.signal.aborted || !events || events.length === 0) return;
-				foldEventsIntoToday(events);
-				if (events.length < WINDOW_MAX_EVENTS) return;
-				let oldest = 1e400;
-				for (const e of events) if (e.created_at < oldest) oldest = e.created_at;
-				if (!Number.isFinite(oldest) || oldest <= w.since) return;
-				subUntil = oldest === subUntil ? oldest - 1 : oldest;
+		const sync = () => {
+			const snap = todayStore.getSnapshot();
+			todayStartSecRef.current = snap.dayStartSec;
+			setTodayRow(snap.dayRow);
+			setTodayLoading(snap.status === "loading");
+			if (snap.liveSeq !== lastLiveSeqRef.current) {
+				lastLiveSeqRef.current = snap.liveSeq;
+				setNowSlot(currentSlotForGrain(Math.floor(Date.now() / 1e3), grainRef.current));
+				triggerLivePulseRef.current();
 			}
 		};
-		(async () => {
-			try {
-				await waitUntilReady();
-				if (!active || controller.signal.aborted) return;
-				let cursor = 0;
-				const workerCount = Math.min(2, windows.length);
-				await Promise.all(Array.from({ length: workerCount }, async () => {
-					while (active && !controller.signal.aborted) {
-						const idx = cursor++;
-						if (idx >= windows.length) break;
-						await fetchWindow(windows[idx]);
-					}
-				}));
-			} finally {
-				if (active) setTodayLoading(false);
-			}
-		})();
-		return () => {
-			active = false;
-			controller.abort();
-		};
-	}, [
-		observer,
-		ensureTodayBucket,
-		foldEventsIntoToday
-	]);
+		sync();
+		const off = todayStore.subscribe(sync);
+		todayStore.ensure();
+		return off;
+	}, [todayStore]);
 	React.useEffect(() => {
 		const updateNow = () => {
 			const nowSec = Math.floor(Date.now() / 1e3);
@@ -22698,10 +27093,25 @@ function PulsarVignette({ observer, compact = false, onControls }) {
 		};
 		update();
 		if (typeof ResizeObserver === "undefined") return;
-		const ro = new ResizeObserver(update);
+		let resizeRaf = 0;
+		const scheduleUpdate = () => {
+			if (typeof requestAnimationFrame !== "function") {
+				update();
+				return;
+			}
+			if (resizeRaf) return;
+			resizeRaf = requestAnimationFrame(() => {
+				resizeRaf = 0;
+				update();
+			});
+		};
+		const ro = new ResizeObserver(scheduleUpdate);
 		if (outer) ro.observe(outer);
 		if (main) ro.observe(main);
-		return () => ro.disconnect();
+		return () => {
+			if (resizeRaf && typeof cancelAnimationFrame === "function") cancelAnimationFrame(resizeRaf);
+			ro.disconnect();
+		};
 	}, []);
 	const series = React.useMemo(() => buildPulsarSeries({
 		historyDays,
@@ -22896,20 +27306,7 @@ function PulsarVignette({ observer, compact = false, onControls }) {
 			}
 		};
 	}, []);
-	React.useEffect(() => {
-		return observer.subscribeLive((events) => {
-			if (foldEventsIntoToday(events)) {
-				const nowSec = Math.floor(Date.now() / 1e3);
-				setNowSlot(currentSlotForGrain(nowSec, grain));
-				triggerLivePulse();
-			}
-		});
-	}, [
-		observer,
-		grain,
-		foldEventsIntoToday,
-		triggerLivePulse
-	]);
+	triggerLivePulseRef.current = triggerLivePulse;
 	React.useEffect(() => {
 		const onKeyDown = (e) => {
 			if (e.metaKey || e.ctrlKey || e.altKey) return;
@@ -23103,12 +27500,6 @@ function PulsarVignette({ observer, compact = false, onControls }) {
 			"aria-hidden": true
 		}), /* @__PURE__ */ React.createElement("button", {
 			type: "button",
-			className: `bv-btn${redact ? " on" : ""}`,
-			"aria-pressed": redact,
-			onClick: toggleRedact,
-			title: "Public mode: pseudonymize channel names and voices for safe sharing and screenshots"
-		}, "Public"), /* @__PURE__ */ React.createElement("button", {
-			type: "button",
 			className: `bv-btn${exportState.status === "saved" ? " on" : ""}`,
 			disabled: exportState.status === "busy" || series.days.length === 0,
 			onClick: handleExportPoster,
@@ -23123,8 +27514,6 @@ function PulsarVignette({ observer, compact = false, onControls }) {
 		scale,
 		relief,
 		order,
-		redact,
-		toggleRedact,
 		exportState,
 		series.days.length,
 		handleExportPoster
@@ -23206,7 +27595,7 @@ function PulsarVignette({ observer, compact = false, onControls }) {
 	}), /* @__PURE__ */ React.createElement("div", {
 		className: "bv-pul-header",
 		"aria-live": "off"
-	}, /* @__PURE__ */ React.createElement("div", { className: "bv-pul-title-row" }, /* @__PURE__ */ React.createElement("span", { className: "bv-pul-kicker" }, "PULSE"), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-meta" }, series.summary.dateRangeLabel), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-meta" }, /* @__PURE__ */ React.createElement("strong", null, series.summary.rowCount), " ", unitLabel), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-meta" }, /* @__PURE__ */ React.createElement("strong", null, series.summary.totalMessages.toLocaleString()), " msgs"), redact && /* @__PURE__ */ React.createElement("span", { className: "bv-pul-redact-badge" }, "Public mode · redacted"), isLoadingHistory && /* @__PURE__ */ React.createElement("span", { className: "bv-pul-status" }, progress.probing ? "probing history…" : (() => {
+	}, /* @__PURE__ */ React.createElement("div", { className: "bv-pul-title-row" }, /* @__PURE__ */ React.createElement("span", { className: "bv-pul-kicker" }, "PULSE"), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-meta" }, series.summary.dateRangeLabel), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-meta" }, /* @__PURE__ */ React.createElement("strong", null, series.summary.rowCount), " ", unitLabel), /* @__PURE__ */ React.createElement("span", { className: "bv-pul-meta" }, /* @__PURE__ */ React.createElement("strong", null, series.summary.totalMessages.toLocaleString()), " msgs"), redact && /* @__PURE__ */ React.createElement("span", { className: "bv-pul-redact-badge" }, "Anonymous · redacted"), isLoadingHistory && /* @__PURE__ */ React.createElement("span", { className: "bv-pul-status" }, progress.probing ? "probing history…" : (() => {
 		const frontierLabel = progress.frontierSec != null ? (/* @__PURE__ */ new Date(progress.frontierSec * 1e3)).toLocaleDateString("en-US", {
 			month: "short",
 			day: "numeric"
@@ -23288,6 +27677,4634 @@ function PulsarVignette({ observer, compact = false, onControls }) {
 			setHoverSlot(null);
 		}
 	}))));
+}
+// src/art-metal-events.ts
+var PRIVATE_ONLY_KINDS = /* @__PURE__ */ new Set([
+	1059,
+	30179,
+	30300,
+	30350,
+	30622,
+	41001
+]);
+var ARTIFACT_KINDS = /* @__PURE__ */ new Set([
+	1063,
+	1617,
+	1618,
+	1619,
+	1621,
+	1630,
+	1631,
+	1632,
+	1633,
+	30023,
+	30617,
+	30618,
+	30620,
+	30621,
+	30623,
+	40100,
+	45001,
+	45002,
+	45003,
+	45010,
+	45011,
+	48001,
+	48100,
+	48101,
+	48102,
+	48103,
+	48104,
+	48106
+]);
+var MESSAGE_KINDS = /* @__PURE__ */ new Set([
+	1,
+	5,
+	9,
+	1111,
+	24810,
+	40002,
+	40003,
+	40004,
+	40005,
+	40006,
+	40007,
+	40008,
+	40010,
+	40011,
+	40099
+]);
+var STATUS_KINDS = /* @__PURE__ */ new Set([
+	0,
+	3,
+	8e3,
+	8001,
+	8002,
+	8003,
+	9e3,
+	9001,
+	9002,
+	9005,
+	9007,
+	9008,
+	9009,
+	9021,
+	9022,
+	9030,
+	9031,
+	9032,
+	9033,
+	9035,
+	9036,
+	9040,
+	9041,
+	9042,
+	9043,
+	9044,
+	9050,
+	30315,
+	30382,
+	39e3,
+	39001,
+	39002,
+	39003,
+	39005,
+	39006,
+	39007,
+	39008,
+	39009
+]);
+var AGENT_TELEMETRY_KINDS = /* @__PURE__ */ new Set([
+	10100,
+	24200,
+	30174,
+	30175,
+	30176,
+	30177,
+	30178,
+	30180,
+	43001,
+	43002,
+	43003,
+	43004,
+	43005,
+	43006,
+	44200,
+	46001,
+	46002,
+	46003,
+	46004,
+	46005,
+	46006,
+	46007,
+	46010,
+	46011,
+	46012,
+	46020,
+	46030,
+	46031
+]);
+var KIND_LABELS = {
+	0: "Profile",
+	1: "Note",
+	3: "Contacts",
+	5: "Delete",
+	7: "Reaction",
+	9: "Message",
+	1059: "Encrypted DM",
+	1063: "File",
+	1111: "Reply",
+	9e3: "Add member",
+	9001: "Remove member",
+	9002: "Channel update",
+	9007: "Create channel",
+	10100: "Agent profile",
+	20001: "Presence",
+	20002: "Typing",
+	20003: "Agent online",
+	24810: "Huddle",
+	30023: "Note",
+	30177: "Managed agent",
+	30315: "User status",
+	30382: "Status",
+	40003: "Edit",
+	40004: "Pin",
+	40099: "System message",
+	40100: "Canvas",
+	44200: "Agent turn",
+	45010: "Artifact",
+	45011: "Artifact update"
+};
+/** Fast deterministic FNV-1a hash in [0, 1). */
+function hashUnit(seed) {
+	let h = 0x811c9dc5;
+	for (let i = 0; i < seed.length; i++) {
+		h ^= seed.charCodeAt(i);
+		h = Math.imul(h, 16777619) >>> 0;
+	}
+	return (h >>> 0) / 4294967296;
+}
+function extractChannelId(e) {
+	for (const tag of e.tags) if (tag[0] === "h" && tag[1]) return tag[1];
+	return null;
+}
+/**
+* Map any live Nostr event on the relay firehose to a normalized GPU signal.
+* Labels are always redacted for public viewing — channel names, private/DM
+* identities, and message contents are never exposed.
+*/
+function classifyLiveSignal(e, observer, jitterFn = Math.random, preResolved) {
+	const ch = preResolved && "ch" in preResolved ? preResolved.ch ?? null : extractChannelId(e);
+	const profile = preResolved && "profile" in preResolved ? preResolved.profile : e.pubkey ? observer.getProfileSummary(e.pubkey) : void 0;
+	const isAgent = Boolean(profile?.isAgent) || isAgentEvent(e) || e.kind === 20003 || AGENT_TELEMETRY_KINDS.has(e.kind);
+	const chMeta = !PRIVATE_ONLY_KINDS.has(e.kind) && ch ? observer.getChannelMeta(ch) : void 0;
+	const priv = PRIVATE_ONLY_KINDS.has(e.kind) || chMeta?.visibility === "private";
+	let lane = "pulse";
+	let priority = "ambient";
+	if (priv) {
+		lane = "private";
+		priority = e.kind === 20001 || e.kind === 20002 || e.kind === 20003 ? "ambient" : "hero";
+	} else if (ARTIFACT_KINDS.has(e.kind)) {
+		lane = "artifact";
+		priority = "hero";
+	} else if (MESSAGE_KINDS.has(e.kind)) {
+		lane = "message";
+		priority = "hero";
+	} else if (e.kind === 7) {
+		lane = "reaction";
+		priority = "hero";
+	} else if (STATUS_KINDS.has(e.kind)) {
+		lane = "status";
+		priority = "hero";
+	} else if (AGENT_TELEMETRY_KINDS.has(e.kind)) {
+		lane = "agent";
+		priority = "hero";
+	} else if (e.kind === 20002) {
+		lane = "typing";
+		priority = "ambient";
+	} else if (e.kind === 20001 || e.kind === 20003) {
+		lane = "pulse";
+		priority = "ambient";
+	} else if (isAgent) {
+		lane = "agent";
+		priority = "hero";
+	} else if (e.kind >= 2e4 && e.kind < 3e4) {
+		lane = "typing";
+		priority = "ambient";
+	} else {
+		lane = "pulse";
+		priority = "ambient";
+	}
+	const anchorKey = priv ? `priv:${ch ?? e.pubkey ?? e.id ?? "dm"}` : ch ?? e.pubkey ?? e.id ?? "relay";
+	const u0 = hashUnit(`x:${anchorKey}`);
+	const v0 = hashUnit(`y:${anchorKey}`);
+	const jSpread = priority === "hero" ? .22 : .14;
+	const jx = (jitterFn() - .5) * jSpread;
+	const jy = (jitterFn() - .5) * jSpread;
+	const seedX = Math.max(.08, Math.min(.92, .1 + u0 * .8 + jx));
+	const seedY = Math.max(.08, Math.min(.92, .1 + v0 * .8 + jy));
+	const theta = (u0 + (jitterFn() - .5) * .14) * Math.PI * 2;
+	const z = Math.max(-.9, Math.min(.9, (v0 * 2 - 1) * .84 + (jitterFn() - .5) * .22));
+	const rXY = Math.sqrt(Math.max(.001, 1 - z * z));
+	const dirX = Math.cos(theta) * rXY;
+	const dirY = z;
+	const dirZ = Math.sin(theta) * rXY;
+	let r = .6;
+	let g = .84;
+	let b = 1.18;
+	let energy = .24;
+	if (lane === "message") {
+		if (isAgent) {
+			r = 1.42;
+			g = 1.08;
+			b = .52;
+		} else {
+			r = 1.24;
+			g = 1.28;
+			b = 1.4;
+		}
+		energy = e.kind === 24810 ? 1 : .96;
+	} else if (lane === "artifact") {
+		r = .24;
+		g = .92;
+		b = 1.72;
+		energy = .94;
+	} else if (lane === "reaction") {
+		r = 1.65;
+		g = .82;
+		b = .18;
+		energy = .86;
+	} else if (lane === "status") {
+		r = 1.48;
+		g = 1.12;
+		b = .42;
+		energy = .88;
+	} else if (lane === "private") {
+		if (isAgent) {
+			r = 1.22;
+			g = .7;
+			b = 1.38;
+		} else {
+			r = .72;
+			g = .48;
+			b = 1.62;
+		}
+		energy = e.kind === 1059 ? .96 : MESSAGE_KINDS.has(e.kind) || ARTIFACT_KINDS.has(e.kind) ? .9 : e.kind === 20002 ? .46 : .34;
+	} else if (lane === "agent") {
+		r = 1.45;
+		g = .96;
+		b = .26;
+		energy = e.kind === 44200 ? .94 : .8;
+	} else if (lane === "typing") {
+		r = .28;
+		g = .86;
+		b = 1.24;
+		energy = .36;
+	} else {
+		r = .48;
+		g = .72;
+		b = 1.08;
+		energy = .2;
+	}
+	let label;
+	let detailLabel;
+	let channelName;
+	if (priv) {
+		if (e.kind === 1059) label = "Encrypted DM";
+		else if (e.kind === 20002) label = "Private typing";
+		else if (e.kind === 20001 || e.kind === 20003) label = "Private presence";
+		else if (isAgent) label = "Private agent activity";
+		else if (MESSAGE_KINDS.has(e.kind)) label = "Private message";
+		else if (ARTIFACT_KINDS.has(e.kind)) label = "Private artifact";
+		else label = "Private activity";
+	} else {
+		const named = KIND_LABELS[e.kind];
+		label = named ? e.kind === 9 && isAgent ? "Agent message" : e.kind === 45010 && isAgent ? "Agent artifact" : named : lane === "message" ? isAgent ? "Agent message" : "Message" : lane === "artifact" ? isAgent ? "Agent artifact" : "Artifact" : lane === "reaction" ? "Reaction" : lane === "status" ? "Status update" : lane === "agent" ? "Agent activity" : "Live activity";
+		const chNameRaw = chMeta?.name || (ch ? observer.getChannelName(ch) : null);
+		if (chNameRaw && chNameRaw.trim()) channelName = chNameRaw.trim().replace(/^#/, "");
+		const actorRaw = profile?.name?.trim();
+		const actorName = actorRaw && actorRaw.length > 0 ? actorRaw : void 0;
+		if (actorName && channelName) detailLabel = `${actorName} · ${label} in #${channelName}`;
+		else if (channelName) detailLabel = `${label} in #${channelName}`;
+		else if (actorName) detailLabel = `${actorName} · ${label}`;
+	}
+	return {
+		lane,
+		priority,
+		kind: e.kind,
+		r,
+		g,
+		b,
+		energy,
+		seedX,
+		seedY,
+		dirX,
+		dirY,
+		dirZ,
+		isPrivate: priv,
+		isAgent,
+		label,
+		detailLabel,
+		channelName
+	};
+}
+var HEX64 = /^[0-9a-f]{64}$/;
+var BUZZ_MSG_RE = /buzz:\/\/message\?([^\s<>)\]"']+)/gi;
+var BUZZ_CHAN_RE = /buzz:\/\/channel\/([0-9a-f-]{8,64})(?:\/([0-9a-f]{64}))?/gi;
+var FIELD_DISC_SCALE = .36;
+function clampField(v) {
+	return Math.max(.11, Math.min(.89, v));
+}
+function mapDiscToField(nx, ny) {
+	return [clampField(.5 + nx * FIELD_DISC_SCALE), clampField(.5 + ny * FIELD_DISC_SCALE)];
+}
+function pruneOldest(map, max) {
+	if (map.size <= max) return;
+	const excess = map.size - max;
+	let removed = 0;
+	for (const key of map.keys()) {
+		map.delete(key);
+		if (++removed >= excess) break;
+	}
+}
+/**
+* Resolves live relay events into real social-neighborhood coordinates and
+* verified causal/relational bridges (replies, mentions, citations, agent-owner
+* tethers, and cross-channel actor bridges) while keeping all labels strictly
+* redacted for public viewing.
+*/
+var RelationalTracker = class {
+	eventCoords = /* @__PURE__ */ new Map();
+	channelCoords = /* @__PURE__ */ new Map();
+	authorLastChannel = /* @__PURE__ */ new Map();
+	lookupNeighborhood;
+	lookupGroup;
+	constructor(lookupNeighborhood = neighborhoodOf, lookupGroup = neighborhoodGroup) {
+		this.lookupNeighborhood = lookupNeighborhood;
+		this.lookupGroup = lookupGroup;
+	}
+	resolvePersonField(pk, observer, knownProfile) {
+		if (!pk) return null;
+		const spot = this.lookupNeighborhood(pk);
+		if (spot) return {
+			pos: mapDiscToField(spot[0], spot[1]),
+			group: this.lookupGroup(pk)
+		};
+		const prof = knownProfile !== void 0 ? knownProfile : observer.getProfileSummary(pk);
+		if (prof?.owner) {
+			const ownerSpot = this.lookupNeighborhood(prof.owner);
+			if (ownerSpot) return {
+				pos: mapDiscToField(ownerSpot[0], ownerSpot[1]),
+				group: this.lookupGroup(prof.owner)
+			};
+		}
+		const last = this.authorLastChannel.get(pk);
+		if (last) return {
+			pos: [last.x, last.y],
+			group: last.group
+		};
+		return null;
+	}
+	resolve(e, observer, jitterFn = Math.random, nowMs = Date.now()) {
+		const ch = extractChannelId(e);
+		const authorProfile = e.pubkey ? observer.getProfileSummary(e.pubkey) : void 0;
+		const sig = classifyLiveSignal(e, observer, jitterFn, {
+			ch,
+			profile: authorProfile
+		});
+		const ownerPk = ownerOf(e) || authorProfile?.owner || null;
+		let resolved = this.resolvePersonField(e.pubkey, observer, authorProfile);
+		if (!resolved && ownerPk) resolved = this.resolvePersonField(ownerPk, observer);
+		if (!resolved && e.kind === 1059) {
+			for (const t of e.tags) if (t[0] === "p" && t[1]) {
+				resolved = this.resolvePersonField(t[1], observer);
+				if (resolved) break;
+			}
+		}
+		if (!resolved && ch) {
+			const chPos = this.channelCoords.get(ch);
+			if (chPos) resolved = {
+				pos: [chPos.x, chPos.y],
+				group: chPos.group
+			};
+		}
+		const myGroup = resolved ? resolved.group : -1;
+		sig.neighborhoodGroup = myGroup;
+		if (resolved) {
+			const spread = sig.priority === "hero" ? .085 : .065;
+			sig.seedX = clampField(resolved.pos[0] + (jitterFn() - .5) * spread);
+			sig.seedY = clampField(resolved.pos[1] + (jitterFn() - .5) * spread);
+		}
+		if (ch) {
+			const prevCh = this.channelCoords.get(ch);
+			if (prevCh) {
+				prevCh.x = prevCh.x * .78 + sig.seedX * .22;
+				prevCh.y = prevCh.y * .78 + sig.seedY * .22;
+				if (myGroup >= 0) prevCh.group = myGroup;
+				prevCh.ts = nowMs;
+			} else {
+				this.channelCoords.set(ch, {
+					x: sig.seedX,
+					y: sig.seedY,
+					group: myGroup,
+					ts: nowMs
+				});
+				pruneOldest(this.channelCoords, 400);
+			}
+		}
+		const bridges = [];
+		const seenTargets = /* @__PURE__ */ new Set();
+		const addBridge = (fromX, fromY, toX, toY, kind, strength, fromGroup = -1, toGroup = -1) => {
+			if (bridges.length >= 2) return;
+			if (Math.hypot(toX - fromX, toY - fromY) < .045) return;
+			const key = `${Math.round(fromX * 40)},${Math.round(fromY * 40)}->${Math.round(toX * 40)},${Math.round(toY * 40)}`;
+			if (seenTargets.has(key)) return;
+			seenTargets.add(key);
+			bridges.push({
+				fromX: clampField(fromX),
+				fromY: clampField(fromY),
+				toX: clampField(toX),
+				toY: clampField(toY),
+				fromGroup,
+				toGroup,
+				kind,
+				r: sig.r,
+				g: sig.g,
+				b: sig.b,
+				strength
+			});
+		};
+		if (sig.priority === "hero") {
+			let parentEventId = null;
+			for (const t of e.tags) if (t[0] === "request" && t[1]) {
+				parentEventId = t[1];
+				break;
+			}
+			if (!parentEventId) {
+				let fallbackE = null;
+				for (const t of e.tags) if (t[0] === "e" && t[1]) {
+					if (t[3] === "reply") {
+						parentEventId = t[1];
+						break;
+					}
+					if (!fallbackE) fallbackE = t[1];
+				}
+				if (!parentEventId) parentEventId = fallbackE;
+			}
+			if (parentEventId) {
+				const parent = this.eventCoords.get(parentEventId);
+				if (parent) {
+					if (e.kind === 7) addBridge(sig.seedX, sig.seedY, parent.x, parent.y, "reply", .85, myGroup, parent.group);
+					else addBridge(parent.x, parent.y, sig.seedX, sig.seedY, "reply", .96, parent.group, myGroup);
+				}
+			}
+			if (bridges.length < 2 && typeof e.content === "string" && e.content.includes("buzz://")) {
+				BUZZ_MSG_RE.lastIndex = 0;
+				let m;
+				while ((m = BUZZ_MSG_RE.exec(e.content)) !== null && bridges.length < 2) {
+					const qs = new URLSearchParams(m[1]);
+					const citedEv = qs.get("id") || qs.get("event");
+					const citedCh = qs.get("channel") || qs.get("h");
+					const evTarget = citedEv ? this.eventCoords.get(citedEv) : void 0;
+					const chTarget = citedCh ? this.channelCoords.get(citedCh) : void 0;
+					if (evTarget) addBridge(evTarget.x, evTarget.y, sig.seedX, sig.seedY, "citation", 1, evTarget.group, myGroup);
+					else if (chTarget) addBridge(chTarget.x, chTarget.y, sig.seedX, sig.seedY, "citation", .92, chTarget.group, myGroup);
+				}
+				BUZZ_CHAN_RE.lastIndex = 0;
+				while ((m = BUZZ_CHAN_RE.exec(e.content)) !== null && bridges.length < 2) {
+					const citedCh = m[1];
+					const chTarget = citedCh ? this.channelCoords.get(citedCh) : void 0;
+					if (chTarget) addBridge(chTarget.x, chTarget.y, sig.seedX, sig.seedY, "citation", .92, chTarget.group, myGroup);
+				}
+			}
+			if (bridges.length < 2) {
+				let pChecked = 0;
+				for (const t of e.tags) {
+					if (bridges.length >= 2 || pChecked >= 8) break;
+					if (t[0] === "p" && t[1] && t[1] !== e.pubkey && HEX64.test(t[1])) {
+						pChecked += 1;
+						const target = this.resolvePersonField(t[1], observer);
+						if (target) addBridge(sig.seedX, sig.seedY, target.pos[0], target.pos[1], "mention", .88, myGroup, target.group);
+					}
+				}
+			}
+			if (bridges.length < 2 && sig.isAgent && ownerPk && ownerPk !== e.pubkey) {
+				const owner = this.resolvePersonField(ownerPk, observer);
+				if (owner) addBridge(owner.pos[0], owner.pos[1], sig.seedX, sig.seedY, "agent-owner", .78, owner.group, myGroup);
+			}
+			if (bridges.length === 0 && e.pubkey && ch) {
+				const prevActor = this.authorLastChannel.get(e.pubkey);
+				if (prevActor && prevActor.channelId !== ch && nowMs - prevActor.ts < 6e5) addBridge(prevActor.x, prevActor.y, sig.seedX, sig.seedY, "actor", .68, prevActor.group, myGroup);
+			}
+		}
+		if (e.id && sig.priority === "hero") {
+			this.eventCoords.set(e.id, {
+				x: sig.seedX,
+				y: sig.seedY,
+				group: myGroup,
+				channelId: ch,
+				pubkey: e.pubkey,
+				ts: nowMs
+			});
+			pruneOldest(this.eventCoords, 500);
+		}
+		if (e.pubkey && ch) {
+			this.authorLastChannel.set(e.pubkey, {
+				channelId: ch,
+				x: sig.seedX,
+				y: sig.seedY,
+				group: myGroup,
+				ts: nowMs
+			});
+			pruneOldest(this.authorLastChannel, 400);
+		}
+		if (bridges.length > 0) sig.bridges = bridges;
+		return sig;
+	}
+};
+// src/art-resonator-audio.ts
+var RESONATOR_MUTE_PREF = "resonator-muted";
+/** Map normalized Resonator field coordinates [0, 1]^2 into stereo pan + acoustic depth cues. */
+function mapFieldToSpace(x, y) {
+	const cx = Number.isFinite(x) ? Math.max(0, Math.min(1, x)) : .5;
+	const cy = Number.isFinite(y) ? Math.max(0, Math.min(1, y)) : .5;
+	const pan = Math.max(-.88, Math.min(.88, (cx - .5) * 1.65));
+	const radial = Math.hypot(cx - .5, cy - .5) * 2;
+	const depth = Math.max(0, Math.min(1, radial));
+	return {
+		pan,
+		depth,
+		dryGain: 1 - depth * .28,
+		wetSend: .26 + depth * .48,
+		airCutoffMul: 1 - depth * .42
+	};
+}
+function clamp(v, lo, hi) {
+	return v < lo ? lo : v > hi ? hi : v;
+}
+/**
+* Convert a generated noise array of length `len + xfade` into a click-free,
+* DC-removed, equal-power crossfaded loop of length `len` normalized to [-0.85, 0.85].
+*/
+function finalizeSeamlessLoop(raw, len, xfade, out) {
+	const halfPi = Math.PI * .5;
+	for (let i = 0; i < xfade; i++) {
+		const w = (i + .5) / xfade;
+		out[i] = raw[i] * Math.sin(w * halfPi) + raw[len + i] * Math.cos(w * halfPi);
+	}
+	for (let i = xfade; i < len; i++) out[i] = raw[i];
+	let sum = 0;
+	for (let i = 0; i < len; i++) sum += out[i];
+	const mean = sum / len;
+	let peak = .001;
+	for (let i = 0; i < len; i++) {
+		const v = out[i] - mean;
+		out[i] = v;
+		const a = Math.abs(v);
+		if (a > peak) peak = a;
+	}
+	const norm = .85 / peak;
+	for (let i = 0; i < len; i++) out[i] *= norm;
+}
+/** Generate a seamless, DC-free 7-pole Paul Kellet pink noise loop normalized to [-0.85, 0.85]. */
+function createPinkNoiseBuffer(ctx, seconds) {
+	const len = Math.max(1, Math.floor(ctx.sampleRate * seconds));
+	const xfade = Math.min(Math.floor(ctx.sampleRate * .12), Math.floor(len / 4));
+	const total = len + xfade;
+	const raw = new Float32Array(total);
+	const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+	const out = buf.getChannelData(0);
+	let b0 = 0, b1 = 0, b2 = 0, b3 = 0, b4 = 0, b5 = 0, b6 = 0;
+	for (let i = 0; i < 1024; i++) {
+		const w = Math.random() * 2 - 1;
+		b0 = .99886 * b0 + w * .0555179;
+		b1 = .99332 * b1 + w * .0750759;
+		b2 = .969 * b2 + w * .153852;
+		b3 = .8665 * b3 + w * .3104856;
+		b4 = .55 * b4 + w * .5329522;
+		b5 = -.7616 * b5 - w * .016898;
+		b6 = w * .115926;
+	}
+	for (let i = 0; i < total; i++) {
+		const w = Math.random() * 2 - 1;
+		b0 = .99886 * b0 + w * .0555179;
+		b1 = .99332 * b1 + w * .0750759;
+		b2 = .969 * b2 + w * .153852;
+		b3 = .8665 * b3 + w * .3104856;
+		b4 = .55 * b4 + w * .5329522;
+		b5 = -.7616 * b5 - w * .016898;
+		raw[i] = b0 + b1 + b2 + b3 + b4 + b5 + b6 + w * .5362;
+		b6 = w * .115926;
+	}
+	finalizeSeamlessLoop(raw, len, xfade, out);
+	return buf;
+}
+/** Generate a seamless, DC-free leaky-integrated brown noise loop normalized to [-0.85, 0.85]. */
+function createBrownNoiseBuffer(ctx, seconds) {
+	const len = Math.max(1, Math.floor(ctx.sampleRate * seconds));
+	const xfade = Math.min(Math.floor(ctx.sampleRate * .12), Math.floor(len / 4));
+	const total = len + xfade;
+	const raw = new Float32Array(total);
+	const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+	const out = buf.getChannelData(0);
+	let last = 0;
+	for (let i = 0; i < 1024; i++) last = (last + .024 * (Math.random() * 2 - 1)) * .992;
+	for (let i = 0; i < total; i++) {
+		const w = Math.random() * 2 - 1;
+		last = (last + .024 * w) * .992;
+		raw[i] = last;
+	}
+	finalizeSeamlessLoop(raw, len, xfade, out);
+	return buf;
+}
+/** Generate a white noise buffer for sharp microscopic transients. */
+function createWhiteNoiseBuffer(ctx, seconds) {
+	const len = Math.max(1, Math.floor(ctx.sampleRate * seconds));
+	const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+	const out = buf.getChannelData(0);
+	for (let i = 0; i < len; i++) out[i] = Math.random() * 2 - 1;
+	return buf;
+}
+/**
+* Synthesize a dark, velvety 2.5-second acoustic chamber impulse response:
+* - 24 ms pre-delay so dry foley taps stay tactile and crisp
+* - Asymmetric early reflections for subtle spatial room boundaries
+* - Warm one-pole damped stereo diffuse tail (zero metallic harshness)
+*/
+function createDarkChamberIR(ctx, seconds = 2.5) {
+	const sr = ctx.sampleRate;
+	const len = Math.max(1, Math.floor(sr * seconds));
+	const ir = ctx.createBuffer(2, len, sr);
+	const preDelay = Math.floor(sr * .024);
+	const earlyTapsL = [
+		.027,
+		.039,
+		.053,
+		.071,
+		.089
+	];
+	const earlyTapsR = [
+		.031,
+		.044,
+		.061,
+		.078,
+		.097
+	];
+	for (let ch = 0; ch < 2; ch++) {
+		const d = ir.getChannelData(ch);
+		const taps = ch === 0 ? earlyTapsL : earlyTapsR;
+		for (let tIdx = 0; tIdx < taps.length; tIdx++) {
+			const idx = Math.floor(taps[tIdx] * sr);
+			if (idx < len) {
+				const amp = .24 * Math.pow(.74, tIdx) * (tIdx % 2 === 0 ? 1 : -1);
+				d[idx] += amp;
+			}
+		}
+		let lp = 0;
+		const lpAlpha = .16;
+		const tailLen = Math.max(1, len - preDelay);
+		for (let i = preDelay; i < len; i++) {
+			const progress = (i - preDelay) / tailLen;
+			const env = Math.pow(1 - progress, 3.1) * Math.min(1, (i - preDelay) / (sr * .035));
+			const raw = (Math.random() * 2 - 1) * env;
+			lp += lpAlpha * (raw - lp);
+			d[i] += lp * .72;
+		}
+		let sum = 0;
+		for (let i = preDelay; i < len; i++) sum += d[i];
+		const mean = sum / tailLen;
+		for (let i = preDelay; i < len; i++) d[i] -= mean;
+	}
+	return ir;
+}
+var ResonatorAudioEngine = class {
+	ctx = null;
+	masterGain = null;
+	teardownGain = null;
+	mediaDest = null;
+	dryBus = null;
+	wetBus = null;
+	bedBus = null;
+	bed = null;
+	whiteBuf = null;
+	pinkBuf = null;
+	brownBuf = null;
+	eventGate = new RateGate(5.5, 2, 1.2, 6);
+	bridgeGate = new RateGate(1.5, 1, 0, 3);
+	_enabled = false;
+	_paused = false;
+	_disposed = false;
+	hasFadedIn = false;
+	hasOutput = false;
+	bedOpened = false;
+	fadeTimer = null;
+	suspendTimer = null;
+	unlockCleanup = null;
+	subs = /* @__PURE__ */ new Set();
+	activityEnergy = 0;
+	lastAppliedActivity = -1;
+	constructor() {
+		if (typeof document !== "undefined") document.addEventListener("visibilitychange", this.onVisibility);
+	}
+	get supported() {
+		return typeof window !== "undefined" && typeof window.AudioContext === "function";
+	}
+	get enabled() {
+		return this._enabled;
+	}
+	/** True when the user explicitly muted Resonator in a prior visit. */
+	get savedMuted() {
+		return artPref.get(RESONATOR_MUTE_PREF, "0") === "1";
+	}
+	/** True when audio is both enabled and actively running (not paused by autoplay policy). */
+	get audible() {
+		return !this._disposed && this._enabled && !!this.ctx && this.ctx.state === "running";
+	}
+	/**
+	* Returns a live MediaStream tap of Resonator's master audio bus when sound is active,
+	* allowing the video exporter to mux the spatial soundscape into recorded MP4 clips.
+	*/
+	getMediaStream() {
+		if (!this.audible || !this.ctx || !this.masterGain) return null;
+		if (typeof this.ctx.createMediaStreamDestination !== "function") return null;
+		if (!this.mediaDest) try {
+			this.mediaDest = this.ctx.createMediaStreamDestination();
+			this.masterGain.connect(this.mediaDest);
+		} catch {
+			this.mediaDest = null;
+			return null;
+		}
+		return this.mediaDest.stream;
+	}
+	get ready() {
+		return !this._disposed && this._enabled && !!this.ctx && this.ctx.state === "running" && (typeof document === "undefined" || !document.hidden);
+	}
+	subscribe(cb) {
+		this.subs.add(cb);
+		return () => {
+			this.subs.delete(cb);
+		};
+	}
+	emit() {
+		this.subs.forEach((cb) => cb());
+	}
+	buildGraph() {
+		if (!this.supported) return;
+		const ctx = new AudioContext({ latencyHint: "playback" });
+		this.ctx = ctx;
+		this.hasFadedIn = false;
+		this.hasOutput = false;
+		this.bedOpened = false;
+		ctx.onstatechange = () => this.emit();
+		this.whiteBuf = createWhiteNoiseBuffer(ctx, 2);
+		this.pinkBuf = createPinkNoiseBuffer(ctx, 4);
+		this.brownBuf = createBrownNoiseBuffer(ctx, 4);
+		const dryBus = ctx.createGain();
+		dryBus.gain.value = .88;
+		const wetBus = ctx.createGain();
+		wetBus.gain.value = 1;
+		const bedBus = ctx.createGain();
+		bedBus.gain.value = 0;
+		bedBus.gain.setValueAtTime(0, 0);
+		const convolver = ctx.createConvolver();
+		convolver.buffer = createDarkChamberIR(ctx, 1.4);
+		const wetReturn = ctx.createGain();
+		wetReturn.gain.value = .46;
+		const bedToWet = ctx.createGain();
+		bedToWet.gain.value = .14;
+		const comp = ctx.createDynamicsCompressor();
+		comp.threshold.value = -18;
+		comp.knee.value = 18;
+		comp.ratio.value = 3.5;
+		comp.attack.value = .008;
+		comp.release.value = .22;
+		const warmth = ctx.createBiquadFilter();
+		warmth.type = "highshelf";
+		warmth.frequency.value = 6200;
+		warmth.gain.value = -3;
+		const dcBlocker = ctx.createBiquadFilter();
+		dcBlocker.type = "highpass";
+		dcBlocker.frequency.setValueAtTime(22, 0);
+		dcBlocker.Q.setValueAtTime(.707, 0);
+		const masterGain = ctx.createGain();
+		masterGain.gain.value = 0;
+		masterGain.gain.setValueAtTime(0, 0);
+		const teardownGain = ctx.createGain();
+		teardownGain.gain.value = 1;
+		dryBus.connect(comp);
+		wetBus.connect(convolver);
+		convolver.connect(wetReturn);
+		wetReturn.connect(comp);
+		bedBus.connect(comp);
+		bedBus.connect(bedToWet);
+		bedToWet.connect(convolver);
+		comp.connect(warmth);
+		warmth.connect(dcBlocker);
+		dcBlocker.connect(masterGain);
+		masterGain.connect(teardownGain);
+		teardownGain.connect(ctx.destination);
+		this.dryBus = dryBus;
+		this.wetBus = wetBus;
+		this.bedBus = bedBus;
+		this.masterGain = masterGain;
+		this.teardownGain = teardownGain;
+		this.bed = this.startBed(ctx, bedBus);
+	}
+	startBed(ctx, dest) {
+		const now = ctx.currentTime;
+		const stoppables = [];
+		const bedLp = ctx.createBiquadFilter();
+		bedLp.type = "lowpass";
+		bedLp.frequency.setValueAtTime(165, now);
+		bedLp.Q.setValueAtTime(.65, now);
+		const bedGain = ctx.createGain();
+		bedGain.gain.setValueAtTime(.56, now);
+		const subA = ctx.createOscillator();
+		subA.type = "sine";
+		subA.frequency.setValueAtTime(55, now);
+		const subAGain = ctx.createGain();
+		subAGain.gain.setValueAtTime(.072, now);
+		const subB = ctx.createOscillator();
+		subB.type = "sine";
+		subB.frequency.setValueAtTime(55.37, now);
+		const subBGain = ctx.createGain();
+		subBGain.gain.setValueAtTime(.054, now);
+		const bodyA = ctx.createOscillator();
+		bodyA.type = "sine";
+		bodyA.frequency.setValueAtTime(110, now);
+		const bodyAGain = ctx.createGain();
+		bodyAGain.gain.setValueAtTime(.036, now);
+		const bodyB = ctx.createOscillator();
+		bodyB.type = "sine";
+		bodyB.frequency.setValueAtTime(110.23, now);
+		const bodyBGain = ctx.createGain();
+		bodyBGain.gain.setValueAtTime(.028, now);
+		const subFifth = ctx.createOscillator();
+		subFifth.type = "triangle";
+		subFifth.frequency.setValueAtTime(82.41, now);
+		const subFifthGain = ctx.createGain();
+		subFifthGain.gain.setValueAtTime(.022, now);
+		const rumbleSrc = ctx.createBufferSource();
+		rumbleSrc.buffer = this.brownBuf;
+		rumbleSrc.loop = true;
+		const rumbleLp = ctx.createBiquadFilter();
+		rumbleLp.type = "lowpass";
+		rumbleLp.frequency.setValueAtTime(125, now);
+		rumbleLp.Q.setValueAtTime(.7, now);
+		const rumbleGain = ctx.createGain();
+		rumbleGain.gain.setValueAtTime(.085, now);
+		const breathLfo = ctx.createOscillator();
+		breathLfo.type = "sine";
+		breathLfo.frequency.setValueAtTime(.037, now);
+		const breathDepth = ctx.createGain();
+		breathDepth.gain.setValueAtTime(.075, now);
+		breathLfo.connect(breathDepth);
+		breathDepth.connect(bedGain.gain);
+		subA.connect(subAGain);
+		subB.connect(subBGain);
+		bodyA.connect(bodyAGain);
+		bodyB.connect(bodyBGain);
+		subFifth.connect(subFifthGain);
+		subAGain.connect(bedLp);
+		subBGain.connect(bedLp);
+		bodyAGain.connect(bedLp);
+		bodyBGain.connect(bedLp);
+		subFifthGain.connect(bedLp);
+		rumbleSrc.connect(rumbleLp);
+		rumbleLp.connect(rumbleGain);
+		rumbleGain.connect(bedLp);
+		bedLp.connect(bedGain);
+		bedGain.connect(dest);
+		const airGain = ctx.createGain();
+		airGain.gain.setValueAtTime(.028, now);
+		airGain.connect(dest);
+		const airSrcL = ctx.createBufferSource();
+		airSrcL.buffer = this.pinkBuf;
+		airSrcL.loop = true;
+		const airLpL = ctx.createBiquadFilter();
+		airLpL.type = "bandpass";
+		airLpL.frequency.setValueAtTime(340, now);
+		airLpL.Q.setValueAtTime(2.1, now);
+		const airPanL = this.createPanner(ctx, -.74);
+		const airSrcR = ctx.createBufferSource();
+		airSrcR.buffer = this.pinkBuf;
+		airSrcR.loop = true;
+		const airLpR = ctx.createBiquadFilter();
+		airLpR.type = "bandpass";
+		airLpR.frequency.setValueAtTime(490, now);
+		airLpR.Q.setValueAtTime(2.1, now);
+		const airPanR = this.createPanner(ctx, .74);
+		const driftL = ctx.createOscillator();
+		driftL.type = "sine";
+		driftL.frequency.setValueAtTime(.047, now);
+		const driftLDepth = ctx.createGain();
+		driftLDepth.gain.setValueAtTime(65, now);
+		driftL.connect(driftLDepth);
+		driftLDepth.connect(airLpL.frequency);
+		const driftR = ctx.createOscillator();
+		driftR.type = "sine";
+		driftR.frequency.setValueAtTime(.069, now);
+		const driftRDepth = ctx.createGain();
+		driftRDepth.gain.setValueAtTime(85, now);
+		driftR.connect(driftRDepth);
+		driftRDepth.connect(airLpR.frequency);
+		airSrcL.connect(airLpL);
+		airLpL.connect(airPanL);
+		airPanL.connect(airGain);
+		airSrcR.connect(airLpR);
+		airLpR.connect(airPanR);
+		airPanR.connect(airGain);
+		subA.start(now);
+		subB.start(now);
+		bodyA.start(now);
+		bodyB.start(now);
+		subFifth.start(now);
+		rumbleSrc.start(now, .25);
+		breathLfo.start(now);
+		airSrcL.start(now, 0);
+		airSrcR.start(now, 1.85);
+		driftL.start(now);
+		driftR.start(now);
+		stoppables.push(subA, subB, bodyA, bodyB, subFifth, rumbleSrc, breathLfo, airSrcL, airSrcR, driftL, driftR);
+		return {
+			bedLp,
+			bedGain,
+			airGain,
+			airLpL,
+			airLpR,
+			stop: () => {
+				for (const s of stoppables) try {
+					s.stop();
+				} catch {}
+			}
+		};
+	}
+	createPanner(ctx, pan) {
+		if (typeof ctx.createStereoPanner === "function") {
+			const p = ctx.createStereoPanner();
+			p.pan.setValueAtTime(clamp(pan, -1, 1), ctx.currentTime);
+			return p;
+		}
+		return ctx.createGain();
+	}
+	clearTimers() {
+		if (this.fadeTimer) {
+			clearTimeout(this.fadeTimer);
+			this.fadeTimer = null;
+		}
+		if (this.suspendTimer) {
+			clearTimeout(this.suspendTimer);
+			this.suspendTimer = null;
+		}
+	}
+	pinSilent(ctx) {
+		if (!this.masterGain) return;
+		const now = Math.max(0, ctx.currentTime);
+		this.masterGain.gain.cancelScheduledValues(0);
+		this.masterGain.gain.setValueAtTime(0, 0);
+		if (now > 0) this.masterGain.gain.setValueAtTime(0, now);
+		this.masterGain.gain.value = 0;
+	}
+	/**
+	* Fade output in from exact digital zero after `settleMs` so CoreAudio hardware
+	* wake-up, Convolver FFT init, and WebGPU shader compilation never starve or
+	* step-jump the first audible block.
+	*/
+	scheduleFadeIn(ctx, tau, settleMs) {
+		if (this.fadeTimer) {
+			clearTimeout(this.fadeTimer);
+			this.fadeTimer = null;
+		}
+		const startRamp = () => {
+			this.fadeTimer = null;
+			if (this._disposed || !this._enabled || this.ctx !== ctx || !this.masterGain) return;
+			if (ctx.state !== "running") {
+				this.armAutoplayUnlock();
+				return;
+			}
+			const target = this._paused ? .15 : .86;
+			const now = Math.max(0, ctx.currentTime);
+			const startAt = now + .035;
+			const linearSpan = .16;
+			if (this.bedBus && !this.bedOpened) {
+				this.bedOpened = true;
+				this.bedBus.gain.cancelScheduledValues(0);
+				this.bedBus.gain.setValueAtTime(0, now);
+				this.bedBus.gain.setValueAtTime(0, startAt);
+				this.bedBus.gain.linearRampToValueAtTime(1, startAt + .24);
+			}
+			this.masterGain.gain.cancelScheduledValues(0);
+			this.masterGain.gain.setValueAtTime(0, now);
+			this.masterGain.gain.setValueAtTime(0, startAt);
+			this.masterGain.gain.linearRampToValueAtTime(target * .14, startAt + linearSpan);
+			this.masterGain.gain.setTargetAtTime(target, startAt + linearSpan, tau);
+			this.hasFadedIn = true;
+			this.hasOutput = true;
+		};
+		if (settleMs <= 0) startRamp();
+		else this.fadeTimer = setTimeout(startRamp, settleMs);
+	}
+	clearUnlockHook() {
+		if (this.unlockCleanup) {
+			this.unlockCleanup();
+			this.unlockCleanup = null;
+		}
+	}
+	armAutoplayUnlock() {
+		if (this.unlockCleanup || typeof window === "undefined") return;
+		const onGesture = () => {
+			this.clearUnlockHook();
+			if (this._disposed || !this._enabled) return;
+			const ctx = this.ctx;
+			if (ctx && ctx.state === "suspended") {
+				this.pinSilent(ctx);
+				ctx.resume().then(() => {
+					if (this._disposed || !this._enabled || this.ctx !== ctx) return;
+					this.emit();
+					this.scheduleFadeIn(ctx, .24, 40);
+				}).catch(() => {});
+			}
+		};
+		window.addEventListener("pointerdown", onGesture, {
+			capture: true,
+			passive: true
+		});
+		window.addEventListener("keydown", onGesture, { capture: true });
+		this.unlockCleanup = () => {
+			window.removeEventListener("pointerdown", onGesture, { capture: true });
+			window.removeEventListener("keydown", onGesture, { capture: true });
+		};
+	}
+	/**
+	* Attempt to start the spatial soundscape on mount with a pop-free silent
+	* hardware warmup + gentle fade-in, unless the user previously muted it.
+	* If the browser/WebView blocks autoplay until a gesture, stays honestly
+	* muted in UI and unlocks cleanly on the next gesture.
+	*/
+	autoStart() {
+		if (this._disposed || !this.supported || this.savedMuted) return;
+		this.enable({
+			fadeTau: .32,
+			persist: false,
+			settleMs: 220
+		});
+	}
+	enable(opts) {
+		if (this._disposed || !this.supported) return;
+		const createdFresh = !this.ctx || this.ctx.state === "closed";
+		if (createdFresh) this.buildGraph();
+		const ctx = this.ctx;
+		if (!ctx || !this.masterGain) return;
+		this.clearTimers();
+		this._enabled = true;
+		if (opts?.persist !== false) artPref.set(RESONATOR_MUTE_PREF, "0");
+		const tau = opts?.fadeTau ?? .16;
+		const settleMs = opts?.settleMs ?? (createdFresh ? 90 : 35);
+		if (!createdFresh && (this.hasFadedIn || this.hasOutput) && ctx.state === "running") {
+			const now = ctx.currentTime;
+			this.masterGain.gain.setTargetAtTime(this._paused ? .15 : .86, now, tau);
+			this.hasFadedIn = true;
+			this.hasOutput = true;
+			this.emit();
+			return;
+		}
+		this.pinSilent(ctx);
+		const resumed = ctx.resume();
+		this.emit();
+		resumed.then(() => {
+			if (this._disposed || !this._enabled || this.ctx !== ctx) return;
+			if (ctx.state === "suspended") {
+				this.armAutoplayUnlock();
+				this.emit();
+				return;
+			}
+			this.clearUnlockHook();
+			this.emit();
+			this.scheduleFadeIn(ctx, tau, settleMs);
+		}).catch(() => {
+			if (!this._disposed && this._enabled && this.ctx === ctx) {
+				this.armAutoplayUnlock();
+				this.emit();
+			}
+		});
+	}
+	disable() {
+		this._enabled = false;
+		this.clearUnlockHook();
+		this.clearTimers();
+		artPref.set(RESONATOR_MUTE_PREF, "1");
+		const ctx = this.ctx;
+		if (ctx && this.masterGain) {
+			if (this.hasOutput && ctx.state === "running") {
+				const now = ctx.currentTime;
+				this.masterGain.gain.setTargetAtTime(0, now, .022);
+				this.suspendTimer = setTimeout(() => {
+					this.suspendTimer = null;
+					if (!this._enabled && !this._disposed && ctx.state === "running") {
+						this.hasFadedIn = false;
+						this.hasOutput = false;
+						this.pinSilent(ctx);
+						ctx.suspend();
+					}
+				}, 280);
+			} else {
+				this.hasFadedIn = false;
+				this.hasOutput = false;
+				this.pinSilent(ctx);
+				if (ctx.state === "running") ctx.suspend();
+			}
+		}
+		this.emit();
+	}
+	toggle() {
+		if (this.audible) this.disable();
+		else this.enable();
+	}
+	/**
+	* Gently hush the chamber soundscape and halt new foley triggers while the
+	* user pauses Resonator in Field Interpreter mode.
+	*/
+	setPaused(paused) {
+		if (this._paused === paused) return;
+		this._paused = paused;
+		const ctx = this.ctx;
+		if (ctx && this.masterGain && this._enabled && this.hasFadedIn && ctx.state === "running") {
+			const now = ctx.currentTime;
+			this.masterGain.gain.setTargetAtTime(paused ? .15 : .86, now, paused ? .14 : .18);
+		}
+	}
+	/**
+	* Smoothly modulate the continuous room hum and stereo air bed based on
+	* live relay event rate (called ~8 Hz from the HUD flush loop).
+	*/
+	setActivity(ratePerSec) {
+		const norm = clamp(Math.log1p(Math.max(0, ratePerSec)) / Math.log1p(90), 0, 1);
+		this.activityEnergy = this.activityEnergy * .78 + norm * .22;
+		if (!this.ready || !this.ctx || !this.bed) return;
+		if (Math.abs(this.activityEnergy - this.lastAppliedActivity) < .004) return;
+		this.lastAppliedActivity = this.activityEnergy;
+		const now = this.ctx.currentTime;
+		const e = this.activityEnergy;
+		this.bed.bedLp.frequency.setTargetAtTime(165 + e * 145, now, .45);
+		this.bed.bedGain.gain.setTargetAtTime(.56 + e * .28, now, .45);
+		this.bed.airGain.gain.setTargetAtTime(.028 + e * .034, now, .55);
+		this.bed.airLpL.frequency.setTargetAtTime(340 + e * 180, now, .6);
+		this.bed.airLpR.frequency.setTargetAtTime(490 + e * 240, now, .6);
+	}
+	/**
+	* Trigger a tactile, spatially placed foley texture for a live Resonator event,
+	* plus stereo-panning filament air sweeps for any causal bridges it carries.
+	*/
+	triggerSignal(sig) {
+		if (this._paused || !this.ready || !this.ctx || !this.dryBus || !this.wetBus) return;
+		const ctx = this.ctx;
+		const now = ctx.currentTime + .004;
+		if (sig.lane !== "pulse") {
+			const priority = sig.priority === "hero" ? "high" : "low";
+			const dur = this.laneDuration(sig.lane, sig.kind);
+			if (this.eventGate.allow(now, priority, dur)) {
+				const rate = this.eventGate.rate(now);
+				const densityScale = 1 / Math.sqrt(1 + rate * .34);
+				const space = mapFieldToSpace(sig.seedX, sig.seedY);
+				const intensity = clamp(.45 + sig.energy * .85, .35, 1.3) * densityScale;
+				this.playLaneFoley(ctx, now, sig.lane, sig.kind, space, intensity);
+			}
+		}
+		if (sig.bridges && sig.bridges.length > 0) this.triggerBridge(sig.bridges[0]);
+	}
+	laneDuration(lane, kind) {
+		switch (lane) {
+			case "artifact": return .48;
+			case "status": return .32;
+			case "private": return kind === 1059 ? .24 : .18;
+			case "agent": return .16;
+			case "reaction": return .07;
+			case "typing": return .04;
+			default: return .16;
+		}
+	}
+	routeSpatial(ctx, sourceOut, space, wetBoost = 1) {
+		if (!this.dryBus || !this.wetBus) return () => {};
+		const panner = this.createPanner(ctx, space.pan);
+		const dry = ctx.createGain();
+		dry.gain.setValueAtTime(space.dryGain, ctx.currentTime);
+		const wet = ctx.createGain();
+		wet.gain.setValueAtTime(clamp(space.wetSend * wetBoost, .08, .95), ctx.currentTime);
+		sourceOut.connect(panner);
+		panner.connect(dry);
+		panner.connect(wet);
+		dry.connect(this.dryBus);
+		wet.connect(this.wetBus);
+		return () => {
+			try {
+				sourceOut.disconnect();
+			} catch {}
+			try {
+				panner.disconnect();
+			} catch {}
+			try {
+				dry.disconnect();
+			} catch {}
+			try {
+				wet.disconnect();
+			} catch {}
+		};
+	}
+	detachWhenFinished(sources, extraNodes, cleanup) {
+		let remaining = sources.length;
+		if (remaining === 0) {
+			cleanup?.();
+			return;
+		}
+		for (const src of sources) src.onended = () => {
+			src.onended = null;
+			try {
+				src.disconnect();
+			} catch {}
+			remaining -= 1;
+			if (remaining <= 0) {
+				for (const node of extraNodes) try {
+					node.disconnect();
+				} catch {}
+				cleanup?.();
+			}
+		};
+	}
+	randomNoiseOffset(buf, padSec) {
+		if (!buf) return 0;
+		const maxStart = Math.max(0, buf.duration - padSec - .05);
+		return Math.random() * maxStart;
+	}
+	playLaneFoley(ctx, t, lane, kind, space, intensity) {
+		const jitter = () => .88 + Math.random() * .24;
+		switch (lane) {
+			case "message": {
+				const out = ctx.createGain();
+				out.gain.setValueAtTime(1, t);
+				const cleanup = this.routeSpatial(ctx, out, space, 1);
+				const sources = [];
+				const nodes = [];
+				if (this.brownBuf) {
+					const src = ctx.createBufferSource();
+					src.buffer = this.brownBuf;
+					const bp = ctx.createBiquadFilter();
+					bp.type = "bandpass";
+					bp.frequency.setValueAtTime(860 * jitter() * space.airCutoffMul, t);
+					bp.Q.setValueAtTime(1.8, t);
+					const env = ctx.createGain();
+					const peak = .22 * intensity;
+					env.gain.setValueAtTime(1e-4, t);
+					env.gain.linearRampToValueAtTime(peak, t + .004);
+					env.gain.exponentialRampToValueAtTime(1e-4, t + .048);
+					src.connect(bp);
+					bp.connect(env);
+					env.connect(out);
+					src.start(t, this.randomNoiseOffset(this.brownBuf, .08), .065);
+					sources.push(src);
+					nodes.push(bp, env);
+				}
+				const osc = ctx.createOscillator();
+				osc.type = "sine";
+				const baseF = 165 * jitter();
+				osc.frequency.setValueAtTime(baseF, t);
+				osc.frequency.exponentialRampToValueAtTime(baseF * .62, t + .085);
+				const bodyEnv = ctx.createGain();
+				const bodyPeak = .14 * intensity;
+				bodyEnv.gain.setValueAtTime(1e-4, t);
+				bodyEnv.gain.linearRampToValueAtTime(bodyPeak, t + .003);
+				bodyEnv.gain.exponentialRampToValueAtTime(1e-4, t + .115);
+				osc.connect(bodyEnv);
+				bodyEnv.connect(out);
+				osc.start(t);
+				osc.stop(t + .13);
+				sources.push(osc);
+				nodes.push(bodyEnv);
+				this.detachWhenFinished(sources, nodes, cleanup);
+				break;
+			}
+			case "private": {
+				if (kind === 1059) {
+					if (!this.pinkBuf) break;
+					const out = ctx.createGain();
+					out.gain.setValueAtTime(1, t);
+					const intimateSpace = {
+						...space,
+						pan: space.pan * .72,
+						dryGain: Math.min(1, space.dryGain * 1.08),
+						wetSend: space.wetSend * .82
+					};
+					const cleanup = this.routeSpatial(ctx, out, intimateSpace, 1);
+					const src = ctx.createBufferSource();
+					src.buffer = this.pinkBuf;
+					const bp = ctx.createBiquadFilter();
+					bp.type = "bandpass";
+					const f0 = 1850 * jitter() * space.airCutoffMul;
+					bp.frequency.setValueAtTime(f0 * .84, t);
+					bp.frequency.exponentialRampToValueAtTime(f0 * 1.16, t + .085);
+					bp.frequency.exponentialRampToValueAtTime(f0 * .78, t + .22);
+					bp.Q.setValueAtTime(3.2, t);
+					const env = ctx.createGain();
+					env.gain.setValueAtTime(1e-4, t);
+					env.gain.linearRampToValueAtTime(.11 * intensity, t + .042);
+					env.gain.exponentialRampToValueAtTime(1e-4, t + .22);
+					src.connect(bp);
+					bp.connect(env);
+					env.connect(out);
+					src.start(t, this.randomNoiseOffset(this.pinkBuf, .25), .24);
+					this.detachWhenFinished([src], [bp, env], cleanup);
+					break;
+				}
+				const out = ctx.createGain();
+				out.gain.setValueAtTime(1, t);
+				const cleanup = this.routeSpatial(ctx, out, space, 1.38);
+				const sources = [];
+				const nodes = [];
+				const lp = ctx.createBiquadFilter();
+				lp.type = "lowpass";
+				lp.frequency.setValueAtTime(240 * jitter(), t);
+				lp.Q.setValueAtTime(.9, t);
+				lp.connect(out);
+				nodes.push(lp);
+				const osc = ctx.createOscillator();
+				osc.type = "sine";
+				const f0 = 112 * jitter();
+				osc.frequency.setValueAtTime(f0, t);
+				osc.frequency.exponentialRampToValueAtTime(62, t + .075);
+				const env = ctx.createGain();
+				env.gain.setValueAtTime(1e-4, t);
+				env.gain.linearRampToValueAtTime(.18 * intensity, t + .009);
+				env.gain.exponentialRampToValueAtTime(1e-4, t + .15);
+				osc.connect(env);
+				env.connect(lp);
+				osc.start(t);
+				osc.stop(t + .17);
+				sources.push(osc);
+				nodes.push(env);
+				if (this.brownBuf) {
+					const n = ctx.createBufferSource();
+					n.buffer = this.brownBuf;
+					const nEnv = ctx.createGain();
+					nEnv.gain.setValueAtTime(1e-4, t);
+					nEnv.gain.linearRampToValueAtTime(.09 * intensity, t + .012);
+					nEnv.gain.exponentialRampToValueAtTime(1e-4, t + .095);
+					n.connect(nEnv);
+					nEnv.connect(lp);
+					n.start(t, this.randomNoiseOffset(this.brownBuf, .12), .11);
+					sources.push(n);
+					nodes.push(nEnv);
+				}
+				this.detachWhenFinished(sources, nodes, cleanup);
+				break;
+			}
+			case "status": {
+				if (!this.pinkBuf) break;
+				const out = ctx.createGain();
+				out.gain.setValueAtTime(1, t);
+				const cleanup = this.routeSpatial(ctx, out, space, 1.28);
+				const src = ctx.createBufferSource();
+				src.buffer = this.pinkBuf;
+				const bp = ctx.createBiquadFilter();
+				bp.type = "bandpass";
+				const f0 = 620 * jitter() * space.airCutoffMul;
+				bp.frequency.setValueAtTime(f0 * .78, t);
+				bp.frequency.exponentialRampToValueAtTime(f0 * 1.24, t + .14);
+				bp.frequency.exponentialRampToValueAtTime(f0 * .72, t + .32);
+				bp.Q.setValueAtTime(3.8, t);
+				const env = ctx.createGain();
+				env.gain.setValueAtTime(1e-4, t);
+				env.gain.linearRampToValueAtTime(.075 * intensity, t + .08);
+				env.gain.exponentialRampToValueAtTime(1e-4, t + .32);
+				src.connect(bp);
+				bp.connect(env);
+				env.connect(out);
+				src.start(t, this.randomNoiseOffset(this.pinkBuf, .36), .34);
+				this.detachWhenFinished([src], [bp, env], cleanup);
+				break;
+			}
+			case "typing": {
+				if (!this.pinkBuf) break;
+				const out = ctx.createGain();
+				out.gain.setValueAtTime(1, t);
+				const cleanup = this.routeSpatial(ctx, out, space, .75);
+				const src = ctx.createBufferSource();
+				src.buffer = this.pinkBuf;
+				const bp = ctx.createBiquadFilter();
+				bp.type = "bandpass";
+				bp.frequency.setValueAtTime((1400 + Math.random() * 900) * space.airCutoffMul, t);
+				bp.Q.setValueAtTime(2.6, t);
+				const env = ctx.createGain();
+				env.gain.setValueAtTime(1e-4, t);
+				env.gain.linearRampToValueAtTime(.032 * intensity, t + .004);
+				env.gain.exponentialRampToValueAtTime(1e-4, t + .032);
+				src.connect(bp);
+				bp.connect(env);
+				env.connect(out);
+				src.start(t, this.randomNoiseOffset(this.pinkBuf, .05), .04);
+				this.detachWhenFinished([src], [bp, env], cleanup);
+				break;
+			}
+			case "agent": {
+				if (!this.whiteBuf) break;
+				const out = ctx.createGain();
+				out.gain.setValueAtTime(1, t);
+				const cleanup = this.routeSpatial(ctx, out, space, .92);
+				const sources = [];
+				const nodes = [];
+				const grains = Math.random() < .55 ? 2 : 3;
+				let offset = 0;
+				for (let i = 0; i < grains; i++) {
+					const gt = t + offset;
+					const src = ctx.createBufferSource();
+					src.buffer = this.whiteBuf;
+					const bp = ctx.createBiquadFilter();
+					bp.type = "bandpass";
+					bp.frequency.setValueAtTime((2400 + Math.random() * 2100) * space.airCutoffMul, gt);
+					bp.Q.setValueAtTime(4.8, gt);
+					const env = ctx.createGain();
+					const grainPeak = (.095 - i * .016) * intensity;
+					const decay = .006 + Math.random() * .007;
+					env.gain.setValueAtTime(1e-4, gt);
+					env.gain.linearRampToValueAtTime(Math.max(.01, grainPeak), gt + .0012);
+					env.gain.exponentialRampToValueAtTime(1e-4, gt + decay);
+					src.connect(bp);
+					bp.connect(env);
+					env.connect(out);
+					src.start(gt, this.randomNoiseOffset(this.whiteBuf, .03), decay + .01);
+					sources.push(src);
+					nodes.push(bp, env);
+					offset += .019 + Math.random() * .028;
+				}
+				const wire = ctx.createOscillator();
+				wire.type = "triangle";
+				const wf = (1280 + Math.random() * 820) * space.airCutoffMul;
+				wire.frequency.setValueAtTime(wf, t);
+				wire.frequency.exponentialRampToValueAtTime(wf * .85, t + .024);
+				const wEnv = ctx.createGain();
+				wEnv.gain.setValueAtTime(1e-4, t);
+				wEnv.gain.linearRampToValueAtTime(.022 * intensity, t + .0015);
+				wEnv.gain.exponentialRampToValueAtTime(1e-4, t + .028);
+				wire.connect(wEnv);
+				wEnv.connect(out);
+				wire.start(t);
+				wire.stop(t + .035);
+				sources.push(wire);
+				nodes.push(wEnv);
+				this.detachWhenFinished(sources, nodes, cleanup);
+				break;
+			}
+			case "artifact": {
+				const out = ctx.createGain();
+				out.gain.setValueAtTime(1, t);
+				const cleanup = this.routeSpatial(ctx, out, space, 1.3);
+				const sources = [];
+				const nodes = [];
+				const osc = ctx.createOscillator();
+				osc.type = "sine";
+				osc.frequency.setValueAtTime(104 * jitter(), t);
+				osc.frequency.exponentialRampToValueAtTime(66, t + .19);
+				const bEnv = ctx.createGain();
+				bEnv.gain.setValueAtTime(1e-4, t);
+				bEnv.gain.linearRampToValueAtTime(.16 * intensity, t + .014);
+				bEnv.gain.exponentialRampToValueAtTime(1e-4, t + .24);
+				osc.connect(bEnv);
+				bEnv.connect(out);
+				osc.start(t);
+				osc.stop(t + .26);
+				sources.push(osc);
+				nodes.push(bEnv);
+				if (this.pinkBuf) {
+					const src = ctx.createBufferSource();
+					src.buffer = this.pinkBuf;
+					const bp = ctx.createBiquadFilter();
+					bp.type = "bandpass";
+					const fStart = 480 * jitter() * space.airCutoffMul;
+					bp.frequency.setValueAtTime(fStart, t);
+					bp.frequency.exponentialRampToValueAtTime(fStart * 2.1, t + .16);
+					bp.frequency.exponentialRampToValueAtTime(fStart * 1.25, t + .45);
+					bp.Q.setValueAtTime(2.8, t);
+					const env = ctx.createGain();
+					env.gain.setValueAtTime(1e-4, t);
+					env.gain.linearRampToValueAtTime(.11 * intensity, t + .085);
+					env.gain.exponentialRampToValueAtTime(1e-4, t + .46);
+					src.connect(bp);
+					bp.connect(env);
+					env.connect(out);
+					src.start(t, this.randomNoiseOffset(this.pinkBuf, .5), .48);
+					sources.push(src);
+					nodes.push(bp, env);
+				}
+				this.detachWhenFinished(sources, nodes, cleanup);
+				break;
+			}
+			case "reaction": {
+				if (!this.whiteBuf) break;
+				const out = ctx.createGain();
+				out.gain.setValueAtTime(1, t);
+				const cleanup = this.routeSpatial(ctx, out, space, 1.15);
+				const src = ctx.createBufferSource();
+				src.buffer = this.whiteBuf;
+				const bp = ctx.createBiquadFilter();
+				bp.type = "bandpass";
+				bp.frequency.setValueAtTime((3100 + Math.random() * 2100) * space.airCutoffMul, t);
+				bp.Q.setValueAtTime(3.6, t);
+				const env = ctx.createGain();
+				env.gain.setValueAtTime(1e-4, t);
+				env.gain.linearRampToValueAtTime(.075 * intensity, t + .0015);
+				env.gain.exponentialRampToValueAtTime(1e-4, t + .018);
+				src.connect(bp);
+				bp.connect(env);
+				env.connect(out);
+				src.start(t, this.randomNoiseOffset(this.whiteBuf, .04), .025);
+				this.detachWhenFinished([src], [bp, env], cleanup);
+				break;
+			}
+		}
+	}
+	/**
+	* Synthesize a spatial panning filament air-sweep synced to a causal bridge
+	* traveling between two community neighborhoods.
+	*/
+	triggerBridge(br) {
+		if (this._paused || !this.ready || !this.ctx || !this.dryBus || !this.wetBus || !this.pinkBuf) return;
+		const ctx = this.ctx;
+		const now = ctx.currentTime + .01;
+		const dist = Math.hypot(br.toX - br.fromX, br.toY - br.fromY);
+		if (dist < .06) return;
+		const dur = clamp(.42 + dist * .48, .45, .88);
+		if (!this.bridgeGate.allow(now, "high", dur)) return;
+		const pan0 = mapFieldToSpace(br.fromX, br.fromY).pan;
+		const pan1 = mapFieldToSpace(br.toX, br.toY).pan;
+		const src = ctx.createBufferSource();
+		src.buffer = this.pinkBuf;
+		const bp = ctx.createBiquadFilter();
+		bp.type = "bandpass";
+		const [f0, fPeak, fEnd, q] = this.bridgeFilterProfile(br.kind);
+		bp.frequency.setValueAtTime(f0, now);
+		bp.frequency.exponentialRampToValueAtTime(fPeak, now + dur * .45);
+		bp.frequency.exponentialRampToValueAtTime(fEnd, now + dur);
+		bp.Q.setValueAtTime(q, now);
+		const env = ctx.createGain();
+		const peak = .084 * clamp(br.strength, .5, 1.2);
+		env.gain.setValueAtTime(1e-4, now);
+		env.gain.linearRampToValueAtTime(peak, now + Math.min(.11, dur * .25));
+		env.gain.exponentialRampToValueAtTime(1e-4, now + dur);
+		const panNode = this.createPanner(ctx, pan0);
+		if ("pan" in panNode) {
+			const sp = panNode;
+			sp.pan.setValueAtTime(pan0, now);
+			sp.pan.linearRampToValueAtTime(pan1, now + dur);
+		}
+		const dry = ctx.createGain();
+		dry.gain.setValueAtTime(.45, now);
+		const wet = ctx.createGain();
+		wet.gain.setValueAtTime(.72, now);
+		src.connect(bp);
+		bp.connect(env);
+		env.connect(panNode);
+		panNode.connect(dry);
+		panNode.connect(wet);
+		dry.connect(this.dryBus);
+		wet.connect(this.wetBus);
+		src.start(now, this.randomNoiseOffset(this.pinkBuf, dur + .05), dur + .04);
+		this.detachWhenFinished([src], [
+			bp,
+			env,
+			panNode,
+			dry,
+			wet
+		]);
+	}
+	bridgeFilterProfile(kind) {
+		switch (kind) {
+			case "citation": return [
+				520,
+				1180,
+				620,
+				6.2
+			];
+			case "agent-owner": return [
+				680,
+				1620,
+				880,
+				6.8
+			];
+			case "actor": return [
+				240,
+				480,
+				290,
+				4.8
+			];
+			case "mention": return [
+				420,
+				920,
+				520,
+				5.6
+			];
+			default: return [
+				360,
+				780,
+				460,
+				5.4
+			];
+		}
+	}
+	onVisibility = () => {
+		const ctx = this.ctx;
+		if (!ctx || this._disposed) return;
+		if (document.hidden) {
+			this.clearTimers();
+			if (this.hasOutput && this.masterGain && ctx.state === "running") {
+				const now = ctx.currentTime;
+				this.masterGain.gain.setTargetAtTime(0, now, .022);
+				this.suspendTimer = setTimeout(() => {
+					this.suspendTimer = null;
+					if (!this._disposed && document.hidden && ctx.state === "running") {
+						this.hasFadedIn = false;
+						this.hasOutput = false;
+						this.pinSilent(ctx);
+						ctx.suspend();
+					}
+				}, 280);
+			} else {
+				this.hasFadedIn = false;
+				this.hasOutput = false;
+				ctx.suspend();
+			}
+		} else if (this._enabled) {
+			this.clearTimers();
+			this.pinSilent(ctx);
+			ctx.resume().then(() => {
+				if (this._disposed || !this._enabled || this.ctx !== ctx || document.hidden) return;
+				this.scheduleFadeIn(ctx, .22, 60);
+			}).catch(() => {});
+		}
+	};
+	dispose() {
+		this._disposed = true;
+		const hadOutput = this.hasOutput && !!this.ctx && this.ctx.state === "running";
+		this._enabled = false;
+		this.hasFadedIn = false;
+		this.hasOutput = false;
+		this.bedOpened = false;
+		this.clearUnlockHook();
+		if (typeof document !== "undefined") document.removeEventListener("visibilitychange", this.onVisibility);
+		this.clearTimers();
+		const ctx = this.ctx;
+		const bed = this.bed;
+		const teardownGain = this.teardownGain;
+		this.ctx = null;
+		this.bed = null;
+		this.masterGain = null;
+		this.teardownGain = null;
+		this.mediaDest = null;
+		this.dryBus = null;
+		this.wetBus = null;
+		this.bedBus = null;
+		this.whiteBuf = null;
+		this.pinkBuf = null;
+		this.brownBuf = null;
+		this.subs.clear();
+		const finishClose = () => {
+			if (bed) bed.stop();
+			if (ctx && ctx.state !== "closed") ctx.close();
+		};
+		if (hadOutput && ctx && teardownGain) {
+			const now = ctx.currentTime;
+			teardownGain.gain.setTargetAtTime(0, now, .022);
+			teardownGain.gain.setValueAtTime(0, now + .24);
+			setTimeout(() => {
+				if (bed) bed.stop();
+				setTimeout(() => {
+					if (ctx.state !== "closed") ctx.close();
+				}, 60);
+			}, 280);
+		} else finishClose();
+	}
+};
+// src/webgpu-support.ts
+var cachedState = "unknown";
+var inflightProbe = null;
+var listeners = /* @__PURE__ */ new Set();
+function notifyListeners() {
+	listeners.forEach((cb) => {
+		try {
+			cb();
+		} catch {}
+	});
+}
+function getNavigatorGpu() {
+	if (typeof navigator === "undefined") return null;
+	const gpu = navigator.gpu;
+	if (!gpu || typeof gpu.requestAdapter !== "function" || typeof gpu.getPreferredCanvasFormat !== "function") return null;
+	return gpu;
+}
+function getWebGpuSupport() {
+	return cachedState;
+}
+function subscribeWebGpuSupport(cb) {
+	listeners.add(cb);
+	return () => {
+		listeners.delete(cb);
+	};
+}
+/** Minimum WebGPU compute & storage limits required by Resonator's 800x500 compute shaders. */
+var RESONATOR_MIN_GPU_LIMITS = {
+	maxStorageBuffersPerShaderStage: 4,
+	maxComputeWorkgroupSizeX: 128,
+	maxComputeWorkgroupSizeY: 16,
+	maxComputeInvocationsPerWorkgroup: 256,
+	maxStorageBufferBindingSize: 64e5,
+	maxBufferSize: 64e5
+};
+var SOFTWARE_ADAPTER_RE = /swiftshader|llvmpipe|lavapipe|softpipe|basic render|microsoft basic|software|cpu/i;
+/** Returns true when adapter metadata indicates a CPU / software rasterizer. */
+function isSoftwareAdapterInfo(info) {
+	if (!info) return false;
+	const combined = `${info.vendor ?? ""} ${info.architecture ?? ""} ${info.device ?? ""} ${info.description ?? ""}`;
+	return SOFTWARE_ADAPTER_RE.test(combined);
+}
+/** Returns true when a device's exposed limits meet Resonator's compute shader requirements. */
+function meetsComputeLimits(limits) {
+	if (!limits) return true;
+	const check = (actual, required) => actual === void 0 || actual >= required;
+	return check(limits.maxStorageBuffersPerShaderStage, RESONATOR_MIN_GPU_LIMITS.maxStorageBuffersPerShaderStage) && check(limits.maxComputeWorkgroupSizeX, RESONATOR_MIN_GPU_LIMITS.maxComputeWorkgroupSizeX) && check(limits.maxComputeWorkgroupSizeY, RESONATOR_MIN_GPU_LIMITS.maxComputeWorkgroupSizeY) && check(limits.maxComputeInvocationsPerWorkgroup, RESONATOR_MIN_GPU_LIMITS.maxComputeInvocationsPerWorkgroup) && check(limits.maxStorageBufferBindingSize, RESONATOR_MIN_GPU_LIMITS.maxStorageBufferBindingSize) && check(limits.maxBufferSize, RESONATOR_MIN_GPU_LIMITS.maxBufferSize);
+}
+var COMPUTE_PROBE_WGSL = `
+@compute @workgroup_size(16, 16)
+fn cs_probe() {}
+`;
+/**
+* Probe once whether this device can initialize a real hardware WebGPU adapter,
+* compute shader pipeline, required storage/workgroup limits, and canvas context.
+* Resolves false on unsupported browsers, headless/jsdom environments, underpowered GPUs,
+* or software-only fallback adapters so Resonator stays cleanly hidden.
+*/
+async function probeWebGpuSupport() {
+	if (cachedState === "supported") return true;
+	if (cachedState === "unsupported") return false;
+	if (inflightProbe) return inflightProbe;
+	inflightProbe = (async () => {
+		const gpu = getNavigatorGpu();
+		if (!gpu || typeof document === "undefined") {
+			cachedState = "unsupported";
+			notifyListeners();
+			return false;
+		}
+		let device = null;
+		let ctx = null;
+		try {
+			const adapter = await gpu.requestAdapter({ powerPreference: "high-performance" }) ?? await gpu.requestAdapter();
+			if (!adapter || adapter.isFallbackAdapter === true || isSoftwareAdapterInfo(adapter.info)) {
+				cachedState = "unsupported";
+				notifyListeners();
+				return false;
+			}
+			const probeCanvas = document.createElement("canvas");
+			probeCanvas.width = 2;
+			probeCanvas.height = 2;
+			ctx = probeCanvas.getContext("webgpu");
+			if (!ctx) {
+				cachedState = "unsupported";
+				notifyListeners();
+				return false;
+			}
+			device = await adapter.requestDevice();
+			const format = gpu.getPreferredCanvasFormat();
+			if (!device || !format || !meetsComputeLimits(device.limits)) {
+				cachedState = "unsupported";
+				notifyListeners();
+				return false;
+			}
+			ctx.configure({
+				device,
+				format,
+				alphaMode: "opaque"
+			});
+			const mod = device.createShaderModule({
+				code: COMPUTE_PROBE_WGSL,
+				label: "buzz-vizz-probe"
+			});
+			if (typeof mod.getCompilationInfo === "function") {
+				if ((await mod.getCompilationInfo()).messages.some((m) => m.type === "error")) {
+					cachedState = "unsupported";
+					notifyListeners();
+					return false;
+				}
+			}
+			device.createComputePipeline({
+				layout: "auto",
+				compute: {
+					module: mod,
+					entryPoint: "cs_probe"
+				}
+			});
+			const info = adapter.info;
+			const vendor = info?.vendor?.trim() || "";
+			const arch = info?.architecture?.trim() || "";
+			const desc = info?.description?.trim() || "";
+			if (vendor.toLowerCase().includes("apple") || arch.toLowerCase().includes("apple"));
+			else if (desc) `${desc}`;
+			else if (vendor) `${vendor}`;
+			cachedState = "supported";
+			notifyListeners();
+			return true;
+		} catch {
+			cachedState = "unsupported";
+			notifyListeners();
+			return false;
+		} finally {
+			try {
+				ctx?.unconfigure?.();
+			} catch {}
+			try {
+				device?.destroy();
+			} catch {}
+			inflightProbe = null;
+		}
+	})();
+	return inflightProbe;
+}
+/** React hook that lazily probes WebGPU hardware support and re-renders once resolved. */
+function useWebGpuSupport() {
+	const [state, setState] = React.useState(() => getWebGpuSupport());
+	React.useEffect(() => {
+		setState(getWebGpuSupport());
+		const unsub = subscribeWebGpuSupport(() => setState(getWebGpuSupport()));
+		if (getWebGpuSupport() === "unknown") probeWebGpuSupport();
+		return unsub;
+	}, []);
+	return state;
+}
+// src/art-resonator-field-webgpu.ts
+var GPU_TEX_RENDER_ATTACHMENT = 16;
+var MW = 640;
+var MH = 360;
+var ASPECT = MW / MH;
+var MAX_CANVAS_W = 1024;
+var AGENT_COUNT = 66e3;
+var ATTRACTOR_SLOTS = 14;
+var PULSE_SLOTS = 8;
+var BRIDGE_SLOTS = 8;
+var HOTSPOT_SLOTS = 18;
+var HOTSPOT_TTL_MS = 28e3;
+var WARMUP_STEPS = 105;
+var MIN_FRAME_INTERVAL_MS = 9.5;
+var MAX_IN_FLIGHT_FRAMES = 3;
+var IN_FLIGHT_RECOVERY_MS = 80;
+var LANE_HEX = {
+	message: "#f0f4ff",
+	artifact: "#5cc2ff",
+	reaction: "#ff9a44",
+	status: "#ffd678",
+	private: "#b47cff",
+	agent: "#f5be4f",
+	typing: "#5cd8ff",
+	pulse: "#78aaff"
+};
+var LANE_HEX_LIGHT = {
+	message: "#1b3358",
+	artifact: "#0b74b8",
+	reaction: "#cc5a14",
+	status: "#a6750c",
+	private: "#6c3bc0",
+	agent: "#b57206",
+	typing: "#0c7ea8",
+	pulse: "#2a5699"
+};
+var FULLSCREEN_VS = `
+struct VSOut {
+  @builtin(position) pos: vec4<f32>,
+  @location(0) uv: vec2<f32>,
+};
+@vertex fn vs_main(@builtin(vertex_index) vid: u32) -> VSOut {
+  var p = array<vec2<f32>, 3>(
+    vec2(-1.0, -1.0),
+    vec2( 3.0, -1.0),
+    vec2(-1.0,  3.0)
+  );
+  var o: VSOut;
+  o.pos = vec4(p[vid], 0.0, 1.0);
+  o.uv = vec2(p[vid].x * 0.5 + 0.5, 0.5 - p[vid].y * 0.5);
+  return o;
+}
+`;
+var FIELD_AGENT_WGSL = `
+struct Agent {
+  x: f32,
+  y: f32,
+  ang: f32,
+  kind: f32,
+};
+
+struct FParams {
+  w: f32,
+  h: f32,
+  time: f32,
+  count: f32,
+  dtScale: f32,
+  heroEnergy: f32,
+  bridgePull: f32,
+  lightMix: f32,
+  activeAttractors: u32,
+  activePulses: u32,
+  activeDiffPulses: u32,
+  activeAgentBridges: u32,
+  activeVisualBridges: u32,
+  activeDiffBridges: u32,
+  evap: f32,
+  _pad0: f32,
+};
+
+struct Attractor {
+  x: f32,
+  y: f32,
+  str: f32,
+  kind: f32,
+};
+
+struct AgentBridge {
+  bound: vec4<f32>,
+  samples: array<vec4<f32>, 5>,
+};
+
+@group(0) @binding(0) var<storage, read_write> agents: array<Agent>;
+@group(0) @binding(1) var<storage, read_write> trail: array<vec4<f32>>;
+@group(0) @binding(2) var<uniform> u: FParams;
+@group(0) @binding(3) var<storage, read> attractors: array<Attractor>;
+@group(0) @binding(4) var<storage, read> bridges: array<AgentBridge>;
+
+const COS_S: f32 = 0.88699492; // cos(0.48)
+const SIN_S: f32 = 0.46177918; // sin(0.48)
+
+fn wrapAngle(d: f32) -> f32 {
+  return d - 6.2831853 * round(d * 0.15915494);
+}
+
+fn hash(n: u32) -> f32 {
+  var x = n;
+  x = (x ^ 61u) ^ (x >> 16u);
+  x = x + (x << 3u);
+  x = x ^ (x >> 4u);
+  x = x * 0x27d4eb2du;
+  x = x ^ (x >> 15u);
+  return f32(x) / 4294967295.0;
+}
+
+// Goldilocks peak-preferred sensor: peaks cleanly at raw ~ 2.36 so slender
+// luminous filaments stay razor-crisp while over-packed trunks softly deflect
+// surplus agents into open dark chambers.
+fn sampleTrail(px: f32, py: f32, iw: i32, ih: i32) -> f32 {
+  let ix = clamp(i32(px), 0, iw - 1);
+  let iy = clamp(i32(py), 0, ih - 1);
+  let t = trail[u32(iy * iw + ix)];
+  let raw = t.r + t.g + t.b;
+  return raw / (1.0 + 0.19 * raw * raw);
+}
+
+@compute @workgroup_size(128)
+fn cs_main(@builtin(global_invocation_id) gid: vec3<u32>) {
+  let idx = gid.x;
+  if (idx >= u32(u.count)) { return; }
+  let iw = i32(u.w);
+  let ih = i32(u.h);
+  let invW = 1.0 / u.w;
+  let invH = 1.0 / u.h;
+  var a = agents[idx];
+
+  let sDist = 8.0;
+  let cA = cos(a.ang);
+  let sA = sin(a.ang);
+  let vF = sampleTrail(a.x + cA * sDist, a.y + sA * sDist, iw, ih);
+  let vL = sampleTrail(
+    a.x + (cA * COS_S + sA * SIN_S) * sDist,
+    a.y + (sA * COS_S - cA * SIN_S) * sDist,
+    iw,
+    ih,
+  );
+  let vR = sampleTrail(
+    a.x + (cA * COS_S - sA * SIN_S) * sDist,
+    a.y + (sA * COS_S + cA * SIN_S) * sDist,
+    iw,
+    ih,
+  );
+
+  let tickSeed = idx * 1973u + u32(u.time * 1000.0);
+  let rnd = hash(tickSeed);
+  let turn = 0.34 * u.dtScale;
+  if (vF > vL && vF > vR) {
+    a.ang += (rnd - 0.5) * 0.055 * u.dtScale;
+  } else if (vL > vR) {
+    a.ang -= turn * (0.7 + 0.45 * rnd);
+  } else if (vR > vL) {
+    a.ang += turn * (0.7 + 0.45 * rnd);
+  } else {
+    a.ang += (rnd - 0.5) * 0.52 * u.dtScale;
+  }
+
+  // Gentle interior explorer renewal keeps open dark chambers sprouting fresh slender threads
+  if (rnd < 0.0018 * u.dtScale) {
+    let rx = hash(tickSeed ^ 0x9e3779b9u);
+    let ry = hash(tickSeed ^ 0x7f4a7c15u);
+    let ra = hash(tickSeed ^ 0x517cc1b7u);
+    let angR = rx * 6.2831853;
+    let radR = sqrt(ry) * 0.88;
+    a.x = u.w * (0.5 + cos(angR) * radR * 0.47);
+    a.y = u.h * (0.5 + sin(angR) * radR * 0.45);
+    a.ang = ra * 6.2831853;
+  }
+
+  // Soft tangential orbital current around active live event hubs (branch-free vector steering, zero atan2)
+  let uv = vec2(a.x * invW, a.y * invH);
+  let aspect = u.w * invH;
+  for (var k: u32 = 0u; k < u.activeAttractors; k = k + 1u) {
+    let at = attractors[k];
+    let d = vec2(at.x - uv.x, at.y - uv.y);
+    let r2 = dot(d, d);
+    let dist2 = r2 + 0.045;
+    if (dist2 < 0.14) {
+      // Rotate d by +1.38 rad (cos=0.18964, sin=0.98185) and steer via cross product with heading (cA, sA)
+      let invLen = inverseSqrt(max(1e-6, r2));
+      let tx = (d.x * 0.18964 - d.y * 0.98185) * invLen;
+      let ty = (d.x * 0.98185 + d.y * 0.18964) * invLen;
+      let sinDiff = cA * ty - sA * tx;
+      a.ang += sinDiff * min(0.11, (at.str * 0.0075 / dist2)) * u.dtScale;
+    }
+  }
+
+  // Purely tangential laminar alignment along precomputed curved relational corridors.
+  // Contiguous quarter-block gate keeps 75% of 32-thread Metal SIMDgroups from entering the bridge loop at all.
+  if (idx < (u32(u.count) >> 2u) && u.activeAgentBridges > 0u && u.bridgePull > 0.001) {
+    for (var bIdx: u32 = 0u; bIdx < u.activeAgentBridges; bIdx = bIdx + 1u) {
+      let br = bridges[bIdx];
+      let roughD = vec2((uv.x - br.bound.x) * aspect, uv.y - br.bound.y);
+      if (dot(roughD, roughD) > br.bound.z) { continue; }
+
+      var bestD2 = 999.0;
+      var bestAng = 0.0;
+      for (var s: u32 = 0u; s < 5u; s = s + 1u) {
+        let sp = br.samples[s];
+        let dv = vec2((uv.x - sp.x) * aspect, uv.y - sp.y);
+        let d2 = dot(dv, dv);
+        if (d2 < bestD2) {
+          bestD2 = d2;
+          bestAng = sp.z;
+        }
+      }
+      if (bestD2 < 0.0065) {
+        var diff = wrapAngle(bestAng - a.ang);
+        if (abs(diff) > 1.570796) {
+          diff = wrapAngle(bestAng + 3.1415926 - a.ang) * 0.55;
+        }
+        let w = exp(-bestD2 * 500.0) * br.bound.w * u.bridgePull;
+        a.ang += diff * min(0.075, w) * u.dtScale;
+      }
+    }
+  }
+
+  let speed = 1.15 * u.dtScale;
+  a.x += cos(a.ang) * speed;
+  a.y += sin(a.ang) * speed;
+
+  // Smooth super-elliptical organic containment (x^4 + y^4, zero pow() transcendentals)
+  let nx = (a.x * invW - 0.5) * 1.92;
+  let ny = (a.y * invH - 0.5) * 1.96;
+  let nx2 = nx * nx;
+  let ny2 = ny * ny;
+  let edgeMetric = nx2 * nx2 + ny2 * ny2;
+  if (edgeMetric > 0.68) {
+    let strength = min(0.55, (edgeMetric - 0.68) * 0.46) * u.dtScale;
+    let inAng = atan2(-ny, -nx) + (rnd - 0.5) * 0.42;
+    let diff = wrapAngle(inAng - a.ang);
+    a.ang += diff * strength;
+  }
+  if (a.x < 10.0 || a.x >= u.w - 10.0 || a.y < 10.0 || a.y >= u.h - 10.0) {
+    let toIn = atan2(u.h * 0.5 - a.y, u.w * 0.5 - a.x);
+    a.ang = toIn + (rnd - 0.5) * 1.0;
+    a.x = clamp(a.x, 12.0, u.w - 12.0);
+    a.y = clamp(a.y, 12.0, u.h - 12.0);
+  }
+  agents[idx] = a;
+
+  let ix = clamp(i32(a.x), 0, iw - 1);
+  let iy = clamp(i32(a.y), 0, ih - 1);
+  let cell = u32(iy * iw + ix);
+  let depScale = u.dtScale;
+  var dep = vec4(0.062, 0.105, 0.148, 0.0) * depScale; // crisp pearl-silver
+  if (a.kind > 0.5 && a.kind < 1.5) {
+    dep = vec4(0.158, 0.105, 0.032, 0.0) * depScale;   // subtle champagne warmth
+  } else if (a.kind >= 1.5) {
+    dep = vec4(0.104, 0.056, 0.158, 0.0) * depScale;   // subtle moonlit violet
+  }
+  trail[cell] = min(vec4(3.4), trail[cell] + dep);
+}
+`;
+var FIELD_DIFFUSE_WGSL = `
+struct FParams {
+  w: f32,
+  h: f32,
+  time: f32,
+  count: f32,
+  dtScale: f32,
+  heroEnergy: f32,
+  bridgePull: f32,
+  lightMix: f32,
+  activeAttractors: u32,
+  activePulses: u32,
+  activeDiffPulses: u32,
+  activeAgentBridges: u32,
+  activeVisualBridges: u32,
+  activeDiffBridges: u32,
+  evap: f32,
+  _pad0: f32,
+};
+
+struct HeroPulse {
+  posRad: vec4<f32>, // x, y (uv), radius (uv), ageFrac (0..1)
+  colAmp: vec4<f32>, // r, g, b, amplitude
+};
+
+struct VisualBridge {
+  colAmp: vec4<f32>,
+  bound: vec4<f32>,
+  pts: array<vec4<f32>, 4>,
+};
+
+@group(0) @binding(0) var<storage, read> trailIn: array<vec4<f32>>;
+@group(0) @binding(1) var<storage, read_write> trailOut: array<vec4<f32>>;
+@group(0) @binding(2) var<uniform> u: FParams;
+@group(0) @binding(3) var<storage, read> pulses: array<HeroPulse>;
+@group(0) @binding(4) var<storage, read> bridges: array<VisualBridge>;
+@group(0) @binding(5) var trailTex: texture_storage_2d<rgba16float, write>;
+
+// 18x18 shared halo tile for 16x16 workgroup (5,184 B SRAM) — cuts global storage reads 7.1x
+var<workgroup> tile: array<vec4<f32>, 324>;
+
+@compute @workgroup_size(16, 16)
+fn cs_main(
+  @builtin(global_invocation_id) gid: vec3<u32>,
+  @builtin(local_invocation_id) lid2: vec3<u32>,
+  @builtin(workgroup_id) wgid: vec3<u32>,
+) {
+  let iw = i32(u.w);
+  let ih = i32(u.h);
+  let baseX = i32(wgid.x) * 16 - 1;
+  let baseY = i32(wgid.y) * 16 - 1;
+  let lid = lid2.y * 16u + lid2.x;
+
+  let tx0 = i32(lid % 18u);
+  let ty0 = i32(lid / 18u);
+  let gx0 = clamp(baseX + tx0, 0, iw - 1);
+  let gy0 = clamp(baseY + ty0, 0, ih - 1);
+  tile[lid] = trailIn[u32(gy0 * iw + gx0)];
+
+  if (lid < 68u) {
+    let idx1 = lid + 256u;
+    let tx1 = i32(idx1 % 18u);
+    let ty1 = i32(idx1 / 18u);
+    let gx1 = clamp(baseX + tx1, 0, iw - 1);
+    let gy1 = clamp(baseY + ty1, 0, ih - 1);
+    tile[idx1] = trailIn[u32(gy1 * iw + gx1)];
+  }
+
+  workgroupBarrier();
+
+  let x = i32(gid.x);
+  let y = i32(gid.y);
+  if (x >= iw || y >= ih) { return; }
+
+  let lx = i32(lid2.x) + 1;
+  let ly = i32(lid2.y) + 1;
+  let row0 = u32((ly - 1) * 18 + lx);
+  let row1 = u32(ly * 18 + lx);
+  let row2 = u32((ly + 1) * 18 + lx);
+  let sum =
+    (tile[row0 - 1u] + tile[row0] + tile[row0 + 1u] +
+     tile[row1 - 1u] + tile[row1 + 1u] +
+     tile[row2 - 1u] + tile[row2] + tile[row2 + 1u]) * 0.5
+    + tile[row1] * 4.0;
+  var val = (sum * 0.125) * u.evap;
+
+  if (u.activeDiffPulses > 0u || (u.activeDiffBridges > 0u && u.bridgePull > 0.001)) {
+    let uv = vec2((f32(x) + 0.5) / u.w, (f32(y) + 0.5) / u.h);
+    let aspect = u.w / u.h;
+
+    // Whisper-thin scent seed at fresh event birth so nearby filaments organically bridge
+    for (var k: u32 = 0u; k < u.activeDiffPulses; k = k + 1u) {
+      let p = pulses[k];
+      let d = vec2((uv.x - p.posRad.x) * aspect, uv.y - p.posRad.y);
+      let dist2 = dot(d, d);
+      if (dist2 < 0.00024) {
+        let seed = exp(-dist2 / 0.000042) * (1.0 - p.posRad.w * 4.5) * p.colAmp.w * 0.055 * u.dtScale;
+        val = min(vec4(3.4), val + vec4(p.colAmp.rgb * seed, 0.0));
+      }
+    }
+
+    // Traveling Goldilocks-capped chemotaxis pheromone head (precomputed on CPU)
+    if (u.bridgePull > 0.001) {
+      for (var bIdx: u32 = 0u; bIdx < u.activeDiffBridges; bIdx = bIdx + 1u) {
+        let br = bridges[bIdx];
+        let head = br.pts[0].xy;
+        let dh = vec2((uv.x - head.x) * aspect, uv.y - head.y);
+        let d2 = dot(dh, dh);
+        if (d2 < 0.00038) {
+          let curRaw = val.r + val.g + val.b;
+          let headroom = clamp(1.0 - curRaw / 2.2, 0.0, 1.0);
+          let seed = exp(-d2 / 0.000072) * br.colAmp.w * 0.075 * headroom * u.dtScale;
+          val = min(vec4(3.4), val + vec4(br.colAmp.rgb * seed, 0.0));
+        }
+      }
+    }
+  }
+
+  trailOut[u32(y * iw + x)] = val;
+  textureStore(trailTex, vec2<i32>(x, y), val);
+}
+`;
+var FIELD_RENDER_WGSL = FULLSCREEN_VS + `
+struct FParams {
+  w: f32,
+  h: f32,
+  time: f32,
+  count: f32,
+  dtScale: f32,
+  heroEnergy: f32,
+  bridgePull: f32,
+  lightMix: f32,
+  activeAttractors: u32,
+  activePulses: u32,
+  activeDiffPulses: u32,
+  activeAgentBridges: u32,
+  activeVisualBridges: u32,
+  activeDiffBridges: u32,
+  evap: f32,
+  _pad0: f32,
+};
+
+struct HeroPulse {
+  posRad: vec4<f32>, // x, y (uv), radius (uv), ageFrac (0..1)
+  colAmp: vec4<f32>, // r, g, b, amplitude
+};
+
+struct VisualBridge {
+  colAmp: vec4<f32>,
+  bound: vec4<f32>,
+  pts: array<vec4<f32>, 4>,
+};
+
+@group(0) @binding(0) var trailTex: texture_2d<f32>;
+@group(0) @binding(1) var trailSamp: sampler;
+@group(0) @binding(2) var<uniform> u: FParams;
+@group(0) @binding(3) var<storage, read> pulses: array<HeroPulse>;
+@group(0) @binding(4) var<storage, read> bridges: array<VisualBridge>;
+
+fn aces(x: vec3<f32>) -> vec3<f32> {
+  return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), vec3(0.0), vec3(1.0));
+}
+
+// Map dark-mode luminous HDR colors into rich mineral ink pigments on archival paper
+fn toMineralInk(c: vec3<f32>) -> vec3<f32> {
+  let mx = max(c.r, max(c.g, c.b));
+  let mn = min(c.r, min(c.g, c.b));
+  let sat = (mx - mn) / max(mx, 0.001);
+  let norm = c / max(mx, 0.001);
+  // Chromatic signals become deep watercolor pigments (norm*norm avoids 3x per-pixel pow transcendentals)
+  let chromatic = clamp(norm * norm * 0.68, vec3(0.04), vec3(0.76));
+  let prussian = vec3(0.11, 0.27, 0.52);
+  return mix(prussian, chromatic, smoothstep(0.08, 0.34, sat));
+}
+
+@fragment fn fs_main(inp: VSOut) -> @location(0) vec4<f32> {
+  // Hardware bilinear filter from rgba16float texture (8x less bandwidth than 4x vec4<f32> storage loads)
+  let raw = textureSample(trailTex, trailSamp, inp.uv).rgb;
+  let energy = raw.r + raw.g + raw.b;
+
+  // Fast void early-out in BOTH dark & light modes skips filmic HDR/pulse/bridge math on ~65% empty pixels
+  if (energy <= 0.0004) {
+    if (u.lightMix <= 0.001) {
+      return vec4(0.00043, 0.00064, 0.00107, 1.0);
+    }
+    if (u.lightMix >= 0.999) {
+      let paperVig0 = 1.0 - 0.032 * smoothstep(0.55, 1.40, length((inp.uv - 0.5) * 2.0));
+      return vec4(vec3(0.964, 0.960, 0.950) * paperVig0, 1.0);
+    }
+  }
+
+  let naturalHue = raw / max(energy, 0.001);
+  // Signature luminous pearl-silver-white threads with a hint of natural warmth
+  let hue = mix(vec3(0.955, 0.97, 1.0), naturalHue * 1.05, 0.20);
+
+  // Filmic HDR filament curve: smoky delicate silver halo around razor-bright ivory cores
+  let mappedE = 1.0 - exp(-energy * 0.44);
+  let mappedE2 = mappedE * mappedE;
+  let aura = mappedE2;
+  let core = mappedE2 * mappedE2 * mappedE;
+
+  // Vein-masked spectral waves: ONLY illuminate existing threads so background space stays pure
+  let aspect = u.w / u.h;
+  var pulseGlow = vec3(0.0);
+  var lightTintSum = vec3(0.0);
+  var lightTintWt = 0.0;
+  if (mappedE > 0.03) {
+    for (var k: u32 = 0u; k < u.activePulses; k = k + 1u) {
+      let p = pulses[k];
+      let d = vec2((inp.uv.x - p.posRad.x) * aspect, inp.uv.y - p.posRad.y);
+      let dist2 = dot(d, d);
+      let maxR = max(p.posRad.z + 0.13, 0.18);
+      if (dist2 > maxR * maxR) { continue; }
+
+      let dist = sqrt(dist2);
+      let ringDelta = (dist - p.posRad.z) * 17.241379; // / 0.058
+      let band = exp(-ringDelta * ringDelta);
+      let hub = select(0.0, exp(-dist2 * 147.05882) * (1.0 - p.posRad.w * 0.72), dist2 < 0.032);
+      let wave = max(band, hub * 0.80);
+      if (wave > 0.01) {
+        let amp = p.colAmp.w;
+        let pCol = mix(vec3(1.0, 0.99, 0.96), p.colAmp.rgb * 1.4, 0.68);
+        pulseGlow += pCol * wave * amp * (aura * 1.55 + core * 1.95);
+        if (u.lightMix > 0.001) {
+          let lw = wave * amp * 1.15;
+          lightTintSum += toMineralInk(p.colAmp.rgb) * lw;
+          lightTintWt += lw;
+        }
+      }
+    }
+
+    // Vein-masked traveling signal packet racing along curved causal bridges (precomputed on CPU)
+    if (u.activeVisualBridges > 0u && u.bridgePull > 0.001) {
+      for (var bIdx: u32 = 0u; bIdx < u.activeVisualBridges; bIdx = bIdx + 1u) {
+        let br = bridges[bIdx];
+        if (br.bound.w <= 0.0) { continue; }
+        let db = vec2((inp.uv.x - br.bound.x) * aspect, inp.uv.y - br.bound.y);
+        if (dot(db, db) > br.bound.z) { continue; }
+
+        var bWave = 0.0;
+        for (var s: u32 = 0u; s < 4u; s = s + 1u) {
+          let pt = br.pts[s];
+          if (pt.z <= 0.0) { continue; }
+          let dv = vec2((inp.uv.x - pt.x) * aspect, inp.uv.y - pt.y);
+          let arg = dot(dv, dv) * pt.w;
+          if (arg < 4.61) {
+            bWave = max(bWave, exp(-arg) * pt.z);
+          }
+        }
+        if (bWave > 0.01) {
+          let bCol = mix(vec3(1.0, 0.99, 0.96), br.colAmp.rgb * 1.38, 0.72);
+          pulseGlow += bCol * bWave * br.colAmp.w * (aura * 1.45 + core * 2.15);
+          if (u.lightMix > 0.001) {
+            let lw = bWave * br.colAmp.w * 1.35;
+            lightTintSum += toMineralInk(br.colAmp.rgb) * lw;
+            lightTintWt += lw;
+          }
+        }
+      }
+    }
+  }
+
+  let uvDist = length((inp.uv - 0.5) * 2.0);
+  var darkOut = vec3(0.0);
+  if (u.lightMix < 0.999) {
+    let bg = vec3(0.002, 0.003, 0.005);
+    let darkRaw = bg
+      + hue * aura * 1.52
+      + vec3(1.0, 0.985, 0.95) * core * 1.05
+      + pulseGlow;
+    let vig = 1.0 - 0.26 * smoothstep(0.60, 1.40, uvDist);
+    darkOut = aces(darkRaw * vig);
+    if (u.lightMix <= 0.001) {
+      return vec4(darkOut, 1.0);
+    }
+  }
+
+  // Archival sumi-ink & mineral pigment on warm gallery alabaster paper
+  let paperBg = vec3(0.964, 0.960, 0.950);
+  let paperVig = 1.0 - 0.032 * smoothstep(0.55, 1.40, uvDist);
+  let ground = paperBg * paperVig;
+
+  let inkWash = mappedE2;
+  let inkSpine = mappedE2 * mappedE2;
+  let warmBias = clamp(naturalHue.r - naturalHue.b, 0.0, 1.0);
+  let baseInk = mix(vec3(0.085, 0.102, 0.138), vec3(0.18, 0.13, 0.085), warmBias * 0.40);
+
+  let pigment = lightTintSum / max(lightTintWt, 0.001);
+  let dyeMix = clamp(lightTintWt * 0.82, 0.0, 0.90);
+  let veinInk = mix(baseInk, pigment, dyeMix);
+  let inkAlpha = clamp(
+    inkWash * 0.72 + inkSpine * 0.52 + min(0.26, lightTintWt * 0.24) * mappedE,
+    0.0,
+    0.94
+  );
+  let lightOut = mix(ground, veinInk, inkAlpha);
+
+  if (u.lightMix >= 0.999) {
+    return vec4(lightOut, 1.0);
+  }
+  return vec4(mix(darkOut, lightOut, u.lightMix), 1.0);
+}
+`;
+var AGENT_BRIDGE_TS = [
+	.08,
+	.29,
+	.5,
+	.71,
+	.92
+];
+var VISUAL_DOT_WEIGHTS = [
+	1,
+	.72,
+	.44,
+	.16
+];
+var VISUAL_DOT_INV_SPREADS = [
+	1 / 58e-5,
+	1 / .00105,
+	1 / .00152,
+	1 / .00199
+];
+var VISUAL_DOT_RADII = [
+	Math.sqrt(.0026738),
+	Math.sqrt(.0048405),
+	Math.sqrt(4.61 * .00152),
+	Math.sqrt(.0091739)
+];
+var ResonatorFieldEngine = class ResonatorFieldEngine {
+	canvas;
+	device;
+	ctx;
+	format;
+	pAgent;
+	pDiff;
+	pRen;
+	agentBuf;
+	tBufA;
+	tBufB;
+	trailTex;
+	trailSamp;
+	uniBuf;
+	attBuf;
+	pulseBuf;
+	agentBridgeBuf;
+	visualBridgeBuf;
+	bgA_A;
+	bgD_A2B;
+	bgA_B;
+	bgD_B2A;
+	bgRen;
+	attractors = [];
+	pulses = [];
+	bridges = [];
+	hotspots = [];
+	attUpload = /* @__PURE__ */ new Float32Array(56);
+	pulseUpload = /* @__PURE__ */ new Float32Array(64);
+	agentBridgeUpload = /* @__PURE__ */ new Float32Array(192);
+	visualBridgeUpload = /* @__PURE__ */ new Float32Array(192);
+	uniRaw = /* @__PURE__ */ new ArrayBuffer(64);
+	uniF32 = new Float32Array(this.uniRaw);
+	uniU32 = new Uint32Array(this.uniRaw);
+	activeAttractors = 0;
+	activePulses = 0;
+	activeDiffPulses = 0;
+	activeAgentBridges = 0;
+	activeVisualBridges = 0;
+	activeDiffBridges = 0;
+	nextHeroAttractor = 0;
+	nextPulse = 0;
+	nextBridge = 0;
+	hasActiveBridges = false;
+	lightMix = 0;
+	lightTarget = 0;
+	lastPresenceMs = 0;
+	lastTypingMs = 0;
+	heroEnergy = 0;
+	stepParity = 0;
+	width = MW;
+	height = MH;
+	simTime = 0;
+	lastNow = 0;
+	lastSubmittedNow = 0;
+	lastFrameMs = 0;
+	inFlightFrames = 0;
+	copySrcEnabled = false;
+	needsRepaint = true;
+	paused = false;
+	destroyed = false;
+	onLost;
+	onFrame = null;
+	constructor(canvas, device, ctx, format, onLost) {
+		this.canvas = canvas;
+		this.device = device;
+		this.ctx = ctx;
+		this.format = format;
+		this.onLost = onLost;
+		const agentMod = device.createShaderModule({ code: FIELD_AGENT_WGSL });
+		const diffMod = device.createShaderModule({ code: FIELD_DIFFUSE_WGSL });
+		const renMod = device.createShaderModule({ code: FIELD_RENDER_WGSL });
+		this.pAgent = device.createComputePipeline({
+			layout: "auto",
+			compute: {
+				module: agentMod,
+				entryPoint: "cs_main"
+			}
+		});
+		this.pDiff = device.createComputePipeline({
+			layout: "auto",
+			compute: {
+				module: diffMod,
+				entryPoint: "cs_main"
+			}
+		});
+		this.pRen = device.createRenderPipeline({
+			layout: "auto",
+			vertex: {
+				module: renMod,
+				entryPoint: "vs_main"
+			},
+			fragment: {
+				module: renMod,
+				entryPoint: "fs_main",
+				targets: [{ format }]
+			},
+			primitive: { topology: "triangle-list" }
+		});
+		this.agentBuf = device.createBuffer({
+			size: AGENT_COUNT * 4 * 4,
+			usage: 136
+		});
+		const trailBytes = MW * MH * 16;
+		this.tBufA = device.createBuffer({
+			size: trailBytes,
+			usage: 136
+		});
+		this.tBufB = device.createBuffer({
+			size: trailBytes,
+			usage: 136
+		});
+		this.trailTex = device.createTexture({
+			size: {
+				width: MW,
+				height: MH
+			},
+			format: "rgba16float",
+			usage: 12
+		});
+		const trailTexView = this.trailTex.createView();
+		this.trailSamp = device.createSampler({
+			magFilter: "linear",
+			minFilter: "linear",
+			addressModeU: "clamp-to-edge",
+			addressModeV: "clamp-to-edge"
+		});
+		this.uniBuf = device.createBuffer({
+			size: 64,
+			usage: 72
+		});
+		this.attBuf = device.createBuffer({
+			size: 224,
+			usage: 136
+		});
+		this.pulseBuf = device.createBuffer({
+			size: 256,
+			usage: 136
+		});
+		this.agentBridgeBuf = device.createBuffer({
+			size: 768,
+			usage: 136
+		});
+		this.visualBridgeBuf = device.createBuffer({
+			size: 768,
+			usage: 136
+		});
+		this.bgA_A = device.createBindGroup({
+			layout: this.pAgent.getBindGroupLayout(0),
+			entries: [
+				{
+					binding: 0,
+					resource: { buffer: this.agentBuf }
+				},
+				{
+					binding: 1,
+					resource: { buffer: this.tBufA }
+				},
+				{
+					binding: 2,
+					resource: { buffer: this.uniBuf }
+				},
+				{
+					binding: 3,
+					resource: { buffer: this.attBuf }
+				},
+				{
+					binding: 4,
+					resource: { buffer: this.agentBridgeBuf }
+				}
+			]
+		});
+		this.bgD_A2B = device.createBindGroup({
+			layout: this.pDiff.getBindGroupLayout(0),
+			entries: [
+				{
+					binding: 0,
+					resource: { buffer: this.tBufA }
+				},
+				{
+					binding: 1,
+					resource: { buffer: this.tBufB }
+				},
+				{
+					binding: 2,
+					resource: { buffer: this.uniBuf }
+				},
+				{
+					binding: 3,
+					resource: { buffer: this.pulseBuf }
+				},
+				{
+					binding: 4,
+					resource: { buffer: this.visualBridgeBuf }
+				},
+				{
+					binding: 5,
+					resource: trailTexView
+				}
+			]
+		});
+		this.bgA_B = device.createBindGroup({
+			layout: this.pAgent.getBindGroupLayout(0),
+			entries: [
+				{
+					binding: 0,
+					resource: { buffer: this.agentBuf }
+				},
+				{
+					binding: 1,
+					resource: { buffer: this.tBufB }
+				},
+				{
+					binding: 2,
+					resource: { buffer: this.uniBuf }
+				},
+				{
+					binding: 3,
+					resource: { buffer: this.attBuf }
+				},
+				{
+					binding: 4,
+					resource: { buffer: this.agentBridgeBuf }
+				}
+			]
+		});
+		this.bgD_B2A = device.createBindGroup({
+			layout: this.pDiff.getBindGroupLayout(0),
+			entries: [
+				{
+					binding: 0,
+					resource: { buffer: this.tBufB }
+				},
+				{
+					binding: 1,
+					resource: { buffer: this.tBufA }
+				},
+				{
+					binding: 2,
+					resource: { buffer: this.uniBuf }
+				},
+				{
+					binding: 3,
+					resource: { buffer: this.pulseBuf }
+				},
+				{
+					binding: 4,
+					resource: { buffer: this.visualBridgeBuf }
+				},
+				{
+					binding: 5,
+					resource: trailTexView
+				}
+			]
+		});
+		this.bgRen = device.createBindGroup({
+			layout: this.pRen.getBindGroupLayout(0),
+			entries: [
+				{
+					binding: 0,
+					resource: trailTexView
+				},
+				{
+					binding: 1,
+					resource: this.trailSamp
+				},
+				{
+					binding: 2,
+					resource: { buffer: this.uniBuf }
+				},
+				{
+					binding: 3,
+					resource: { buffer: this.pulseBuf }
+				},
+				{
+					binding: 4,
+					resource: { buffer: this.visualBridgeBuf }
+				}
+			]
+		});
+		for (let i = 0; i < ATTRACTOR_SLOTS; i++) this.attractors.push({
+			x: .5,
+			y: .5,
+			str: 0,
+			kind: 0,
+			hold: 0,
+			isAmbient: i >= 12
+		});
+		for (let i = 0; i < PULSE_SLOTS; i++) this.pulses.push({
+			x: .5,
+			y: .5,
+			maxRad: .36,
+			age: 1,
+			life: 1,
+			amp: 0,
+			r: 1,
+			g: 1,
+			b: 1
+		});
+		for (let i = 0; i < BRIDGE_SLOTS; i++) this.bridges.push({
+			p0x: .5,
+			p0y: .5,
+			p1x: .5,
+			p1y: .5,
+			cx: .5,
+			cy: .5,
+			age: 1,
+			life: 1,
+			amp: 0,
+			r: 1,
+			g: 1,
+			b: 1,
+			kind: 0
+		});
+		this.reseed(2026);
+		const lostPromise = device.lost;
+		if (lostPromise && typeof lostPromise.then === "function") lostPromise.then((info) => {
+			if (this.destroyed || info?.reason === "destroyed") return;
+			this.destroyed = true;
+			this.onLost?.(info?.message?.trim() || "The GPU rendering context was interrupted.");
+		});
+	}
+	static async create(canvas, options) {
+		if (!navigator.gpu) throw new Error("Hardware WebGPU is not available on this device.");
+		const adapter = await navigator.gpu.requestAdapter({ powerPreference: "high-performance" }) ?? await navigator.gpu.requestAdapter();
+		const adapterLike = adapter;
+		if (!adapter || adapterLike?.isFallbackAdapter === true || isSoftwareAdapterInfo(adapterLike?.info)) throw new Error("Resonator requires a hardware GPU with WebGPU compute support.");
+		const device = await adapter.requestDevice();
+		if (!meetsComputeLimits(device.limits)) {
+			try {
+				device.destroy();
+			} catch {}
+			throw new Error("This GPU does not meet the WebGPU compute limits needed for Resonator.");
+		}
+		const ctx = canvas.getContext("webgpu");
+		if (!ctx) {
+			try {
+				device.destroy();
+			} catch {}
+			throw new Error("Could not acquire a WebGPU canvas context.");
+		}
+		const format = navigator.gpu.getPreferredCanvasFormat();
+		try {
+			ctx.configure({
+				device,
+				format,
+				alphaMode: "opaque",
+				usage: GPU_TEX_RENDER_ATTACHMENT
+			});
+		} catch {
+			ctx.configure({
+				device,
+				format,
+				alphaMode: "opaque"
+			});
+		}
+		return new ResonatorFieldEngine(canvas, device, ctx, format, options?.onLost);
+	}
+	configureContext(allowCopySrc) {
+		const usage = allowCopySrc ? 17 : GPU_TEX_RENDER_ATTACHMENT;
+		try {
+			this.ctx.configure({
+				device: this.device,
+				format: this.format,
+				alphaMode: "opaque",
+				usage
+			});
+			this.copySrcEnabled = allowCopySrc;
+		} catch {
+			this.ctx.configure({
+				device: this.device,
+				format: this.format,
+				alphaMode: "opaque"
+			});
+			this.copySrcEnabled = false;
+		}
+	}
+	setFrameCallback(cb) {
+		this.onFrame = cb;
+		if (this.destroyed) return;
+		const needCopySrc = cb !== null;
+		if (needCopySrc !== this.copySrcEnabled) {
+			this.configureContext(needCopySrc);
+			this.needsRepaint = true;
+		}
+	}
+	resize(cssW, cssH, dpr) {
+		if (this.destroyed) return;
+		const scale = Math.min(Math.max(dpr || 1, 1), 2);
+		const availW = Math.max(1, cssW * scale);
+		const availH = Math.max(1, cssH * scale);
+		const fittedW = Math.min(availW, availH * ASPECT);
+		const unit = Math.max(40, Math.min(64, Math.round(Math.max(MW, Math.min(MAX_CANVAS_W, fittedW)) / 16)));
+		const w = unit * 16;
+		const h = unit * 9;
+		if (w !== this.width || h !== this.height || this.canvas.width !== w || this.canvas.height !== h) {
+			this.width = w;
+			this.height = h;
+			this.canvas.width = w;
+			this.canvas.height = h;
+			this.needsRepaint = true;
+		}
+	}
+	writeUniforms(dtScale) {
+		this.uniF32[0] = MW;
+		this.uniF32[1] = MH;
+		this.uniF32[2] = this.simTime;
+		this.uniF32[3] = AGENT_COUNT;
+		this.uniF32[4] = dtScale;
+		this.uniF32[5] = this.heroEnergy;
+		this.uniF32[6] = this.hasActiveBridges ? .075 : 0;
+		this.uniF32[7] = this.lightMix;
+		this.uniU32[8] = this.activeAttractors;
+		this.uniU32[9] = this.activePulses;
+		this.uniU32[10] = this.activeDiffPulses;
+		this.uniU32[11] = this.activeAgentBridges;
+		this.uniU32[12] = this.activeVisualBridges;
+		this.uniU32[13] = this.activeDiffBridges;
+		this.uniF32[14] = dtScale > 0 ? Math.pow(.934, dtScale) : 1;
+		this.uniF32[15] = 0;
+		this.device.queue.writeBuffer(this.uniBuf, 0, this.uniF32);
+	}
+	reseed(seedInit = 2026) {
+		if (this.destroyed) return;
+		let seed = seedInit >>> 0 || 2026;
+		const rand = () => {
+			seed = Math.imul(seed, 1664525) + 0x3c6ef35f >>> 0;
+			return seed / 4294967296;
+		};
+		const agentsInit = new Float32Array(AGENT_COUNT * 4);
+		for (let i = 0; i < AGENT_COUNT; i++) {
+			const o = i * 4;
+			const angR = rand() * Math.PI * 2;
+			const radR = Math.sqrt(rand()) * .86;
+			agentsInit[o] = MW * (.5 + Math.cos(angR) * radR * .48);
+			agentsInit[o + 1] = MH * (.5 + Math.sin(angR) * radR * .46);
+			agentsInit[o + 2] = rand() * Math.PI * 2;
+			agentsInit[o + 3] = i % 10 < 5 ? 0 : i % 10 < 8 ? 1 : 2;
+		}
+		this.device.queue.writeBuffer(this.agentBuf, 0, agentsInit);
+		const clearEnc = this.device.createCommandEncoder();
+		clearEnc.clearBuffer(this.tBufA);
+		clearEnc.clearBuffer(this.tBufB);
+		this.device.queue.submit([clearEnc.finish()]);
+		this.uploadBuffers(0);
+		for (let s = 0; s < WARMUP_STEPS; s++) {
+			this.simTime += .01667;
+			this.writeUniforms(1);
+			const enc = this.device.createCommandEncoder();
+			const useA = this.stepParity === 0;
+			this.stepParity = 1 - this.stepParity;
+			const c1 = enc.beginComputePass();
+			c1.setPipeline(this.pAgent);
+			c1.setBindGroup(0, useA ? this.bgA_A : this.bgA_B);
+			c1.dispatchWorkgroups(Math.ceil(AGENT_COUNT / 128));
+			c1.end();
+			const c2 = enc.beginComputePass();
+			c2.setPipeline(this.pDiff);
+			c2.setBindGroup(0, useA ? this.bgD_A2B : this.bgD_B2A);
+			c2.dispatchWorkgroups(Math.ceil(MW / 16), Math.ceil(MH / 16));
+			c2.end();
+			this.device.queue.submit([enc.finish()]);
+		}
+		this.needsRepaint = true;
+	}
+	recordHotspot(sig, sx, sy, nowWall) {
+		const color = LANE_HEX[sig.lane] ?? "#f0f4ff";
+		for (let i = 0; i < this.hotspots.length; i++) {
+			const h = this.hotspots[i];
+			const dx = h.x - sx;
+			const dy = h.y - sy;
+			if (dx * dx + dy * dy < .0085 && h.label === sig.label) {
+				h.x = h.x * .7 + sx * .3;
+				h.y = h.y * .7 + sy * .3;
+				h.updatedAt = nowWall;
+				h.hits += 1;
+				return;
+			}
+		}
+		const entry = {
+			x: sx,
+			y: sy,
+			lane: sig.lane,
+			label: sig.label,
+			color,
+			isPrivate: sig.isPrivate,
+			createdAt: nowWall,
+			updatedAt: nowWall,
+			hits: 1
+		};
+		if (this.hotspots.length < HOTSPOT_SLOTS) this.hotspots.push(entry);
+		else {
+			let oldestIdx = 0;
+			for (let i = 1; i < this.hotspots.length; i++) if (this.hotspots[i].updatedAt < this.hotspots[oldestIdx].updatedAt) oldestIdx = i;
+			this.hotspots[oldestIdx] = entry;
+		}
+	}
+	/** Pure-JS O(1) lookup for soft spatial hover tooltips (zero GPU readbacks). */
+	getHotspotAt(u, v, nowWall = Date.now(), maxRadius = .135) {
+		const aspect = MW / MH;
+		let best = null;
+		let bestScore = 1e400;
+		for (let i = 0; i < this.hotspots.length; i++) {
+			const h = this.hotspots[i];
+			const age = nowWall - h.updatedAt;
+			if (age > HOTSPOT_TTL_MS || age < 0) continue;
+			const dx = (u - h.x) * aspect;
+			const dy = v - h.y;
+			const dist = Math.hypot(dx, dy);
+			if (dist > maxRadius) continue;
+			const freshness = Math.max(.05, 1 - age / HOTSPOT_TTL_MS);
+			const score = dist - freshness * .018;
+			if (score < bestScore) {
+				bestScore = score;
+				best = {
+					x: h.x,
+					y: h.y,
+					lane: h.lane,
+					label: h.label,
+					color: this.lightTarget >= .5 ? LANE_HEX_LIGHT[h.lane] ?? "#1b3358" : h.color,
+					isPrivate: h.isPrivate,
+					createdAt: h.createdAt,
+					updatedAt: h.updatedAt,
+					hits: h.hits,
+					freshness,
+					distance: dist
+				};
+			}
+		}
+		return best;
+	}
+	injectSignal(sig) {
+		if (this.destroyed || this.paused) return;
+		const nowPerf = performance.now();
+		const nowWall = Date.now();
+		const sx = Math.max(.11, Math.min(.89, sig.seedX));
+		const sy = Math.max(.11, Math.min(.89, sig.seedY));
+		if (sig.priority === "ambient") {
+			if (sig.lane === "pulse" || sig.kind === 20001 || sig.kind === 20003) {
+				if (nowPerf - this.lastPresenceMs < 950) return;
+				this.lastPresenceMs = nowPerf;
+				const slot = this.attractors[12];
+				slot.x = sx;
+				slot.y = sy;
+				slot.str = Math.min(.32, Math.max(slot.str, .18));
+				slot.kind = 0;
+				slot.hold = .5;
+			} else {
+				if (nowPerf - this.lastTypingMs < 420) return;
+				this.lastTypingMs = nowPerf;
+				const slot = this.attractors[13];
+				slot.x = sx;
+				slot.y = sy;
+				slot.str = Math.min(.42, Math.max(slot.str, .24));
+				slot.kind = sig.isPrivate ? 2 : 0;
+				slot.hold = .65;
+				this.recordHotspot(sig, sx, sy, nowWall);
+			}
+			return;
+		}
+		this.heroEnergy = Math.min(1, this.heroEnergy + .28);
+		this.recordHotspot(sig, sx, sy, nowWall);
+		let chosen = null;
+		for (let i = 0; i < 12; i++) {
+			const a = this.attractors[i];
+			const dx = a.x - sx;
+			const dy = a.y - sy;
+			if (dx * dx + dy * dy < .006) {
+				chosen = a;
+				break;
+			}
+		}
+		if (!chosen) {
+			chosen = this.attractors[this.nextHeroAttractor];
+			this.nextHeroAttractor = (this.nextHeroAttractor + 1) % 12;
+			chosen.x = sx;
+			chosen.y = sy;
+		}
+		const boost = sig.lane === "artifact" || sig.lane === "agent" ? .92 : sig.lane === "private" || sig.lane === "message" ? .86 : .74;
+		chosen.str = Math.min(1.15, Math.max(chosen.str, .58) + boost * .24);
+		chosen.kind = sig.lane === "agent" ? 1 : sig.lane === "private" ? 2 : 0;
+		chosen.hold = 1.65;
+		const p = this.pulses[this.nextPulse];
+		this.nextPulse = (this.nextPulse + 1) % PULSE_SLOTS;
+		p.x = sx;
+		p.y = sy;
+		p.maxRad = sig.lane === "artifact" ? .44 : sig.lane === "message" || sig.lane === "agent" ? .38 : sig.lane === "private" ? .34 : .28;
+		p.age = 0;
+		p.life = sig.lane === "artifact" || sig.lane === "agent" ? 3.2 : 2.6;
+		const hasBridges = Boolean(sig.bridges && sig.bridges.length > 0);
+		p.amp = (sig.lane === "reaction" || sig.lane === "status" ? .92 : 1.18) * (hasBridges ? .78 : 1);
+		p.r = sig.r;
+		p.g = sig.g;
+		p.b = sig.b;
+		if (sig.bridges) for (const br of sig.bridges) this.injectBridge(br);
+	}
+	injectBridge(br) {
+		const dx = br.toX - br.fromX;
+		const dy = br.toY - br.fromY;
+		const len = Math.hypot(dx, dy);
+		if (len < .04) return;
+		const mx = (br.fromX + br.toX) * .5;
+		const my = (br.fromY + br.toY) * .5;
+		let nx = -dy / len;
+		let ny = dx / len;
+		if ((mx + nx * .05 - .5) ** 2 + (my + ny * .05 - .5) ** 2 < (mx - .5) ** 2 + (my - .5) ** 2) {
+			nx = -nx;
+			ny = -ny;
+		}
+		const bend = Math.min(.11, len * .22) * (.75 + this.nextBridge * 37 % 10 * .04);
+		const slot = this.bridges[this.nextBridge];
+		this.nextBridge = (this.nextBridge + 1) % BRIDGE_SLOTS;
+		slot.p0x = br.fromX;
+		slot.p0y = br.fromY;
+		slot.p1x = br.toX;
+		slot.p1y = br.toY;
+		slot.cx = Math.max(.1, Math.min(.9, mx + nx * bend));
+		slot.cy = Math.max(.1, Math.min(.9, my + ny * bend));
+		slot.age = 0;
+		slot.life = br.kind === "citation" || br.kind === "reply" ? 4.4 : 3.8;
+		slot.amp = Math.max(.35, Math.min(1, br.strength));
+		slot.r = br.r;
+		slot.g = br.g;
+		slot.b = br.b;
+		slot.kind = br.kind === "citation" ? 1 : br.kind === "agent-owner" ? 2 : 0;
+	}
+	uploadBuffers(dt) {
+		let activeAtt = 0;
+		for (let i = 0; i < ATTRACTOR_SLOTS; i++) {
+			const a = this.attractors[i];
+			if (dt > 0) {
+				if (a.hold > 0) a.hold = Math.max(0, a.hold - dt);
+				else {
+					a.str *= Math.exp(-dt * .55);
+					if (a.str < .01) a.str = 0;
+				}
+			}
+			if (a.str > .01) {
+				const o = activeAtt * 4;
+				this.attUpload[o] = a.x;
+				this.attUpload[o + 1] = a.y;
+				this.attUpload[o + 2] = a.str;
+				this.attUpload[o + 3] = a.kind;
+				activeAtt += 1;
+			}
+		}
+		this.activeAttractors = activeAtt;
+		let diffPulseCount = 0;
+		let totalPulseCount = 0;
+		for (let pass = 0; pass < 2; pass++) {
+			for (let i = 0; i < PULSE_SLOTS; i++) {
+				const p = this.pulses[i];
+				if (pass === 0 && dt > 0 && p.age < p.life) p.age = Math.min(p.life, p.age + dt);
+				const frac = p.life > 0 ? Math.min(1, p.age / p.life) : 1;
+				if (frac >= 1) continue;
+				const env = Math.sin(Math.min(1, frac * 4) * Math.PI * .5) * Math.pow(1 - frac, 1.45);
+				const effAmp = p.amp * env;
+				if (effAmp <= .015) continue;
+				if (pass === 0 !== frac < .22) continue;
+				const easeOut = 1 - Math.pow(1 - frac, 2);
+				const curRad = .015 + (p.maxRad - .015) * easeOut;
+				const o = totalPulseCount * 8;
+				this.pulseUpload[o] = p.x;
+				this.pulseUpload[o + 1] = p.y;
+				this.pulseUpload[o + 2] = curRad;
+				this.pulseUpload[o + 3] = frac;
+				this.pulseUpload[o + 4] = p.r;
+				this.pulseUpload[o + 5] = p.g;
+				this.pulseUpload[o + 6] = p.b;
+				this.pulseUpload[o + 7] = effAmp;
+				totalPulseCount += 1;
+			}
+			if (pass === 0) diffPulseCount = totalPulseCount;
+		}
+		this.activeDiffPulses = diffPulseCount;
+		this.activePulses = totalPulseCount;
+		let agentBridgeCount = 0;
+		let diffBridgeCount = 0;
+		let visualBridgeCount = 0;
+		for (let pass = 0; pass < 2; pass++) {
+			for (let i = 0; i < BRIDGE_SLOTS; i++) {
+				const b = this.bridges[i];
+				if (pass === 0 && dt > 0 && b.age < b.life) b.age = Math.min(b.life, b.age + dt);
+				const frac = b.life > 0 ? Math.min(1, b.age / b.life) : 1;
+				if (frac >= 1) continue;
+				const env = Math.sin(Math.min(1, frac * 7) * Math.PI * .5) * Math.pow(1 - frac, 1.15);
+				const effAmp = b.amp * env;
+				if (effAmp <= .015) continue;
+				const travel = Math.min(1.3, b.age / 1.85);
+				const hasDiffHead = travel <= 1;
+				if (pass === 0) {
+					const ao = agentBridgeCount * 24;
+					let sumX = 0;
+					let sumY = 0;
+					for (let s = 0; s < 5; s++) {
+						const t = AGENT_BRIDGE_TS[s];
+						const it = 1 - t;
+						const px = it * it * b.p0x + 2 * it * t * b.cx + t * t * b.p1x;
+						const py = it * it * b.p0y + 2 * it * t * b.cy + t * t * b.p1y;
+						const tx = 2 * it * (b.cx - b.p0x) + 2 * t * (b.p1x - b.cx);
+						const ty = 2 * it * (b.cy - b.p0y) + 2 * t * (b.p1y - b.cy);
+						const so = ao + 4 + s * 4;
+						this.agentBridgeUpload[so] = px;
+						this.agentBridgeUpload[so + 1] = py;
+						this.agentBridgeUpload[so + 2] = Math.atan2(ty * MH, tx * MW);
+						this.agentBridgeUpload[so + 3] = 0;
+						sumX += px;
+						sumY += py;
+					}
+					const bx = sumX * .2;
+					const by = sumY * .2;
+					let maxD = 0;
+					for (let s = 0; s < 5; s++) {
+						const so = ao + 4 + s * 4;
+						const d = Math.hypot((this.agentBridgeUpload[so] - bx) * ASPECT, this.agentBridgeUpload[so + 1] - by);
+						if (d > maxD) maxD = d;
+					}
+					const boundR = maxD + .082;
+					this.agentBridgeUpload[ao] = bx;
+					this.agentBridgeUpload[ao + 1] = by;
+					this.agentBridgeUpload[ao + 2] = boundR * boundR;
+					this.agentBridgeUpload[ao + 3] = effAmp;
+					agentBridgeCount += 1;
+				}
+				if (pass === 0 !== hasDiffHead) continue;
+				const vo = visualBridgeCount * 24;
+				this.visualBridgeUpload[vo] = b.r;
+				this.visualBridgeUpload[vo + 1] = b.g;
+				this.visualBridgeUpload[vo + 2] = b.b;
+				this.visualBridgeUpload[vo + 3] = effAmp;
+				let dotSumX = 0;
+				let dotSumY = 0;
+				let activeDots = 0;
+				for (let s = 0; s < 4; s++) {
+					const ptT = travel - s * .14;
+					const po = vo + 8 + s * 4;
+					if (ptT >= 0 && ptT <= 1) {
+						const it = 1 - ptT;
+						const px = it * it * b.p0x + 2 * it * ptT * b.cx + ptT * ptT * b.p1x;
+						const py = it * it * b.p0y + 2 * it * ptT * b.cy + ptT * ptT * b.p1y;
+						this.visualBridgeUpload[po] = px;
+						this.visualBridgeUpload[po + 1] = py;
+						this.visualBridgeUpload[po + 2] = VISUAL_DOT_WEIGHTS[s];
+						this.visualBridgeUpload[po + 3] = VISUAL_DOT_INV_SPREADS[s];
+						dotSumX += px;
+						dotSumY += py;
+						activeDots += 1;
+					} else {
+						this.visualBridgeUpload[po] = 0;
+						this.visualBridgeUpload[po + 1] = 0;
+						this.visualBridgeUpload[po + 2] = 0;
+						this.visualBridgeUpload[po + 3] = 0;
+					}
+				}
+				if (activeDots > 0) {
+					const bx = dotSumX / activeDots;
+					const by = dotSumY / activeDots;
+					let maxR = 0;
+					for (let s = 0; s < 4; s++) {
+						const po = vo + 8 + s * 4;
+						if (this.visualBridgeUpload[po + 2] <= 0) continue;
+						const d = Math.hypot((this.visualBridgeUpload[po] - bx) * ASPECT, this.visualBridgeUpload[po + 1] - by) + VISUAL_DOT_RADII[s];
+						if (d > maxR) maxR = d;
+					}
+					this.visualBridgeUpload[vo + 4] = bx;
+					this.visualBridgeUpload[vo + 5] = by;
+					this.visualBridgeUpload[vo + 6] = maxR * maxR;
+					this.visualBridgeUpload[vo + 7] = 1;
+				} else {
+					this.visualBridgeUpload[vo + 4] = 0;
+					this.visualBridgeUpload[vo + 5] = 0;
+					this.visualBridgeUpload[vo + 6] = 0;
+					this.visualBridgeUpload[vo + 7] = 0;
+				}
+				visualBridgeCount += 1;
+			}
+			if (pass === 0) diffBridgeCount = visualBridgeCount;
+		}
+		this.activeAgentBridges = agentBridgeCount;
+		this.activeDiffBridges = diffBridgeCount;
+		this.activeVisualBridges = visualBridgeCount;
+		this.hasActiveBridges = agentBridgeCount > 0;
+		if (activeAtt > 0) this.device.queue.writeBuffer(this.attBuf, 0, this.attUpload.subarray(0, activeAtt * 4));
+		if (totalPulseCount > 0) this.device.queue.writeBuffer(this.pulseBuf, 0, this.pulseUpload.subarray(0, totalPulseCount * 8));
+		if (agentBridgeCount > 0) this.device.queue.writeBuffer(this.agentBridgeBuf, 0, this.agentBridgeUpload.subarray(0, agentBridgeCount * 24));
+		if (visualBridgeCount > 0) this.device.queue.writeBuffer(this.visualBridgeBuf, 0, this.visualBridgeUpload.subarray(0, visualBridgeCount * 24));
+	}
+	setLightMode(isLight, immediate = false) {
+		const target = isLight ? 1 : 0;
+		this.lightTarget = target;
+		if (immediate) this.lightMix = target;
+		this.needsRepaint = true;
+	}
+	setPaused(paused) {
+		this.paused = paused;
+		if (!paused) {
+			this.lastNow = 0;
+			this.lastSubmittedNow = 0;
+		} else this.needsRepaint = true;
+	}
+	isPaused() {
+		return this.paused;
+	}
+	isSettledWhilePaused() {
+		return this.paused && !this.needsRepaint && Math.abs(this.lightMix - this.lightTarget) <= .001;
+	}
+	getLastFrameMs() {
+		return this.lastFrameMs;
+	}
+	renderFrame(nowMs) {
+		if (this.destroyed) return;
+		if (!(this.paused && this.needsRepaint) && this.lastSubmittedNow > 0 && nowMs - this.lastSubmittedNow < MIN_FRAME_INTERVAL_MS) return;
+		if (this.inFlightFrames >= MAX_IN_FLIGHT_FRAMES) {
+			if (nowMs - this.lastSubmittedNow < IN_FLIGHT_RECOVERY_MS) return;
+			this.inFlightFrames = 0;
+		}
+		const t0 = performance.now();
+		const dt = this.lastNow > 0 ? Math.min(.045, Math.max(.004, (nowMs - this.lastNow) / 1e3)) : .01667;
+		this.lastNow = nowMs;
+		this.lastSubmittedNow = nowMs;
+		this.needsRepaint = false;
+		if (Math.abs(this.lightMix - this.lightTarget) > .001) this.lightMix += (this.lightTarget - this.lightMix) * Math.min(1, dt * 6.5);
+		else this.lightMix = this.lightTarget;
+		try {
+			const enc = this.device.createCommandEncoder();
+			if (this.paused) this.writeUniforms(0);
+			else {
+				const dtScale = Math.min(1.35, Math.max(.5, dt / .01667));
+				this.simTime += dt;
+				this.heroEnergy *= Math.exp(-dt * 1.1);
+				this.uploadBuffers(dt);
+				this.writeUniforms(dtScale);
+				const useA = this.stepParity === 0;
+				this.stepParity = 1 - this.stepParity;
+				const c1 = enc.beginComputePass();
+				c1.setPipeline(this.pAgent);
+				c1.setBindGroup(0, useA ? this.bgA_A : this.bgA_B);
+				c1.dispatchWorkgroups(Math.ceil(AGENT_COUNT / 128));
+				c1.end();
+				const c2 = enc.beginComputePass();
+				c2.setPipeline(this.pDiff);
+				c2.setBindGroup(0, useA ? this.bgD_A2B : this.bgD_B2A);
+				c2.dispatchWorkgroups(Math.ceil(MW / 16), Math.ceil(MH / 16));
+				c2.end();
+			}
+			const lm = this.lightMix;
+			const rp = enc.beginRenderPass({ colorAttachments: [{
+				view: this.ctx.getCurrentTexture().createView(),
+				loadOp: "clear",
+				storeOp: "store",
+				clearValue: {
+					r: .002 + .962 * lm,
+					g: .003 + .957 * lm,
+					b: .005 + .945 * lm,
+					a: 1
+				}
+			}] });
+			rp.setPipeline(this.pRen);
+			rp.setBindGroup(0, this.bgRen);
+			rp.draw(3);
+			rp.end();
+			this.device.queue.submit([enc.finish()]);
+			const queueWithDone = this.device.queue;
+			if (typeof queueWithDone.onSubmittedWorkDone === "function") {
+				this.inFlightFrames += 1;
+				const done = queueWithDone.onSubmittedWorkDone();
+				if (done && typeof done.then === "function") done.then(() => {
+					this.inFlightFrames = Math.max(0, this.inFlightFrames - 1);
+				}, () => {
+					this.inFlightFrames = Math.max(0, this.inFlightFrames - 1);
+				});
+				else this.inFlightFrames = Math.max(0, this.inFlightFrames - 1);
+			}
+			this.onFrame?.(this.canvas);
+			this.lastFrameMs = performance.now() - t0;
+		} catch (err) {
+			if (!this.destroyed) {
+				this.destroyed = true;
+				this.onLost?.(err instanceof Error ? err.message : "GPU rendering was interrupted.");
+			}
+		}
+	}
+	destroy() {
+		if (this.destroyed) return;
+		this.destroyed = true;
+		try {
+			this.agentBuf.destroy();
+			this.tBufA.destroy();
+			this.tBufB.destroy();
+			this.trailTex.destroy();
+			this.uniBuf.destroy();
+			this.attBuf.destroy();
+			this.pulseBuf.destroy();
+			this.agentBridgeBuf.destroy();
+			this.visualBridgeBuf.destroy();
+			this.ctx.unconfigure();
+			this.device.destroy();
+		} catch {}
+	}
+};
+// src/art-resonator-interpreter.ts
+var BRIDGE_KIND_LABELS = {
+	reply: "Reply",
+	citation: "Citation",
+	mention: "Mention",
+	"agent-owner": "Agent handoff",
+	actor: "Shared actor"
+};
+var VISIBLE_LANE_ORDER = [
+	"message",
+	"agent",
+	"artifact",
+	"reaction",
+	"status",
+	"private"
+];
+function emptyLaneCounts() {
+	return {
+		message: 0,
+		artifact: 0,
+		reaction: 0,
+		status: 0,
+		agent: 0,
+		private: 0,
+		typing: 0,
+		pulse: 0
+	};
+}
+function formatPausedAgo(msAgo) {
+	const sec = Math.max(0, Math.round(msAgo / 1e3));
+	if (sec <= 1) return "just now";
+	if (sec < 60) return `${sec}s ago`;
+	const m = Math.floor(sec / 60);
+	const rem = sec % 60;
+	return rem > 0 ? `${m}m ${rem}s ago` : `${m}m ago`;
+}
+function padTwo(n) {
+	return n < 10 ? `0${n}` : String(n);
+}
+function nearestRegionForPoint(x, y, regions) {
+	let bestId = -1;
+	let bestScore = 1e400;
+	for (const r of regions) {
+		const dx = (x - r.cx) / Math.max(.035, r.rx);
+		const dy = (y - r.cy) / Math.max(.035, r.ry);
+		const normDist = Math.hypot(dx, dy);
+		const score = normDist <= 1.08 ? normDist * .6 : normDist;
+		if (score < bestScore) {
+			bestScore = score;
+			bestId = r.id;
+		}
+	}
+	return bestId;
+}
+function buildFallbackZones(events) {
+	if (events.length === 0) return [];
+	const ordered = [...events].sort((a, b) => b.ts - a.ts);
+	const clusters = [];
+	const MERGE_DIST = .17;
+	const MAX_ZONES = 6;
+	for (const ev of ordered) {
+		let bestIdx = -1;
+		let bestD = 1e400;
+		for (let i = 0; i < clusters.length; i++) {
+			const d = Math.hypot(ev.x - clusters[i].cx, ev.y - clusters[i].cy);
+			if (d < bestD) {
+				bestD = d;
+				bestIdx = i;
+			}
+		}
+		if (bestIdx >= 0 && (bestD <= MERGE_DIST || clusters.length >= MAX_ZONES)) {
+			const c = clusters[bestIdx];
+			const n = c.count + 1;
+			c.cx = (c.cx * c.count + ev.x) / n;
+			c.cy = (c.cy * c.count + ev.y) / n;
+			c.spread = Math.max(c.spread, Math.min(.14, bestD));
+			c.count = n;
+		} else clusters.push({
+			cx: ev.x,
+			cy: ev.y,
+			count: 1,
+			spread: .075
+		});
+	}
+	clusters.sort((a, b) => b.count - a.count);
+	const letters = "ABCDEF";
+	return clusters.map((c, idx) => {
+		const rad = Math.max(.068, Math.min(.135, c.spread + .035));
+		const letter = letters[idx] ?? String(idx + 1);
+		return {
+			id: idx,
+			label: letter,
+			title: `Active Zone ${letter}`,
+			loose: false,
+			synthetic: true,
+			cx: Math.max(.12, Math.min(.88, c.cx)),
+			cy: Math.max(.14, Math.min(.86, c.cy)),
+			rx: rad,
+			ry: rad,
+			people: 0,
+			channels: 0,
+			topChannels: [],
+			related: [],
+			totalEvents: 0,
+			heroCount: 0,
+			ambientCount: 0,
+			laneCounts: emptyLaneCounts(),
+			dominantLane: null,
+			recentEvents: [],
+			plotEvents: [],
+			linkedPeers: []
+		};
+	});
+}
+function buildInterpreterSnapshot(params) {
+	const windowMs = params.windowMs ?? 9e4;
+	const cutoff = params.pausedAt - windowMs;
+	const recentEvents = params.events.filter((e) => e.ts >= cutoff);
+	const recentBridges = params.bridges.filter((b) => b.ts >= params.pausedAt - Math.min(windowMs, 6e4));
+	const usingRealNeighborhoods = params.regions.length > 0;
+	let regions;
+	if (usingRealNeighborhoods) regions = params.regions.map((reg) => {
+		const cx = Math.max(.09, Math.min(.91, .5 + reg.x * FIELD_DISC_SCALE));
+		const cy = Math.max(.1, Math.min(.9, .5 + reg.y * FIELD_DISC_SCALE));
+		const rad = Math.max(.034, reg.r * FIELD_DISC_SCALE);
+		const label = reg.loose ? "U" : padTwo(reg.label);
+		const title = reg.loose ? "Unclustered" : `Neighborhood ${padTwo(reg.label)}`;
+		return {
+			id: reg.group,
+			label,
+			title,
+			loose: reg.loose,
+			synthetic: false,
+			cx,
+			cy,
+			rx: rad,
+			ry: rad,
+			people: reg.people,
+			channels: reg.channels,
+			topChannels: [],
+			related: [...reg.related],
+			totalEvents: 0,
+			heroCount: 0,
+			ambientCount: 0,
+			laneCounts: emptyLaneCounts(),
+			dominantLane: null,
+			recentEvents: [],
+			plotEvents: [],
+			linkedPeers: []
+		};
+	}).sort((a, b) => {
+		if (a.loose !== b.loose) return a.loose ? 1 : -1;
+		return Number(a.label) - Number(b.label);
+	});
+	else regions = buildFallbackZones(recentEvents);
+	const byId = /* @__PURE__ */ new Map();
+	for (const r of regions) byId.set(r.id, r);
+	const regionEvents = /* @__PURE__ */ new Map();
+	for (const r of regions) regionEvents.set(r.id, []);
+	for (const ev of recentEvents) {
+		let targetId = usingRealNeighborhoods && byId.has(ev.group) ? ev.group : -1;
+		if (targetId < 0 && regions.length > 0) targetId = nearestRegionForPoint(ev.x, ev.y, regions);
+		const r = byId.get(targetId);
+		if (!r) continue;
+		r.totalEvents++;
+		if (ev.priority === "hero") r.heroCount++;
+		else r.ambientCount++;
+		r.laneCounts[ev.lane] = (r.laneCounts[ev.lane] ?? 0) + 1;
+		regionEvents.get(r.id).push(ev);
+	}
+	const resolvedBridges = [];
+	const peerAcc = /* @__PURE__ */ new Map();
+	const noteLink = (a, b, kind) => {
+		if (a < 0 || b < 0 || a === b) return;
+		let m = peerAcc.get(a);
+		if (!m) {
+			m = /* @__PURE__ */ new Map();
+			peerAcc.set(a, m);
+		}
+		let entry = m.get(b);
+		if (!entry) {
+			entry = {
+				count: 0,
+				kinds: /* @__PURE__ */ new Set()
+			};
+			m.set(b, entry);
+		}
+		entry.count++;
+		entry.kinds.add(kind);
+	};
+	for (const br of recentBridges) {
+		let fromId = usingRealNeighborhoods && byId.has(br.fromGroup) ? br.fromGroup : -1;
+		let toId = usingRealNeighborhoods && byId.has(br.toGroup) ? br.toGroup : -1;
+		if (fromId < 0 && regions.length > 0) fromId = nearestRegionForPoint(br.fromX, br.fromY, regions);
+		if (toId < 0 && regions.length > 0) toId = nearestRegionForPoint(br.toX, br.toY, regions);
+		resolvedBridges.push({
+			...br,
+			fromGroup: fromId,
+			toGroup: toId
+		});
+		noteLink(fromId, toId, br.kind);
+		noteLink(toId, fromId, br.kind);
+	}
+	for (const r of regions) {
+		const evs = regionEvents.get(r.id) ?? [];
+		evs.sort((a, b) => b.ts - a.ts);
+		let bestLane = null;
+		let bestCount = 0;
+		for (const lane of VISIBLE_LANE_ORDER) {
+			const c = r.laneCounts[lane];
+			if (c > bestCount) {
+				bestCount = c;
+				bestLane = lane;
+			}
+		}
+		if (!bestLane && r.totalEvents > 0) bestLane = r.laneCounts.typing >= r.laneCounts.pulse ? "typing" : "pulse";
+		r.dominantLane = bestLane;
+		const heroes = evs.filter((e) => e.priority === "hero");
+		r.recentEvents = (heroes.length > 0 ? heroes : evs).slice(0, 24);
+		r.plotEvents = (heroes.length > 0 ? heroes : evs).slice(0, 14);
+		const chCounts = /* @__PURE__ */ new Map();
+		for (const e of evs) if (!e.isPrivate && e.channelName) chCounts.set(e.channelName, (chCounts.get(e.channelName) ?? 0) + 1);
+		r.topChannels = [...chCounts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([name]) => name);
+		const peers = peerAcc.get(r.id);
+		if (peers) r.linkedPeers = [...peers.entries()].map(([peerId, data]) => {
+			const peer = byId.get(peerId);
+			return {
+				regionId: peerId,
+				label: peer?.label ?? String(peerId),
+				title: peer?.title ?? `Neighborhood ${peerId}`,
+				count: data.count,
+				kinds: [...data.kinds]
+			};
+		}).sort((a, b) => b.count - a.count).slice(0, 5);
+	}
+	let initialSelectedId = null;
+	if (params.clickUv && regions.length > 0) {
+		const [u, v] = params.clickUv;
+		let insideId = null;
+		let insideScore = 1e400;
+		for (const r of regions) {
+			const d = Math.hypot((u - r.cx) / Math.max(.04, r.rx), (v - r.cy) / Math.max(.04, r.ry));
+			if (d <= 1.15 && d < insideScore) {
+				insideScore = d;
+				insideId = r.id;
+			}
+		}
+		if (insideId !== null) initialSelectedId = insideId;
+	}
+	if (initialSelectedId === null && regions.length > 0) initialSelectedId = [...regions].sort((a, b) => {
+		if (b.heroCount !== a.heroCount) return b.heroCount - a.heroCount;
+		if (b.totalEvents !== a.totalEvents) return b.totalEvents - a.totalEvents;
+		return b.people - a.people;
+	})[0].id;
+	const totalHeroEvents = recentEvents.reduce((acc, e) => acc + (e.priority === "hero" ? 1 : 0), 0);
+	const activeRegionCount = regions.filter((r) => r.totalEvents > 0).length;
+	return {
+		pausedAt: params.pausedAt,
+		windowSec: Math.round(windowMs / 1e3),
+		usingRealNeighborhoods,
+		regions,
+		bridges: resolvedBridges.slice(-36),
+		totalEvents: recentEvents.length,
+		totalHeroEvents,
+		activeRegionCount,
+		initialSelectedId
+	};
+}
+// src/art-metal-vignettes.tsx
+var VISIBLE_LANES = [
+	{
+		lane: "message",
+		short: "Msg",
+		name: "Messages",
+		color: "#f0f4ff",
+		lightColor: "#1b3358",
+		brief: "Posts & replies"
+	},
+	{
+		lane: "artifact",
+		short: "Art",
+		name: "Artifacts",
+		color: "#5cc2ff",
+		lightColor: "#0b74b8",
+		brief: "Files, docs & canvas"
+	},
+	{
+		lane: "reaction",
+		short: "React",
+		name: "Reactions",
+		color: "#ff9a44",
+		lightColor: "#cc5a14",
+		brief: "Emoji sparks"
+	},
+	{
+		lane: "status",
+		short: "Status",
+		name: "Status",
+		color: "#ffd678",
+		lightColor: "#a6750c",
+		brief: "Status & joins"
+	},
+	{
+		lane: "private",
+		short: "Priv",
+		name: "Private & DMs",
+		color: "#b47cff",
+		lightColor: "#6c3bc0",
+		brief: "Direct & encrypted"
+	},
+	{
+		lane: "agent",
+		short: "Agent",
+		name: "Agents",
+		color: "#f5be4f",
+		lightColor: "#b57206",
+		brief: "Agent turns"
+	}
+];
+var LANE_COLOR_MAP = {
+	message: "#f0f4ff",
+	artifact: "#5cc2ff",
+	reaction: "#ff9a44",
+	status: "#ffd678",
+	private: "#b47cff",
+	agent: "#f5be4f",
+	typing: "#5cd8ff",
+	pulse: "#78aaff"
+};
+var LANE_COLOR_MAP_LIGHT = {
+	message: "#1b3358",
+	artifact: "#0b74b8",
+	reaction: "#cc5a14",
+	status: "#a6750c",
+	private: "#6c3bc0",
+	agent: "#b57206",
+	typing: "#0c7ea8",
+	pulse: "#2a5699"
+};
+var SCOPE_SAMPLES = 40;
+function buildPolylinePoints(samples, width, height, baselineY, scale) {
+	const n = samples.length;
+	if (n < 2) return "";
+	const stepX = width / (n - 1);
+	let out = "";
+	for (let i = 0; i < n; i++) {
+		const x = (i * stepX).toFixed(1);
+		const y = (baselineY - Math.min(1, Math.max(0, samples[i] * scale)) * (height - 4)).toFixed(1);
+		out += i === 0 ? `${x},${y}` : ` ${x},${y}`;
+	}
+	return out;
+}
+var RESONATOR_ASPECT = 16 / 9;
+function fit16x9Frame(stageW, stageH) {
+	const sw = Math.max(1, stageW);
+	const sh = Math.max(1, stageH);
+	if (sw / sh > RESONATOR_ASPECT) {
+		const height = Math.max(1, Math.round(sh));
+		return {
+			width: Math.max(1, Math.round(height * RESONATOR_ASPECT)),
+			height
+		};
+	}
+	const width = Math.max(1, Math.round(sw));
+	return {
+		width,
+		height: Math.max(1, Math.round(width / RESONATOR_ASPECT))
+	};
+}
+function ResonatorVignette({ observer, compact, publicMode = false, onControls }) {
+	const [showAbout, setShowAbout] = React.useState(false);
+	const [soundOn, setSoundOn] = React.useState(false);
+	const [isLight, setIsLight] = React.useState(() => isHostLightTheme());
+	const [gpuError, setGpuError] = React.useState(null);
+	const [retryEpoch, setRetryEpoch] = React.useState(0);
+	const [interpreter, setInterpreter] = React.useState(null);
+	const [selectedRegionId, setSelectedRegionId] = React.useState(null);
+	const [stageSize, setStageSize] = React.useState({
+		width: 960,
+		height: 540
+	});
+	const stageRef = React.useRef(null);
+	const frameRef = React.useRef(null);
+	const isLightRef = React.useRef(isLight);
+	isLightRef.current = isLight;
+	const publicModeRef = React.useRef(publicMode);
+	publicModeRef.current = publicMode;
+	const pausedRef = React.useRef(false);
+	const stageSizeRef = React.useRef({
+		width: 960,
+		height: 540
+	});
+	const canvasRef = React.useRef(null);
+	const engineRef = React.useRef(null);
+	const requestRenderRef = React.useRef(null);
+	const visibleRef = React.useRef(true);
+	const frameCbRef = React.useRef(null);
+	const audioRef = React.useRef(null);
+	if (!audioRef.current) audioRef.current = new ResonatorAudioEngine();
+	const trackerRef = React.useRef(null);
+	if (!trackerRef.current) trackerRef.current = new RelationalTracker();
+	const recordedHeroRef = React.useRef([]);
+	const recordedAmbientRef = React.useRef([]);
+	const recordedBridgesRef = React.useRef([]);
+	const lastAmbientRecRef = React.useRef(0);
+	const nextEventSeqRef = React.useRef(1);
+	const statsRef = React.useRef({
+		heroBucket: 0,
+		wave: new Array(SCOPE_SAMPLES).fill(0),
+		vuLevel: {
+			message: .08,
+			artifact: .08,
+			reaction: .08,
+			status: .08,
+			agent: .08,
+			private: .08,
+			typing: .06,
+			pulse: .06
+		},
+		lastHitAt: {
+			message: 0,
+			artifact: 0,
+			reaction: 0,
+			status: 0,
+			agent: 0,
+			private: 0,
+			typing: 0,
+			pulse: 0
+		},
+		lastHeroAt: 0,
+		timestamps: [],
+		tsHead: 0,
+		lastPresenceResolveAt: 0,
+		lastTypingResolveAt: 0,
+		latestLabel: "Listening to the live stream…",
+		latestDetailLabel: void 0,
+		latestLane: "message",
+		latestDirty: false,
+		latestPaintedAt: 0
+	});
+	const wavePolyRef = React.useRef(null);
+	const latestPipRef = React.useRef(null);
+	const latestTextRef = React.useRef(null);
+	const vuColRefs = React.useRef({});
+	const vuFillRefs = React.useRef({});
+	const rateNumRef = React.useRef(null);
+	const rateUnitRef = React.useRef(null);
+	const flushHudRef = React.useRef(null);
+	React.useEffect(() => {
+		const canvas = canvasRef.current;
+		const stage = stageRef.current;
+		if (!canvas || !stage) return;
+		let cancelled = false;
+		let rafId = 0;
+		let resizeRafId = 0;
+		let engine = null;
+		let ro = null;
+		let stopVisibility = null;
+		const syncFrameSize = () => {
+			const rect = stage.getBoundingClientRect();
+			const frame = fit16x9Frame(rect.width || 960, rect.height || 540);
+			if (frameRef.current) {
+				frameRef.current.style.width = `${frame.width}px`;
+				frameRef.current.style.height = `${frame.height}px`;
+			}
+			stageSizeRef.current = frame;
+			if (pausedRef.current) setStageSize((prev) => prev.width === frame.width && prev.height === frame.height ? prev : frame);
+			return frame;
+		};
+		const updateSize = (eng) => {
+			const frame = syncFrameSize();
+			eng.resize(frame.width, frame.height, window.devicePixelRatio || 1);
+		};
+		syncFrameSize();
+		ResonatorFieldEngine.create(canvas, { onLost: (reason) => {
+			if (cancelled) return;
+			if (rafId) {
+				cancelAnimationFrame(rafId);
+				rafId = 0;
+			}
+			if (resizeRafId) {
+				cancelAnimationFrame(resizeRafId);
+				resizeRafId = 0;
+			}
+			engineRef.current = null;
+			audioRef.current?.setPaused(true);
+			setInterpreter(null);
+			pausedRef.current = false;
+			setGpuError(reason);
+		} }).then((created) => {
+			if (cancelled) {
+				created.destroy();
+				return;
+			}
+			engine = created;
+			engineRef.current = created;
+			created.setFrameCallback?.(frameCbRef.current);
+			created.setLightMode(isLightRef.current, true);
+			setGpuError(null);
+			audioRef.current?.setPaused(pausedRef.current);
+			updateSize(created);
+			let visible = typeof document === "undefined" ? true : !document.hidden;
+			visibleRef.current = visible;
+			const tick = (now) => {
+				rafId = 0;
+				if (cancelled || !visible) return;
+				created.renderFrame(now);
+				flushHudRef.current?.(now);
+				if (!created.isSettledWhilePaused()) rafId = requestAnimationFrame(tick);
+			};
+			const scheduleRender = () => {
+				if (cancelled || !visible || rafId) return;
+				rafId = requestAnimationFrame(tick);
+			};
+			requestRenderRef.current = scheduleRender;
+			if (typeof ResizeObserver !== "undefined") {
+				ro = new ResizeObserver(() => {
+					if (cancelled || resizeRafId) return;
+					resizeRafId = requestAnimationFrame(() => {
+						resizeRafId = 0;
+						if (cancelled) return;
+						updateSize(created);
+						scheduleRender();
+					});
+				});
+				ro.observe(stage);
+			}
+			stopVisibility = observeElementVisibility(stage, (nextVisible) => {
+				visible = nextVisible;
+				visibleRef.current = nextVisible;
+				if (!visible) {
+					if (rafId) {
+						cancelAnimationFrame(rafId);
+						rafId = 0;
+					}
+				} else scheduleRender();
+			});
+			scheduleRender();
+		}).catch((err) => {
+			if (!cancelled) {
+				audioRef.current?.setPaused(true);
+				setGpuError(err instanceof Error ? err.message : "Could not initialize WebGPU.");
+			}
+		});
+		return () => {
+			cancelled = true;
+			requestRenderRef.current = null;
+			stopVisibility?.();
+			if (rafId) cancelAnimationFrame(rafId);
+			if (resizeRafId) cancelAnimationFrame(resizeRafId);
+			ro?.disconnect();
+			engineRef.current = null;
+			engine?.destroy();
+		};
+	}, [retryEpoch]);
+	React.useEffect(() => {
+		const sync = () => {
+			const next = isHostLightTheme(stageRef.current);
+			setIsLight(next);
+			engineRef.current?.setLightMode(next);
+			requestRenderRef.current?.();
+			statsRef.current.latestDirty = true;
+		};
+		sync();
+		return subscribeHostTheme(sync, stageRef.current);
+	}, []);
+	React.useEffect(() => {
+		const audio = audioRef.current;
+		if (!audio) return;
+		const sync = () => setSoundOn(audio.audible);
+		const unsub = audio.subscribe(sync);
+		audio.autoStart();
+		sync();
+		return () => {
+			unsub();
+			audio.dispose();
+			audioRef.current = null;
+		};
+	}, []);
+	React.useEffect(() => {
+		return registerActiveCaptureBridge("resonator", {
+			fitMode: "contain",
+			getBackgroundColor: () => isLightRef.current ? "#f6f5f2" : "#000000",
+			getAudioStream: () => audioRef.current?.getMediaStream() ?? null,
+			getLiveTelemetry: () => {
+				const rate = (statsRef.current.timestamps.length - statsRef.current.tsHead) / 10;
+				if (rate <= 0) return null;
+				return `${rate >= 10 ? rate.toFixed(0) : rate.toFixed(1)} Nostr events/s`;
+			},
+			subscribeCanvasFrame: (cb) => {
+				frameCbRef.current = cb;
+				engineRef.current?.setFrameCallback?.(cb);
+				return () => {
+					if (frameCbRef.current === cb) {
+						frameCbRef.current = null;
+						engineRef.current?.setFrameCallback?.(null);
+					}
+				};
+			}
+		});
+	}, []);
+	React.useEffect(() => {
+		return followNeighborhoods(() => knownNeighborhoodPeople(), () => {});
+	}, []);
+	React.useEffect(() => {
+		if (!observer) return;
+		return observer.subscribeLive((batch) => {
+			const eng = engineRef.current;
+			const audio = audioRef.current;
+			const tracker = trackerRef.current;
+			const st = statsRef.current;
+			const now = Date.now();
+			let heroInjected = 0;
+			let ambientInjected = 0;
+			let resolvedNonAmbient = 0;
+			for (const e of batch) {
+				if ((e.kind === 20001 || e.kind === 20003) && now - st.lastPresenceResolveAt < 140) {
+					if (!pausedRef.current) {
+						st.lastHitAt.pulse = now;
+						st.timestamps.push(now);
+						st.vuLevel.pulse = Math.min(1, st.vuLevel.pulse + .1);
+					}
+					continue;
+				}
+				if (e.kind === 20001 || e.kind === 20003) st.lastPresenceResolveAt = now;
+				else if (e.kind === 20002 && now - st.lastTypingResolveAt < 140) {
+					if (!pausedRef.current) {
+						st.lastHitAt.typing = now;
+						st.timestamps.push(now);
+						st.vuLevel.typing = Math.min(1, st.vuLevel.typing + .1);
+					}
+					continue;
+				} else if (e.kind === 20002) st.lastTypingResolveAt = now;
+				else if (resolvedNonAmbient >= 12) {
+					if (!pausedRef.current) st.timestamps.push(now);
+					continue;
+				} else resolvedNonAmbient += 1;
+				const sig = tracker ? tracker.resolve(e, observer, Math.random, now) : null;
+				if (!sig) continue;
+				const rec = {
+					id: nextEventSeqRef.current++,
+					ts: now,
+					lane: sig.lane,
+					priority: sig.priority,
+					label: sig.label,
+					detailLabel: sig.detailLabel,
+					channelName: sig.channelName,
+					x: sig.seedX,
+					y: sig.seedY,
+					group: sig.neighborhoodGroup ?? -1,
+					isAgent: sig.isAgent,
+					isPrivate: sig.isPrivate,
+					bridgeKind: sig.bridges?.[0]?.kind
+				};
+				if (sig.priority === "hero") recordedHeroRef.current.push(rec);
+				else if (now - lastAmbientRecRef.current >= 140) {
+					lastAmbientRecRef.current = now;
+					recordedAmbientRef.current.push(rec);
+				}
+				if (sig.bridges && sig.bridges.length > 0) for (const br of sig.bridges) recordedBridgesRef.current.push({
+					ts: now,
+					fromX: br.fromX,
+					fromY: br.fromY,
+					toX: br.toX,
+					toY: br.toY,
+					fromGroup: br.fromGroup ?? -1,
+					toGroup: br.toGroup ?? -1,
+					kind: br.kind,
+					lane: sig.lane
+				});
+				if (!pausedRef.current) {
+					if (sig.priority === "hero") {
+						if (heroInjected < 8) {
+							heroInjected += 1;
+							eng?.injectSignal(sig);
+							audio?.triggerSignal(sig);
+						}
+					} else if (ambientInjected < 6) {
+						ambientInjected += 1;
+						eng?.injectSignal(sig);
+						audio?.triggerSignal(sig);
+					}
+					st.lastHitAt[sig.lane] = now;
+					st.timestamps.push(now);
+					const kick = sig.priority === "hero" ? .58 + sig.energy * .22 : .1;
+					st.vuLevel[sig.lane] = Math.min(1, st.vuLevel[sig.lane] + kick);
+					if (sig.priority === "hero") {
+						st.heroBucket = Math.min(4.5, st.heroBucket + .68 + sig.energy * .3);
+						st.lastHeroAt = now;
+						st.latestLabel = sig.label;
+						st.latestDetailLabel = sig.detailLabel;
+						st.latestLane = sig.lane;
+						st.latestDirty = true;
+					} else if (now - st.lastHeroAt > 6e3) {
+						st.latestLabel = sig.label;
+						st.latestDetailLabel = sig.detailLabel;
+						st.latestLane = sig.lane;
+						st.latestDirty = true;
+					}
+				}
+			}
+			const histCutoff = now - 12e4;
+			const heroes = recordedHeroRef.current;
+			let hDrop = 0;
+			while (hDrop < heroes.length && heroes[hDrop].ts < histCutoff) hDrop++;
+			if (hDrop > 0) heroes.splice(0, hDrop);
+			if (heroes.length > 360) heroes.splice(0, heroes.length - 360);
+			const amb = recordedAmbientRef.current;
+			let aDrop = 0;
+			while (aDrop < amb.length && amb[aDrop].ts < histCutoff) aDrop++;
+			if (aDrop > 0) amb.splice(0, aDrop);
+			if (amb.length > 180) amb.splice(0, amb.length - 180);
+			const brs = recordedBridgesRef.current;
+			let bDrop = 0;
+			while (bDrop < brs.length && brs[bDrop].ts < now - 9e4) bDrop++;
+			if (bDrop > 0) brs.splice(0, bDrop);
+			if (brs.length > 96) brs.splice(0, brs.length - 96);
+			const trimCutoff = now - 1e4;
+			const ts = st.timestamps;
+			let head = st.tsHead;
+			while (head < ts.length && ts[head] < trimCutoff) head++;
+			if (ts.length - head > 5e4) head = ts.length - 5e4;
+			if (head >= 4096 && head * 2 >= ts.length) {
+				st.timestamps = ts.slice(head);
+				st.tsHead = 0;
+			} else st.tsHead = head;
+		});
+	}, [observer]);
+	React.useEffect(() => {
+		let lastWavePoints = "";
+		let lastRateNum = "\0";
+		let lastRateUnit = "\0";
+		let lastFlushRafMs = -1e400;
+		let lastRatePaintMs = 0;
+		const lastVuTransform = {};
+		const lastVuLit = {};
+		const flush = (rafNowMs) => {
+			if (pausedRef.current) return;
+			if (rafNowMs !== void 0 && rafNowMs - lastFlushRafMs < 125) return;
+			if (rafNowMs !== void 0) lastFlushRafMs = rafNowMs;
+			const st = statsRef.current;
+			const now = Date.now();
+			const cutoff = now - 1e4;
+			const ts = st.timestamps;
+			let head = st.tsHead;
+			while (head < ts.length && ts[head] < cutoff) head++;
+			if (head >= 4096 && head * 2 >= ts.length) {
+				st.timestamps = ts.slice(head);
+				st.tsHead = 0;
+			} else st.tsHead = head;
+			st.wave.shift();
+			st.wave.push(Math.min(1, st.heroBucket * .45));
+			st.heroBucket *= .28;
+			const ratePerSec = (st.timestamps.length - st.tsHead) / 10;
+			audioRef.current?.setActivity(ratePerSec);
+			if (!visibleRef.current) return;
+			if (wavePolyRef.current) {
+				const nextPoints = buildPolylinePoints(st.wave, 112, 22, 20, 1);
+				if (nextPoints !== lastWavePoints) {
+					lastWavePoints = nextPoints;
+					wavePolyRef.current.setAttribute("points", nextPoints);
+				}
+			}
+			for (const spec of VISIBLE_LANES) {
+				const lane = spec.lane;
+				st.vuLevel[lane] = Math.max(.08, st.vuLevel[lane] * .85);
+				const fillEl = vuFillRefs.current[lane];
+				if (fillEl) {
+					const nextTransform = `scaleY(${st.vuLevel[lane].toFixed(3)})`;
+					if (nextTransform !== lastVuTransform[lane]) {
+						lastVuTransform[lane] = nextTransform;
+						fillEl.style.transform = nextTransform;
+					}
+				}
+				const colEl = vuColRefs.current[lane];
+				if (colEl) {
+					const isLit = now - st.lastHitAt[lane] < 1400;
+					if (isLit !== lastVuLit[lane]) {
+						lastVuLit[lane] = isLit;
+						colEl.classList.toggle("is-lit", isLit);
+					}
+				}
+			}
+			if (st.latestDirty && now - st.latestPaintedAt >= 300) {
+				if (latestPipRef.current) {
+					const palette = isLightRef.current ? LANE_COLOR_MAP_LIGHT : LANE_COLOR_MAP;
+					latestPipRef.current.style.setProperty("--lane-col", palette[st.latestLane]);
+				}
+				if (latestTextRef.current) latestTextRef.current.textContent = !publicModeRef.current && st.latestDetailLabel ? st.latestDetailLabel : st.latestLabel;
+				st.latestDirty = false;
+				st.latestPaintedAt = now;
+			}
+			if (now - lastRatePaintMs >= 250) {
+				lastRatePaintMs = now;
+				if (rateNumRef.current) {
+					const nextNum = ratePerSec >= 10 ? ratePerSec.toFixed(0) : ratePerSec > 0 ? ratePerSec.toFixed(1) : "";
+					if (nextNum !== lastRateNum) {
+						lastRateNum = nextNum;
+						rateNumRef.current.textContent = nextNum;
+					}
+				}
+				if (rateUnitRef.current) {
+					const nextUnit = ratePerSec > 0 ? "Nostr events per second" : "quiet";
+					if (nextUnit !== lastRateUnit) {
+						lastRateUnit = nextUnit;
+						rateUnitRef.current.textContent = nextUnit;
+					}
+				}
+			}
+		};
+		flushHudRef.current = flush;
+		flush();
+		return () => {
+			if (flushHudRef.current === flush) flushHudRef.current = null;
+		};
+	}, []);
+	React.useEffect(() => {
+		const st = statsRef.current;
+		st.latestDirty = true;
+		st.latestPaintedAt = 0;
+		if (latestTextRef.current) latestTextRef.current.textContent = !publicMode && st.latestDetailLabel ? st.latestDetailLabel : st.latestLabel;
+	}, [publicMode]);
+	const openInterpreter = React.useCallback((clickUv = null) => {
+		const stage = stageRef.current;
+		if (stage) {
+			const rect = stage.getBoundingClientRect();
+			const frame = fit16x9Frame(rect.width || stageSizeRef.current.width || 960, rect.height || stageSizeRef.current.height || 540);
+			if (frameRef.current) {
+				frameRef.current.style.width = `${frame.width}px`;
+				frameRef.current.style.height = `${frame.height}px`;
+			}
+			stageSizeRef.current = frame;
+			setStageSize(frame);
+		}
+		const snap = buildInterpreterSnapshot({
+			regions: neighborhoodRegions(),
+			events: [...recordedHeroRef.current, ...recordedAmbientRef.current],
+			bridges: recordedBridgesRef.current,
+			pausedAt: Date.now(),
+			windowMs: 9e4,
+			clickUv
+		});
+		pausedRef.current = true;
+		engineRef.current?.setPaused(true);
+		audioRef.current?.setPaused(true);
+		setInterpreter(snap);
+		setSelectedRegionId(snap.initialSelectedId);
+	}, []);
+	const closeInterpreter = React.useCallback(() => {
+		pausedRef.current = false;
+		engineRef.current?.setPaused(false);
+		requestRenderRef.current?.();
+		audioRef.current?.setPaused(false);
+		setInterpreter(null);
+		setSelectedRegionId(null);
+	}, []);
+	const stepSelectedRegion = React.useCallback((delta) => {
+		if (!interpreter || interpreter.regions.length === 0) return;
+		const list = interpreter.regions;
+		const idx = list.findIndex((r) => r.id === selectedRegionId);
+		const nextIdx = idx < 0 ? 0 : (idx + delta + list.length) % list.length;
+		setSelectedRegionId(list[nextIdx].id);
+	}, [interpreter, selectedRegionId]);
+	const onCanvasClick = React.useCallback((ev) => {
+		if (showAbout || gpuError) return;
+		if (pausedRef.current) {
+			closeInterpreter();
+			return;
+		}
+		const target = canvasRef.current ?? stageRef.current;
+		let clickUv = null;
+		if (target) {
+			const rect = target.getBoundingClientRect();
+			if (rect.width > 0 && rect.height > 0) clickUv = [Math.max(0, Math.min(1, (ev.clientX - rect.left) / rect.width)), Math.max(0, Math.min(1, (ev.clientY - rect.top) / rect.height))];
+		}
+		openInterpreter(clickUv);
+	}, [
+		showAbout,
+		gpuError,
+		openInterpreter,
+		closeInterpreter
+	]);
+	React.useEffect(() => {
+		const onKey = (ev) => {
+			if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
+			if (!isEventInPluginScope(ev, stageRef.current)) return;
+			if (isEditableTarget(ev.target)) return;
+			if (ev.key === "Escape") {
+				if (showAbout) {
+					ev.preventDefault();
+					setShowAbout(false);
+					return;
+				}
+				if (interpreter) {
+					ev.preventDefault();
+					closeInterpreter();
+					return;
+				}
+			}
+			if (ev.key === " " && !showAbout && !gpuError) {
+				ev.preventDefault();
+				if (interpreter) closeInterpreter();
+				else openInterpreter(null);
+				return;
+			}
+			if (interpreter && !showAbout) {
+				if (ev.key === "ArrowRight") {
+					ev.preventDefault();
+					stepSelectedRegion(1);
+					return;
+				}
+				if (ev.key === "ArrowLeft") {
+					ev.preventDefault();
+					stepSelectedRegion(-1);
+					return;
+				}
+			}
+			if (ev.key === "?" || ev.key === "i" || ev.key === "I") {
+				ev.preventDefault();
+				setShowAbout((prev) => !prev);
+			} else if (ev.key === "m" || ev.key === "M") {
+				ev.preventDefault();
+				audioRef.current?.toggle();
+			}
+		};
+		window.addEventListener("keydown", onKey);
+		return () => window.removeEventListener("keydown", onKey);
+	}, [
+		showAbout,
+		gpuError,
+		interpreter,
+		openInterpreter,
+		closeInterpreter,
+		stepSelectedRegion
+	]);
+	React.useEffect(() => {
+		onControls?.(null);
+		return () => onControls?.(null);
+	}, [onControls]);
+	const palette = isLight ? LANE_COLOR_MAP_LIGHT : LANE_COLOR_MAP;
+	const selectedRegion = React.useMemo(() => {
+		if (!interpreter || interpreter.regions.length === 0) return null;
+		return interpreter.regions.find((r) => r.id === selectedRegionId) ?? interpreter.regions[0] ?? null;
+	}, [interpreter, selectedRegionId]);
+	const regionById = React.useMemo(() => {
+		const map = /* @__PURE__ */ new Map();
+		if (interpreter) for (const r of interpreter.regions) map.set(r.id, r);
+		return map;
+	}, [interpreter]);
+	const isInterpreting = interpreter !== null;
+	return /* @__PURE__ */ React.createElement("div", {
+		ref: stageRef,
+		className: `bv-rain-stage bv-metal-stage${compact ? " is-compact" : ""}${isLight ? " is-light" : ""}${isInterpreting ? " is-interpreting" : ""}`,
+		tabIndex: 0,
+		"aria-label": "Resonator — living abstract field of luminous threads shaped by live Buzz activity"
+	}, /* @__PURE__ */ React.createElement("div", {
+		ref: frameRef,
+		className: "bv-res-frame"
+	}, /* @__PURE__ */ React.createElement("canvas", {
+		ref: canvasRef,
+		className: "bv-rain-canvas",
+		onClick: onCanvasClick
+	})), gpuError ? /* @__PURE__ */ React.createElement("div", {
+		className: "bv-rain-error",
+		role: "status"
+	}, /* @__PURE__ */ React.createElement("span", { className: "bv-rain-error-kicker" }, "RESONATOR"), /* @__PURE__ */ React.createElement("strong", { className: "bv-rain-error-title" }, "Hardware WebGPU unavailable"), /* @__PURE__ */ React.createElement("p", { className: "bv-rain-error-body" }, gpuError), /* @__PURE__ */ React.createElement("button", {
+		type: "button",
+		className: "bv-rain-error-btn",
+		onClick: () => {
+			setGpuError(null);
+			setRetryEpoch((n) => n + 1);
+		}
+	}, "Try again")) : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", {
+		className: "bv-res-tl",
+		"aria-live": "off"
+	}, /* @__PURE__ */ React.createElement(BuzzLogo, {
+		className: "bv-res-brand",
+		width: compact ? 22 : 30,
+		height: compact ? 15 : 20
+	}), /* @__PURE__ */ React.createElement("span", {
+		className: "bv-res-brand-rule",
+		"aria-hidden": "true"
+	}), /* @__PURE__ */ React.createElement("div", { className: "bv-res-tl-stack" }, /* @__PURE__ */ React.createElement("div", { className: "bv-res-idbar" }, /* @__PURE__ */ React.createElement("span", { className: "bv-res-beacon" }), /* @__PURE__ */ React.createElement("strong", null, "RESONATOR"), interpreter && /* @__PURE__ */ React.createElement("span", { className: "bv-res-paused-flag" }, "PAUSED"), /* @__PURE__ */ React.createElement("svg", {
+		className: "bv-res-wave",
+		viewBox: "0 0 112 22",
+		preserveAspectRatio: "none",
+		"aria-hidden": "true"
+	}, /* @__PURE__ */ React.createElement("line", {
+		className: "bv-res-wave-base",
+		x1: "0",
+		y1: "20",
+		x2: "112",
+		y2: "20"
+	}), /* @__PURE__ */ React.createElement("polyline", {
+		ref: wavePolyRef,
+		className: "bv-res-wave-line",
+		points: "0,20 112,20"
+	}))), /* @__PURE__ */ React.createElement("div", { className: "bv-res-latest" }, /* @__PURE__ */ React.createElement("span", {
+		ref: latestPipRef,
+		className: "bv-res-latest-pip",
+		style: { ["--lane-col"]: isInterpreting ? isLight ? "#b57206" : "#f5be4f" : isLight ? "#1b3358" : "#f0f4ff" }
+	}), /* @__PURE__ */ React.createElement("span", {
+		ref: latestTextRef,
+		className: "bv-res-latest-text",
+		style: isInterpreting ? { display: "none" } : void 0
+	}, "Listening to the live stream…"), interpreter && /* @__PURE__ */ React.createElement("span", { className: "bv-res-latest-text" }, interpreter.usingRealNeighborhoods ? `${interpreter.regions.filter((r) => !r.loose).length} neighborhoods` : "Mapping neighborhoods", " · ", interpreter.totalEvents, " events (", interpreter.windowSec, "s)", interpreter.bridges.length > 0 && ` · ${interpreter.bridges.length} links`)))), /* @__PURE__ */ React.createElement("div", {
+		className: "bv-res-bl",
+		"aria-label": "Live activity telemetry"
+	}, /* @__PURE__ */ React.createElement("div", { className: "bv-res-eq" }, VISIBLE_LANES.map((spec) => /* @__PURE__ */ React.createElement("div", {
+		key: spec.lane,
+		className: "bv-res-eq-col",
+		style: { ["--lane-col"]: isLight ? spec.lightColor : spec.color },
+		title: `${spec.name} — ${spec.brief}`,
+		onClick: () => setShowAbout(true),
+		ref: (el) => {
+			vuColRefs.current[spec.lane] = el;
+		}
+	}, /* @__PURE__ */ React.createElement("div", { className: "bv-res-eq-track" }, /* @__PURE__ */ React.createElement("div", {
+		className: "bv-res-eq-fill",
+		ref: (el) => {
+			vuFillRefs.current[spec.lane] = el;
+		}
+	})), /* @__PURE__ */ React.createElement("span", { className: "bv-res-eq-label" }, spec.short)))), /* @__PURE__ */ React.createElement("span", {
+		className: "bv-res-bl-rule",
+		"aria-hidden": "true"
+	}), /* @__PURE__ */ React.createElement("div", {
+		className: "bv-res-tempo",
+		"aria-live": "off"
+	}, /* @__PURE__ */ React.createElement("span", {
+		ref: rateNumRef,
+		className: "bv-res-rate-num"
+	}), /* @__PURE__ */ React.createElement("span", {
+		ref: rateUnitRef,
+		className: "bv-res-rate-unit"
+	}, "quiet"))), audioRef.current?.supported && /* @__PURE__ */ React.createElement("div", { className: "bv-res-br" }, /* @__PURE__ */ React.createElement("button", {
+		type: "button",
+		className: `bv-res-mute-btn${soundOn ? " is-on" : ""}`,
+		onClick: () => audioRef.current?.toggle(),
+		"aria-pressed": !soundOn,
+		"aria-label": soundOn ? "Mute sound" : "Unmute sound",
+		title: soundOn ? "Mute sound (M)" : "Unmute sound (M)"
+	}, /* @__PURE__ */ React.createElement("svg", {
+		width: "18",
+		height: "18",
+		viewBox: "0 0 20 20",
+		fill: "none",
+		stroke: "currentColor",
+		strokeWidth: "1.35",
+		strokeLinecap: "round",
+		strokeLinejoin: "round",
+		"aria-hidden": "true"
+	}, /* @__PURE__ */ React.createElement("path", { d: "M3.5 7.75H6.8L10.75 4.25V15.75L6.8 12.25H3.5V7.75Z" }), soundOn ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("path", { d: "M13.5 7.3C14.55 8.15 15.15 9.05 15.15 10C15.15 10.95 14.55 11.85 13.5 12.7" }), /* @__PURE__ */ React.createElement("path", { d: "M15.7 5.2C17.25 6.45 18.1 8.1 18.1 10C18.1 11.9 17.25 13.55 15.7 14.8" })) : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("path", { d: "M13.75 7.75L18 12.25" }), /* @__PURE__ */ React.createElement("path", { d: "M18 7.75L13.75 12.25" })))))), interpreter && !gpuError && /* @__PURE__ */ React.createElement("div", {
+		className: "bv-res-interp",
+		role: "region",
+		"aria-label": "Resonator Field Interpreter",
+		onClick: closeInterpreter
+	}, /* @__PURE__ */ React.createElement("div", {
+		className: "bv-res-interp-plate",
+		style: {
+			width: stageSize.width,
+			height: stageSize.height
+		}
+	}, /* @__PURE__ */ React.createElement("svg", {
+		className: "bv-res-interp-svg",
+		viewBox: `0 0 ${stageSize.width} ${stageSize.height}`,
+		"aria-hidden": "true"
+	}, selectedRegion && selectedRegion.related.map((relId) => {
+		const peer = regionById.get(relId);
+		if (!peer) return null;
+		return /* @__PURE__ */ React.createElement("line", {
+			key: `rel-${selectedRegion.id}-${peer.id}`,
+			className: "bv-res-interp-affinity",
+			x1: selectedRegion.cx * stageSize.width,
+			y1: selectedRegion.cy * stageSize.height,
+			x2: peer.cx * stageSize.width,
+			y2: peer.cy * stageSize.height
+		});
+	}), interpreter.bridges.map((br, idx) => {
+		const x0 = br.fromX * stageSize.width;
+		const y0 = br.fromY * stageSize.height;
+		const x1 = br.toX * stageSize.width;
+		const y1 = br.toY * stageSize.height;
+		const dx = x1 - x0;
+		const dy = y1 - y0;
+		const dist = Math.hypot(dx, dy);
+		if (dist < 6) return null;
+		const bow = Math.min(38, dist * .16);
+		const mx = (x0 + x1) * .5 - dy / dist * bow;
+		const my = (y0 + y1) * .5 + dx / dist * bow;
+		const touchesSelected = !selectedRegion || br.fromGroup === selectedRegion.id || br.toGroup === selectedRegion.id;
+		const col = palette[br.lane] ?? palette.message;
+		return /* @__PURE__ */ React.createElement("g", {
+			key: `br-${idx}-${br.ts}`,
+			className: `bv-res-interp-bridge${touchesSelected ? " is-hot" : ""}`,
+			style: { ["--lane-col"]: col }
+		}, /* @__PURE__ */ React.createElement("path", { d: `M ${x0.toFixed(1)} ${y0.toFixed(1)} Q ${mx.toFixed(1)} ${my.toFixed(1)} ${x1.toFixed(1)} ${y1.toFixed(1)}` }), touchesSelected && /* @__PURE__ */ React.createElement("circle", {
+			cx: x1.toFixed(1),
+			cy: y1.toFixed(1),
+			r: 1.8
+		}));
+	}), interpreter.regions.map((reg) => {
+		const cx = reg.cx * stageSize.width;
+		const cy = reg.cy * stageSize.height;
+		const rx = reg.rx * stageSize.width;
+		const ry = reg.ry * stageSize.height;
+		const isSelected = selectedRegion?.id === reg.id;
+		const isRelated = Boolean(selectedRegion && !isSelected && (selectedRegion.related.includes(reg.id) || selectedRegion.linkedPeers.some((p) => p.regionId === reg.id)));
+		const isActive = reg.totalEvents > 0;
+		const tint = reg.dominantLane ? palette[reg.dominantLane] : palette.message;
+		const tick = 5;
+		return /* @__PURE__ */ React.createElement("g", {
+			key: `reg-${reg.id}`,
+			className: `bv-res-interp-region${isSelected ? " is-selected" : ""}${isActive ? " is-active" : ""}${isRelated ? " is-related" : ""}`,
+			style: { ["--reg-col"]: tint },
+			onClick: (ev) => {
+				ev.stopPropagation();
+				setSelectedRegionId(reg.id);
+			}
+		}, /* @__PURE__ */ React.createElement("ellipse", {
+			className: "bv-res-interp-fill",
+			cx,
+			cy,
+			rx,
+			ry
+		}), /* @__PURE__ */ React.createElement("ellipse", {
+			className: "bv-res-interp-ring",
+			cx,
+			cy,
+			rx,
+			ry
+		}), isSelected && /* @__PURE__ */ React.createElement("g", { className: "bv-res-interp-ticks" }, /* @__PURE__ */ React.createElement("line", {
+			x1: cx,
+			y1: cy - ry - tick,
+			x2: cx,
+			y2: cy - ry + 1
+		}), /* @__PURE__ */ React.createElement("line", {
+			x1: cx,
+			y1: cy + ry - 1,
+			x2: cx,
+			y2: cy + ry + tick
+		}), /* @__PURE__ */ React.createElement("line", {
+			x1: cx - rx - tick,
+			y1: cy,
+			x2: cx - rx + 1,
+			y2: cy
+		}), /* @__PURE__ */ React.createElement("line", {
+			x1: cx + rx - 1,
+			y1: cy,
+			x2: cx + rx + tick,
+			y2: cy
+		})), reg.plotEvents.map((evItem, idx) => /* @__PURE__ */ React.createElement("circle", {
+			key: `ev-${evItem.id}`,
+			className: `bv-res-interp-dot${evItem.priority === "hero" ? " is-hero" : ""}${isSelected ? " is-selected-ev" : ""}${idx < 3 && isSelected ? " is-fresh" : ""}`,
+			cx: evItem.x * stageSize.width,
+			cy: evItem.y * stageSize.height,
+			r: isSelected ? evItem.priority === "hero" ? 2.6 : 1.6 : 1.2,
+			style: { ["--lane-col"]: palette[evItem.lane] }
+		})));
+	})), /* @__PURE__ */ React.createElement("div", { className: "bv-res-interp-tags" }, interpreter.regions.map((reg) => {
+		const isSelected = selectedRegion?.id === reg.id;
+		const isActive = reg.totalEvents > 0;
+		const tint = reg.dominantLane ? palette[reg.dominantLane] : palette.message;
+		return /* @__PURE__ */ React.createElement("button", {
+			key: `tag-${reg.id}`,
+			type: "button",
+			className: `bv-res-interp-tag${isSelected ? " is-selected" : ""}${isActive ? " is-active" : ""}`,
+			style: {
+				left: `${(reg.cx * 100).toFixed(2)}%`,
+				top: `${(reg.cy * 100).toFixed(2)}%`,
+				["--reg-col"]: tint
+			},
+			"aria-pressed": isSelected,
+			"aria-label": `${reg.title}: ${reg.totalEvents} recent events`,
+			onClick: (ev) => {
+				ev.stopPropagation();
+				setSelectedRegionId(reg.id);
+			}
+		}, isActive && /* @__PURE__ */ React.createElement("span", {
+			className: "bv-res-interp-tag-pip",
+			"aria-hidden": "true"
+		}), /* @__PURE__ */ React.createElement("span", { className: "bv-res-interp-tag-idx" }, reg.label), isActive && /* @__PURE__ */ React.createElement("span", { className: "bv-res-interp-tag-num" }, reg.totalEvents));
+	}))), /* @__PURE__ */ React.createElement("aside", {
+		className: "bv-res-interp-hud",
+		"aria-label": "Neighborhood details",
+		onClick: (ev) => ev.stopPropagation()
+	}, selectedRegion ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", { className: "bv-res-interp-hud-head" }, /* @__PURE__ */ React.createElement("div", { className: "bv-res-interp-hud-id" }, /* @__PURE__ */ React.createElement("div", { className: "bv-res-interp-hud-kicker" }, selectedRegion.synthetic ? `CLUSTER ${selectedRegion.label}` : selectedRegion.loose ? "PERIPHERY" : `NEIGHBORHOOD ${selectedRegion.label}`), /* @__PURE__ */ React.createElement("div", { className: "bv-res-interp-hud-sub" }, selectedRegion.synthetic ? /* @__PURE__ */ React.createElement("span", null, "Spatial cluster · ", interpreter.windowSec, "s") : selectedRegion.loose ? /* @__PURE__ */ React.createElement("span", null, "Unmapped participants · ", interpreter.windowSec, "s") : /* @__PURE__ */ React.createElement("span", null, "~", selectedRegion.people, " people · ", selectedRegion.channels, " channels"), !publicMode && selectedRegion.topChannels.length > 0 && /* @__PURE__ */ React.createElement("span", { className: "bv-res-interp-hud-chans" }, " · ", selectedRegion.topChannels.map((ch) => `#${ch}`).join(", ")))), /* @__PURE__ */ React.createElement("div", { className: "bv-res-interp-hud-right" }, /* @__PURE__ */ React.createElement("div", { className: "bv-res-interp-hud-count" }, /* @__PURE__ */ React.createElement("span", { className: "bv-res-interp-hud-num" }, selectedRegion.totalEvents), /* @__PURE__ */ React.createElement("span", { className: "bv-res-interp-hud-unit" }, selectedRegion.totalEvents === 1 ? "event" : "events")), interpreter.regions.length > 1 && /* @__PURE__ */ React.createElement("div", { className: "bv-res-interp-step" }, /* @__PURE__ */ React.createElement("button", {
+		type: "button",
+		className: "bv-res-interp-step-btn",
+		"aria-label": "Previous neighborhood",
+		onClick: () => stepSelectedRegion(-1)
+	}, "‹"), /* @__PURE__ */ React.createElement("button", {
+		type: "button",
+		className: "bv-res-interp-step-btn",
+		"aria-label": "Next neighborhood",
+		onClick: () => stepSelectedRegion(1)
+	}, "›")))), selectedRegion.totalEvents > 0 && /* @__PURE__ */ React.createElement("div", { className: "bv-res-interp-mix" }, /* @__PURE__ */ React.createElement("div", {
+		className: "bv-res-interp-mix-bar",
+		"aria-hidden": "true"
+	}, VISIBLE_LANES.map((spec) => {
+		const cnt = selectedRegion.laneCounts[spec.lane];
+		if (cnt <= 0) return null;
+		return /* @__PURE__ */ React.createElement("span", {
+			key: spec.lane,
+			style: {
+				flexGrow: cnt,
+				background: isLight ? spec.lightColor : spec.color
+			}
+		});
+	}), selectedRegion.ambientCount > 0 && /* @__PURE__ */ React.createElement("span", { style: {
+		flexGrow: selectedRegion.ambientCount,
+		background: palette.pulse,
+		opacity: .4
+	} })), /* @__PURE__ */ React.createElement("div", { className: "bv-res-interp-mix-items" }, VISIBLE_LANES.map((spec) => {
+		const cnt = selectedRegion.laneCounts[spec.lane];
+		if (cnt <= 0) return null;
+		return /* @__PURE__ */ React.createElement("span", {
+			key: spec.lane,
+			className: "bv-res-interp-mix-item",
+			style: { ["--lane-col"]: isLight ? spec.lightColor : spec.color }
+		}, /* @__PURE__ */ React.createElement("span", {
+			className: "bv-res-interp-mix-pip",
+			"aria-hidden": "true"
+		}), /* @__PURE__ */ React.createElement("span", null, spec.short), /* @__PURE__ */ React.createElement("strong", null, cnt));
+	}), selectedRegion.ambientCount > 0 && /* @__PURE__ */ React.createElement("span", {
+		className: "bv-res-interp-mix-item is-muted",
+		style: { ["--lane-col"]: palette.pulse }
+	}, /* @__PURE__ */ React.createElement("span", {
+		className: "bv-res-interp-mix-pip",
+		"aria-hidden": "true"
+	}), /* @__PURE__ */ React.createElement("span", null, "Pulse"), /* @__PURE__ */ React.createElement("strong", null, selectedRegion.ambientCount)))), (selectedRegion.linkedPeers.length > 0 || selectedRegion.related.length > 0) && /* @__PURE__ */ React.createElement("div", { className: "bv-res-interp-links" }, /* @__PURE__ */ React.createElement("span", { className: "bv-res-interp-links-label" }, selectedRegion.linkedPeers.length > 0 ? "LINKS" : "NEAR"), /* @__PURE__ */ React.createElement("div", { className: "bv-res-interp-peers" }, selectedRegion.linkedPeers.length > 0 ? selectedRegion.linkedPeers.map((peer) => /* @__PURE__ */ React.createElement("button", {
+		key: `link-${peer.regionId}`,
+		type: "button",
+		className: "bv-res-interp-peer",
+		onClick: () => setSelectedRegionId(peer.regionId)
+	}, /* @__PURE__ */ React.createElement("span", { className: "bv-res-interp-peer-idx" }, peer.label), /* @__PURE__ */ React.createElement("span", { className: "bv-res-interp-peer-kind" }, BRIDGE_KIND_LABELS[peer.kinds[0]], peer.count > 1 ? ` ×${peer.count}` : ""))) : selectedRegion.related.map((relId) => {
+		const peer = regionById.get(relId);
+		if (!peer) return null;
+		return /* @__PURE__ */ React.createElement("button", {
+			key: `aff-${relId}`,
+			type: "button",
+			className: "bv-res-interp-peer",
+			onClick: () => setSelectedRegionId(relId)
+		}, /* @__PURE__ */ React.createElement("span", { className: "bv-res-interp-peer-idx" }, peer.label));
+	}))), selectedRegion.recentEvents.length > 0 ? /* @__PURE__ */ React.createElement("div", { className: "bv-res-interp-feed" }, selectedRegion.recentEvents.map((evItem) => /* @__PURE__ */ React.createElement("div", {
+		key: evItem.id,
+		className: "bv-res-interp-ev",
+		style: { ["--lane-col"]: palette[evItem.lane] }
+	}, /* @__PURE__ */ React.createElement("span", {
+		className: "bv-res-interp-ev-pip",
+		"aria-hidden": "true"
+	}), /* @__PURE__ */ React.createElement("span", { className: "bv-res-interp-ev-label" }, !publicMode && evItem.detailLabel ? evItem.detailLabel : evItem.label), evItem.bridgeKind && /* @__PURE__ */ React.createElement("span", { className: "bv-res-interp-ev-kind" }, "· ", BRIDGE_KIND_LABELS[evItem.bridgeKind]), /* @__PURE__ */ React.createElement("span", { className: "bv-res-interp-ev-ago" }, formatPausedAgo(interpreter.pausedAt - evItem.ts)))), selectedRegion.heroCount > 0 && selectedRegion.ambientCount > 0 && /* @__PURE__ */ React.createElement("div", { className: "bv-res-interp-feed-foot" }, "+", selectedRegion.ambientCount, " presence & typing pulses")) : /* @__PURE__ */ React.createElement("p", { className: "bv-res-interp-empty" }, "Quiet over the last ", interpreter.windowSec, "s — click another index on the field.")) : /* @__PURE__ */ React.createElement("div", { className: "bv-res-interp-empty-wrap" }, /* @__PURE__ */ React.createElement("div", { className: "bv-res-interp-hud-kicker" }, "INTERPRETER"), /* @__PURE__ */ React.createElement("p", { className: "bv-res-interp-empty" }, "Listening for live signals. Resume for a moment, then click anywhere to inspect.")))), /* @__PURE__ */ React.createElement("div", { className: "bv-res-tr" }, isInterpreting ? /* @__PURE__ */ React.createElement("button", {
+		type: "button",
+		className: "bv-res-about-btn bv-res-resume-btn",
+		onClick: closeInterpreter
+	}, "Resume") : /* @__PURE__ */ React.createElement("button", {
+		type: "button",
+		className: `bv-res-about-btn${showAbout ? " is-active" : ""}`,
+		onClick: () => setShowAbout((v) => !v),
+		"aria-expanded": showAbout
+	}, "About")), showAbout && /* @__PURE__ */ React.createElement("div", {
+		className: "bv-about-backdrop",
+		role: "dialog",
+		"aria-modal": "true",
+		"aria-label": "About Resonator",
+		onClick: (ev) => {
+			if (ev.target === ev.currentTarget) setShowAbout(false);
+		}
+	}, /* @__PURE__ */ React.createElement("div", { className: "bv-about-sheet" }, /* @__PURE__ */ React.createElement("div", { className: "bv-about-head" }, /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("div", { className: "bv-about-kicker" }, "RESONATOR"), /* @__PURE__ */ React.createElement("h2", { className: "bv-about-title" }, "Live community activity, rendered as light")), /* @__PURE__ */ React.createElement("button", {
+		type: "button",
+		className: "bv-about-close",
+		onClick: () => setShowAbout(false)
+	}, "Close")), /* @__PURE__ */ React.createElement("div", { className: "bv-about-body" }, /* @__PURE__ */ React.createElement("div", { className: "bv-about-story" }, /* @__PURE__ */ React.createElement("p", null, "Regions mirror the community’s working neighborhoods. When someone replies, mentions, hands work to an agent, or links across channels, a pulse of light travels along the threads between those regions and gently weaves living filaments along the connection."), /* @__PURE__ */ React.createElement("div", {
+		className: "bv-about-rule",
+		"aria-hidden": "true"
+	}), /* @__PURE__ */ React.createElement("div", { className: "bv-about-notes" }, /* @__PURE__ */ React.createElement("div", { className: "bv-about-note" }, /* @__PURE__ */ React.createElement("span", { className: "bv-about-note-label" }, "Interpreter"), /* @__PURE__ */ React.createElement("p", null, "Click anywhere on the field (or press Space) to pause and inspect the community’s working neighborhoods, causal links, and the recent events each region received.")), /* @__PURE__ */ React.createElement("div", { className: "bv-about-note" }, /* @__PURE__ */ React.createElement("span", { className: "bv-about-note-label" }, "Sound"), /* @__PURE__ */ React.createElement("p", null, "Each pulse triggers a spatial texture in the room soundscape. Use the bottom-right speaker control (or press M) to mute or unmute.")))), /* @__PURE__ */ React.createElement("div", { className: "bv-about-legend" }, /* @__PURE__ */ React.createElement("div", { className: "bv-about-sec" }, "Signal Colors"), VISIBLE_LANES.map((spec) => /* @__PURE__ */ React.createElement("div", {
+		key: spec.lane,
+		className: "bv-about-row",
+		style: { ["--lane-col"]: isLight ? spec.lightColor : spec.color }
+	}, /* @__PURE__ */ React.createElement("span", { className: "bv-about-swatch" }), /* @__PURE__ */ React.createElement("span", { className: "bv-about-lane-name" }, spec.name), /* @__PURE__ */ React.createElement("span", { className: "bv-about-lane-desc" }, spec.brief))))))));
 }
 // src/gallery/thumbnails.tsx
 function animClass(motion, cls) {
@@ -24610,6 +33627,156 @@ function PulsarThumbnail({ active, motion }) {
 		className: beaconCls
 	}));
 }
+/**
+* 07 · Resonator — Watch-sized gesture
+* Mimics the Resonator viz in the crisp architectural ink style of sibling
+* thumbnails: coiled swirling filament arcs wrapping an inner teardrop eye,
+* splitting into organic cellular loops on the right — zero dots or circles.
+*/
+function ResonatorThumbnail({ active, motion }) {
+	const flowA = animClass(motion, "bv-gal-trace-flow");
+	const flowB = animClass(motion, "bv-gal-handoff-a");
+	const flowC = animClass(motion, "bv-gal-handoff-b");
+	const outerSpiral = "M 32 88 C 20 80, 14 68, 17 55 C 20 43, 27 37, 33 27 C 39 19, 46 18, 55 21 C 69 25, 84 31, 95 45";
+	const innerArchTrunk = "M 41 37 C 49 30, 60 31, 69 36 C 75 41, 77 52, 76 66 C 74 77, 68 85, 62 89 C 52 95, 41 94, 32 88";
+	const coreEyeOuter = "M 41 37 C 37 47, 36 62, 42 74 C 48 82, 58 81, 62 72 C 65 62, 58 51, 50 45 C 46 42, 43 39, 41 37";
+	const coreEyeBraid = "M 42 39 C 40 50, 40 65, 46 75 C 51 81, 58 80, 61 73";
+	const midLeftArc = "M 32 88 C 25 75, 24 58, 28 42 C 32 29, 39 21, 48 20";
+	const innerLeftArc = "M 33 85 C 31 71, 31 54, 36 42 C 37 39, 39 38, 41 37";
+	const rightAlmondLoop = "M 95 45 C 104 50, 106 64, 99 73 C 95 77, 90 74, 90 64 C 89 55, 91 49, 95 45";
+	const upperRightBridge = "M 69 36 C 79 34, 88 38, 95 45";
+	return /* @__PURE__ */ React.createElement("svg", {
+		className: "bv-gal-svg",
+		viewBox: "0 0 120 120",
+		"data-active": active ? "true" : "false",
+		role: "img",
+		"aria-label": "Resonator miniature: coiled swirling filament network with branching cellular loops"
+	}, /* @__PURE__ */ React.createElement("g", {
+		fill: "none",
+		strokeLinecap: "round",
+		strokeLinejoin: "round"
+	}, /* @__PURE__ */ React.createElement("path", {
+		d: outerSpiral,
+		stroke: "var(--gal-ink)",
+		strokeWidth: "2.6",
+		strokeOpacity: "0.08"
+	}), /* @__PURE__ */ React.createElement("path", {
+		d: innerArchTrunk,
+		stroke: "var(--gal-ink)",
+		strokeWidth: "2.6",
+		strokeOpacity: "0.09"
+	}), /* @__PURE__ */ React.createElement("path", {
+		d: coreEyeOuter,
+		stroke: "var(--gal-ink)",
+		strokeWidth: "2.8",
+		strokeOpacity: "0.09"
+	})), /* @__PURE__ */ React.createElement("g", {
+		fill: "none",
+		stroke: "var(--gal-ink)",
+		strokeLinecap: "round",
+		strokeLinejoin: "round",
+		strokeWidth: "0.55",
+		strokeOpacity: "0.32"
+	}, [
+		"M 48 20 C 59 14, 73 15, 89 9",
+		"M 67 24 C 74 18, 83 19, 89 22 C 95 25, 95 31, 90 39",
+		"M 17 58 C 12 49, 17 37, 25 27 C 32 18, 41 14, 51 15",
+		"M 32 88 C 31 98, 40 104, 51 102 C 58 100, 61 95, 62 89",
+		"M 41 37 C 45 45, 51 50, 56 54",
+		"M 43 69 C 49 66, 54 62, 56 54",
+		"M 52 34 C 62 40, 69 52, 68 68 C 67 76, 62 81, 55 83",
+		"M 75 43 C 83 45, 88 52, 90 59",
+		"M 81 73 C 79 81, 77 88, 73 95",
+		"M 96 45 C 103 42, 108 44, 111 53",
+		"M 94 74 C 92 83, 94 89, 97 95",
+		"M 17 57 C 13 55, 10 53, 9 49"
+	].map((d, idx) => /* @__PURE__ */ React.createElement("path", {
+		key: `hl-${idx}`,
+		d
+	}))), /* @__PURE__ */ React.createElement("g", {
+		fill: "none",
+		strokeLinecap: "round",
+		strokeLinejoin: "round"
+	}, /* @__PURE__ */ React.createElement("path", {
+		d: midLeftArc,
+		stroke: "var(--gal-ink)",
+		strokeWidth: "0.9",
+		strokeOpacity: "0.62"
+	}), /* @__PURE__ */ React.createElement("path", {
+		d: innerLeftArc,
+		stroke: "var(--gal-ink)",
+		strokeWidth: "0.82",
+		strokeOpacity: "0.54"
+	}), /* @__PURE__ */ React.createElement("path", {
+		d: upperRightBridge,
+		stroke: "var(--gal-cite)",
+		strokeWidth: "0.96",
+		strokeOpacity: "0.68"
+	}), /* @__PURE__ */ React.createElement("path", {
+		d: rightAlmondLoop,
+		stroke: "var(--gal-ink)",
+		strokeWidth: "1.05",
+		strokeOpacity: "0.76"
+	}), /* @__PURE__ */ React.createElement("path", {
+		d: "M 75 45 C 83 49, 86 58, 83 65 C 81 68, 78 68, 76 66",
+		stroke: "var(--gal-ink)",
+		strokeWidth: "0.84",
+		strokeOpacity: "0.55"
+	}), /* @__PURE__ */ React.createElement("path", {
+		d: "M 62 89 C 63 98, 70 100, 79 97 C 87 94, 88 83, 83 74 C 81 70, 78 68, 76 66",
+		stroke: "var(--gal-ink)",
+		strokeWidth: "1.05",
+		strokeOpacity: "0.74"
+	})), /* @__PURE__ */ React.createElement("g", {
+		fill: "none",
+		strokeLinecap: "round",
+		strokeLinejoin: "round"
+	}, /* @__PURE__ */ React.createElement("path", {
+		d: outerSpiral,
+		stroke: "var(--gal-ink)",
+		strokeWidth: "1.32",
+		strokeOpacity: "0.86"
+	}), /* @__PURE__ */ React.createElement("path", {
+		d: innerArchTrunk,
+		stroke: "var(--gal-ink)",
+		strokeWidth: "1.38",
+		strokeOpacity: "0.88"
+	}), /* @__PURE__ */ React.createElement("path", {
+		d: coreEyeOuter,
+		stroke: "var(--gal-ink)",
+		strokeWidth: "1.34",
+		strokeOpacity: "0.9"
+	}), /* @__PURE__ */ React.createElement("path", {
+		d: coreEyeBraid,
+		stroke: "var(--gal-agent)",
+		strokeWidth: "1.08",
+		strokeOpacity: "0.8"
+	})), motion === "subtle" && /* @__PURE__ */ React.createElement("g", {
+		fill: "none",
+		strokeLinecap: "round"
+	}, /* @__PURE__ */ React.createElement("path", {
+		d: outerSpiral,
+		pathLength: "100",
+		stroke: "var(--gal-ink)",
+		strokeWidth: "1.55",
+		strokeOpacity: "0.96",
+		className: flowA
+	}), /* @__PURE__ */ React.createElement("path", {
+		d: coreEyeOuter,
+		pathLength: "100",
+		stroke: "var(--gal-agent)",
+		strokeWidth: "1.4",
+		strokeOpacity: "0.94",
+		className: flowB
+	}), /* @__PURE__ */ React.createElement("path", {
+		d: upperRightBridge,
+		pathLength: "100",
+		stroke: "var(--gal-cite)",
+		strokeWidth: "1.35",
+		strokeOpacity: "0.92",
+		className: flowC
+	})));
+}
 // src/gallery/types.ts
 /** Identity helper that preserves literal types while enforcing VizDefinition. */
 function defineViz(viz) {
@@ -24704,7 +33871,10 @@ var VIZ_REGISTRY = [
 			caption: "Tilted 3D disc of people with agents floating above on vertical tethers"
 		},
 		Thumbnail: PresenceThumbnail,
-		Component: ({ onControls }) => /* @__PURE__ */ React.createElement(PresenceVignette, { onControls }),
+		Component: ({ onControls, publicMode }) => /* @__PURE__ */ React.createElement(PresenceVignette, {
+			onControls,
+			publicMode
+		}),
 		showLogo: true
 	}),
 	defineViz({
@@ -24719,11 +33889,13 @@ var VIZ_REGISTRY = [
 			caption: "24-hour channel hairlines linked by reply, delegation, and citation arcs"
 		},
 		Thumbnail: TraceThumbnail,
-		Component: ({ channelId, channelName, focusEventId, compact, onControls }) => /* @__PURE__ */ React.createElement(TraceVignette, {
+		Component: ({ observer, channelId, channelName, focusEventId, compact, publicMode, onControls }) => /* @__PURE__ */ React.createElement(TraceVignette, {
+			observer,
 			channelId,
 			channelName,
 			focusEventId,
 			compact,
+			publicMode,
 			onControls
 		}),
 		showLogo: false
@@ -24742,13 +33914,151 @@ var VIZ_REGISTRY = [
 		Thumbnail: PulsarThumbnail,
 		Component: (props) => /* @__PURE__ */ React.createElement(PulsarVignette, props),
 		showLogo: true
+	}),
+	defineViz({
+		id: "resonator",
+		title: "Resonator",
+		subtitle: "Living luminous filament field shaped by live activity",
+		cadence: "Live stream",
+		requires: ["live"],
+		requiresHardware: "webgpu",
+		thumbnailSpec: {
+			motion: "subtle",
+			aspectRatio: "1/1",
+			caption: "Abstract WebGPU field of luminous silver-white threads rippling in real time with community activity"
+		},
+		Thumbnail: ResonatorThumbnail,
+		Component: (props) => /* @__PURE__ */ React.createElement(ResonatorVignette, props),
+		showLogo: false
 	})
 ];
+function isVizSupported(viz, webgpuState) {
+	if (!viz.requiresHardware) return true;
+	if (viz.requiresHardware === "webgpu") return webgpuState === "supported";
+	return true;
+}
+function getSupportedVizzes(webgpuState) {
+	return VIZ_REGISTRY.filter((viz) => isVizSupported(viz, webgpuState));
+}
 function getVizById(id) {
 	if (!id) return void 0;
 	return VIZ_REGISTRY.find((viz) => viz.id === id);
 }
 validateVizRegistry(VIZ_REGISTRY);
+// src/gallery/ObserverMenu.tsx
+function ObserverMenu({ observerState, publicMode = false, cacheState, onStartObserving, onPauseObserving, onPairDirectStream, onUnpairDirectStream, onTogglePublicMode, onClearCache }) {
+	const [open, setOpen] = React.useState(false);
+	const wrapRef = React.useRef(null);
+	React.useEffect(() => {
+		if (!open) return;
+		const onPointerDown = (e) => {
+			if (wrapRef.current && !wrapRef.current.contains(e.target)) setOpen(false);
+		};
+		const onKeyDown = (e) => {
+			if (e.key === "Escape") setOpen(false);
+		};
+		window.addEventListener("pointerdown", onPointerDown);
+		window.addEventListener("keydown", onKeyDown);
+		return () => {
+			window.removeEventListener("pointerdown", onPointerDown);
+			window.removeEventListener("keydown", onKeyDown);
+		};
+	}, [open]);
+	const firehose = observerState.firehose;
+	const isBusy = observerState.active && (firehose.status === "starting" || firehose.status === "connecting" || firehose.status === "authenticating" || firehose.status === "pairing");
+	const canPair = observerState.active && (firehose.status === "unpaired" || firehose.status === "offline" || firehose.status === "error");
+	const pillTone = !observerState.active ? "idle" : firehose.status === "live" ? "live" : isBusy ? "busy" : "fallback";
+	const pillLabel = !observerState.active ? "Paused" : firehose.status === "live" ? `Observing${firehose.channels > 0 ? ` · ${firehose.channels.toLocaleString()} ch` : ""}` : firehose.status === "pairing" ? "Approve in Buzz…" : isBusy ? "Connecting…" : "Buzz reader";
+	const clearLabel = cacheState === "clearing" ? "Clearing caches…" : cacheState === "cleared" ? "Caches cleared" : "Clear all caches";
+	return /* @__PURE__ */ React.createElement("div", {
+		className: "bv-obs-wrap",
+		ref: wrapRef
+	}, !observerState.active ? /* @__PURE__ */ React.createElement("button", {
+		type: "button",
+		className: "bv-fh-pill cta",
+		onClick: () => {
+			setOpen(false);
+			onStartObserving();
+		},
+		title: "Resume observing the relay"
+	}, /* @__PURE__ */ React.createElement("span", {
+		className: "bv-fh-dot",
+		"aria-hidden": true
+	}), "Resume observing") : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("button", {
+		type: "button",
+		className: `bv-fh-pill ${pillTone}`,
+		"aria-expanded": open,
+		"aria-haspopup": "menu",
+		title: "Relay observation and cache controls",
+		onClick: () => setOpen((v) => !v)
+	}, /* @__PURE__ */ React.createElement("span", {
+		className: "bv-fh-dot",
+		"aria-hidden": true
+	}), /* @__PURE__ */ React.createElement("span", null, pillLabel), publicMode && /* @__PURE__ */ React.createElement("span", { className: "bv-fh-pub" }, "Anon"), /* @__PURE__ */ React.createElement("span", {
+		className: "bv-fh-caret",
+		"aria-hidden": true
+	}, /* @__PURE__ */ React.createElement("svg", {
+		width: "10",
+		height: "10",
+		viewBox: "0 0 10 10",
+		fill: "none"
+	}, /* @__PURE__ */ React.createElement("path", {
+		d: "M2.25 3.75L5 6.5L7.75 3.75",
+		stroke: "currentColor",
+		strokeWidth: "1.4",
+		strokeLinecap: "round",
+		strokeLinejoin: "round"
+	})))), open && /* @__PURE__ */ React.createElement("div", {
+		className: "bv-obs-menu",
+		role: "menu",
+		"aria-label": "Relay observation controls"
+	}, /* @__PURE__ */ React.createElement("div", { className: "bv-obs-meta" }, firehose.status === "live" ? `Direct relay stream${firehose.channels > 0 ? ` · ${firehose.channels.toLocaleString()} ch` : ""}` : isBusy ? "Connecting to full relay stream" : "Buzz session reader (joined channels)"), onTogglePublicMode && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("button", {
+		type: "button",
+		role: "menuitemcheckbox",
+		"aria-checked": publicMode,
+		className: `bv-obs-item bv-obs-toggle${publicMode ? " on" : ""}`,
+		onClick: onTogglePublicMode
+	}, /* @__PURE__ */ React.createElement("span", { className: "bv-obs-toggle-text" }, /* @__PURE__ */ React.createElement("span", { className: "bv-obs-toggle-title" }, "Anonymous mode"), /* @__PURE__ */ React.createElement("span", { className: "bv-obs-toggle-sub" }, publicMode ? "Hiding names & message content" : "Showing channel & actor names")), /* @__PURE__ */ React.createElement("span", {
+		className: `bv-obs-switch${publicMode ? " on" : ""}`,
+		"aria-hidden": "true"
+	}, /* @__PURE__ */ React.createElement("span", { className: "bv-obs-switch-thumb" }))), /* @__PURE__ */ React.createElement("div", {
+		className: "bv-obs-sep",
+		role: "separator"
+	})), canPair && /* @__PURE__ */ React.createElement("button", {
+		type: "button",
+		role: "menuitem",
+		className: "bv-obs-item",
+		onClick: () => {
+			setOpen(false);
+			onPairDirectStream();
+		}
+	}, "Connect full relay stream"), /* @__PURE__ */ React.createElement("button", {
+		type: "button",
+		role: "menuitem",
+		className: "bv-obs-item",
+		disabled: cacheState === "clearing",
+		onClick: () => {
+			setOpen(false);
+			onClearCache();
+		}
+	}, clearLabel), /* @__PURE__ */ React.createElement("button", {
+		type: "button",
+		role: "menuitem",
+		className: "bv-obs-item",
+		onClick: () => {
+			setOpen(false);
+			onPauseObserving();
+		}
+	}, "Pause observing"), firehose.status === "live" && onUnpairDirectStream && /* @__PURE__ */ React.createElement("button", {
+		type: "button",
+		role: "menuitem",
+		className: "bv-obs-item danger",
+		onClick: () => {
+			setOpen(false);
+			onUnpairDirectStream();
+		}
+	}, "Disconnect direct stream"))));
+}
 // src/gallery/GalleryHome.tsx
 function ExpandIcon$1() {
 	return /* @__PURE__ */ React.createElement("svg", {
@@ -24811,50 +34121,49 @@ function describeObservation(state) {
 		detail: "Observing active channels via Buzz"
 	};
 }
-function GalleryHome({ observerState, compact = false, cacheState, onOpenViz, onStartObserving, onPauseObserving, onPairDirectStream, onUnpairDirectStream, onClearCache, onOpenFullPage, onCloseFullPage }) {
+function GalleryHome({ title = "Buzz Vizz", observerState, compact = false, publicMode = false, cacheState, bannerDismissed = false, vizzes, onOpenViz, onStartObserving, onPauseObserving, onPairDirectStream, onUnpairDirectStream, onTogglePublicMode, onDismissBanner, onClearCache, onOpenFullPage, onCloseFullPage }) {
+	const webgpuState = useWebGpuSupport();
+	const visibleVizzes = vizzes ?? getSupportedVizzes(webgpuState);
 	const obs = describeObservation(observerState);
-	const relayHost = formatRelayHost(observerState.relayUrl);
-	const canPair = observerState.active && (observerState.firehose.status === "unpaired" || observerState.firehose.status === "offline" || observerState.firehose.status === "error");
+	const relayHost = publicMode ? null : formatRelayHost(observerState.relayUrl);
+	const fhStatus = observerState.firehose.status;
+	const showConnectNotice = observerState.active && !bannerDismissed && (fhStatus === "unpaired" || fhStatus === "pairing" || fhStatus === "error" || fhStatus === "unavailable");
+	const openVizRef = React.useRef(onOpenViz);
+	openVizRef.current = onOpenViz;
+	const tiles = React.useMemo(() => visibleVizzes.map((viz) => {
+		const Thumb = viz.Thumbnail;
+		return /* @__PURE__ */ React.createElement("button", {
+			key: viz.id,
+			type: "button",
+			className: "bv-gal-tile",
+			title: viz.thumbnailSpec.caption,
+			onClick: () => openVizRef.current(viz.id)
+		}, /* @__PURE__ */ React.createElement("div", {
+			className: "bv-gal-dial",
+			"data-motion": viz.thumbnailSpec.motion
+		}, /* @__PURE__ */ React.createElement(Thumb, {
+			active: observerState.active,
+			motion: viz.thumbnailSpec.motion
+		})), /* @__PURE__ */ React.createElement("div", { className: "bv-gal-meta" }, /* @__PURE__ */ React.createElement("div", { className: "bv-gal-tile-title" }, viz.title), /* @__PURE__ */ React.createElement("div", { className: "bv-gal-tile-sub" }, viz.subtitle)));
+	}), [visibleVizzes, observerState.active]);
 	return /* @__PURE__ */ React.createElement("div", { className: `bv-gal${compact ? " compact" : ""}` }, /* @__PURE__ */ React.createElement("div", { className: "bv-gal-inner" }, /* @__PURE__ */ React.createElement("header", {
 		className: "bv-gal-masthead",
 		"aria-label": "Observation controls"
-	}, /* @__PURE__ */ React.createElement("div", { className: "bv-gal-brand" }, /* @__PURE__ */ React.createElement("h1", { className: "bv-gal-title" }, "Buzz Vizz"), /* @__PURE__ */ React.createElement("p", { className: "bv-gal-lede" }, "Read-only relay visualizations")), /* @__PURE__ */ React.createElement("div", {
-		className: `bv-gal-bar tone-${obs.tone}`,
+	}, /* @__PURE__ */ React.createElement("div", { className: "bv-gal-brand" }, /* @__PURE__ */ React.createElement("h1", { className: "bv-gal-title" }, title), /* @__PURE__ */ React.createElement("p", { className: "bv-gal-lede" }, "Read-only relay visualizations")), /* @__PURE__ */ React.createElement("div", {
+		className: "bv-gal-controls",
 		role: "region",
 		"aria-label": "Relay observer status"
-	}, /* @__PURE__ */ React.createElement("span", {
-		className: "bv-gal-status",
-		title: obs.detail
-	}, /* @__PURE__ */ React.createElement("span", {
-		className: "bv-gal-dot",
-		"aria-hidden": true
-	}), /* @__PURE__ */ React.createElement("span", { className: "bv-gal-status-label" }, obs.label)), /* @__PURE__ */ React.createElement("span", {
-		className: "bv-gal-bar-sep",
-		"aria-hidden": true
-	}), /* @__PURE__ */ React.createElement("div", { className: "bv-gal-bar-actions" }, !observerState.active ? /* @__PURE__ */ React.createElement("button", {
-		type: "button",
-		className: "bv-cta-primary",
-		onClick: onStartObserving
-	}, "Start observing") : /* @__PURE__ */ React.createElement(React.Fragment, null, canPair && /* @__PURE__ */ React.createElement("button", {
-		type: "button",
-		className: "bv-cta-primary",
-		onClick: onPairDirectStream
-	}, "Connect direct stream"), observerState.firehose.status === "live" && onUnpairDirectStream && /* @__PURE__ */ React.createElement("button", {
-		type: "button",
-		className: "bv-cta-secondary",
-		onClick: onUnpairDirectStream,
-		title: "Disconnect direct relay stream and forget local pairing"
-	}, "Disconnect"), /* @__PURE__ */ React.createElement("button", {
-		type: "button",
-		className: "bv-cta-secondary",
-		onClick: onPauseObserving
-	}, "Pause")), /* @__PURE__ */ React.createElement("button", {
-		type: "button",
-		className: "bv-cta-link",
-		disabled: cacheState === "clearing",
-		onClick: onClearCache,
-		title: "Clear all local Buzz Vizz caches (IndexedDB days, localStorage, neighborhoods, and Firehose channel directory)"
-	}, cacheState === "clearing" ? "Clearing…" : cacheState === "cleared" ? "Cache cleared" : "Clear cache"))), onOpenFullPage && /* @__PURE__ */ React.createElement("button", {
+	}, /* @__PURE__ */ React.createElement(ObserverMenu, {
+		observerState,
+		publicMode,
+		cacheState,
+		onStartObserving,
+		onPauseObserving,
+		onPairDirectStream,
+		onUnpairDirectStream,
+		onTogglePublicMode,
+		onClearCache
+	}), onOpenFullPage && /* @__PURE__ */ React.createElement("button", {
 		type: "button",
 		className: "bv-view-btn",
 		onClick: onOpenFullPage,
@@ -24866,28 +34175,25 @@ function GalleryHome({ observerState, compact = false, cacheState, onOpenViz, on
 		onClick: onCloseFullPage,
 		"aria-label": "Close full page view",
 		title: "Close full page view"
-	}, /* @__PURE__ */ React.createElement(CloseIcon$1, null), /* @__PURE__ */ React.createElement("span", null, "Close"))), /* @__PURE__ */ React.createElement("main", { className: "bv-gal-wall" }, /* @__PURE__ */ React.createElement("section", {
+	}, /* @__PURE__ */ React.createElement(CloseIcon$1, null), /* @__PURE__ */ React.createElement("span", null, "Close")))), showConnectNotice && /* @__PURE__ */ React.createElement("div", {
+		className: `bv-gal-notice ${fhStatus}`,
+		role: "status"
+	}, /* @__PURE__ */ React.createElement("div", { className: "bv-gal-notice-copy" }, fhStatus === "unpaired" && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("strong", null, "Observing your joined channels"), " — Connect once (read-only) to observe all public channels and load history faster."), fhStatus === "pairing" && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("strong", null, "Waiting for Buzz approval…"), " — Approve the read-only pairing prompt in Buzz to start the full relay stream."), fhStatus === "error" && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("strong", null, "Full relay stream paused"), " —", " ", observerState.firehose.error || "Could not reach the relay WebSocket.", " Still observing your joined channels via Buzz."), fhStatus === "unavailable" && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("strong", null, "Direct stream permission needed"), " — Open", " ", /* @__PURE__ */ React.createElement("strong", null, "Settings → Plugins → ", title, " → Update"), " to enable the local relay observer process.")), /* @__PURE__ */ React.createElement("div", { className: "bv-gal-notice-actions" }, (fhStatus === "unpaired" || fhStatus === "error") && /* @__PURE__ */ React.createElement("button", {
+		type: "button",
+		className: "bv-banner-btn",
+		onClick: onPairDirectStream
+	}, "Connect full relay stream"), onDismissBanner && /* @__PURE__ */ React.createElement("button", {
+		type: "button",
+		className: "bv-banner-dismiss",
+		"aria-label": "Dismiss notice",
+		onClick: onDismissBanner
+	}, "×"))), /* @__PURE__ */ React.createElement("main", { className: "bv-gal-wall" }, /* @__PURE__ */ React.createElement("section", {
 		className: "bv-gal-grid",
 		"aria-label": "Visualization gallery"
-	}, VIZ_REGISTRY.map((viz) => {
-		const Thumb = viz.Thumbnail;
-		return /* @__PURE__ */ React.createElement("button", {
-			key: viz.id,
-			type: "button",
-			className: "bv-gal-tile",
-			title: viz.thumbnailSpec.caption,
-			onClick: () => onOpenViz(viz.id)
-		}, /* @__PURE__ */ React.createElement("div", {
-			className: "bv-gal-dial",
-			"data-motion": viz.thumbnailSpec.motion
-		}, /* @__PURE__ */ React.createElement(Thumb, {
-			active: observerState.active,
-			motion: viz.thumbnailSpec.motion
-		})), /* @__PURE__ */ React.createElement("div", { className: "bv-gal-meta" }, /* @__PURE__ */ React.createElement("div", { className: "bv-gal-tile-title" }, viz.title), /* @__PURE__ */ React.createElement("div", { className: "bv-gal-tile-sub" }, viz.subtitle)));
-	}))), /* @__PURE__ */ React.createElement("footer", {
+	}, tiles)), /* @__PURE__ */ React.createElement("footer", {
 		className: "bv-gal-colophon",
 		"aria-label": "Observer details"
-	}, /* @__PURE__ */ React.createElement("span", { className: "bv-gal-colophon-left" }, /* @__PURE__ */ React.createElement("span", { className: "bv-gal-colophon-tag" }, VIZ_REGISTRY.length, " views · Local"), relayHost && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("span", {
+	}, /* @__PURE__ */ React.createElement("span", { className: "bv-gal-colophon-left" }, /* @__PURE__ */ React.createElement("span", { className: "bv-gal-colophon-tag" }, visibleVizzes.length, " views · Local"), relayHost && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("span", {
 		className: "bv-gal-colophon-sep",
 		"aria-hidden": true
 	}, "·"), /* @__PURE__ */ React.createElement("span", { className: "bv-gal-colophon-host" }, relayHost))), /* @__PURE__ */ React.createElement("span", { className: "bv-gal-colophon-detail" }, obs.detail))));
@@ -24918,32 +34224,95 @@ function CloseIcon() {
 		"aria-hidden": "true"
 	}, /* @__PURE__ */ React.createElement("path", { d: "M4 4L12 12" }), /* @__PURE__ */ React.createElement("path", { d: "M12 4L4 12" }));
 }
-function BuzzVizzPage({ compact = false, initialVizId = null, channelId, channelName, focusEventId, onOpenFullPage, onCloseFullPage }) {
+function BuzzVizzPage({ title = "Buzz Vizz", compact = false, initialVizId = null, channelId, channelName, focusEventId, onOpenFullPage, onCloseFullPage }) {
 	const [activeVizId, setActiveVizId] = React.useState(() => initialVizId ?? (focusEventId ? "trace" : null));
 	const [controls, setControls] = React.useState(null);
 	const [bannerDismissed, setBannerDismissed] = React.useState(false);
-	const [observerMenuOpen, setObserverMenuOpen] = React.useState(false);
 	const [cacheState, setCacheState] = React.useState("idle");
 	const [cacheEpoch, setCacheEpoch] = React.useState(0);
 	const [isLightTheme, setIsLightTheme] = React.useState(() => isHostLightTheme());
+	const [publicMode, setPublicMode] = React.useState(() => {
+		const saved = artPref.get("public-mode", "");
+		if (saved === "1") return true;
+		if (saved === "0") return false;
+		return artPref.get("trace-redact", "0") === "1" || artPref.get("pulse-redact", "0") === "1";
+	});
+	const onTogglePublicMode = React.useCallback(() => {
+		setPublicMode((cur) => {
+			const next = !cur;
+			const v = next ? "1" : "0";
+			artPref.set("public-mode", v);
+			artPref.set("trace-redact", v);
+			artPref.set("pulse-redact", v);
+			return next;
+		});
+	}, []);
 	const root = React.useRef(null);
-	const observerMenuRef = React.useRef(null);
+	const stageRef = React.useRef(null);
+	const userPausedRef = React.useRef(false);
 	const cacheTimerRef = React.useRef(null);
+	const recorderRef = React.useRef(null);
+	const recordedClipRef = React.useRef(null);
+	const [recordState, setRecordState] = React.useState("idle");
+	const [recordMs, setRecordMs] = React.useState(0);
+	const [recordedClip, setRecordedClip] = React.useState(null);
+	const [recordError, setRecordError] = React.useState(null);
+	const [clipSaveState, setClipSaveState] = React.useState("idle");
+	const [clipSaveStage, setClipSaveStage] = React.useState(null);
+	const [clipSaveProgress, setClipSaveProgress] = React.useState(0);
+	const [revealingFinder, setRevealingFinder] = React.useState(false);
+	const [savedClipInfo, setSavedClipInfo] = React.useState(null);
+	const [clipSaveError, setClipSaveError] = React.useState(null);
+	const canRecord = isRecordingSupported();
 	const observerState = useObserverState();
 	const firehose = observerState.firehose;
-	React.useEffect(() => mountObserverSurface(), []);
+	const webgpuState = useWebGpuSupport();
+	const availableVizzes = React.useMemo(() => getSupportedVizzes(webgpuState), [webgpuState]);
 	React.useEffect(() => {
-		if (initialVizId) startObserving();
+		const el = root.current;
+		let releaseSurface = null;
+		const setVisible = (visible) => {
+			if (visible) {
+				if (!releaseSurface) releaseSurface = mountObserverSurface();
+				if (!userPausedRef.current) startObserving();
+			} else if (releaseSurface) {
+				const rel = releaseSurface;
+				releaseSurface = null;
+				rel();
+			}
+		};
+		const hasLayoutEngine = typeof IntersectionObserver !== "undefined";
+		const rect = el?.getBoundingClientRect();
+		if (!(typeof document !== "undefined" && (document.hidden || hasLayoutEngine && rect != null && rect.width === 0 && rect.height === 0))) setVisible(true);
+		const stopVis = observeElementVisibility(el, setVisible);
+		return () => {
+			stopVis();
+			if (releaseSurface) {
+				releaseSurface();
+				releaseSurface = null;
+			}
+		};
+	}, []);
+	React.useEffect(() => {
+		if (initialVizId) {
+			userPausedRef.current = false;
+			startObserving();
+		}
 	}, [initialVizId]);
 	React.useEffect(() => {
 		return () => {
 			if (cacheTimerRef.current !== null) clearTimeout(cacheTimerRef.current);
+			recorderRef.current?.abort();
+			recorderRef.current = null;
+			revokeClipUrl(recordedClipRef.current);
+			recordedClipRef.current = null;
 		};
 	}, []);
 	const prevFocusRef = React.useRef(void 0);
 	React.useEffect(() => {
 		if (focusEventId && focusEventId !== prevFocusRef.current) {
 			prevFocusRef.current = focusEventId;
+			userPausedRef.current = false;
 			startObserving();
 			setActiveVizId((cur) => {
 				if (cur !== "trace") setControls(null);
@@ -24951,21 +34320,6 @@ function BuzzVizzPage({ compact = false, initialVizId = null, channelId, channel
 			});
 		}
 	}, [focusEventId]);
-	React.useEffect(() => {
-		if (!observerMenuOpen) return;
-		const onPointerDown = (e) => {
-			if (observerMenuRef.current && !observerMenuRef.current.contains(e.target)) setObserverMenuOpen(false);
-		};
-		const onKeyDown = (e) => {
-			if (e.key === "Escape") setObserverMenuOpen(false);
-		};
-		window.addEventListener("pointerdown", onPointerDown);
-		window.addEventListener("keydown", onKeyDown);
-		return () => {
-			window.removeEventListener("pointerdown", onPointerDown);
-			window.removeEventListener("keydown", onKeyDown);
-		};
-	}, [observerMenuOpen]);
 	React.useEffect(() => {
 		const el = root.current;
 		setIsLightTheme(isHostLightTheme(el));
@@ -24981,38 +34335,155 @@ function BuzzVizzPage({ compact = false, initialVizId = null, channelId, channel
 			window.clearTimeout(timer);
 		};
 	}, []);
-	const activeViz = getVizById(activeVizId);
+	const rawActiveViz = getVizById(activeVizId);
+	const activeViz = rawActiveViz && isVizSupported(rawActiveViz, webgpuState) ? rawActiveViz : void 0;
+	const dismissRecordedClip = React.useCallback(() => {
+		revokeClipUrl(recordedClipRef.current);
+		recordedClipRef.current = null;
+		setRecordedClip(null);
+		setRecordError(null);
+		setClipSaveState("idle");
+		setClipSaveStage(null);
+		setClipSaveProgress(0);
+		setRevealingFinder(false);
+		setSavedClipInfo(null);
+		setClipSaveError(null);
+	}, []);
+	const handleClipReady = React.useCallback((clip) => {
+		recorderRef.current = null;
+		revokeClipUrl(recordedClipRef.current);
+		recordedClipRef.current = clip;
+		setRecordState("idle");
+		setRecordMs(0);
+		setRecordError(null);
+		setClipSaveState("idle");
+		setClipSaveStage(null);
+		setClipSaveProgress(0);
+		setRevealingFinder(false);
+		setSavedClipInfo(null);
+		setClipSaveError(null);
+		setRecordedClip(clip);
+	}, []);
+	const onSaveRecordedClip = React.useCallback((clip) => {
+		setClipSaveState("saving");
+		setClipSaveStage("preparing");
+		setClipSaveProgress(0);
+		setClipSaveError(null);
+		saveRecordedClip(clip, (stage, progress) => {
+			if (recordedClipRef.current !== clip) return;
+			setClipSaveStage(stage);
+			if (typeof progress === "number" && Number.isFinite(progress)) setClipSaveProgress(Math.max(0, Math.min(1, progress)));
+		}).then((outcome) => {
+			if (recordedClipRef.current !== clip) return;
+			setClipSaveStage(null);
+			setClipSaveProgress(0);
+			if (outcome.status === "saved") {
+				setClipSaveState("saved");
+				setSavedClipInfo({
+					path: outcome.path,
+					dir: outcome.dir,
+					name: outcome.name
+				});
+			} else setClipSaveState(savedClipInfo ? "saved" : "idle");
+		}).catch((err) => {
+			if (recordedClipRef.current !== clip) return;
+			setClipSaveStage(null);
+			setClipSaveProgress(0);
+			setClipSaveState(savedClipInfo ? "saved" : "idle");
+			setClipSaveError(err instanceof Error ? err.message : "Could not save recording.");
+		});
+	}, [savedClipInfo]);
+	const onRevealSavedClip = React.useCallback((filePath) => {
+		setClipSaveError(null);
+		setRevealingFinder(true);
+		revealSavedClip(filePath).catch((err) => {
+			setClipSaveError(err instanceof Error ? err.message : "Could not open Finder.");
+		}).finally(() => {
+			setRevealingFinder(false);
+		});
+	}, []);
+	const stopActiveRecording = React.useCallback(() => {
+		const rec = recorderRef.current;
+		if (!rec) return;
+		setRecordState("saving");
+		rec.stop().then((clip) => handleClipReady(clip)).catch((err) => {
+			recorderRef.current = null;
+			setRecordState("idle");
+			setRecordMs(0);
+			setRecordError(err instanceof Error ? err.message : "Could not save recording.");
+		});
+	}, [handleClipReady]);
+	const onToggleRecord = React.useCallback(() => {
+		if (recordState === "recording") {
+			stopActiveRecording();
+			return;
+		}
+		if (recordState === "saving" || !activeViz || !stageRef.current) return;
+		dismissRecordedClip();
+		try {
+			const rec = new ViewVideoRecorder();
+			recorderRef.current = rec;
+			setRecordMs(0);
+			setRecordState("recording");
+			rec.start({
+				vizId: activeViz.id,
+				title: activeViz.title,
+				stageEl: stageRef.current,
+				isLight: isLightTheme,
+				onTick: (ms) => setRecordMs(ms),
+				onAutoStop: (clip) => handleClipReady(clip),
+				onError: (msg) => {
+					recorderRef.current = null;
+					setRecordState("idle");
+					setRecordMs(0);
+					setRecordError(msg);
+				}
+			});
+		} catch (err) {
+			recorderRef.current = null;
+			setRecordState("idle");
+			setRecordError(err instanceof Error ? err.message : "Could not start video recording.");
+		}
+	}, [
+		recordState,
+		activeViz,
+		isLightTheme,
+		stopActiveRecording,
+		dismissRecordedClip,
+		handleClipReady
+	]);
 	const openViz = (id) => {
+		userPausedRef.current = false;
 		startObserving();
 		if (id !== activeVizId) {
+			if (recorderRef.current) stopActiveRecording();
 			setControls(null);
 			setActiveVizId(id);
 		}
 	};
 	const goHome = () => {
-		setObserverMenuOpen(false);
+		if (recorderRef.current) stopActiveRecording();
 		setControls(null);
 		setActiveVizId(null);
 	};
 	const onStartObserving = () => {
+		userPausedRef.current = false;
 		setBannerDismissed(false);
 		startObserving();
 	};
 	const onPauseObserving = () => {
-		setObserverMenuOpen(false);
+		userPausedRef.current = true;
 		pauseObserving();
 	};
 	const onPairDirectStream = () => {
-		setObserverMenuOpen(false);
+		userPausedRef.current = false;
 		setBannerDismissed(false);
 		relayObserver.pairDirectStream();
 	};
 	const onUnpairDirectStream = () => {
-		setObserverMenuOpen(false);
 		relayObserver.unpairDirectStream();
 	};
 	const onClearCache = () => {
-		setObserverMenuOpen(false);
 		if (cacheTimerRef.current !== null) {
 			clearTimeout(cacheTimerRef.current);
 			cacheTimerRef.current = null;
@@ -25028,7 +34499,6 @@ function BuzzVizzPage({ compact = false, initialVizId = null, channelId, channel
 		});
 	};
 	const handleOpenFullPage = onOpenFullPage ? () => {
-		setObserverMenuOpen(false);
 		onOpenFullPage({
 			activeVizId,
 			channelId,
@@ -25037,14 +34507,9 @@ function BuzzVizzPage({ compact = false, initialVizId = null, channelId, channel
 		});
 	} : void 0;
 	const handleCloseFullPage = onCloseFullPage ? () => {
-		setObserverMenuOpen(false);
 		onCloseFullPage();
 	} : void 0;
-	const isBusy = observerState.active && (firehose.status === "starting" || firehose.status === "connecting" || firehose.status === "authenticating" || firehose.status === "pairing");
-	const canPair = observerState.active && (firehose.status === "unpaired" || firehose.status === "offline" || firehose.status === "error");
 	const showBanner = Boolean(activeViz) && observerState.active && !bannerDismissed && (firehose.status === "unpaired" || firehose.status === "pairing" || firehose.status === "error" || firehose.status === "unavailable");
-	const pillTone = !observerState.active ? "idle" : firehose.status === "live" ? "live" : isBusy ? "busy" : "fallback";
-	const pillLabel = !observerState.active ? "Standby" : firehose.status === "live" ? `Observing${firehose.channels > 0 ? ` · ${firehose.channels.toLocaleString()} ch` : ""}` : firehose.status === "pairing" ? "Approve in Buzz…" : isBusy ? "Connecting…" : "Buzz reader";
 	const onShellPointerDown = (e) => {
 		const target = e.target;
 		if (target && target.closest("input, textarea, select, button, a, [contenteditable=''], [contenteditable='true'], [tabindex]")) return;
@@ -25067,7 +34532,7 @@ function BuzzVizzPage({ compact = false, initialVizId = null, channelId, channel
 	}), /* @__PURE__ */ React.createElement("nav", {
 		className: "bv-nav",
 		"aria-label": "Switch visualization"
-	}, VIZ_REGISTRY.map((item) => /* @__PURE__ */ React.createElement("button", {
+	}, availableVizzes.map((item) => /* @__PURE__ */ React.createElement("button", {
 		key: item.id,
 		type: "button",
 		className: `bv-tab${item.id === activeViz.id ? " on" : ""}`,
@@ -25076,66 +34541,88 @@ function BuzzVizzPage({ compact = false, initialVizId = null, channelId, channel
 	}, item.title)))), /* @__PURE__ */ React.createElement("div", { className: "bv-bar-right" }, cacheState === "cleared" && /* @__PURE__ */ React.createElement("span", {
 		className: "bv-cache-toast",
 		role: "status"
-	}, "Cache cleared"), /* @__PURE__ */ React.createElement("div", {
-		className: "bv-obs-wrap",
-		ref: observerMenuRef
-	}, !observerState.active ? /* @__PURE__ */ React.createElement("button", {
+	}, "Cache cleared"), canRecord && /* @__PURE__ */ React.createElement("div", { className: "bv-rec-wrap" }, /* @__PURE__ */ React.createElement("button", {
 		type: "button",
-		className: "bv-fh-pill cta",
-		onClick: onStartObserving,
-		title: "Start observing the relay"
-	}, /* @__PURE__ */ React.createElement("span", {
-		className: "bv-fh-dot",
-		"aria-hidden": true
-	}), "Start observing") : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("button", {
+		className: `bv-rec-btn${recordState === "recording" ? " is-recording" : ""}${recordState === "saving" ? " is-saving" : ""}`,
+		onClick: onToggleRecord,
+		disabled: recordState === "saving",
+		"aria-pressed": recordState === "recording",
+		"aria-label": recordState === "recording" ? "Stop recording" : recordState === "saving" ? "Saving recording" : "Record video for sharing",
+		title: recordState === "recording" ? "Stop recording and export 16:9 HD clip" : "Record a 16:9 HD clip ready for X / Twitter"
+	}, recordState === "saving" ? /* @__PURE__ */ React.createElement("span", {
+		className: "bv-rec-spinner",
+		"aria-hidden": "true"
+	}) : /* @__PURE__ */ React.createElement("span", {
+		className: "bv-rec-dot",
+		"aria-hidden": "true"
+	}), recordState === "recording" ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("span", { className: "bv-rec-time" }, formatRecordDuration(recordMs)), /* @__PURE__ */ React.createElement("span", null, "Stop")) : recordState === "saving" ? /* @__PURE__ */ React.createElement("span", null, "Preparing…") : /* @__PURE__ */ React.createElement("span", null, "Record")), (recordedClip || recordError) && recordState === "idle" && /* @__PURE__ */ React.createElement("div", {
+		className: "bv-rec-pop",
+		role: "status",
+		"aria-live": "polite"
+	}, recordedClip ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", { className: "bv-rec-pop-head" }, /* @__PURE__ */ React.createElement("span", {
+		className: "bv-rec-pop-title",
+		title: savedClipInfo ? savedClipInfo.path || savedClipInfo.name : recordedClip.filename
+	}, savedClipInfo ? /* @__PURE__ */ React.createElement(React.Fragment, null, "Saved", savedClipInfo.dir ? ` to ${savedClipInfo.dir.split(/[\\/]/).filter(Boolean).pop() || savedClipInfo.dir}` : "") : /* @__PURE__ */ React.createElement(React.Fragment, null, recordedClip.formatLabel, " · ", formatRecordDuration(recordedClip.durationMs), " ·", " ", formatFileSize(recordedClip.sizeBytes), recordedClip.hasAudio ? " · audio" : "")), /* @__PURE__ */ React.createElement("button", {
 		type: "button",
-		className: `bv-fh-pill ${pillTone}`,
-		"aria-expanded": observerMenuOpen,
-		"aria-haspopup": "menu",
-		title: "Relay observation and cache controls",
-		onClick: () => setObserverMenuOpen((v) => !v)
-	}, /* @__PURE__ */ React.createElement("span", {
-		className: "bv-fh-dot",
-		"aria-hidden": true
-	}), /* @__PURE__ */ React.createElement("span", null, pillLabel), /* @__PURE__ */ React.createElement("span", {
-		className: "bv-fh-caret",
-		"aria-hidden": true
-	}, /* @__PURE__ */ React.createElement("svg", {
-		width: "10",
-		height: "10",
-		viewBox: "0 0 10 10",
-		fill: "none"
-	}, /* @__PURE__ */ React.createElement("path", {
-		d: "M2.25 3.75L5 6.5L7.75 3.75",
+		className: "bv-rec-pop-close",
+		"aria-label": "Dismiss recording notice",
+		onClick: dismissRecordedClip
+	}, "×")), clipSaveError && /* @__PURE__ */ React.createElement("div", { className: "bv-rec-pop-err" }, clipSaveError), /* @__PURE__ */ React.createElement("div", { className: "bv-rec-pop-actions" }, savedClipInfo?.path ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("button", {
+		type: "button",
+		className: "bv-rec-pop-save",
+		disabled: revealingFinder || clipSaveState === "saving",
+		onClick: () => onRevealSavedClip(savedClipInfo.path)
+	}, revealingFinder ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("span", {
+		className: "bv-rec-spinner",
+		"aria-hidden": "true"
+	}), /* @__PURE__ */ React.createElement("span", null, "Opening…")) : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("svg", {
+		width: "13",
+		height: "13",
+		viewBox: "0 0 16 16",
+		fill: "none",
 		stroke: "currentColor",
-		strokeWidth: "1.4",
+		strokeWidth: "1.5",
 		strokeLinecap: "round",
-		strokeLinejoin: "round"
-	})))), observerMenuOpen && /* @__PURE__ */ React.createElement("div", {
-		className: "bv-obs-menu",
-		role: "menu",
-		"aria-label": "Relay observation controls"
-	}, /* @__PURE__ */ React.createElement("div", { className: "bv-obs-meta" }, firehose.status === "live" ? `Direct relay stream${firehose.channels > 0 ? ` · ${firehose.channels.toLocaleString()} ch` : ""}` : isBusy ? "Connecting to direct stream" : "Buzz HTTP session reader"), canPair && /* @__PURE__ */ React.createElement("button", {
+		strokeLinejoin: "round",
+		"aria-hidden": "true"
+	}, /* @__PURE__ */ React.createElement("path", { d: "M2.25 4.25A1.25 1.25 0 0 1 3.5 3h3.1l1.3 1.5h4.6a1.25 1.25 0 0 1 1.25 1.25v6A1.25 1.25 0 0 1 12.5 13h-9a1.25 1.25 0 0 1-1.25-1.25v-7.5Z" })), /* @__PURE__ */ React.createElement("span", null, "Show in Finder"))), /* @__PURE__ */ React.createElement("button", {
 		type: "button",
-		role: "menuitem",
-		className: "bv-obs-item",
-		onClick: onPairDirectStream
-	}, "Connect direct stream"), /* @__PURE__ */ React.createElement("button", {
+		className: "bv-rec-pop-secondary",
+		disabled: clipSaveState === "saving",
+		onClick: () => onSaveRecordedClip(recordedClip)
+	}, clipSaveState === "saving" ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("span", {
+		className: "bv-rec-spinner",
+		"aria-hidden": "true"
+	}), /* @__PURE__ */ React.createElement("span", null, clipSaveStage === "writing" ? `Saving ${Math.round(clipSaveProgress * 100)}%` : "Preparing…")) : /* @__PURE__ */ React.createElement("span", null, "Save copy"))) : /* @__PURE__ */ React.createElement("button", {
 		type: "button",
-		role: "menuitem",
-		className: "bv-obs-item",
-		onClick: onClearCache
-	}, "Clear all caches"), /* @__PURE__ */ React.createElement("button", {
+		className: "bv-rec-pop-save",
+		disabled: clipSaveState === "saving",
+		onClick: () => onSaveRecordedClip(recordedClip)
+	}, clipSaveState === "saving" ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("span", {
+		className: "bv-rec-spinner",
+		"aria-hidden": "true"
+	}), /* @__PURE__ */ React.createElement("span", null, clipSaveStage === "writing" ? `Saving ${Math.round(clipSaveProgress * 100)}%` : "Preparing…")) : /* @__PURE__ */ React.createElement("span", null, "Save ", recordedClip.formatLabel))), clipSaveState === "saving" && /* @__PURE__ */ React.createElement("div", {
+		className: `bv-rec-progress${clipSaveStage === "writing" ? "" : " is-indeterminate"}`,
+		"aria-hidden": "true"
+	}, /* @__PURE__ */ React.createElement("span", {
+		className: "bv-rec-progress-bar",
+		style: clipSaveStage === "writing" ? { width: `${Math.max(4, Math.round(clipSaveProgress * 100))}%` } : void 0
+	}))) : /* @__PURE__ */ React.createElement("div", { className: "bv-rec-pop-head" }, /* @__PURE__ */ React.createElement("span", { className: "bv-rec-pop-err" }, recordError), /* @__PURE__ */ React.createElement("button", {
 		type: "button",
-		role: "menuitem",
-		className: "bv-obs-item",
-		onClick: onPauseObserving
-	}, "Pause observing"), firehose.status === "live" && /* @__PURE__ */ React.createElement("button", {
-		type: "button",
-		role: "menuitem",
-		className: "bv-obs-item danger",
-		onClick: onUnpairDirectStream
-	}, "Disconnect direct stream")))), handleOpenFullPage && /* @__PURE__ */ React.createElement("button", {
+		className: "bv-rec-pop-close",
+		"aria-label": "Dismiss recording notice",
+		onClick: dismissRecordedClip
+	}, "×")))), /* @__PURE__ */ React.createElement(ObserverMenu, {
+		observerState,
+		publicMode,
+		cacheState,
+		onStartObserving,
+		onPauseObserving,
+		onPairDirectStream,
+		onUnpairDirectStream,
+		onTogglePublicMode,
+		onClearCache
+	}), handleOpenFullPage && /* @__PURE__ */ React.createElement("button", {
 		type: "button",
 		className: "bv-view-btn",
 		onClick: handleOpenFullPage,
@@ -25154,33 +34641,41 @@ function BuzzVizzPage({ compact = false, initialVizId = null, channelId, channel
 	}, controls)), showBanner && /* @__PURE__ */ React.createElement("div", {
 		className: `bv-banner ${firehose.status}`,
 		role: "status"
-	}, /* @__PURE__ */ React.createElement("div", { className: "bv-banner-copy" }, firehose.status === "unpaired" && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("strong", null, "Using Buzz HTTP reader"), " — Pair once to observe the relay directly across all entitled channels at full WebSocket speed."), firehose.status === "pairing" && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("strong", null, "Waiting for Buzz approval…"), " — Approve the read-only pairing prompt in Buzz to begin direct relay observation."), firehose.status === "error" && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("strong", null, "Direct stream paused"), " — ", firehose.error || "Could not reach the relay WebSocket.", " ", "Falling back to Buzz's HTTP reader."), firehose.status === "unavailable" && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("strong", null, "Direct stream permission needed"), " — Open", " ", /* @__PURE__ */ React.createElement("strong", null, "Settings → Plugins → Buzz Vizz → Update"), " to enable the local relay observer process.")), /* @__PURE__ */ React.createElement("div", { className: "bv-banner-actions" }, (firehose.status === "unpaired" || firehose.status === "error") && /* @__PURE__ */ React.createElement("button", {
+	}, /* @__PURE__ */ React.createElement("div", { className: "bv-banner-copy" }, firehose.status === "unpaired" && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("strong", null, "Observing your joined channels"), " — Connect once (read-only) to observe all public channels and load history faster."), firehose.status === "pairing" && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("strong", null, "Waiting for Buzz approval…"), " — Approve the read-only pairing prompt in Buzz to start the full relay stream."), firehose.status === "error" && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("strong", null, "Full relay stream paused"), " — ", firehose.error || "Could not reach the relay WebSocket.", " ", "Still observing your joined channels via Buzz."), firehose.status === "unavailable" && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("strong", null, "Direct stream permission needed"), " — Open", " ", /* @__PURE__ */ React.createElement("strong", null, "Settings → Plugins → ", title, " → Update"), " to enable the local relay observer process.")), /* @__PURE__ */ React.createElement("div", { className: "bv-banner-actions" }, (firehose.status === "unpaired" || firehose.status === "error") && /* @__PURE__ */ React.createElement("button", {
 		type: "button",
 		className: "bv-banner-btn",
 		onClick: onPairDirectStream
-	}, "Connect direct stream"), /* @__PURE__ */ React.createElement("button", {
+	}, "Connect full relay stream"), /* @__PURE__ */ React.createElement("button", {
 		type: "button",
 		className: "bv-banner-dismiss",
 		"aria-label": "Dismiss notice",
 		onClick: () => setBannerDismissed(true)
 	}, "×"))), /* @__PURE__ */ React.createElement("div", { className: "bv-stage" }, !activeViz ? /* @__PURE__ */ React.createElement(GalleryHome, {
+		title,
 		observerState,
 		compact,
+		publicMode,
 		cacheState,
+		bannerDismissed,
+		vizzes: availableVizzes,
 		onOpenViz: openViz,
 		onStartObserving,
 		onPauseObserving,
 		onPairDirectStream,
 		onUnpairDirectStream,
+		onTogglePublicMode,
+		onDismissBanner: () => setBannerDismissed(true),
 		onClearCache,
 		onOpenFullPage: handleOpenFullPage,
 		onCloseFullPage: handleCloseFullPage
 	}) : /* @__PURE__ */ React.createElement("div", {
 		className: "art-present",
+		ref: stageRef,
 		key: `${activeViz.id}:${cacheEpoch}`
 	}, /* @__PURE__ */ React.createElement(activeViz.Component, {
 		observer: relayObserver,
 		compact,
+		publicMode,
 		channelId,
 		channelName,
 		focusEventId,
@@ -25198,9 +34693,16 @@ var inject = [
 	"navigation"
 ];
 var DEFAULT_PLUGIN_ID = "xyz.block.buzz-vizz";
+var PLUGIN_NAME = "Buzz Vizz";
 var PAGE_ID = "main";
 var PANEL_TARGET = "buzz-vizz:panel";
 var SCOPED_PANEL_PREFIX = "buzz-vizz-panel:";
+function isDevPluginId(pluginId) {
+	return Boolean(pluginId && /(?:^|[._-])dev(?:$|[._-])/i.test(pluginId));
+}
+function formatPluginTitle(pluginId) {
+	return isDevPluginId(pluginId) ? `${PLUGIN_NAME} (dev)` : PLUGIN_NAME;
+}
 var VIZZ_ICON = "data:image/svg+xml," + encodeURIComponent("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\"><style>svg{color:#525252}@media (prefers-color-scheme:dark){svg{color:#c7c7c7}}</style><circle cx=\"12\" cy=\"12\" r=\"9\" opacity=\"0.45\"/><circle cx=\"12\" cy=\"12\" r=\"4.8\" opacity=\"0.85\"/><circle cx=\"12\" cy=\"12\" r=\"1.8\" fill=\"currentColor\" stroke=\"none\"/></svg>");
 function VizzIcon() {
 	return /* @__PURE__ */ React.createElement("svg", {
@@ -25262,6 +34764,7 @@ function apply(ctx) {
 		redirectToken++;
 	};
 	const resolvePluginId = () => {
+		if (ctx.pluginOwner?.id) return ctx.pluginOwner.id;
 		return ((typeof ctx.pages?.snapshot === "function" ? ctx.pages.snapshot() : void 0)?.find((p) => p.component === BuzzVizzWorkspacePage))?.pluginId ?? DEFAULT_PLUGIN_ID;
 	};
 	const resolvePanelTarget = () => `${SCOPED_PANEL_PREFIX}${resolvePluginId()}`;
@@ -25364,6 +34867,7 @@ function apply(ctx) {
 		if (mountMode.redirectTarget) return null;
 		const handleClose = ctx.navigation ? () => closeFullPage(entryId) : void 0;
 		return /* @__PURE__ */ React.createElement(BuzzVizzPage, {
+			title: formatPluginTitle(resolvePluginId()),
 			initialVizId: mountMode.handoff?.activeVizId ?? null,
 			channelId: mountMode.handoff?.channelId,
 			channelName: mountMode.handoff?.channelName,
@@ -25380,6 +34884,7 @@ function apply(ctx) {
 		const handleOpenFullPage = ctx.navigation && typeof ctx.navigation.open === "function" ? (snapshot) => openFullPage(snapshot, isShellCompanion ? close : void 0) : void 0;
 		return /* @__PURE__ */ React.createElement(BuzzVizzPage, {
 			compact: true,
+			title: formatPluginTitle(resolvePluginId()),
 			channelId,
 			channelName,
 			focusEventId,
@@ -25400,9 +34905,10 @@ function apply(ctx) {
 			explicitFullPageEntryId = null;
 		};
 	});
+	const pluginTitle = formatPluginTitle(resolvePluginId());
 	ctx.pages.register({
 		id: PAGE_ID,
-		title: "Buzz Vizz",
+		title: pluginTitle,
 		icon: VIZZ_ICON,
 		layout: "workspace",
 		primary: true,
@@ -25422,7 +34928,7 @@ function apply(ctx) {
 	});
 	ctx.panels.register({
 		id: "vizz",
-		title: "Buzz Vizz",
+		title: pluginTitle,
 		matches: (target) => target === resolvePanelTarget() || target === PANEL_TARGET || target.startsWith("buzz-vizz:"),
 		channelPlacement: "side",
 		keepOpen: true,
@@ -25430,10 +34936,10 @@ function apply(ctx) {
 	});
 	ctx.conversation?.registerMessageAction({
 		id: "trace-message",
-		title: "Trace in Buzz Vizz",
+		title: `Trace in ${pluginTitle}`,
 		icon: VizzIcon,
 		matches: (message) => Boolean(message?.id),
 		component: TraceMessageAction
 	});
 }
-export { apply, inject };
+export { apply, formatPluginTitle, inject, isDevPluginId };

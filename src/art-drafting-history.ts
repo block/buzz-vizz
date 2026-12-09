@@ -2,17 +2,27 @@
 // people and agents, for Coronagraph and Pulsar. Finished days are cached locally as counts only
 // (never ids or text).
 import {
+  createBotClassifier,
   FIREHOSE_READ_LIMIT,
+  firehoseAggregateDays,
   getCurrentCommunityScopeKey,
+  getKnownBotPubkeys,
   getRelayState,
   isAgentEvent,
   isFirehoseLive,
   MAX_READ_LIMIT,
-  peekProfile,
   queryEvents,
   subscribeFirehoseState,
 } from "./relay-bridge";
 import { midnight } from "./art-drafting-lib";
+import {
+  buildDayCacheKey,
+  clearDayHistoryDb,
+  isDayHistoryDbAvailable,
+  loadDayHistoryFromDb,
+  saveDayHistoryDeltaToDb,
+  type StoredDayBinaryRecord,
+} from "./day-history-cache";
 import { readCachedDay } from "./trace-day-cache";
 
 function localDayKeyFromSec(startSec: number): string {
@@ -174,6 +184,8 @@ class History {
   private runEpoch = 0;
   private loaded = false;
   private loadedScopeKey: string | null = null;
+  private dbHydrationPromise: Promise<void> | null = null;
+  private dbHydrationScopeKey: string | null = null;
   private emitTimer: ReturnType<typeof setTimeout> | null = null;
   private lastEmitMs = 0;
   progress: HistoryProgress = {
@@ -192,6 +204,8 @@ class History {
       this.days.clear();
       this.cached.clear();
       this.first = null;
+      this.dbHydrationPromise = null;
+      this.dbHydrationScopeKey = null;
       this.progress = {
         phase: "idle",
         daysDone: 0,
@@ -204,7 +218,7 @@ class History {
     this.loaded = true;
     this.loadedScopeKey = scopeKey;
     const storageKey = cacheKeyForScope(scopeKey, CACHE_PREFIX);
-    if (!storageKey) return;
+    if (!storageKey || !scopeKey) return;
     // 1. Seed display immediately from v6 (15m) if present, without marking as v7-cached,
     //    so charts render instantly while background backfill upgrades each day to 5m precision.
     const prevKey = cacheKeyForScope(scopeKey, PREV_CACHE_PREFIX);
@@ -235,7 +249,8 @@ class History {
         // Ignore corrupt v6 cache.
       }
     }
-    // 2. Load authoritative v7 (5m) cache on top.
+    // 2. Load any legacy v7 (5m) localStorage cache for immediate display & one-time migration.
+    const legacyV7Rows: StoredDayBinaryRecord[] = [];
     try {
       const raw = localStorage.getItem(storageKey);
       if (raw) {
@@ -262,15 +277,111 @@ class History {
           };
           this.cached.set(start, row);
           this.days.set(start, row);
+          legacyV7Rows.push({
+            cacheKey: buildDayCacheKey(scopeKey, start),
+            scopeKey,
+            start,
+            human5m,
+            agent5m,
+            humans: row.humans,
+            agents: row.agents,
+          });
         }
       }
       this.progress.first = this.first;
     } catch {
       // Ignore corrupt cache.
     }
+
+    // 3. Hydrate authoritative binary IndexedDB cache asynchronously (zero main-thread JSON parse).
+    if (isDayHistoryDbAvailable()) {
+      this.dbHydrationScopeKey = scopeKey;
+      this.dbHydrationPromise = this.hydrateFromDb(scopeKey, storageKey, legacyV7Rows);
+    }
   }
 
-  private save(scopeKey: string | null) {
+  private async hydrateFromDb(
+    scopeKey: string,
+    legacyStorageKey: string,
+    legacyV7Rows: StoredDayBinaryRecord[],
+  ): Promise<void> {
+    const loaded = await loadDayHistoryFromDb(scopeKey);
+    if (this.loadedScopeKey !== scopeKey) return;
+
+    let changed = false;
+    const dbStarts = new Set<number>();
+    if (loaded) {
+      if (loaded.first != null && (this.first == null || loaded.first < this.first)) {
+        this.first = loaded.first;
+        this.progress.first = this.first;
+        changed = true;
+      }
+      for (const rec of loaded.days) {
+        dbStarts.add(rec.start);
+        if (this.cached.has(rec.start)) continue;
+        const human = downsample5mTo15m(rec.human5m);
+        const agent = downsample5mTo15m(rec.agent5m);
+        let total = 0;
+        for (let i = 0; i < rec.human5m.length; i++) total += rec.human5m[i] + rec.agent5m[i];
+        const row: DayRow = {
+          start: rec.start,
+          human,
+          agent,
+          human5m: rec.human5m,
+          agent5m: rec.agent5m,
+          total,
+          humans: rec.humans,
+          agents: rec.agents,
+        };
+        this.cached.set(rec.start, row);
+        this.days.set(rec.start, row);
+        changed = true;
+      }
+    }
+
+    // Migrate any legacy localStorage v7 rows into IndexedDB once and reclaim localStorage quota.
+    if (legacyV7Rows.length > 0) {
+      const toMigrate = legacyV7Rows.filter((r) => !dbStarts.has(r.start));
+      const migrated = await saveDayHistoryDeltaToDb(scopeKey, this.first, toMigrate);
+      if (migrated && this.loadedScopeKey === scopeKey) {
+        try {
+          localStorage.removeItem(legacyStorageKey);
+        } catch {
+          // Ignore storage errors.
+        }
+      }
+    }
+
+    if (changed) this.emit();
+  }
+
+  private async waitForDbHydration(scopeKey: string | null): Promise<void> {
+    if (!scopeKey || !this.dbHydrationPromise || this.dbHydrationScopeKey !== scopeKey) return;
+    await this.dbHydrationPromise;
+  }
+
+  private save(scopeKey: string | null, dirtyRows?: ReadonlyMap<number, DayRow>) {
+    if (!scopeKey) return;
+    if (isDayHistoryDbAvailable()) {
+      const batch: StoredDayBinaryRecord[] = [];
+      const source = dirtyRows ?? this.cached;
+      for (const [start, row] of source) {
+        if (!row.human5m || !row.agent5m) continue;
+        batch.push({
+          cacheKey: buildDayCacheKey(scopeKey, start),
+          scopeKey,
+          start,
+          human5m: row.human5m,
+          agent5m: row.agent5m,
+          humans: row.humans,
+          agents: row.agents,
+        });
+      }
+      void saveDayHistoryDeltaToDb(scopeKey, this.first, batch);
+      return;
+    }
+
+    // Fallback for environments without IndexedDB (e.g., jsdom tests).
     const storageKey = cacheKeyForScope(scopeKey, CACHE_PREFIX);
     if (!storageKey) return;
     try {
@@ -344,6 +455,8 @@ class History {
     this.first = null;
     this.loaded = false;
     this.loadedScopeKey = null;
+    this.dbHydrationPromise = null;
+    this.dbHydrationScopeKey = null;
     this.progress = {
       phase: "idle",
       daysDone: 0,
@@ -502,6 +615,9 @@ class History {
 
   private async run(epoch: number, signal: AbortSignal, scopeKey: string | null) {
     const isStale = () => epoch !== this.runEpoch || signal.aborted;
+    await this.waitForDbHydration(scopeKey ?? getCurrentCommunityScopeKey());
+    if (isStale()) return;
+
     const p = this.progress;
     const now = Math.floor(Date.now() / 1000);
     const today = midnight(now);
@@ -589,7 +705,7 @@ class History {
     }
 
     if (want.length === 0) {
-      this.save(scopeKey ?? getCurrentCommunityScopeKey());
+      this.save(scopeKey ?? getCurrentCommunityScopeKey(), new Map());
       p.frontierSec = this.first ?? today;
       p.phase = "done";
       this.emit();
@@ -649,21 +765,29 @@ class History {
     let consecutiveFailed = 0;
     let abortedTooManyFailures = false;
     let dirtySinceSave = 0;
+    const dirtyRows = new Map<number, DayRow>();
     let lastSaveMs = Date.now();
     let consecutiveEmpties = 0;
 
     const maybeSave = (force = false) => {
       const nowMs = Date.now();
       if (force || dirtySinceSave >= 12 || nowMs - lastSaveMs >= SAVE_INTERVAL_MS) {
-        dirtySinceSave = 0;
-        lastSaveMs = nowMs;
-        this.save(activeScope);
+        if (dirtyRows.size > 0 || force) {
+          const snapshot = new Map(dirtyRows);
+          dirtyRows.clear();
+          dirtySinceSave = 0;
+          lastSaveMs = nowMs;
+          this.save(activeScope, snapshot);
+        }
       }
     };
 
     const recordCompletedDay = (day: WantDay, row: DayRow, cacheable = true) => {
       this.days.set(day.start, row);
-      if (cacheable && day.settled) this.cached.set(day.start, row);
+      if (cacheable && day.settled) {
+        this.cached.set(day.start, row);
+        dirtyRows.set(day.start, row);
+      }
       p.daysDone++;
       dirtySinceSave++;
 
@@ -696,6 +820,7 @@ class History {
         if (isStale()) return;
 
         let hadTraceHit = false;
+        const isBotTrace = createBotClassifier();
         for (const { day, cached } of traceHits) {
           if (cached && cached.events.length > 0) {
             const human5m = new Uint16Array(FINE_SLOTS);
@@ -710,7 +835,7 @@ class History {
               if (e.created_at < day.start || e.created_at >= day.end) continue;
               seen.add(e.id);
               const slot5m = Math.min(FINE_SLOTS - 1, Math.max(0, Math.floor((e.created_at - day.start) / span5m)));
-              const a = isAgentEvent(e) || !!peekProfile(e.pubkey)?.bot;
+              const a = isAgentEvent(e) || isBotTrace(e.pubkey);
               (a ? agent5m : human5m)[slot5m] = Math.min(65535, (a ? agent5m : human5m)[slot5m] + 1);
               (a ? agents : humans).add(tag(e.pubkey, s));
               total++;
@@ -757,9 +882,86 @@ class History {
 
         for (const rangeDays of subRanges) {
           if (isStale() || abortedTooManyFailures) return;
-          const subStart = rangeDays[rangeDays.length - 1].start;
-          const subEnd = rangeDays[0].end;
-          const accs: DayAcc[] = rangeDays.map((day) => ({
+          let fallbackDays: WantDay[] = rangeDays;
+
+          // Fast path: aggregate kind:9 directly inside the Node firehose worker so only ~2 KB
+          // day-bucket snapshots cross stdout IPC instead of megabytes of raw event JSON.
+          if (isFirehoseLive()) {
+            const subStart = rangeDays[rangeDays.length - 1].start;
+            const dayByStart = new Map<number, WantDay>();
+            for (const d of rangeDays) dayByStart.set(d.start, d);
+            const completedStarts = new Set<number>();
+            try {
+              await firehoseAggregateDays({
+                days: rangeDays.map((d) => ({ start: d.start, end: d.end })),
+                salt: s,
+                botPubkeys: getKnownBotPubkeys(),
+                timeoutMs: PAGE_TIMEOUT_MS,
+                signal,
+                onPage: (page) => {
+                  if (isStale()) return;
+                  consecutiveFailed = 0;
+                  p.error = null;
+                  p.eventsFetched = (p.eventsFetched ?? 0) + page.eventsFetched;
+                  for (const u of page.days) {
+                    const wantDay = dayByStart.get(u.start);
+                    if (!wantDay || completedStarts.has(u.start)) continue;
+                    const human5m =
+                      u.empty || !u.human5m ? new Uint16Array(FINE_SLOTS) : Uint16Array.from(u.human5m);
+                    const agent5m =
+                      u.empty || !u.agent5m ? new Uint16Array(FINE_SLOTS) : Uint16Array.from(u.agent5m);
+                    const row: DayRow = {
+                      start: u.start,
+                      human: downsample5mTo15m(human5m),
+                      agent: downsample5mTo15m(agent5m),
+                      human5m,
+                      agent5m,
+                      total: u.total,
+                      humans: u.humans ? [...u.humans] : [],
+                      agents: u.agents ? [...u.agents] : [],
+                    };
+                    if (u.completed) {
+                      completedStarts.add(u.start);
+                      recordCompletedDay(wantDay, row);
+                    } else {
+                      this.days.set(u.start, row);
+                    }
+                  }
+                  chunk.cursorSec = Math.max(subStart, Math.min(chunk.cursorSec, page.cursorSec));
+                  p.frontierSec = computeFrontierSec();
+                  maybeSave();
+                  this.scheduleEmit();
+                },
+              });
+              if (isStale()) return;
+              // Ensure any unemitted day in the range (e.g. if worker completed cleanly with 0 pages) is finalized.
+              for (const d of rangeDays) {
+                if (!completedStarts.has(d.start)) {
+                  const empty5m = new Uint16Array(FINE_SLOTS);
+                  recordCompletedDay(d, {
+                    start: d.start,
+                    human: new Uint16Array(SLOTS),
+                    agent: new Uint16Array(SLOTS),
+                    human5m: empty5m,
+                    agent5m: new Uint16Array(FINE_SLOTS),
+                    total: 0,
+                    humans: [],
+                    agents: [],
+                  });
+                }
+              }
+              continue;
+            } catch (err) {
+              if (isStale()) return;
+              p.error = err instanceof Error ? err.message : String(err);
+              fallbackDays = rangeDays.filter((d) => !completedStarts.has(d.start));
+              if (!fallbackDays.length) continue;
+            }
+          }
+
+          const subStart = fallbackDays[fallbackDays.length - 1].start;
+          const subEnd = fallbackDays[0].end;
+          const accs: DayAcc[] = fallbackDays.map((day) => ({
             start: day.start,
             end: day.end,
             settled: day.settled,
@@ -822,6 +1024,7 @@ class History {
             let oldest = Infinity;
             let fresh = 0;
             const pageIds = new Set<string>();
+            const isBotPage = createBotClassifier();
 
             for (const e of got) {
               if (e.kind !== 9) continue;
@@ -834,7 +1037,7 @@ class History {
                 const d = accs[k];
                 if (e.created_at >= d.start && e.created_at < d.end) {
                   const slot5m = Math.min(FINE_SLOTS - 1, Math.max(0, Math.floor((e.created_at - d.start) / d.span5m)));
-                  const a = isAgentEvent(e) || !!peekProfile(e.pubkey)?.bot;
+                  const a = isAgentEvent(e) || isBotPage(e.pubkey);
                   const arr = a ? d.agent5m : d.human5m;
                   arr[slot5m] = Math.min(65535, arr[slot5m] + 1);
                   (a ? d.agents : d.humans).add(tag(e.pubkey, s));
@@ -939,6 +1142,9 @@ class History {
     this.first = null;
     this.loaded = false;
     this.loadedScopeKey = null;
+    this.dbHydrationPromise = null;
+    this.dbHydrationScopeKey = null;
+    void clearDayHistoryDb();
     this.progress = {
       phase: "idle",
       daysDone: 0,

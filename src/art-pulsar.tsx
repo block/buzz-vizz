@@ -3,7 +3,7 @@
 // with a smooth 60fps backwards-in-time plotter cursor during historical backfill.
 import { React } from "./react";
 import { artPref } from "./art-audio";
-import { dayHistory, FINE_SLOTS, SLOTS, type DayRow, type HistoryProgress } from "./art-drafting-history";
+import { dayHistory, type DayRow, type HistoryProgress } from "./art-drafting-history";
 import { midnight } from "./art-drafting-lib";
 import { NostrCard } from "./art-nostr";
 import {
@@ -25,7 +25,7 @@ import { exportPulsePoster, formatExportBytes, triggerBlobDownload } from "./art
 import type { VizComponentProps } from "./gallery";
 import { isHostLightTheme, subscribeHostTheme } from "./host-theme";
 import { isEditableTarget, isEventInPluginScope } from "./keyboard-scope";
-import { isAgentEvent, peekProfile, type NostrEvent } from "./relay-bridge";
+import { getTodayStore } from "./observer";
 
 const GRAIN_OPTIONS: readonly { id: PulsarGrain; label: string; title: string }[] = [
   { id: "week", label: "Week", title: "One line per calendar week (Sun → Sat, 5m buckets) (w)" },
@@ -52,28 +52,8 @@ const SCALE_OPTIONS: readonly { id: PulsarScale; label: string; title: string }[
   { id: "log", label: "Log", title: "Logarithmic amplitude (reveals quiet periods)" },
 ];
 
-function createEmptyTodayRow(dayStart: number): DayRow {
-  return {
-    start: dayStart,
-    human: new Uint16Array(SLOTS),
-    agent: new Uint16Array(SLOTS),
-    human5m: new Uint16Array(FINE_SLOTS),
-    agent5m: new Uint16Array(FINE_SLOTS),
-    total: 0,
-    humans: [],
-    agents: [],
-  };
-}
-
-function hashAuthor(pubkey: string): number {
-  let h = 0x811c9dc5;
-  for (let i = 0; i < pubkey.length; i++) {
-    h = Math.imul(h ^ pubkey.charCodeAt(i), 0x01000193);
-  }
-  return h >>> 0;
-}
-
-export function PulsarVignette({ observer, compact = false, onControls }: VizComponentProps) {
+export function PulsarVignette({ observer, compact = false, publicMode, onControls }: VizComponentProps) {
+  const todayStore = React.useMemo(() => getTodayStore(observer), [observer]);
   const wrapRef = React.useRef<HTMLDivElement>(null);
   const mainRef = React.useRef<HTMLDivElement>(null);
   const canvasRef = React.useRef<HTMLCanvasElement>(null);
@@ -81,22 +61,15 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
 
   const [historyDays, setHistoryDays] = React.useState<DayRow[]>(() => dayHistory.list());
   const [progress, setProgress] = React.useState<HistoryProgress>(() => ({ ...dayHistory.progress }));
-  const [todayRow, setTodayRow] = React.useState<DayRow | null>(null);
-  const [todayLoading, setTodayLoading] = React.useState(false);
+  const [todayRow, setTodayRow] = React.useState<DayRow | null>(() => todayStore.getSnapshot().dayRow);
+  const [todayLoading, setTodayLoading] = React.useState(() => todayStore.getSnapshot().status === "loading");
 
   const [grain, setGrain] = React.useState<PulsarGrain>("week");
   const [windowCount, setWindowCount] = React.useState<number>(0);
   const [scale, setScale] = React.useState<PulsarScale>("linear");
   const [relief, setRelief] = React.useState<number>(7.0);
   const [order, setOrder] = React.useState<PulsarOrder>("newest-front");
-  const [redact, setRedact] = React.useState<boolean>(() => artPref.get("pulse-redact", "0") === "1");
-  const toggleRedact = React.useCallback(() => {
-    setRedact((cur) => {
-      const next = !cur;
-      artPref.set("pulse-redact", next ? "1" : "0");
-      return next;
-    });
-  }, []);
+  const redact = publicMode ?? (artPref.get("public-mode", artPref.get("pulse-redact", "0")) === "1");
 
   const [hoverIdx, setHoverIdx] = React.useState<number | null>(null);
   const [hoverSlot, setHoverSlot] = React.useState<number | null>(null);
@@ -135,20 +108,8 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
 
   const displayCeilingRef = React.useRef<number>(0);
   const targetCeilingRef = React.useRef<number>(1);
-
-  // Mutable accumulator for Today's live kind 9 events so query + live stream dedupe cleanly.
-  const todayAccRef = React.useRef<{
-    start: number;
-    end: number;
-    human: Uint16Array;
-    agent: Uint16Array;
-    human5m: Uint16Array;
-    agent5m: Uint16Array;
-    humanSet: Set<number>;
-    agentSet: Set<number>;
-    seenIds: Set<string>;
-    total: number;
-  } | null>(null);
+  const lastLiveSeqRef = React.useRef<number>(todayStore.getSnapshot().liveSeq);
+  const triggerLivePulseRef = React.useRef<() => void>(() => {});
 
   const selectGrain = React.useCallback((next: PulsarGrain) => {
     setGrain((cur) => {
@@ -163,74 +124,6 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
       return next;
     });
   }, []);
-
-  const snapshotToday = React.useCallback(() => {
-    const acc = todayAccRef.current;
-    if (!acc) return;
-    setTodayRow({
-      start: acc.start,
-      human: new Uint16Array(acc.human),
-      agent: new Uint16Array(acc.agent),
-      human5m: new Uint16Array(acc.human5m),
-      agent5m: new Uint16Array(acc.agent5m),
-      total: acc.total,
-      humans: [...acc.humanSet],
-      agents: [...acc.agentSet],
-    });
-  }, []);
-
-  const ensureTodayBucket = React.useCallback((nowSec: number) => {
-    const start = midnight(nowSec);
-    todayStartSecRef.current = start;
-    const end = midnight(start + 86400 + 7200);
-    if (!todayAccRef.current || todayAccRef.current.start !== start) {
-      todayAccRef.current = {
-        start,
-        end,
-        human: new Uint16Array(SLOTS),
-        agent: new Uint16Array(SLOTS),
-        human5m: new Uint16Array(FINE_SLOTS),
-        agent5m: new Uint16Array(FINE_SLOTS),
-        humanSet: new Set<number>(),
-        agentSet: new Set<number>(),
-        seenIds: new Set<string>(),
-        total: 0,
-      };
-    }
-    return todayAccRef.current;
-  }, []);
-
-  const foldEventsIntoToday = React.useCallback(
-    (events: readonly NostrEvent[]): boolean => {
-      const nowSec = Math.floor(Date.now() / 1000);
-      const acc = ensureTodayBucket(nowSec);
-      const span = Math.max(1, (acc.end - acc.start) / SLOTS);
-      const span5m = Math.max(1, (acc.end - acc.start) / FINE_SLOTS);
-      let added = 0;
-      for (const e of events) {
-        if (e.kind !== 9) continue;
-        if (e.created_at < acc.start || e.created_at >= acc.end) continue;
-        if (acc.seenIds.has(e.id)) continue;
-        acc.seenIds.add(e.id);
-        const slot = Math.min(SLOTS - 1, Math.max(0, Math.floor((e.created_at - acc.start) / span)));
-        const slot5m = Math.min(FINE_SLOTS - 1, Math.max(0, Math.floor((e.created_at - acc.start) / span5m)));
-        const isAgent = isAgentEvent(e) || !!peekProfile(e.pubkey)?.bot;
-        const arr = isAgent ? acc.agent : acc.human;
-        const arr5m = isAgent ? acc.agent5m : acc.human5m;
-        arr[slot] = Math.min(65535, arr[slot] + 1);
-        arr5m[slot5m] = Math.min(65535, arr5m[slot5m] + 1);
-        (isAgent ? acc.agentSet : acc.humanSet).add(hashAuthor(e.pubkey));
-        acc.total++;
-        added++;
-      }
-      if (added > 0) {
-        snapshotToday();
-        return true;
-      }
-      return false;
-    },
-    [ensureTodayBucket, snapshotToday],
-  );
 
   // Track prefers-reduced-motion.
   React.useEffect(() => {
@@ -264,116 +157,25 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
     return dayHistory.subscribe(sync);
   }, []);
 
-  // Fetch Today's events in 2-hour windows (newest -> oldest) so busy weekdays (>10k msgs/day)
-  // never truncate early-morning activity behind a single queryEventsPaged maxEvents ceiling,
-  // and each window folds into the ridge immediately as it lands.
+  // Consume the shared observer TodayStore (0ms on view switch when Trace or Pulse already
+  // loaded Today; single watermarked backfill + live tail otherwise).
   React.useEffect(() => {
-    const controller = new AbortController();
-    const nowSec = Math.floor(Date.now() / 1000);
-    const todayStart = midnight(nowSec);
-    ensureTodayBucket(nowSec);
-    setTodayRow((prev) => prev ?? createEmptyTodayRow(todayStart));
-    setTodayLoading(true);
-
-    let active = true;
-    const WINDOW_SEC = 2 * 3600;
-    const WINDOW_MAX_EVENTS = 25_000;
-    const windows: Array<{ since: number; until: number }> = [];
-    for (let end = Math.max(nowSec, todayStart + 60); end > todayStart; end -= WINDOW_SEC) {
-      windows.push({ since: Math.max(todayStart, end - WINDOW_SEC), until: end });
-    }
-
-    const waitUntilReady = async () => {
-      const isReady = () => {
-        const st = observer.getState();
-        return st.firehose.status === "live" || st.relay.status === "live";
-      };
-      if (isReady()) return;
-      await new Promise<void>((resolve) => {
-        let done = false;
-        const finish = () => {
-          if (done) return;
-          done = true;
-          clearTimeout(timer);
-          off();
-          controller.signal.removeEventListener("abort", finish);
-          resolve();
-        };
-        const off = observer.subscribeState(() => {
-          if (isReady()) finish();
-        });
-        const timer = window.setTimeout(finish, 12_000);
-        controller.signal.addEventListener("abort", finish, { once: true });
-      });
-    };
-
-    const fetchWindow = async (w: { since: number; until: number }) => {
-      let subUntil = w.until;
-      for (let subPage = 0; subPage < 4; subPage++) {
-        if (!active || controller.signal.aborted) return;
-        let events: readonly NostrEvent[] | null = null;
-        for (let attempt = 0; attempt < 3 && !events; attempt++) {
-          if (!active || controller.signal.aborted) return;
-          if (attempt > 0) {
-            await new Promise<void>((resolve) => {
-              const t = window.setTimeout(resolve, 700 * attempt);
-              controller.signal.addEventListener(
-                "abort",
-                () => {
-                  clearTimeout(t);
-                  resolve();
-                },
-                { once: true },
-              );
-            });
-            if (!active || controller.signal.aborted) return;
-          }
-          try {
-            events = await observer.queryEventsPaged(
-              { kinds: [9], since: w.since, until: subUntil },
-              { maxEvents: WINDOW_MAX_EVENTS, timeoutMs: 30_000, signal: controller.signal },
-            );
-          } catch {
-            // Retry transient relay/firehose errors before moving to next window.
-          }
-        }
-        if (!active || controller.signal.aborted || !events || events.length === 0) return;
-        foldEventsIntoToday(events);
-        if (events.length < WINDOW_MAX_EVENTS) return;
-        let oldest = Infinity;
-        for (const e of events) {
-          if (e.created_at < oldest) oldest = e.created_at;
-        }
-        if (!Number.isFinite(oldest) || oldest <= w.since) return;
-        subUntil = oldest === subUntil ? oldest - 1 : oldest;
+    const sync = () => {
+      const snap = todayStore.getSnapshot();
+      todayStartSecRef.current = snap.dayStartSec;
+      setTodayRow(snap.dayRow);
+      setTodayLoading(snap.status === "loading");
+      if (snap.liveSeq !== lastLiveSeqRef.current) {
+        lastLiveSeqRef.current = snap.liveSeq;
+        setNowSlot(currentSlotForGrain(Math.floor(Date.now() / 1000), grainRef.current));
+        triggerLivePulseRef.current();
       }
     };
-
-    void (async () => {
-      try {
-        await waitUntilReady();
-        if (!active || controller.signal.aborted) return;
-        let cursor = 0;
-        const workerCount = Math.min(2, windows.length);
-        await Promise.all(
-          Array.from({ length: workerCount }, async () => {
-            while (active && !controller.signal.aborted) {
-              const idx = cursor++;
-              if (idx >= windows.length) break;
-              await fetchWindow(windows[idx]);
-            }
-          }),
-        );
-      } finally {
-        if (active) setTodayLoading(false);
-      }
-    })();
-
-    return () => {
-      active = false;
-      controller.abort();
-    };
-  }, [observer, ensureTodayBucket, foldEventsIntoToday]);
+    sync();
+    const off = todayStore.subscribe(sync);
+    void todayStore.ensure();
+    return off;
+  }, [todayStore]);
 
   // Keep current 5-minute slot marker fresh.
   React.useEffect(() => {
@@ -412,10 +214,25 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
     };
     update();
     if (typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver(update);
+    let resizeRaf = 0;
+    const scheduleUpdate = () => {
+      if (typeof requestAnimationFrame !== "function") {
+        update();
+        return;
+      }
+      if (resizeRaf) return;
+      resizeRaf = requestAnimationFrame(() => {
+        resizeRaf = 0;
+        update();
+      });
+    };
+    const ro = new ResizeObserver(scheduleUpdate);
     if (outer) ro.observe(outer);
     if (main) ro.observe(main);
-    return () => ro.disconnect();
+    return () => {
+      if (resizeRaf && typeof cancelAnimationFrame === "function") cancelAnimationFrame(resizeRaf);
+      ro.disconnect();
+    };
   }, []);
 
   // Build sorted, windowed Pulsar series (all messages), scaffolding flat baselines back to earliest probed day.
@@ -681,17 +498,7 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
     };
   }, []);
 
-  // Subscribe to live kind 9 stream so the current ridge rises in real time.
-  React.useEffect(() => {
-    return observer.subscribeLive((events) => {
-      const changed = foldEventsIntoToday(events);
-      if (changed) {
-        const nowSec = Math.floor(Date.now() / 1000);
-        setNowSlot(currentSlotForGrain(nowSec, grain));
-        triggerLivePulse();
-      }
-    });
-  }, [observer, grain, foldEventsIntoToday, triggerLivePulse]);
+  triggerLivePulseRef.current = triggerLivePulse;
 
   // Scoped keyboard shortcuts (only when focus/target is inside Buzz Vizz and not in an input).
   React.useEffect(() => {
@@ -897,16 +704,6 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
 
         <button
           type="button"
-          className={`bv-btn${redact ? " on" : ""}`}
-          aria-pressed={redact}
-          onClick={toggleRedact}
-          title="Public mode: pseudonymize channel names and voices for safe sharing and screenshots"
-        >
-          Public
-        </button>
-
-        <button
-          type="button"
           className={`bv-btn${exportState.status === "saved" ? " on" : ""}`}
           disabled={exportState.status === "busy" || series.days.length === 0}
           onClick={handleExportPoster}
@@ -931,8 +728,6 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
     scale,
     relief,
     order,
-    redact,
-    toggleRedact,
     exportState,
     series.days.length,
     handleExportPoster,
@@ -1043,7 +838,7 @@ export function PulsarVignette({ observer, compact = false, onControls }: VizCom
             <span className="bv-pul-meta">
               <strong>{series.summary.totalMessages.toLocaleString()}</strong> msgs
             </span>
-            {redact && <span className="bv-pul-redact-badge">Public mode · redacted</span>}
+            {redact && <span className="bv-pul-redact-badge">Anonymous · redacted</span>}
             {isLoadingHistory && (
               <span className="bv-pul-status">
                 {progress.probing
