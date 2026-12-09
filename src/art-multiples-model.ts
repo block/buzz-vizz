@@ -6,6 +6,15 @@ import { midnight, sum } from "./art-drafting-lib";
 export type MultiplesScaleMode = "shared" | "per-day";
 export type MultiplesOrder = "newest" | "oldest";
 export type MultiplesColumns = "auto" | 1 | 2 | 3;
+export type MultiplesDateRange = "14d" | "30d" | "60d" | "90d" | "all";
+
+export const MULTIPLES_DATE_RANGE_DAYS: Record<MultiplesDateRange, number | null> = {
+  "14d": 14,
+  "30d": 30,
+  "60d": 60,
+  "90d": 90,
+  all: null,
+};
 
 export type NotableNote = {
   text: string;
@@ -499,4 +508,97 @@ export function formatSlotClock(slot: number): string {
   const suffix = h24 < 12 ? "am" : "pm";
   const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
   return `${h12}:${String(m).padStart(2, "0")} ${suffix}`;
+}
+
+/**
+ * Slice a `MultiplesDataset` to the trailing `range` window (by calendar date from the latest day)
+ * and recompute `globalScale` strictly across the visible slice so cells fill their frames honestly.
+ */
+export function sliceDatasetToRange(dataset: MultiplesDataset, range: MultiplesDateRange): MultiplesDataset {
+  const maxDays = MULTIPLES_DATE_RANGE_DAYS[range];
+  if (maxDays == null || dataset.days.length <= 1) return dataset;
+
+  const latest = dataset.days[dataset.days.length - 1];
+  const cutoffDate = new Date(latest.start * 1000);
+  cutoffDate.setHours(0, 0, 0, 0);
+  cutoffDate.setDate(cutoffDate.getDate() - (maxDays - 1));
+  const cutoffSec = Math.floor(cutoffDate.getTime() / 1000);
+
+  const kept = dataset.days.filter((d) => d.start >= cutoffSec);
+  if (kept.length === dataset.days.length) return dataset;
+
+  const indexByKey = new Map<string, number>();
+  kept.forEach((d, idx) => indexByKey.set(d.dayKey, idx));
+
+  let globalScale = 1;
+  let totalMessages = 0;
+  let totalAgentMessages = 0;
+  let totalHumanMessages = 0;
+  const notesByIndex = new Map<number, NotableNote[]>();
+
+  const reindexed: MultiplesDay[] = kept.map((d, idx) => {
+    if (d.peakSlotCount > globalScale) globalScale = d.peakSlotCount;
+    totalMessages += d.totalCount;
+    totalAgentMessages += d.agentCount;
+    totalHumanMessages += d.humanCount;
+    if (d.notables.length > 0) notesByIndex.set(idx, d.notables);
+
+    const dt = new Date(d.start * 1000);
+    dt.setDate(dt.getDate() - 7);
+    const prevKey = localDayKey(Math.floor(dt.getTime() / 1000));
+    return {
+      ...d,
+      index: idx,
+      prevWeekIdx: indexByKey.get(prevKey) ?? null,
+    };
+  });
+
+  return {
+    days: reindexed,
+    globalScale,
+    notesByIndex,
+    totalMessages,
+    totalAgentMessages,
+    totalHumanMessages,
+  };
+}
+
+export type TimeGridSlot =
+  | { kind: "lead"; key: string }
+  | { kind: "empty"; key: string; dayKey: string }
+  | { kind: "day"; key: string; day: MultiplesDay };
+
+/**
+ * Build a continuous Monday-first 7-column time grid from the first day in `days`
+ * through the latest day — no month breaks, no future empty days, while keeping
+ * exact weekday column alignment (Mon..Sun) across weeks.
+ */
+export function buildContinuousTimeSlots(days: MultiplesDay[]): TimeGridSlot[] {
+  if (days.length === 0) return [];
+
+  const byKey = new Map<string, MultiplesDay>();
+  for (const d of days) byKey.set(d.dayKey, d);
+
+  const first = new Date(days[0].start * 1000);
+  first.setHours(0, 0, 0, 0);
+  const last = new Date(days[days.length - 1].start * 1000);
+  last.setHours(0, 0, 0, 0);
+
+  const slots: TimeGridSlot[] = [];
+  const lead = (first.getDay() + 6) % 7; // Monday = 0 .. Sunday = 6
+  for (let i = 0; i < lead; i++) {
+    slots.push({ kind: "lead", key: `lead-${i}` });
+  }
+
+  for (let cur = new Date(first.getTime()); cur <= last; cur.setDate(cur.getDate() + 1)) {
+    const dayKey = localDayKey(Math.floor(cur.getTime() / 1000));
+    const day = byKey.get(dayKey);
+    if (day) {
+      slots.push({ kind: "day", key: dayKey, day });
+    } else {
+      slots.push({ kind: "empty", key: `empty-${dayKey}`, dayKey });
+    }
+  }
+
+  return slots;
 }
