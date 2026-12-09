@@ -20,6 +20,7 @@ import {
 } from "./art-multiples-model";
 import {
   getMultiplesExportPalette,
+  type DayCellLegendItem,
   type DayCellRenderer,
   type MultiplesExportPalette,
 } from "./art-multiples-renderers";
@@ -397,6 +398,168 @@ function createDiagonalHatchPattern(
   return ctx.createPattern(tile, "repeat");
 }
 
+/**
+ * Draw a minimal, centered monochrome swatch legend (`[///] AGENTS   [░░░] HUMANS`) on Canvas 2D.
+ * Uses crisp vector strokes per swatch so diagonal hatching stays sharp at every export resolution.
+ */
+function drawCanvasLegend(
+  ctx: CanvasRenderingContext2D,
+  items: readonly DayCellLegendItem[],
+  opts: {
+    centerX: number;
+    baselineY: number;
+    fontPx: number;
+    palette: MultiplesExportPalette;
+    maxWidth?: number;
+  },
+): void {
+  if (items.length === 0) return;
+  const { centerX, baselineY, fontPx, palette, maxWidth } = opts;
+  const monoFont = "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace";
+  const sw = Math.max(8, Math.round(fontPx * 0.85));
+  const swatchTextGap = Math.max(5, Math.round(fontPx * 0.52));
+  const itemGap = Math.max(14, Math.round(fontPx * 1.65));
+
+  ctx.save();
+  ctx.font = `500 ${fontPx}px ${monoFont}`;
+  const labels = items.map((it) => it.label.toUpperCase());
+  const widths = labels.map((lbl) => sw + swatchTextGap + ctx.measureText(lbl).width);
+  const totalW = widths.reduce((a, b) => a + b, 0) + itemGap * Math.max(0, items.length - 1);
+  if (maxWidth != null && totalW > maxWidth) {
+    ctx.restore();
+    return;
+  }
+
+  let curX = Math.round(centerX - totalW * 0.5);
+  const swatchY = Math.round(baselineY - fontPx * 0.36 - sw * 0.5);
+  const shadeFill = palette.isLight ? "rgba(17, 17, 17, 0.16)" : "rgba(245, 245, 245, 0.22)";
+
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i];
+    const sx = curX;
+    const sy = swatchY;
+
+    ctx.save();
+    if (item.swatch === "hatch") {
+      // Crisp 45° diagonal lines clipped to the monochrome swatch interior
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(sx + 0.5, sy + 0.5, sw - 1, sw - 1);
+      ctx.clip();
+      ctx.strokeStyle = palette.hatchStroke;
+      ctx.globalAlpha = 0.84;
+      ctx.lineWidth = Math.max(1, sw * 0.1);
+      const step = Math.max(2.6, sw * 0.29);
+      ctx.beginPath();
+      for (let d = -sw; d <= sw * 2; d += step) {
+        ctx.moveTo(sx + d, sy + sw);
+        ctx.lineTo(sx + d + sw, sy);
+      }
+      ctx.stroke();
+      ctx.restore();
+
+      ctx.strokeStyle = palette.ink;
+      ctx.globalAlpha = 0.4;
+      ctx.lineWidth = 1;
+      ctx.strokeRect(sx + 0.5, sy + 0.5, sw - 1, sw - 1);
+    } else if (item.swatch === "shade") {
+      ctx.fillStyle = shadeFill;
+      ctx.globalAlpha = 1;
+      ctx.fillRect(sx + 0.5, sy + 0.5, sw - 1, sw - 1);
+      ctx.strokeStyle = palette.ink;
+      ctx.globalAlpha = 0.82;
+      ctx.lineWidth = 1;
+      ctx.strokeRect(sx + 0.5, sy + 0.5, sw - 1, sw - 1);
+    } else if (item.swatch === "solid") {
+      ctx.fillStyle = palette.ink;
+      ctx.globalAlpha = 0.85;
+      ctx.fillRect(sx + 0.5, sy + 0.5, sw - 1, sw - 1);
+    } else {
+      ctx.strokeStyle = palette.ink;
+      ctx.globalAlpha = 0.82;
+      ctx.lineWidth = 1;
+      ctx.strokeRect(sx + 0.5, sy + 0.5, sw - 1, sw - 1);
+    }
+    ctx.restore();
+
+    ctx.fillStyle = palette.soft;
+    ctx.globalAlpha = 0.82;
+    ctx.textAlign = "left";
+    ctx.textBaseline = "alphabetic";
+    ctx.fillText(labels[i], curX + sw + swatchTextGap, baselineY);
+
+    curX += Math.round(widths[i] + itemGap);
+  }
+
+  ctx.restore();
+}
+
+/** Build matching standalone vector SVG markup for the minimal centered swatch legend. */
+function buildSvgLegendMarkup(
+  items: readonly DayCellLegendItem[],
+  opts: {
+    centerX: number;
+    baselineY: number;
+    fontPx: number;
+    palette: MultiplesExportPalette;
+    defsId: string;
+  },
+): string {
+  if (items.length === 0) return "";
+  const { centerX, baselineY, fontPx, palette, defsId } = opts;
+  const monoFont = "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace";
+  const sw = Math.max(8, Math.round(fontPx * 0.85));
+  const swatchTextGap = Math.max(5, Math.round(fontPx * 0.52));
+  const itemGap = Math.max(14, Math.round(fontPx * 1.65));
+  // Monospace glyph advance approximation (~0.62em + letter-spacing) for centered SVG layout
+  const charAdv = fontPx * 0.62 + 1.0;
+
+  const labels = items.map((it) => it.label.toUpperCase());
+  const widths = labels.map((lbl) => sw + swatchTextGap + lbl.length * charAdv);
+  const totalW = widths.reduce((a, b) => a + b, 0) + itemGap * Math.max(0, items.length - 1);
+  let curX = centerX - totalW * 0.5;
+  const swatchY = baselineY - fontPx * 0.36 - sw * 0.5;
+  const shadeFill = palette.isLight ? "rgba(17, 17, 17, 0.16)" : "rgba(245, 245, 245, 0.22)";
+
+  const out: string[] = [`<g class="bv-mult-export-legend">`];
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i];
+    const sx = curX.toFixed(2);
+    const sy = swatchY.toFixed(2);
+    if (item.swatch === "hatch") {
+      const clipId = `${defsId}-leg-h-${i}`;
+      const step = Math.max(2.6, sw * 0.29);
+      const lines: string[] = [];
+      for (let d = -sw; d <= sw * 2; d += step) {
+        lines.push(`M${(curX + d).toFixed(2)} ${(swatchY + sw).toFixed(2)}L${(curX + d + sw).toFixed(2)} ${sy}`);
+      }
+      out.push(`<clipPath id="${clipId}"><rect x="${sx}" y="${sy}" width="${sw}" height="${sw}"/></clipPath>`);
+      out.push(
+        `<path d="${lines.join("")}" fill="none" stroke="${palette.hatchStroke}" stroke-opacity="0.84" stroke-width="${Math.max(1, sw * 0.1).toFixed(2)}" clip-path="url(#${clipId})"/>`,
+      );
+      out.push(
+        `<rect x="${sx}" y="${sy}" width="${sw}" height="${sw}" fill="none" stroke="${palette.ink}" stroke-opacity="0.4" stroke-width="1"/>`,
+      );
+    } else if (item.swatch === "shade") {
+      out.push(
+        `<rect x="${sx}" y="${sy}" width="${sw}" height="${sw}" fill="${shadeFill}" stroke="${palette.ink}" stroke-opacity="0.82" stroke-width="1"/>`,
+      );
+    } else if (item.swatch === "solid") {
+      out.push(`<rect x="${sx}" y="${sy}" width="${sw}" height="${sw}" fill="${palette.ink}" fill-opacity="0.85"/>`);
+    } else {
+      out.push(
+        `<rect x="${sx}" y="${sy}" width="${sw}" height="${sw}" fill="none" stroke="${palette.ink}" stroke-opacity="0.82" stroke-width="1"/>`,
+      );
+    }
+    out.push(
+      `<text x="${(curX + sw + swatchTextGap).toFixed(2)}" y="${baselineY.toFixed(2)}" fill="${palette.soft}" fill-opacity="0.82" font-family="${monoFont}" font-size="${fontPx}" font-weight="500" letter-spacing="1.0">${escapeXml(labels[i])}</text>`,
+    );
+    curX += widths[i] + itemGap;
+  }
+  out.push(`</g>`);
+  return out.join("");
+}
+
 /** Draw one complete static Poster frame onto Canvas 2D. */
 export function drawExportSceneToCanvas(
   ctx: CanvasRenderingContext2D,
@@ -520,6 +683,24 @@ export function drawExportSceneToCanvas(
 
   ctx.textAlign = "right";
   ctx.fillText(scene.metaRight, scene.width - scene.marginX, scene.footerY);
+
+  if (renderer.legendItems?.length) {
+    const leftEnd = scene.marginX + ctx.measureText(scene.titleLeft).width;
+    const rightStart = scene.width - scene.marginX - ctx.measureText(scene.metaRight).width;
+    const gap = rightStart - leftEnd;
+    if (gap > 80 * scale) {
+      const center = scene.width * 0.5;
+      const availCentered = Math.min(center - leftEnd, rightStart - center) * 2 - 32 * scale;
+      const useCenter = availCentered > 120 * scale ? center : (leftEnd + rightStart) * 0.5;
+      drawCanvasLegend(ctx, renderer.legendItems, {
+        centerX: useCenter,
+        baselineY: scene.footerY,
+        fontPx: colPx,
+        palette,
+        maxWidth: Math.max(0, gap - 32 * scale),
+      });
+    }
+  }
   ctx.restore();
 
   ctx.restore();
@@ -630,6 +811,17 @@ export function buildPosterSvgString(opts: {
   parts.push(
     `<text x="${scene.marginX}" y="${scene.footerY}" fill="${palette.soft}" fill-opacity="0.78" font-family="${monoFont}" font-size="${colPx}" font-weight="500" letter-spacing="1.2">${escapeXml(scene.titleLeft)}</text>`,
   );
+  if (opts.renderer.legendItems?.length) {
+    parts.push(
+      buildSvgLegendMarkup(opts.renderer.legendItems, {
+        centerX: scene.width * 0.5,
+        baselineY: scene.footerY,
+        fontPx: colPx,
+        palette,
+        defsId,
+      }),
+    );
+  }
   parts.push(
     `<text x="${scene.width - scene.marginX}" y="${scene.footerY}" text-anchor="end" fill="${palette.soft}" fill-opacity="0.78" font-family="${monoFont}" font-size="${colPx}" font-weight="500" letter-spacing="1.0">${escapeXml(scene.metaRight)}</text>`,
   );
@@ -979,6 +1171,15 @@ export function drawFlipbookIntroFrame(
     ctx.font = `500 ${microPx}px ${mono}`;
     ctx.textAlign = "left";
     ctx.fillText("SHARED SCALE  ·  DAILY", pad, footY);
+    if (renderer.legendItems?.length) {
+      drawCanvasLegend(ctx, renderer.legendItems, {
+        centerX: size * 0.5,
+        baselineY: footY,
+        fontPx: microPx,
+        palette,
+        maxWidth: contentW * 0.44,
+      });
+    }
     ctx.textAlign = "right";
     ctx.fillText(`${dataset.totalMessages.toLocaleString()} MESSAGES`, size - pad, footY);
     ctx.restore();
@@ -997,11 +1198,11 @@ export function drawFlipbookFrame(
     renderer: DayCellRenderer;
     palette: MultiplesExportPalette;
     hatchPattern: CanvasPattern | null;
-    /** Milliseconds elapsed since the active card flipped into place (drives subtle split-flap snap). */
-    sinceFlipMs: number;
+    /** Optional elapsed ms since active card clicked in (reserved for future cadence hooks). */
+    sinceFlipMs?: number;
   },
 ): void {
-  const { size, dayIndex, dataset, renderer, palette, hatchPattern, sinceFlipMs } = opts;
+  const { size, dayIndex, dataset, renderer, palette, hatchPattern } = opts;
   const day = dataset.days[dayIndex];
   if (!day) return;
 
@@ -1012,22 +1213,33 @@ export function drawFlipbookFrame(
   ctx.fillStyle = palette.paper;
   ctx.fillRect(0, 0, size, size);
 
-  // Top header row: renderer label (left) + tabular card index (right)
+  // Top header row: renderer label (left) + minimal swatch legend (center) + tabular card index (right)
   const topY = Math.round(pad * 1.12);
-  ctx.font = `500 ${Math.round(size * 0.0135)}px ${monoFont}`;
+  const headPx = Math.round(size * 0.0135);
+  ctx.font = `500 ${headPx}px ${monoFont}`;
   ctx.fillStyle = palette.soft;
   ctx.globalAlpha = 0.72;
   ctx.textBaseline = "alphabetic";
   ctx.textAlign = "left";
   ctx.fillText(renderer.title.toUpperCase(), pad, topY);
 
+  if (renderer.legendItems?.length) {
+    drawCanvasLegend(ctx, renderer.legendItems, {
+      centerX: size * 0.5,
+      baselineY: topY,
+      fontPx: headPx,
+      palette,
+      maxWidth: (size - pad * 2) * 0.5,
+    });
+  }
+
   const countWidth = String(dataset.days.length).length;
   const counterText = `${String(dayIndex + 1).padStart(countWidth, "0")} / ${dataset.days.length}`;
   ctx.textAlign = "right";
   ctx.fillText(counterText, size - pad, topY);
 
-  // Subtle top hairline
-  const topRuleY = topY + Math.round(size * 0.017);
+  // Crisp pixel-aligned top hairline
+  const topRuleY = Math.round(topY + size * 0.017) + 0.5;
   ctx.strokeStyle = palette.gridLine;
   ctx.globalAlpha = 1;
   ctx.lineWidth = 1;
@@ -1054,24 +1266,9 @@ export function drawFlipbookFrame(
     detail: true,
   });
 
-  // Subtle split-flap horizontal hinge glint for ~38ms immediately after a card clicks in
-  if (sinceFlipMs >= 0 && sinceFlipMs < 38) {
-    const snapAlpha = (1 - sinceFlipMs / 38) * 0.14;
-    const midY = Math.round(heroY + heroSize * 0.5) + 0.5;
-    ctx.save();
-    ctx.strokeStyle = palette.ink;
-    ctx.globalAlpha = snapAlpha;
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(pad, midY);
-    ctx.lineTo(size - pad, midY);
-    ctx.stroke();
-    ctx.restore();
-  }
-
   // Bottom metadata row: crisp weekday + date (left) and message count (right)
-  const barY = size - Math.round(pad * 0.85);
-  const metaY = barY - Math.round(size * 0.028);
+  const barY = Math.round(size - pad * 0.85) + 0.5;
+  const metaY = Math.round(barY - size * 0.028);
 
   ctx.fillStyle = palette.ink;
   ctx.globalAlpha = 0.92;

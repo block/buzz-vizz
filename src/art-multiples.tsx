@@ -807,12 +807,17 @@ export function SmallMultiplesVignette({ observer, compact = false, onControls }
           onRecordReel={handleRecordReel}
           onCancelReel={handleCancelReel}
         />
+
+        {renderer.renderKey && (
+          <div className="bv-mult-ctls-key">{renderer.renderKey(defsId)}</div>
+        )}
       </div>,
     );
     return () => onControls(null);
   }, [
     onControls,
-    renderer.id,
+    defsId,
+    renderer,
     layout,
     calCols,
     canZoomOut,

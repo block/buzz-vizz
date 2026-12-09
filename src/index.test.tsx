@@ -6827,23 +6827,42 @@ describe("xyz.block.buzz-vizz", () => {
         buildMultiplesExportFilename,
         buildPosterSvgString,
         computeFlipSchedule,
+        drawFlipbookFrame,
         drawFlipbookIntroFrame,
       } = await import("./art-multiples-export");
       expect(FLIPBOOK_SIZE).toBe(960);
       expect(FLIPBOOK_INTRO_BEATS_MS).toHaveLength(4);
       expect(FLIPBOOK_INTRO_MS).toBeGreaterThan(FLIPBOOK_INTRO_SHUTTER_MS);
 
-      // Verify all 4 brutalist typographic intro beats stamp BUZZ VIZZ, SMALL MULTIPLES, CORONAGRAPH, and date range
+      // Verify all 4 brutalist typographic intro beats stamp BUZZ VIZZ, SMALL MULTIPLES, CORONAGRAPH, legend, and date range
       const introTexts: string[] = [];
+      const horizontalStrokes: Array<{ x1: number; y1: number; x2: number; y2: number }> = [];
+      let curX = 0;
+      let curY = 0;
       const mockCtx = {
         save() {},
         restore() {},
         fillRect() {},
+        strokeRect() {},
+        rect() {},
+        clip() {},
+        arc() {},
+        fill() {},
+        closePath() {},
         beginPath() {},
-        moveTo() {},
-        lineTo() {},
+        moveTo(x: number, y: number) {
+          curX = x;
+          curY = y;
+        },
+        lineTo(x: number, y: number) {
+          if (Math.abs(y - curY) < 0.01 && Math.abs(x - curX) > 400) {
+            horizontalStrokes.push({ x1: curX, y1: curY, x2: x, y2: y });
+          }
+          curX = x;
+          curY = y;
+        },
         stroke() {},
-        measureText: (t: string) => ({ width: t.length * 40 }),
+        measureText: (t: string) => ({ width: t.length * 8 }),
         fillText: (t: string) => {
           introTexts.push(t);
         },
@@ -6852,6 +6871,7 @@ describe("xyz.block.buzz-vizz", () => {
         strokeStyle: "",
         globalAlpha: 1,
         lineWidth: 1,
+        lineJoin: "miter",
         textAlign: "left",
         textBaseline: "alphabetic",
       } as unknown as CanvasRenderingContext2D;
@@ -6865,6 +6885,8 @@ describe("xyz.block.buzz-vizz", () => {
       expect(introTexts).toContain("BUZZ VIZZ");
       expect(introTexts).toContain("SMALL MULTIPLES");
       expect(introTexts).toContain("CORONAGRAPH");
+      expect(introTexts).toContain("AGENTS");
+      expect(introTexts).toContain("HUMANS");
       expect(introTexts.some((t) => t.includes("MAR 7") && t.includes("MAR 20"))).toBe(true);
       expect(introTexts).toContain("14 DAYS");
 
@@ -6878,6 +6900,24 @@ describe("xyz.block.buzz-vizz", () => {
         palette: getMultiplesExportPalette(false),
       });
       expect(introTexts).toHaveLength(0);
+
+      // Flipbook card frame renders minimal AGENTS / HUMANS legend and never flashes a center hinge line
+      introTexts.length = 0;
+      horizontalStrokes.length = 0;
+      drawFlipbookFrame(mockCtx, {
+        size: FLIPBOOK_SIZE,
+        dayIndex: 0,
+        dataset: sliced14,
+        renderer: coronagraphCellRenderer,
+        palette: getMultiplesExportPalette(false),
+        hatchPattern: null,
+        sinceFlipMs: 0,
+      });
+      expect(introTexts).toContain("CORONAGRAPH");
+      expect(introTexts).toContain("AGENTS");
+      expect(introTexts).toContain("HUMANS");
+      const midHeroY = FLIPBOOK_SIZE * 0.5;
+      expect(horizontalStrokes.some((l) => Math.abs(l.y1 - midHeroY) < 40)).toBe(false);
       expect(
         buildMultiplesExportFilename({
           rendererId: "coronagraph",
@@ -6920,6 +6960,8 @@ describe("xyz.block.buzz-vizz", () => {
       });
       expect(posterSvg).toContain("<svg xmlns=\"http://www.w3.org/2000/svg\"");
       expect(posterSvg).toContain("CORONAGRAPH");
+      expect(posterSvg).toContain("AGENTS");
+      expect(posterSvg).toContain("HUMANS");
       expect(posterSvg).toContain("bvm-exp-cor-hatch");
 
       view.unmount();

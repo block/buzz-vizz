@@ -10984,10 +10984,70 @@ var MULTIPLES_CSS = `
    Small Multiples — Minimal Time-Ordered Grid + Pluggable Daily Cell Renderers
    ============================================================================ */
 .buzz-vizz .bv-mult-ctls {
-  display: inline-flex;
+  display: flex;
+  flex: 1 1 auto;
+  width: 100%;
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
+}
+.buzz-vizz .bv-mult-ctls-key {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+}
+.buzz-vizz .bv-mult-key {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  font-family: var(--bv-font-tech, var(--mono));
+  font-size: 10.5px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-metadata, var(--soft));
+  user-select: none;
+}
+.buzz-vizz .bv-mult-key-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.buzz-vizz .bv-mult-swatch {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  flex: none;
+  color: var(--text-standard, var(--ink));
+}
+.buzz-vizz .bv-mult-swatch-frame {
+  fill: none;
+  stroke: currentColor;
+  stroke-opacity: 0.4;
+  stroke-width: 1;
+}
+.buzz-vizz .bv-mult-swatch-hatch {
+  fill: none;
+  stroke: currentColor;
+  stroke-opacity: 0.84;
+  stroke-width: 1.05;
+  stroke-linecap: butt;
+}
+.buzz-vizz .bv-mult-swatch-shade {
+  fill: currentColor;
+  fill-opacity: 0.22;
+}
+.buzz-vizz[data-bv-theme="light"] .bv-mult-swatch-shade {
+  fill-opacity: 0.16;
+}
+.buzz-vizz .bv-mult-swatch-outline {
+  fill: none;
+  stroke: currentColor;
+  stroke-opacity: 0.82;
+  stroke-width: 1;
+}
+.buzz-vizz .bv-mult-swatch-solid {
+  fill: currentColor;
+  fill-opacity: 0.85;
 }
 .buzz-vizz .bv-mult-range-wrap {
   position: relative;
@@ -11637,11 +11697,17 @@ var MULTIPLES_CSS = `
 .buzz-vizz .bv-mult-metric-row {
   display: grid;
   grid-template-columns: 1.1fr 1fr 0.7fr 0.8fr;
+  align-items: center;
   gap: 6px;
   font-family: var(--mono);
   font-variant-numeric: tabular-nums;
   font-size: 11px;
   color: var(--ink);
+}
+.buzz-vizz .bv-mult-metric-lbl {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
 .buzz-vizz .bv-mult-metric-row > span:not(:first-child) {
   text-align: right;
@@ -33616,6 +33682,54 @@ function getMultiplesExportPalette(isLight) {
 		hatchOpacity: .58
 	};
 }
+/** Minimal self-contained monochrome SVG swatch for live toolbar & inspector keys. */
+function MultiplesLegendSwatch({ swatch }) {
+	return /* @__PURE__ */ React.createElement("svg", {
+		className: `bv-mult-swatch is-${swatch}`,
+		viewBox: "0 0 10 10",
+		width: "10",
+		height: "10",
+		"aria-hidden": true
+	}, swatch === "hatch" && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("rect", {
+		className: "bv-mult-swatch-frame",
+		x: .75,
+		y: .75,
+		width: 8.5,
+		height: 8.5,
+		rx: 1
+	}), /* @__PURE__ */ React.createElement("path", {
+		className: "bv-mult-swatch-hatch",
+		d: "M1 4.2L4.2 1 M1 7.6L7.6 1 M2.4 9L9 2.4 M5.8 9L9 5.8"
+	})), swatch === "shade" && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("rect", {
+		className: "bv-mult-swatch-shade",
+		x: .75,
+		y: .75,
+		width: 8.5,
+		height: 8.5,
+		rx: 1
+	}), /* @__PURE__ */ React.createElement("rect", {
+		className: "bv-mult-swatch-outline",
+		x: .75,
+		y: .75,
+		width: 8.5,
+		height: 8.5,
+		rx: 1
+	})), swatch === "solid" && /* @__PURE__ */ React.createElement("rect", {
+		className: "bv-mult-swatch-solid",
+		x: .75,
+		y: .75,
+		width: 8.5,
+		height: 8.5,
+		rx: 1
+	}), swatch === "outline" && /* @__PURE__ */ React.createElement("rect", {
+		className: "bv-mult-swatch-outline",
+		x: .75,
+		y: .75,
+		width: 8.5,
+		height: 8.5,
+		rx: 1
+	}));
+}
 var CELL_BORE = 18;
 var CELL_WALL = 100;
 var CELL_RADIUS = 118;
@@ -33664,7 +33778,14 @@ var MULTIPLES_RENDERERS = [{
 	id: "coronagraph",
 	title: "Coronagraph",
 	subtitle: "24h polar ring · midnight at 12 o'clock",
-	legendSummary: "Hatched = agents · Shaded = people · ◆ notable day",
+	legendSummary: "Hatched = agents · Shaded = humans · ◆ notable day",
+	legendItems: [{
+		label: "Agents",
+		swatch: "hatch"
+	}, {
+		label: "Humans",
+		swatch: "shade"
+	}],
 	renderDefs(defsId) {
 		return /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("pattern", {
 			id: `${defsId}-cor-cell-hatch`,
@@ -33694,44 +33815,11 @@ var MULTIPLES_RENDERERS = [{
 			style: { strokeWidth: .9 }
 		})));
 	},
-	renderKey(defsId) {
+	renderKey() {
 		return /* @__PURE__ */ React.createElement("span", {
 			className: "bv-mult-key",
-			"aria-label": "Coronagraph cell key: hatched agents, shaded people, 24-hour clock"
-		}, /* @__PURE__ */ React.createElement("span", { className: "bv-mult-key-item" }, /* @__PURE__ */ React.createElement("svg", {
-			className: "bv-mult-key-swatch",
-			viewBox: "0 0 14 14",
-			"aria-hidden": true
-		}, /* @__PURE__ */ React.createElement("rect", {
-			x: 1,
-			y: 1,
-			width: 12,
-			height: 12,
-			rx: 2,
-			style: { fill: `url(#${defsId}-cor-detail-hatch)` },
-			className: "s-2"
-		})), /* @__PURE__ */ React.createElement("span", null, "Agents")), /* @__PURE__ */ React.createElement("span", { className: "bv-mult-key-item" }, /* @__PURE__ */ React.createElement("svg", {
-			className: "bv-mult-key-swatch",
-			viewBox: "0 0 14 14",
-			"aria-hidden": true
-		}, /* @__PURE__ */ React.createElement("rect", {
-			x: 1,
-			y: 1,
-			width: 12,
-			height: 12,
-			rx: 2,
-			className: "s-mark"
-		}), /* @__PURE__ */ React.createElement("rect", {
-			x: 1,
-			y: 1,
-			width: 12,
-			height: 12,
-			rx: 2,
-			className: "s-2"
-		})), /* @__PURE__ */ React.createElement("span", null, "People")), /* @__PURE__ */ React.createElement("span", {
-			className: "bv-mult-key-sep",
-			"aria-hidden": true
-		}, "·"), /* @__PURE__ */ React.createElement("span", { className: "bv-mult-key-note" }, "24h ring (00:00 top, clockwise)"));
+			"aria-label": "Legend: hatched agents, shaded humans"
+		}, /* @__PURE__ */ React.createElement("span", { className: "bv-mult-key-item" }, /* @__PURE__ */ React.createElement(MultiplesLegendSwatch, { swatch: "hatch" }), /* @__PURE__ */ React.createElement("span", null, "Agents")), /* @__PURE__ */ React.createElement("span", { className: "bv-mult-key-item" }, /* @__PURE__ */ React.createElement(MultiplesLegendSwatch, { swatch: "shade" }), /* @__PURE__ */ React.createElement("span", null, "Humans")));
 	},
 	renderCell({ day, dataset, scaleMode, defsId }) {
 		const ceiling = scaleMode === "per-day" ? day.peakSlotCount : dataset.globalScale;
@@ -34235,6 +34323,118 @@ function createDiagonalHatchPattern(ctx, palette, cellSize, detail = false) {
 	tctx.stroke();
 	return ctx.createPattern(tile, "repeat");
 }
+/**
+* Draw a minimal, centered monochrome swatch legend (`[///] AGENTS   [░░░] HUMANS`) on Canvas 2D.
+* Uses crisp vector strokes per swatch so diagonal hatching stays sharp at every export resolution.
+*/
+function drawCanvasLegend(ctx, items, opts) {
+	if (items.length === 0) return;
+	const { centerX, baselineY, fontPx, palette, maxWidth } = opts;
+	const monoFont = "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace";
+	const sw = Math.max(8, Math.round(fontPx * .85));
+	const swatchTextGap = Math.max(5, Math.round(fontPx * .52));
+	const itemGap = Math.max(14, Math.round(fontPx * 1.65));
+	ctx.save();
+	ctx.font = `500 ${fontPx}px ${monoFont}`;
+	const labels = items.map((it) => it.label.toUpperCase());
+	const widths = labels.map((lbl) => sw + swatchTextGap + ctx.measureText(lbl).width);
+	const totalW = widths.reduce((a, b) => a + b, 0) + itemGap * Math.max(0, items.length - 1);
+	if (maxWidth != null && totalW > maxWidth) {
+		ctx.restore();
+		return;
+	}
+	let curX = Math.round(centerX - totalW * .5);
+	const swatchY = Math.round(baselineY - fontPx * .36 - sw * .5);
+	const shadeFill = palette.isLight ? "rgba(17, 17, 17, 0.16)" : "rgba(245, 245, 245, 0.22)";
+	for (let i = 0; i < items.length; i++) {
+		const item = items[i];
+		const sx = curX;
+		const sy = swatchY;
+		ctx.save();
+		if (item.swatch === "hatch") {
+			ctx.save();
+			ctx.beginPath();
+			ctx.rect(sx + .5, sy + .5, sw - 1, sw - 1);
+			ctx.clip();
+			ctx.strokeStyle = palette.hatchStroke;
+			ctx.globalAlpha = .84;
+			ctx.lineWidth = Math.max(1, sw * .1);
+			const step = Math.max(2.6, sw * .29);
+			ctx.beginPath();
+			for (let d = -sw; d <= sw * 2; d += step) {
+				ctx.moveTo(sx + d, sy + sw);
+				ctx.lineTo(sx + d + sw, sy);
+			}
+			ctx.stroke();
+			ctx.restore();
+			ctx.strokeStyle = palette.ink;
+			ctx.globalAlpha = .4;
+			ctx.lineWidth = 1;
+			ctx.strokeRect(sx + .5, sy + .5, sw - 1, sw - 1);
+		} else if (item.swatch === "shade") {
+			ctx.fillStyle = shadeFill;
+			ctx.globalAlpha = 1;
+			ctx.fillRect(sx + .5, sy + .5, sw - 1, sw - 1);
+			ctx.strokeStyle = palette.ink;
+			ctx.globalAlpha = .82;
+			ctx.lineWidth = 1;
+			ctx.strokeRect(sx + .5, sy + .5, sw - 1, sw - 1);
+		} else if (item.swatch === "solid") {
+			ctx.fillStyle = palette.ink;
+			ctx.globalAlpha = .85;
+			ctx.fillRect(sx + .5, sy + .5, sw - 1, sw - 1);
+		} else {
+			ctx.strokeStyle = palette.ink;
+			ctx.globalAlpha = .82;
+			ctx.lineWidth = 1;
+			ctx.strokeRect(sx + .5, sy + .5, sw - 1, sw - 1);
+		}
+		ctx.restore();
+		ctx.fillStyle = palette.soft;
+		ctx.globalAlpha = .82;
+		ctx.textAlign = "left";
+		ctx.textBaseline = "alphabetic";
+		ctx.fillText(labels[i], curX + sw + swatchTextGap, baselineY);
+		curX += Math.round(widths[i] + itemGap);
+	}
+	ctx.restore();
+}
+/** Build matching standalone vector SVG markup for the minimal centered swatch legend. */
+function buildSvgLegendMarkup(items, opts) {
+	if (items.length === 0) return "";
+	const { centerX, baselineY, fontPx, palette, defsId } = opts;
+	const monoFont = "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace";
+	const sw = Math.max(8, Math.round(fontPx * .85));
+	const swatchTextGap = Math.max(5, Math.round(fontPx * .52));
+	const itemGap = Math.max(14, Math.round(fontPx * 1.65));
+	const charAdv = fontPx * .62 + 1;
+	const labels = items.map((it) => it.label.toUpperCase());
+	const widths = labels.map((lbl) => sw + swatchTextGap + lbl.length * charAdv);
+	let curX = centerX - (widths.reduce((a, b) => a + b, 0) + itemGap * Math.max(0, items.length - 1)) * .5;
+	const swatchY = baselineY - fontPx * .36 - sw * .5;
+	const shadeFill = palette.isLight ? "rgba(17, 17, 17, 0.16)" : "rgba(245, 245, 245, 0.22)";
+	const out = [`<g class="bv-mult-export-legend">`];
+	for (let i = 0; i < items.length; i++) {
+		const item = items[i];
+		const sx = curX.toFixed(2);
+		const sy = swatchY.toFixed(2);
+		if (item.swatch === "hatch") {
+			const clipId = `${defsId}-leg-h-${i}`;
+			const step = Math.max(2.6, sw * .29);
+			const lines = [];
+			for (let d = -sw; d <= sw * 2; d += step) lines.push(`M${(curX + d).toFixed(2)} ${(swatchY + sw).toFixed(2)}L${(curX + d + sw).toFixed(2)} ${sy}`);
+			out.push(`<clipPath id="${clipId}"><rect x="${sx}" y="${sy}" width="${sw}" height="${sw}"/></clipPath>`);
+			out.push(`<path d="${lines.join("")}" fill="none" stroke="${palette.hatchStroke}" stroke-opacity="0.84" stroke-width="${Math.max(1, sw * .1).toFixed(2)}" clip-path="url(#${clipId})"/>`);
+			out.push(`<rect x="${sx}" y="${sy}" width="${sw}" height="${sw}" fill="none" stroke="${palette.ink}" stroke-opacity="0.4" stroke-width="1"/>`);
+		} else if (item.swatch === "shade") out.push(`<rect x="${sx}" y="${sy}" width="${sw}" height="${sw}" fill="${shadeFill}" stroke="${palette.ink}" stroke-opacity="0.82" stroke-width="1"/>`);
+		else if (item.swatch === "solid") out.push(`<rect x="${sx}" y="${sy}" width="${sw}" height="${sw}" fill="${palette.ink}" fill-opacity="0.85"/>`);
+		else out.push(`<rect x="${sx}" y="${sy}" width="${sw}" height="${sw}" fill="none" stroke="${palette.ink}" stroke-opacity="0.82" stroke-width="1"/>`);
+		out.push(`<text x="${(curX + sw + swatchTextGap).toFixed(2)}" y="${baselineY.toFixed(2)}" fill="${palette.soft}" fill-opacity="0.82" font-family="${monoFont}" font-size="${fontPx}" font-weight="500" letter-spacing="1.0">${escapeXml(labels[i])}</text>`);
+		curX += widths[i] + itemGap;
+	}
+	out.push(`</g>`);
+	return out.join("");
+}
 /** Draw one complete static Poster frame onto Canvas 2D. */
 function drawExportSceneToCanvas(ctx, scene, opts) {
 	const { dataset, renderer, palette } = opts;
@@ -34321,7 +34521,8 @@ function drawExportSceneToCanvas(ctx, scene, opts) {
 	ctx.moveTo(scene.marginX, ruleY);
 	ctx.lineTo(scene.width - scene.marginX, ruleY);
 	ctx.stroke();
-	ctx.font = `500 ${Math.max(9.5, Math.round(10.5 * scale))}px ${monoFont}`;
+	const colPx = Math.max(9.5, Math.round(10.5 * scale));
+	ctx.font = `500 ${colPx}px ${monoFont}`;
 	ctx.fillStyle = palette.soft;
 	ctx.globalAlpha = .78;
 	ctx.textBaseline = "alphabetic";
@@ -34329,6 +34530,22 @@ function drawExportSceneToCanvas(ctx, scene, opts) {
 	ctx.fillText(scene.titleLeft, scene.marginX, scene.footerY);
 	ctx.textAlign = "right";
 	ctx.fillText(scene.metaRight, scene.width - scene.marginX, scene.footerY);
+	if (renderer.legendItems?.length) {
+		const leftEnd = scene.marginX + ctx.measureText(scene.titleLeft).width;
+		const rightStart = scene.width - scene.marginX - ctx.measureText(scene.metaRight).width;
+		const gap = rightStart - leftEnd;
+		if (gap > 80 * scale) {
+			const center = scene.width * .5;
+			const useCenter = Math.min(center - leftEnd, rightStart - center) * 2 - 32 * scale > 120 * scale ? center : (leftEnd + rightStart) * .5;
+			drawCanvasLegend(ctx, renderer.legendItems, {
+				centerX: useCenter,
+				baselineY: scene.footerY,
+				fontPx: colPx,
+				palette,
+				maxWidth: Math.max(0, gap - 32 * scale)
+			});
+		}
+	}
 	ctx.restore();
 	ctx.restore();
 }
@@ -34402,6 +34619,13 @@ function buildPosterSvgString(opts) {
 	const colPx = Math.max(9.5, Math.round(10.5 * scale));
 	parts.push(`<line x1="${scene.marginX}" y1="${ruleY}" x2="${scene.width - scene.marginX}" y2="${ruleY}" stroke="${palette.gridLine}" stroke-width="${Math.max(1, Math.round(scale))}"/>`);
 	parts.push(`<text x="${scene.marginX}" y="${scene.footerY}" fill="${palette.soft}" fill-opacity="0.78" font-family="${monoFont}" font-size="${colPx}" font-weight="500" letter-spacing="1.2">${escapeXml(scene.titleLeft)}</text>`);
+	if (opts.renderer.legendItems?.length) parts.push(buildSvgLegendMarkup(opts.renderer.legendItems, {
+		centerX: scene.width * .5,
+		baselineY: scene.footerY,
+		fontPx: colPx,
+		palette,
+		defsId
+	}));
 	parts.push(`<text x="${scene.width - scene.marginX}" y="${scene.footerY}" text-anchor="end" fill="${palette.soft}" fill-opacity="0.78" font-family="${monoFont}" font-size="${colPx}" font-weight="500" letter-spacing="1.0">${escapeXml(scene.metaRight)}</text>`);
 	parts.push("</svg>");
 	return parts.join("\n");
@@ -34662,6 +34886,13 @@ function drawFlipbookIntroFrame(ctx, opts) {
 		ctx.font = `500 ${microPx}px ${mono}`;
 		ctx.textAlign = "left";
 		ctx.fillText("SHARED SCALE  ·  DAILY", pad, footY);
+		if (renderer.legendItems?.length) drawCanvasLegend(ctx, renderer.legendItems, {
+			centerX: size * .5,
+			baselineY: footY,
+			fontPx: microPx,
+			palette,
+			maxWidth: contentW * .44
+		});
 		ctx.textAlign = "right";
 		ctx.fillText(`${dataset.totalMessages.toLocaleString()} MESSAGES`, size - pad, footY);
 		ctx.restore();
@@ -34670,7 +34901,7 @@ function drawFlipbookIntroFrame(ctx, opts) {
 }
 /** Paint one crisp 960x960 1:1 Flipbook card frame onto Canvas 2D. */
 function drawFlipbookFrame(ctx, opts) {
-	const { size, dayIndex, dataset, renderer, palette, hatchPattern, sinceFlipMs } = opts;
+	const { size, dayIndex, dataset, renderer, palette, hatchPattern } = opts;
 	const day = dataset.days[dayIndex];
 	if (!day) return;
 	const pad = Math.round(size * .056);
@@ -34679,17 +34910,25 @@ function drawFlipbookFrame(ctx, opts) {
 	ctx.fillStyle = palette.paper;
 	ctx.fillRect(0, 0, size, size);
 	const topY = Math.round(pad * 1.12);
-	ctx.font = `500 ${Math.round(size * .0135)}px ${monoFont}`;
+	const headPx = Math.round(size * .0135);
+	ctx.font = `500 ${headPx}px ${monoFont}`;
 	ctx.fillStyle = palette.soft;
 	ctx.globalAlpha = .72;
 	ctx.textBaseline = "alphabetic";
 	ctx.textAlign = "left";
 	ctx.fillText(renderer.title.toUpperCase(), pad, topY);
+	if (renderer.legendItems?.length) drawCanvasLegend(ctx, renderer.legendItems, {
+		centerX: size * .5,
+		baselineY: topY,
+		fontPx: headPx,
+		palette,
+		maxWidth: (size - pad * 2) * .5
+	});
 	const countWidth = String(dataset.days.length).length;
 	const counterText = `${String(dayIndex + 1).padStart(countWidth, "0")} / ${dataset.days.length}`;
 	ctx.textAlign = "right";
 	ctx.fillText(counterText, size - pad, topY);
-	const topRuleY = topY + Math.round(size * .017);
+	const topRuleY = Math.round(topY + size * .017) + .5;
 	ctx.strokeStyle = palette.gridLine;
 	ctx.globalAlpha = 1;
 	ctx.lineWidth = 1;
@@ -34712,21 +34951,8 @@ function drawFlipbookFrame(ctx, opts) {
 		hatchPattern,
 		detail: true
 	});
-	if (sinceFlipMs >= 0 && sinceFlipMs < 38) {
-		const snapAlpha = (1 - sinceFlipMs / 38) * .14;
-		const midY = Math.round(heroY + heroSize * .5) + .5;
-		ctx.save();
-		ctx.strokeStyle = palette.ink;
-		ctx.globalAlpha = snapAlpha;
-		ctx.lineWidth = 1;
-		ctx.beginPath();
-		ctx.moveTo(pad, midY);
-		ctx.lineTo(size - pad, midY);
-		ctx.stroke();
-		ctx.restore();
-	}
-	const barY = size - Math.round(pad * .85);
-	const metaY = barY - Math.round(size * .028);
+	const barY = Math.round(size - pad * .85) + .5;
+	const metaY = Math.round(barY - size * .028);
 	ctx.fillStyle = palette.ink;
 	ctx.globalAlpha = .92;
 	ctx.font = `500 ${Math.round(size * .017)}px ${monoFont}`;
@@ -35017,7 +35243,7 @@ function MultiplesInspector({ day, dataset, renderer, scaleMode, defsId, onSelec
 		scaleMode,
 		prevWeekDay,
 		defsId
-	}), prevWeekDay && /* @__PURE__ */ React.createElement("div", { className: "bv-mult-insp-dashed-note" }, "Dashed outline: ", formatShortDate(prevWeekDay.start), " (", prevWeekDay.totalCount.toLocaleString(), " msgs)")), /* @__PURE__ */ React.createElement("div", { className: "bv-mult-insp-metrics" }, /* @__PURE__ */ React.createElement("div", { className: "bv-mult-metric-row bv-mult-metric-head" }, /* @__PURE__ */ React.createElement("span", null, "Series"), /* @__PURE__ */ React.createElement("span", null, "Messages"), /* @__PURE__ */ React.createElement("span", null, "Share"), /* @__PURE__ */ React.createElement("span", null, "Authors")), /* @__PURE__ */ React.createElement("div", { className: "bv-mult-metric-row bv-mult-metric-total" }, /* @__PURE__ */ React.createElement("span", null, "Total"), /* @__PURE__ */ React.createElement("span", null, day.totalCount.toLocaleString()), /* @__PURE__ */ React.createElement("span", null, "100%"), /* @__PURE__ */ React.createElement("span", null, (day.distinctAgents + day.distinctHumans).toLocaleString())), /* @__PURE__ */ React.createElement("div", { className: "bv-mult-metric-row" }, /* @__PURE__ */ React.createElement("span", null, "Agents"), /* @__PURE__ */ React.createElement("span", null, day.agentCount.toLocaleString()), /* @__PURE__ */ React.createElement("span", null, agentShare, "%"), /* @__PURE__ */ React.createElement("span", null, day.distinctAgents.toLocaleString())), /* @__PURE__ */ React.createElement("div", { className: "bv-mult-metric-row" }, /* @__PURE__ */ React.createElement("span", null, "People"), /* @__PURE__ */ React.createElement("span", null, day.humanCount.toLocaleString()), /* @__PURE__ */ React.createElement("span", null, humanShare, "%"), /* @__PURE__ */ React.createElement("span", null, day.distinctHumans.toLocaleString()))), /* @__PURE__ */ React.createElement("dl", { className: "bv-mult-insp-facts" }, /* @__PURE__ */ React.createElement("div", { className: "bv-mult-fact" }, /* @__PURE__ */ React.createElement("dt", null, "Busiest 15m"), /* @__PURE__ */ React.createElement("dd", null, day.busiestSlotRaw > 0 ? `${formatSlotClock(day.busiestSlot)} · ${day.busiestSlotRaw.toLocaleString()} msgs` : "—")), /* @__PURE__ */ React.createElement("div", { className: "bv-mult-fact" }, /* @__PURE__ */ React.createElement("dt", null, "Vs week earlier"), /* @__PURE__ */ React.createElement("dd", null, prevWeekDay ? `${fmtSignedPct(day.totalCount, prevWeekDay.totalCount)} (${prevWeekDay.totalCount.toLocaleString()})` : "No prior week"))), day.notables.length > 0 && /* @__PURE__ */ React.createElement("div", { className: "bv-mult-insp-notes" }, /* @__PURE__ */ React.createElement("div", { className: "bv-mult-insp-notes-head" }, "◆ Notable"), /* @__PURE__ */ React.createElement("ul", null, day.notables.map((n) => /* @__PURE__ */ React.createElement("li", { key: n.tag }, n.text)))), /* @__PURE__ */ React.createElement("div", { className: "bv-mult-insp-kbd" }, "←/→ step day · Shift+←/→ step week · Esc close"));
+	}), prevWeekDay && /* @__PURE__ */ React.createElement("div", { className: "bv-mult-insp-dashed-note" }, "Dashed outline: ", formatShortDate(prevWeekDay.start), " (", prevWeekDay.totalCount.toLocaleString(), " msgs)")), /* @__PURE__ */ React.createElement("div", { className: "bv-mult-insp-metrics" }, /* @__PURE__ */ React.createElement("div", { className: "bv-mult-metric-row bv-mult-metric-head" }, /* @__PURE__ */ React.createElement("span", null, "Series"), /* @__PURE__ */ React.createElement("span", null, "Messages"), /* @__PURE__ */ React.createElement("span", null, "Share"), /* @__PURE__ */ React.createElement("span", null, "Authors")), /* @__PURE__ */ React.createElement("div", { className: "bv-mult-metric-row bv-mult-metric-total" }, /* @__PURE__ */ React.createElement("span", null, "Total"), /* @__PURE__ */ React.createElement("span", null, day.totalCount.toLocaleString()), /* @__PURE__ */ React.createElement("span", null, "100%"), /* @__PURE__ */ React.createElement("span", null, (day.distinctAgents + day.distinctHumans).toLocaleString())), /* @__PURE__ */ React.createElement("div", { className: "bv-mult-metric-row" }, /* @__PURE__ */ React.createElement("span", { className: "bv-mult-metric-lbl" }, /* @__PURE__ */ React.createElement(MultiplesLegendSwatch, { swatch: "hatch" }), /* @__PURE__ */ React.createElement("span", null, "Agents")), /* @__PURE__ */ React.createElement("span", null, day.agentCount.toLocaleString()), /* @__PURE__ */ React.createElement("span", null, agentShare, "%"), /* @__PURE__ */ React.createElement("span", null, day.distinctAgents.toLocaleString())), /* @__PURE__ */ React.createElement("div", { className: "bv-mult-metric-row" }, /* @__PURE__ */ React.createElement("span", { className: "bv-mult-metric-lbl" }, /* @__PURE__ */ React.createElement(MultiplesLegendSwatch, { swatch: "shade" }), /* @__PURE__ */ React.createElement("span", null, "Humans")), /* @__PURE__ */ React.createElement("span", null, day.humanCount.toLocaleString()), /* @__PURE__ */ React.createElement("span", null, humanShare, "%"), /* @__PURE__ */ React.createElement("span", null, day.distinctHumans.toLocaleString()))), /* @__PURE__ */ React.createElement("dl", { className: "bv-mult-insp-facts" }, /* @__PURE__ */ React.createElement("div", { className: "bv-mult-fact" }, /* @__PURE__ */ React.createElement("dt", null, "Busiest 15m"), /* @__PURE__ */ React.createElement("dd", null, day.busiestSlotRaw > 0 ? `${formatSlotClock(day.busiestSlot)} · ${day.busiestSlotRaw.toLocaleString()} msgs` : "—")), /* @__PURE__ */ React.createElement("div", { className: "bv-mult-fact" }, /* @__PURE__ */ React.createElement("dt", null, "Vs week earlier"), /* @__PURE__ */ React.createElement("dd", null, prevWeekDay ? `${fmtSignedPct(day.totalCount, prevWeekDay.totalCount)} (${prevWeekDay.totalCount.toLocaleString()})` : "No prior week"))), day.notables.length > 0 && /* @__PURE__ */ React.createElement("div", { className: "bv-mult-insp-notes" }, /* @__PURE__ */ React.createElement("div", { className: "bv-mult-insp-notes-head" }, "◆ Notable"), /* @__PURE__ */ React.createElement("ul", null, day.notables.map((n) => /* @__PURE__ */ React.createElement("li", { key: n.tag }, n.text)))), /* @__PURE__ */ React.createElement("div", { className: "bv-mult-insp-kbd" }, "←/→ step day · Shift+←/→ step week · Esc close"));
 }
 // src/art-multiples.tsx
 var DOW_LABELS = [
@@ -35662,11 +35888,12 @@ function SmallMultiplesVignette({ observer, compact = false, onControls }) {
 			onExportSvg: handleExportSvg,
 			onRecordReel: handleRecordReel,
 			onCancelReel: handleCancelReel
-		})));
+		}), renderer.renderKey && /* @__PURE__ */ React.createElement("div", { className: "bv-mult-ctls-key" }, renderer.renderKey(defsId))));
 		return () => onControls(null);
 	}, [
 		onControls,
-		renderer.id,
+		defsId,
+		renderer,
 		layout,
 		calCols,
 		canZoomOut,

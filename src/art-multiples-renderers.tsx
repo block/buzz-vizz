@@ -91,11 +91,47 @@ export type DayCellSvgExportContext = {
   palette: MultiplesExportPalette;
 };
 
+export type DayCellLegendSwatch = "hatch" | "shade" | "solid" | "outline";
+
+export type DayCellLegendItem = {
+  readonly label: string;
+  readonly swatch: DayCellLegendSwatch;
+};
+
+/** Minimal self-contained monochrome SVG swatch for live toolbar & inspector keys. */
+export function MultiplesLegendSwatch({ swatch }: { swatch: DayCellLegendSwatch }) {
+  return (
+    <svg className={`bv-mult-swatch is-${swatch}`} viewBox="0 0 10 10" width="10" height="10" aria-hidden>
+      {swatch === "hatch" && (
+        <>
+          <rect className="bv-mult-swatch-frame" x={0.75} y={0.75} width={8.5} height={8.5} rx={1} />
+          <path
+            className="bv-mult-swatch-hatch"
+            d="M1 4.2L4.2 1 M1 7.6L7.6 1 M2.4 9L9 2.4 M5.8 9L9 5.8"
+          />
+        </>
+      )}
+      {swatch === "shade" && (
+        <>
+          <rect className="bv-mult-swatch-shade" x={0.75} y={0.75} width={8.5} height={8.5} rx={1} />
+          <rect className="bv-mult-swatch-outline" x={0.75} y={0.75} width={8.5} height={8.5} rx={1} />
+        </>
+      )}
+      {swatch === "solid" && <rect className="bv-mult-swatch-solid" x={0.75} y={0.75} width={8.5} height={8.5} rx={1} />}
+      {swatch === "outline" && (
+        <rect className="bv-mult-swatch-outline" x={0.75} y={0.75} width={8.5} height={8.5} rx={1} />
+      )}
+    </svg>
+  );
+}
+
 export type DayCellRenderer = {
   readonly id: string;
   readonly title: string;
   readonly subtitle: string;
   readonly legendSummary: string;
+  /** Structured minimal legend items rendered consistently in live UI, Poster PNG/SVG, and Flipbook Reel. */
+  readonly legendItems?: readonly DayCellLegendItem[];
   /** Shared SVG `<defs>` rendered once for the entire grid/calendar (patterns, gradients, markers). */
   renderDefs?: (defsId: string) => ReactNode;
   /** Compact inline visual key describing the cell's encoding. */
@@ -156,7 +192,11 @@ export const coronagraphCellRenderer: DayCellRenderer = {
   id: "coronagraph",
   title: "Coronagraph",
   subtitle: "24h polar ring · midnight at 12 o'clock",
-  legendSummary: "Hatched = agents · Shaded = people · ◆ notable day",
+  legendSummary: "Hatched = agents · Shaded = humans · ◆ notable day",
+  legendItems: [
+    { label: "Agents", swatch: "hatch" },
+    { label: "Humans", swatch: "shade" },
+  ],
 
   renderDefs(defsId: string) {
     return (
@@ -183,34 +223,17 @@ export const coronagraphCellRenderer: DayCellRenderer = {
     );
   },
 
-  renderKey(defsId: string) {
+  renderKey() {
     return (
-      <span className="bv-mult-key" aria-label="Coronagraph cell key: hatched agents, shaded people, 24-hour clock">
+      <span className="bv-mult-key" aria-label="Legend: hatched agents, shaded humans">
         <span className="bv-mult-key-item">
-          <svg className="bv-mult-key-swatch" viewBox="0 0 14 14" aria-hidden>
-            <rect
-              x={1}
-              y={1}
-              width={12}
-              height={12}
-              rx={2}
-              style={{ fill: `url(#${defsId}-cor-detail-hatch)` }}
-              className="s-2"
-            />
-          </svg>
+          <MultiplesLegendSwatch swatch="hatch" />
           <span>Agents</span>
         </span>
         <span className="bv-mult-key-item">
-          <svg className="bv-mult-key-swatch" viewBox="0 0 14 14" aria-hidden>
-            <rect x={1} y={1} width={12} height={12} rx={2} className="s-mark" />
-            <rect x={1} y={1} width={12} height={12} rx={2} className="s-2" />
-          </svg>
-          <span>People</span>
+          <MultiplesLegendSwatch swatch="shade" />
+          <span>Humans</span>
         </span>
-        <span className="bv-mult-key-sep" aria-hidden>
-          ·
-        </span>
-        <span className="bv-mult-key-note">24h ring (00:00 top, clockwise)</span>
       </span>
     );
   },

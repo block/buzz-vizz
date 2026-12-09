@@ -6679,10 +6679,70 @@ const MULTIPLES_CSS = `
    Small Multiples — Minimal Time-Ordered Grid + Pluggable Daily Cell Renderers
    ============================================================================ */
 .buzz-vizz .bv-mult-ctls {
-  display: inline-flex;
+  display: flex;
+  flex: 1 1 auto;
+  width: 100%;
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
+}
+.buzz-vizz .bv-mult-ctls-key {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+}
+.buzz-vizz .bv-mult-key {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  font-family: var(--bv-font-tech, var(--mono));
+  font-size: 10.5px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-metadata, var(--soft));
+  user-select: none;
+}
+.buzz-vizz .bv-mult-key-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.buzz-vizz .bv-mult-swatch {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  flex: none;
+  color: var(--text-standard, var(--ink));
+}
+.buzz-vizz .bv-mult-swatch-frame {
+  fill: none;
+  stroke: currentColor;
+  stroke-opacity: 0.4;
+  stroke-width: 1;
+}
+.buzz-vizz .bv-mult-swatch-hatch {
+  fill: none;
+  stroke: currentColor;
+  stroke-opacity: 0.84;
+  stroke-width: 1.05;
+  stroke-linecap: butt;
+}
+.buzz-vizz .bv-mult-swatch-shade {
+  fill: currentColor;
+  fill-opacity: 0.22;
+}
+.buzz-vizz[data-bv-theme="light"] .bv-mult-swatch-shade {
+  fill-opacity: 0.16;
+}
+.buzz-vizz .bv-mult-swatch-outline {
+  fill: none;
+  stroke: currentColor;
+  stroke-opacity: 0.82;
+  stroke-width: 1;
+}
+.buzz-vizz .bv-mult-swatch-solid {
+  fill: currentColor;
+  fill-opacity: 0.85;
 }
 .buzz-vizz .bv-mult-range-wrap {
   position: relative;
@@ -7332,11 +7392,17 @@ const MULTIPLES_CSS = `
 .buzz-vizz .bv-mult-metric-row {
   display: grid;
   grid-template-columns: 1.1fr 1fr 0.7fr 0.8fr;
+  align-items: center;
   gap: 6px;
   font-family: var(--mono);
   font-variant-numeric: tabular-nums;
   font-size: 11px;
   color: var(--ink);
+}
+.buzz-vizz .bv-mult-metric-lbl {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
 .buzz-vizz .bv-mult-metric-row > span:not(:first-child) {
   text-align: right;

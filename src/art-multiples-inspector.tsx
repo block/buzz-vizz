@@ -10,7 +10,7 @@ import {
   type MultiplesDay,
   type MultiplesScaleMode,
 } from "./art-multiples-model";
-import type { DayCellRenderer } from "./art-multiples-renderers";
+import { MultiplesLegendSwatch, type DayCellRenderer } from "./art-multiples-renderers";
 
 export type MultiplesInspectorProps = {
   day: MultiplesDay;
@@ -115,13 +115,19 @@ export function MultiplesInspector({
           <span>{(day.distinctAgents + day.distinctHumans).toLocaleString()}</span>
         </div>
         <div className="bv-mult-metric-row">
-          <span>Agents</span>
+          <span className="bv-mult-metric-lbl">
+            <MultiplesLegendSwatch swatch="hatch" />
+            <span>Agents</span>
+          </span>
           <span>{day.agentCount.toLocaleString()}</span>
           <span>{agentShare}%</span>
           <span>{day.distinctAgents.toLocaleString()}</span>
         </div>
         <div className="bv-mult-metric-row">
-          <span>People</span>
+          <span className="bv-mult-metric-lbl">
+            <MultiplesLegendSwatch swatch="shade" />
+            <span>Humans</span>
+          </span>
           <span>{day.humanCount.toLocaleString()}</span>
           <span>{humanShare}%</span>
           <span>{day.distinctHumans.toLocaleString()}</span>
