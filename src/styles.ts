@@ -6830,7 +6830,11 @@ const MULTIPLES_CSS = `
 .buzz-vizz .bv-mult-export-menu {
   left: auto;
   right: 0;
-  min-width: 248px;
+  width: max-content;
+  min-width: 268px;
+}
+.buzz-vizz .bv-mult-export-menu .bv-mult-range-opt {
+  gap: 18px;
 }
 .buzz-vizz .bv-mult-reel-busy {
   display: inline-flex;
@@ -6856,11 +6860,17 @@ const MULTIPLES_CSS = `
 .buzz-vizz .bv-mult-range-opt.on {
   font-weight: 600;
 }
+.buzz-vizz .bv-mult-range-opt-lbl {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
 .buzz-vizz .bv-mult-range-opt-meta {
   font-family: var(--mono);
   font-variant-numeric: tabular-nums;
   font-size: 11px;
   color: var(--text-metadata, var(--muted));
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 .buzz-vizz .bv-mult-range-sep {
   height: 1px;

@@ -11135,7 +11135,11 @@ var MULTIPLES_CSS = `
 .buzz-vizz .bv-mult-export-menu {
   left: auto;
   right: 0;
-  min-width: 248px;
+  width: max-content;
+  min-width: 268px;
+}
+.buzz-vizz .bv-mult-export-menu .bv-mult-range-opt {
+  gap: 18px;
 }
 .buzz-vizz .bv-mult-reel-busy {
   display: inline-flex;
@@ -11161,11 +11165,17 @@ var MULTIPLES_CSS = `
 .buzz-vizz .bv-mult-range-opt.on {
   font-weight: 600;
 }
+.buzz-vizz .bv-mult-range-opt-lbl {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
 .buzz-vizz .bv-mult-range-opt-meta {
   font-family: var(--mono);
   font-variant-numeric: tabular-nums;
   font-size: 11px;
   color: var(--text-metadata, var(--muted));
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 .buzz-vizz .bv-mult-range-sep {
   height: 1px;
@@ -34860,9 +34870,114 @@ async function renderPosterPngBlob(opts) {
 	});
 }
 /**
-* Pure Web Audio synthesizer producing a quiet, warm, rounded heavy damped thump
-* (like a solid car door shutting softly into a seal) routed into a MediaStream for MP4 muxing.
-* Uses generous monotonic lookahead scheduling so H.264 encoding load never drops audio transients.
+* Build the complete deterministic cue sheet (4 intro stamp beats + every day card)
+* so the entire Flipbook soundtrack can be pre-rendered sample-accurately in one offline pass
+* with zero dropped beats or skipped cards during H.264 recording.
+*/
+function buildFlipbookAudioCues(days, schedule) {
+	const cues = [];
+	const peakDayTotal = Math.max(1, ...days.map((d) => d.totalCount));
+	for (let b = 0; b < FLIPBOOK_INTRO_BEATS_MS.length; b++) cues.push({
+		timeMs: FLIPBOOK_INTRO_BEATS_MS[b],
+		index: b,
+		intensity: .45 + b * .12,
+		durationMs: 320
+	});
+	for (let i = 0; i < days.length; i++) cues.push({
+		timeMs: FLIPBOOK_INTRO_MS + (schedule.startTimesMs[i] ?? 0),
+		index: i + FLIPBOOK_INTRO_BEATS_MS.length,
+		intensity: days[i].totalCount / peakDayTotal,
+		durationMs: schedule.durationsMs[i] ?? 95
+	});
+	return cues;
+}
+/** Build a deterministic 65ms noise buffer for the soft muffled seal / cushion contact layer. */
+function createSeededNoiseBuffer(ctx, sampleRate) {
+	const noiseLen = Math.max(512, Math.round(sampleRate * .065));
+	const noiseBuf = ctx.createBuffer(1, noiseLen, sampleRate);
+	const data = noiseBuf.getChannelData(0);
+	let seed = 0x51a7f1a9;
+	for (let i = 0; i < noiseLen; i++) {
+		seed = seed * 1664525 + 0x3c6ef35f >>> 0;
+		data[i] = seed / 0xffffffff * 2 - 1;
+	}
+	return noiseBuf;
+}
+/** Synthesize one quiet, warm, rounded heavy damped thump (car-door seal feel) at `whenSec`. */
+function scheduleDampedThump(ctx, master, noiseBuf, whenSec, opts) {
+	const { index, intensity, durationMs } = opts;
+	const jitter = (index * 7919 % 100 / 100 - .5) * .08;
+	const fastFactor = Math.max(0, Math.min(1, (180 - durationMs) / 90));
+	const bodyDecay = .062 - fastFactor * .01;
+	const sealDecay = .036 - fastFactor * .006;
+	const clampedIntensity = Math.max(.15, Math.min(1, intensity));
+	const osc = ctx.createOscillator();
+	osc.type = "sine";
+	const fStart = (116 + clampedIntensity * 18) * (1 + jitter);
+	const fEnd = 42 * (1 + jitter * .4);
+	osc.frequency.setValueAtTime(fStart, whenSec);
+	osc.frequency.exponentialRampToValueAtTime(fEnd, whenSec + bodyDecay * .85);
+	const bodyGain = ctx.createGain();
+	const bodyPeak = (.38 + clampedIntensity * .1) * (1 - fastFactor * .1);
+	bodyGain.gain.setValueAtTime(1e-4, whenSec);
+	bodyGain.gain.linearRampToValueAtTime(bodyPeak, whenSec + .0038);
+	bodyGain.gain.exponentialRampToValueAtTime(1e-4, whenSec + bodyDecay);
+	osc.connect(bodyGain);
+	bodyGain.connect(master);
+	osc.start(whenSec);
+	osc.stop(whenSec + bodyDecay + .008);
+	const noiseSrc = ctx.createBufferSource();
+	noiseSrc.buffer = noiseBuf;
+	const lp = ctx.createBiquadFilter();
+	lp.type = "lowpass";
+	lp.frequency.setValueAtTime((620 + clampedIntensity * 140) * (1 + jitter), whenSec);
+	lp.Q.setValueAtTime(.85, whenSec);
+	const sealGain = ctx.createGain();
+	const sealPeak = (.14 + clampedIntensity * .05) * (1 - fastFactor * .12);
+	sealGain.gain.setValueAtTime(1e-4, whenSec);
+	sealGain.gain.linearRampToValueAtTime(sealPeak, whenSec + .0032);
+	sealGain.gain.exponentialRampToValueAtTime(1e-4, whenSec + sealDecay);
+	noiseSrc.connect(lp);
+	lp.connect(sealGain);
+	sealGain.connect(master);
+	noiseSrc.start(whenSec);
+	noiseSrc.stop(whenSec + sealDecay + .008);
+}
+/**
+* Pre-render the entire Flipbook soundtrack into one continuous, sample-accurate stereo PCM
+* AudioBuffer via OfflineAudioContext. Eliminates live node allocation, GC jitter, and dropped
+* audio transients when MediaRecorder encodes H.264 + AAC in real time.
+*/
+async function renderSoundtrackOffline(cues, totalReelMs, sampleRate) {
+	if (typeof window === "undefined") return null;
+	const OfflineCtx = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+	if (typeof OfflineCtx !== "function") return null;
+	try {
+		const totalSec = (totalReelMs + 350) / 1e3;
+		const offline = new OfflineCtx(2, Math.max(1, Math.ceil(totalSec * sampleRate)), sampleRate);
+		const masterFilter = offline.createBiquadFilter();
+		masterFilter.type = "lowpass";
+		masterFilter.frequency.value = 1050;
+		masterFilter.Q.value = .65;
+		const master = offline.createGain();
+		master.gain.value = .34;
+		master.connect(masterFilter);
+		masterFilter.connect(offline.destination);
+		const noiseBuf = createSeededNoiseBuffer(offline, sampleRate);
+		for (const cue of cues) scheduleDampedThump(offline, master, noiseBuf, Math.max(.002, cue.timeMs / 1e3 + FLIPBOOK_AUDIO_SYNC_LOOKAHEAD_SEC), cue);
+		const maybePromise = offline.startRendering();
+		if (maybePromise && typeof maybePromise.then === "function") return await maybePromise;
+		return await new Promise((resolve, reject) => {
+			offline.oncomplete = (ev) => resolve(ev.renderedBuffer);
+			setTimeout(() => reject(/* @__PURE__ */ new Error("Offline audio render timed out")), 4e3);
+		});
+	} catch {
+		return null;
+	}
+}
+/**
+* Pure Web Audio engine routing either a pre-rendered sample-accurate stereo AudioBuffer
+* (preferred) or live damped thumps (fallback) into a MediaStream for MP4 muxing.
 */
 function createSplitFlapAudioEngine() {
 	if (typeof window === "undefined") return null;
@@ -34875,6 +34990,7 @@ function createSplitFlapAudioEngine() {
 			return null;
 		}
 		const dest = ctx.createMediaStreamDestination();
+		const sampleRate = ctx.sampleRate || 48e3;
 		const masterFilter = ctx.createBiquadFilter();
 		masterFilter.type = "lowpass";
 		masterFilter.frequency.value = 1050;
@@ -34890,16 +35006,9 @@ function createSplitFlapAudioEngine() {
 		keepOsc.connect(keepGain);
 		keepGain.connect(master);
 		keepOsc.start();
-		const sampleRate = ctx.sampleRate || 48e3;
-		const noiseLen = Math.max(512, Math.round(sampleRate * .065));
-		const noiseBuf = ctx.createBuffer(1, noiseLen, sampleRate);
-		const data = noiseBuf.getChannelData(0);
-		let seed = 0x51a7f1a9;
-		for (let i = 0; i < noiseLen; i++) {
-			seed = seed * 1664525 + 0x3c6ef35f >>> 0;
-			data[i] = seed / 0xffffffff * 2 - 1;
-		}
+		const noiseBuf = createSeededNoiseBuffer(ctx, sampleRate);
 		let lastScheduledAt = 0;
+		let soundtrackSrc = null;
 		const ready = async () => {
 			if (ctx.state === "suspended") await Promise.race([ctx.resume().catch(() => {}), new Promise((resolve) => setTimeout(resolve, 100))]);
 			if (ctx.currentTime <= 0) {
@@ -34907,48 +35016,34 @@ function createSplitFlapAudioEngine() {
 				while (ctx.currentTime <= 0 && performance.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 10));
 			}
 		};
+		const startSoundtrack = (buffer) => {
+			if (ctx.state === "suspended") ctx.resume().catch(() => {});
+			const startAt = ctx.currentTime + .024;
+			const src = ctx.createBufferSource();
+			src.buffer = buffer;
+			src.connect(dest);
+			src.start(startAt);
+			soundtrackSrc = src;
+			return startAt;
+		};
+		const getSoundtrackElapsedMs = (startAtSec) => {
+			if (ctx.state !== "running") return null;
+			return Math.max(0, (ctx.currentTime - startAtSec) * 1e3);
+		};
 		const triggerFlap = ({ index, intensity, durationMs }) => {
 			if (ctx.state === "suspended") ctx.resume().catch(() => {});
 			const when = Math.max(ctx.currentTime + FLIPBOOK_AUDIO_SYNC_LOOKAHEAD_SEC, lastScheduledAt + .068);
 			lastScheduledAt = when;
-			const jitter = (index * 7919 % 100 / 100 - .5) * .08;
-			const fastFactor = Math.max(0, Math.min(1, (180 - durationMs) / 90));
-			const bodyDecay = .062 - fastFactor * .01;
-			const sealDecay = .036 - fastFactor * .006;
-			const clampedIntensity = Math.max(.15, Math.min(1, intensity));
-			const osc = ctx.createOscillator();
-			osc.type = "sine";
-			const fStart = (116 + clampedIntensity * 18) * (1 + jitter);
-			const fEnd = 42 * (1 + jitter * .4);
-			osc.frequency.setValueAtTime(fStart, when);
-			osc.frequency.exponentialRampToValueAtTime(fEnd, when + bodyDecay * .85);
-			const bodyGain = ctx.createGain();
-			const bodyPeak = (.38 + clampedIntensity * .1) * (1 - fastFactor * .1);
-			bodyGain.gain.setValueAtTime(1e-4, when);
-			bodyGain.gain.linearRampToValueAtTime(bodyPeak, when + .0038);
-			bodyGain.gain.exponentialRampToValueAtTime(1e-4, when + bodyDecay);
-			osc.connect(bodyGain);
-			bodyGain.connect(master);
-			osc.start(when);
-			osc.stop(when + bodyDecay + .008);
-			const noiseSrc = ctx.createBufferSource();
-			noiseSrc.buffer = noiseBuf;
-			const lp = ctx.createBiquadFilter();
-			lp.type = "lowpass";
-			lp.frequency.setValueAtTime((620 + clampedIntensity * 140) * (1 + jitter), when);
-			lp.Q.setValueAtTime(.85, when);
-			const sealGain = ctx.createGain();
-			const sealPeak = (.14 + clampedIntensity * .05) * (1 - fastFactor * .12);
-			sealGain.gain.setValueAtTime(1e-4, when);
-			sealGain.gain.linearRampToValueAtTime(sealPeak, when + .0032);
-			sealGain.gain.exponentialRampToValueAtTime(1e-4, when + sealDecay);
-			noiseSrc.connect(lp);
-			lp.connect(sealGain);
-			sealGain.connect(master);
-			noiseSrc.start(when);
-			noiseSrc.stop(when + sealDecay + .008);
+			scheduleDampedThump(ctx, master, noiseBuf, when, {
+				index,
+				intensity,
+				durationMs
+			});
 		};
 		const close = () => {
+			try {
+				soundtrackSrc?.stop();
+			} catch {}
 			try {
 				keepOsc.stop();
 			} catch {}
@@ -34956,7 +35051,10 @@ function createSplitFlapAudioEngine() {
 		};
 		return {
 			stream: dest.stream,
+			sampleRate,
 			ready,
+			startSoundtrack,
+			getSoundtrackElapsedMs,
 			triggerFlap,
 			close
 		};
@@ -35244,17 +35342,23 @@ async function recordMultiplesFlipbookReel(opts) {
 	if (!isRecordingSupported()) throw new Error("Video recording is not supported in this runtime");
 	const days = opts.dataset.days;
 	if (days.length === 0) throw new Error("No days available to record");
+	const palette = getMultiplesExportPalette(opts.isLight);
+	const schedule = computeFlipSchedule(days.length);
+	const totalReelMs = FLIPBOOK_INTRO_MS + schedule.totalDurationMs;
+	const peakDayTotal = Math.max(1, ...days.map((d) => d.totalCount));
 	const audioEngine = createSplitFlapAudioEngine();
 	if (audioEngine) await audioEngine.ready();
+	const preRenderedSoundtrack = audioEngine != null ? await renderSoundtrackOffline(buildFlipbookAudioCues(days, schedule), totalReelMs, audioEngine.sampleRate) : null;
+	if (opts.signal?.aborted) {
+		audioEngine?.close();
+		throw new Error("Reel recording canceled");
+	}
 	const hasAudio = audioEngine != null && audioEngine.stream.getAudioTracks().length > 0;
 	const mime = pickTwitterMimeType(hasAudio) ?? pickTwitterMimeType(false);
 	if (!mime) {
 		audioEngine?.close();
 		throw new Error("No supported video encoder found");
 	}
-	const palette = getMultiplesExportPalette(opts.isLight);
-	const schedule = computeFlipSchedule(days.length);
-	const peakDayTotal = Math.max(1, ...days.map((d) => d.totalCount));
 	const canvas = document.createElement("canvas");
 	canvas.width = 960;
 	canvas.height = 960;
@@ -35299,6 +35403,7 @@ async function recordMultiplesFlipbookReel(opts) {
 		let settled = false;
 		let loopStarted = false;
 		let startTs = -1;
+		let soundtrackStartSec = null;
 		let lastIntroBeat = -1;
 		let lastTriggeredIdx = -1;
 		let lastVisualKey = "intro:-1";
@@ -35356,11 +35461,10 @@ async function recordMultiplesFlipbookReel(opts) {
 				})
 			});
 		};
-		const totalReelMs = FLIPBOOK_INTRO_MS + schedule.totalDurationMs;
 		const step = (now) => {
 			if (settled) return;
 			if (startTs < 0) startTs = now;
-			const elapsed = Math.max(0, now - startTs);
+			const elapsed = (soundtrackStartSec != null && audioEngine ? audioEngine.getSoundtrackElapsedMs(soundtrackStartSec) : null) ?? Math.max(0, now - startTs - (soundtrackStartSec != null ? 24 : 0));
 			const frac = Math.min(1, elapsed / Math.max(1, totalReelMs));
 			opts.onProgress?.(frac);
 			if (elapsed < 2210) {
@@ -35377,7 +35481,7 @@ async function recordMultiplesFlipbookReel(opts) {
 					nudgeVideoFrame();
 					lastVisualKey = visualKey;
 				} else touchCanvasKeepalive();
-				if (phase >= 0 && phase <= 3 && phase > lastIntroBeat) {
+				if (soundtrackStartSec == null && phase >= 0 && phase <= 3 && phase > lastIntroBeat) {
 					audioEngine?.triggerFlap({
 						index: phase,
 						intensity: .45 + phase * .12,
@@ -35409,7 +35513,7 @@ async function recordMultiplesFlipbookReel(opts) {
 				nudgeVideoFrame();
 				lastVisualKey = visualKey;
 			} else touchCanvasKeepalive();
-			if (idx > lastTriggeredIdx) {
+			if (soundtrackStartSec == null && idx > lastTriggeredIdx) {
 				const day = days[idx];
 				audioEngine?.triggerFlap({
 					index: idx + FLIPBOOK_INTRO_BEATS_MS.length,
@@ -35431,6 +35535,7 @@ async function recordMultiplesFlipbookReel(opts) {
 				clearTimeout(startFallbackTimer);
 				startFallbackTimer = 0;
 			}
+			if (preRenderedSoundtrack && audioEngine) soundtrackStartSec = audioEngine.startSoundtrack(preRenderedSoundtrack);
 			touchCanvasKeepalive();
 			nudgeVideoFrame();
 			rafId = requestAnimationFrame(step);

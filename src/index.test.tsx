@@ -6860,6 +6860,7 @@ describe("xyz.block.buzz-vizz", () => {
         FLIPBOOK_INTRO_SHUTTER_MS,
         FLIPBOOK_MIN_CARD_MS,
         FLIPBOOK_SIZE,
+        buildFlipbookAudioCues,
         buildMultiplesExportFilename,
         buildPosterSvgString,
         computeFlipSchedule,
@@ -6878,6 +6879,13 @@ describe("xyz.block.buzz-vizz", () => {
       expect(resolveFlipbookIntroPhase(FLIPBOOK_INTRO_BEATS_MS[2])).toBe(2);
       expect(resolveFlipbookIntroPhase(FLIPBOOK_INTRO_BEATS_MS[3])).toBe(3);
       expect(resolveFlipbookIntroPhase(FLIPBOOK_INTRO_SHUTTER_MS)).toBe(4);
+      const cues14 = buildFlipbookAudioCues(sliced14.days, computeFlipSchedule(sliced14.days.length));
+      expect(cues14).toHaveLength(4 + sliced14.days.length);
+      expect(cues14[0].timeMs).toBe(FLIPBOOK_INTRO_BEATS_MS[0]);
+      expect(cues14[4].timeMs).toBe(FLIPBOOK_INTRO_MS);
+      for (let i = 1; i < cues14.length; i++) {
+        expect(cues14[i].timeMs).toBeGreaterThan(cues14[i - 1].timeMs);
+      }
 
       // Verify all 4 brutalist typographic intro beats stamp BUZZ VIZZ, SMALL MULTIPLES, CORONAGRAPH, legend, and date range
       const introTexts: string[] = [];
