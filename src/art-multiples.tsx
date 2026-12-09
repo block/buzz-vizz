@@ -37,7 +37,7 @@ const DOW_LABELS = ["M", "T", "W", "T", "F", "S", "S"] as const;
 const LAYOUT_OPTIONS: readonly { id: MultiplesLayout; label: string; title: string }[] = [
   { id: "grid", label: "Grid", title: "Full-width responsive grid of touching day squares" },
   { id: "calendar", label: "Calendar", title: "Minimal Mon–Sun calendar grouped by month" },
-  { id: "flipbook", label: "Flipbook", title: "Interactive onion-skin flipbook with eased scrubbing" },
+  { id: "flipbook", label: "Flipbook", title: "Interactive flipbook with eased scrubbing" },
 ];
 
 const DATE_RANGE_PRESETS: readonly { id: MultiplesDateRange; label: string }[] = [
@@ -858,18 +858,7 @@ export function SmallMultiplesVignette({ compact = false, onControls }: VizCompo
       ) : (
         <div className="bv-mult-workspace">
           {layout === "flipbook" ? (
-            <MultiplesFlipbook
-              dataset={dataset}
-              renderer={renderer}
-              selectedKey={selectedKey}
-              inspectorOpen={selectedDay != null}
-              onActiveDayChange={(dayKey) => {
-                setSelectedKey((cur) => (cur != null ? dayKey : cur));
-              }}
-              onToggleInspector={(dayKey) => {
-                setSelectedKey((cur) => (cur != null ? null : dayKey));
-              }}
-            />
+            <MultiplesFlipbook dataset={dataset} renderer={renderer} />
           ) : (
             <div className={`bv-mult-scroll mode-${layout}`}>
               {layout === "grid" ? (
@@ -950,7 +939,7 @@ export function SmallMultiplesVignette({ compact = false, onControls }: VizCompo
             </div>
           )}
 
-          {selectedDay && (
+          {layout !== "flipbook" && selectedDay && (
             <MultiplesInspector
               day={selectedDay}
               dataset={dataset}

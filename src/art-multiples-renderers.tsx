@@ -80,23 +80,6 @@ export type DayCellCanvasContext = {
   detail?: boolean;
 };
 
-export type DayCellCanvasGhostContext = {
-  ctx: CanvasRenderingContext2D;
-  x: number;
-  y: number;
-  size: number;
-  day: MultiplesDay;
-  dataset: MultiplesDataset;
-  scaleMode: MultiplesScaleMode;
-  palette: MultiplesExportPalette;
-  /** Opacity for this onion-skin ghost layer in (0, 1]. */
-  opacity: number;
-  /** True for a look-ahead ghost (+1 day) vs trailing past ghost (-1..-4 days). */
-  forward?: boolean;
-  /** True for the immediately adjacent trailing day (-1) to include a whisper-faint inner boundary. */
-  adjacent?: boolean;
-};
-
 export type DayCellSvgExportContext = {
   x: number;
   y: number;
@@ -159,8 +142,6 @@ export type DayCellRenderer = {
   renderDetail?: (ctx: DayDetailRenderContext) => ReactNode;
   /** Render one cell onto Canvas 2D for Poster PNG and 1:1 Flipbook Reel export. */
   drawCanvasCell: (ctx: DayCellCanvasContext) => void;
-  /** Optional silhouette-only ghost layer for the interactive onion-skin Flipbook view. */
-  drawCanvasGhost?: (ctx: DayCellCanvasGhostContext) => void;
   /** Pure SVG `<defs>` markup for lossless vector Poster SVG export. */
   renderSvgExportDefs?: (defsId: string, palette: MultiplesExportPalette) => string;
   /** Pure SVG markup string for one cell positioned at `(x, y, size)` for Poster SVG export. */
@@ -469,60 +450,6 @@ export const coronagraphCellRenderer: DayCellRenderer = {
     ctx.globalAlpha = 1;
     ctx.lineWidth = (detail ? 1.35 : 1.05) * strokeScale;
     ctx.lineJoin = "round";
-    ctx.stroke();
-    ctx.restore();
-  },
-
-  drawCanvasGhost({
-    ctx,
-    x,
-    y,
-    size,
-    day,
-    dataset,
-    scaleMode,
-    palette,
-    opacity,
-    forward = false,
-    adjacent = false,
-  }: DayCellCanvasGhostContext) {
-    if (opacity <= 0.005) return;
-    const cx = x + size * 0.5;
-    const cy = y + size * 0.5;
-    const insetSize = size * 0.84;
-    const unit = insetSize / (2 * CELL_VIEW);
-    const ceiling = scaleMode === "per-day" ? day.peakSlotCount : dataset.globalScale;
-    const wallR = (c: number) => (CELL_BORE + reach(c, ceiling) * CELL_WALL) * unit;
-    const strokeScale = Math.max(1.0, Math.min(2.0, size / 320));
-
-    ctx.save();
-    ctx.strokeStyle = palette.ink;
-    ctx.lineJoin = "round";
-
-    // Subtle faint fill tint only on the immediately adjacent past ghost so volume shifts read effortlessly
-    if (adjacent && !forward) {
-      ctx.beginPath();
-      tracePolarRing(ctx, cx, cy, (q) => wallR(day.smoothedTotal[q]));
-      ctx.fillStyle = palette.ink;
-      ctx.globalAlpha = opacity * 0.12;
-      ctx.fill();
-
-      // Whisper-faint inner agent boundary
-      ctx.beginPath();
-      tracePolarRing(ctx, cx, cy, (q) => wallR(day.smoothedAgent[q]));
-      ctx.globalAlpha = opacity * 0.48;
-      ctx.lineWidth = 0.7 * strokeScale;
-      ctx.stroke();
-    }
-
-    // Crisp outer onion-skin contour
-    ctx.beginPath();
-    tracePolarRing(ctx, cx, cy, (q) => wallR(day.smoothedTotal[q]));
-    ctx.globalAlpha = opacity;
-    ctx.lineWidth = (forward ? 0.9 : 1.05) * strokeScale;
-    if (forward) {
-      ctx.setLineDash([4, 5]);
-    }
     ctx.stroke();
     ctx.restore();
   },

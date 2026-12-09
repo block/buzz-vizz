@@ -7540,18 +7540,6 @@ const MULTIPLES_CSS = `
   justify-content: center;
   overflow: hidden;
 }
-.buzz-vizz .bv-mult-flip-card-btn {
-  all: unset;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 4px;
-}
-.buzz-vizz .bv-mult-flip-card-btn:focus-visible {
-  outline: 1.5px solid var(--ink);
-  outline-offset: 4px;
-}
 .buzz-vizz .bv-mult-flip-canvas {
   display: block;
 }

@@ -11845,18 +11845,6 @@ var MULTIPLES_CSS = `
   justify-content: center;
   overflow: hidden;
 }
-.buzz-vizz .bv-mult-flip-card-btn {
-  all: unset;
-  cursor: pointer;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 4px;
-}
-.buzz-vizz .bv-mult-flip-card-btn:focus-visible {
-  outline: 1.5px solid var(--ink);
-  outline-offset: 4px;
-}
 .buzz-vizz .bv-mult-flip-canvas {
   display: block;
 }
@@ -34243,37 +34231,6 @@ var MULTIPLES_RENDERERS = [{
 		ctx.stroke();
 		ctx.restore();
 	},
-	drawCanvasGhost({ ctx, x, y, size, day, dataset, scaleMode, palette, opacity, forward = false, adjacent = false }) {
-		if (opacity <= .005) return;
-		const cx = x + size * .5;
-		const cy = y + size * .5;
-		const unit = size * .84 / (2 * CELL_VIEW);
-		const ceiling = scaleMode === "per-day" ? day.peakSlotCount : dataset.globalScale;
-		const wallR = (c) => (CELL_BORE + reach(c, ceiling) * CELL_WALL) * unit;
-		const strokeScale = Math.max(1, Math.min(2, size / 320));
-		ctx.save();
-		ctx.strokeStyle = palette.ink;
-		ctx.lineJoin = "round";
-		if (adjacent && !forward) {
-			ctx.beginPath();
-			tracePolarRing(ctx, cx, cy, (q) => wallR(day.smoothedTotal[q]));
-			ctx.fillStyle = palette.ink;
-			ctx.globalAlpha = opacity * .12;
-			ctx.fill();
-			ctx.beginPath();
-			tracePolarRing(ctx, cx, cy, (q) => wallR(day.smoothedAgent[q]));
-			ctx.globalAlpha = opacity * .48;
-			ctx.lineWidth = .7 * strokeScale;
-			ctx.stroke();
-		}
-		ctx.beginPath();
-		tracePolarRing(ctx, cx, cy, (q) => wallR(day.smoothedTotal[q]));
-		ctx.globalAlpha = opacity;
-		ctx.lineWidth = (forward ? .9 : 1.05) * strokeScale;
-		if (forward) ctx.setLineDash([4, 5]);
-		ctx.stroke();
-		ctx.restore();
-	},
 	renderSvgExportDefs(defsId, palette) {
 		return `<pattern id="${defsId}-cor-hatch" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(-45)"><line x1="0" y1="0" x2="0" y2="7" stroke="${palette.hatchStroke}" stroke-opacity="${palette.hatchOpacity}" stroke-width="1.25" /></pattern>`;
 	},
@@ -35475,20 +35432,11 @@ function stepFlipbookSpring(state, target, dtSec, omega = 12.5) {
 		vel: nextV
 	};
 }
-function readPrefOnion() {
-	return artPref.get("multiples-flipbook-onion", "1") !== "0";
-}
 function formatFlipDate(startSec) {
 	const d = /* @__PURE__ */ new Date(startSec * 1e3);
 	return `${formatWeekdayShortDate(startSec).toUpperCase()}, ${d.getFullYear()}`;
 }
-var ONION_PAST_ALPHAS = [
-	.28,
-	.16,
-	.09,
-	.045
-];
-function MultiplesFlipbook({ dataset, renderer, selectedKey, inspectorOpen, onActiveDayChange, onToggleInspector }) {
+function MultiplesFlipbook({ dataset, renderer }) {
 	const days = dataset.days;
 	const count = days.length;
 	const maxIdx = Math.max(0, count - 1);
@@ -35499,58 +35447,34 @@ function MultiplesFlipbook({ dataset, renderer, selectedKey, inspectorOpen, onAc
 	const fillRef = React.useRef(null);
 	const thumbRef = React.useRef(null);
 	const targetMarkerRef = React.useRef(null);
-	const initialIndex = React.useMemo(() => {
-		if (count === 0) return 0;
-		if (selectedKey) {
-			const idx = days.findIndex((d) => d.dayKey === selectedKey);
-			if (idx >= 0) return idx;
-		}
-		return count - 1;
-	}, []);
-	const [activeIdx, setActiveIdx] = React.useState(initialIndex);
-	const [onionSkin, setOnionSkin] = React.useState(readPrefOnion);
+	const [activeIdx, setActiveIdx] = React.useState(() => maxIdx);
 	const [playing, setPlaying] = React.useState(false);
-	const [muted, setMuted] = React.useState(isAudioMutedPref);
 	const [isLight, setIsLight] = React.useState(false);
 	const [stagePx, setStagePx] = React.useState(480);
 	const springRef = React.useRef({
-		pos: initialIndex,
+		pos: maxIdx,
 		vel: 0
 	});
-	const targetRef = React.useRef(initialIndex);
-	const lastCardIdxRef = React.useRef(initialIndex);
-	const lastFlipTsRef = React.useRef(0);
+	const targetRef = React.useRef(maxIdx);
+	const lastCardIdxRef = React.useRef(maxIdx);
 	const draggingRef = React.useRef(false);
 	const playingRef = React.useRef(false);
 	const playStartTsRef = React.useRef(0);
 	const rafIdRef = React.useRef(0);
 	const wheelSnapTimerRef = React.useRef(0);
 	const lastFrameTsRef = React.useRef(0);
-	const audioRef = React.useRef(null);
-	const mutedRef = React.useRef(muted);
-	const onionRef = React.useRef(onionSkin);
 	const isLightRef = React.useRef(isLight);
 	const hatchCacheRef = React.useRef({
 		key: "",
 		pattern: null
 	});
-	mutedRef.current = muted;
-	onionRef.current = onionSkin;
 	isLightRef.current = isLight;
 	playingRef.current = playing;
 	const schedule = React.useMemo(() => computeFlipSchedule(count), [count]);
-	const peakDayTotal = React.useMemo(() => Math.max(1, ...days.map((d) => d.totalCount)), [days]);
-	const ensureAudio = React.useCallback(() => {
-		if (mutedRef.current) return null;
-		if (!audioRef.current) audioRef.current = createSplitFlapAudioEngine("speakers");
-		return audioRef.current;
-	}, []);
 	React.useEffect(() => {
 		return () => {
 			if (rafIdRef.current) cancelAnimationFrame(rafIdRef.current);
 			if (wheelSnapTimerRef.current) window.clearTimeout(wheelSnapTimerRef.current);
-			audioRef.current?.close();
-			audioRef.current = null;
 		};
 	}, []);
 	React.useEffect(() => {
@@ -35596,7 +35520,7 @@ function MultiplesFlipbook({ dataset, renderer, selectedKey, inspectorOpen, onAc
 			targetMarkerRef.current.style.left = `${(targetFrac * 100).toFixed(3)}%`;
 		}
 	}, [maxIdx]);
-	const drawFrame = React.useCallback((displayPos, velocity) => {
+	const drawFrame = React.useCallback((displayPos) => {
 		const canvas = canvasRef.current;
 		if (!canvas || count === 0) return;
 		const ctx = canvas.getContext("2d");
@@ -35626,57 +35550,6 @@ function MultiplesFlipbook({ dataset, renderer, selectedKey, inspectorOpen, onAc
 		ctx.fillStyle = palette.paper;
 		ctx.fillRect(0, 0, cssSize, cssSize);
 		const active = Math.max(0, Math.min(maxIdx, Math.round(displayPos)));
-		if (onionRef.current && count > 1) {
-			const velBoost = Math.min(1.45, 1 + Math.abs(velocity) * .035);
-			for (let k = ONION_PAST_ALPHAS.length; k >= 1; k--) {
-				const gi = active - k;
-				if (gi < 0) continue;
-				const dist = Math.max(.4, Math.abs(displayPos - gi));
-				const fade = Math.min(1.25, k / dist);
-				const alpha = Math.min(.42, ONION_PAST_ALPHAS[k - 1] * fade * velBoost);
-				if (renderer.drawCanvasGhost) renderer.drawCanvasGhost({
-					ctx,
-					x: heroX,
-					y: heroY,
-					size: heroSize,
-					day: days[gi],
-					dataset,
-					scaleMode: "shared",
-					palette,
-					opacity: alpha,
-					adjacent: k === 1
-				});
-				else {
-					ctx.save();
-					ctx.globalAlpha = alpha;
-					renderer.drawCanvasCell({
-						ctx,
-						x: heroX,
-						y: heroY,
-						size: heroSize,
-						day: days[gi],
-						dataset,
-						scaleMode: "shared",
-						palette,
-						hatchPattern: null
-					});
-					ctx.restore();
-				}
-			}
-			const nextIdx = active + 1;
-			if (nextIdx < count && renderer.drawCanvasGhost) renderer.drawCanvasGhost({
-				ctx,
-				x: heroX,
-				y: heroY,
-				size: heroSize,
-				day: days[nextIdx],
-				dataset,
-				scaleMode: "shared",
-				palette,
-				opacity: .14,
-				forward: true
-			});
-		}
 		renderer.drawCanvasCell({
 			ctx,
 			x: heroX,
@@ -35698,27 +35571,11 @@ function MultiplesFlipbook({ dataset, renderer, selectedKey, inspectorOpen, onAc
 		days,
 		dataset
 	]);
-	const handleCardCrossed = React.useCallback((nextIdx, now, emitSound) => {
+	const handleCardCrossed = React.useCallback((nextIdx) => {
 		if (nextIdx === lastCardIdxRef.current) return;
-		const dtMs = lastFlipTsRef.current > 0 ? now - lastFlipTsRef.current : 180;
 		lastCardIdxRef.current = nextIdx;
-		lastFlipTsRef.current = now;
 		setActiveIdx(nextIdx);
-		const day = days[nextIdx];
-		if (day) {
-			onActiveDayChange(day.dayKey);
-			if (emitSound && !mutedRef.current && dtMs >= 22) ensureAudio()?.triggerFlap({
-				index: nextIdx,
-				intensity: day.totalCount / peakDayTotal,
-				durationMs: Math.max(30, Math.min(360, dtMs))
-			});
-		}
-	}, [
-		days,
-		onActiveDayChange,
-		peakDayTotal,
-		ensureAudio
-	]);
+	}, []);
 	const kickLoop = React.useCallback(() => {
 		if (rafIdRef.current) return;
 		lastFrameTsRef.current = performance.now();
@@ -35734,9 +35591,9 @@ function MultiplesFlipbook({ dataset, renderer, selectedKey, inspectorOpen, onAc
 						vel: 0
 					};
 					targetRef.current = maxIdx;
-					handleCardCrossed(maxIdx, now, true);
+					handleCardCrossed(maxIdx);
 					syncScrubberDom(maxIdx, maxIdx);
-					drawFrame(maxIdx, 0);
+					drawFrame(maxIdx);
 					playingRef.current = false;
 					setPlaying(false);
 					return;
@@ -35749,24 +35606,23 @@ function MultiplesFlipbook({ dataset, renderer, selectedKey, inspectorOpen, onAc
 				const dur = Math.max(1, schedule.durationsMs[idx] || 100);
 				const sub = Math.max(0, Math.min(1, (elapsed - schedule.startTimesMs[idx]) / dur));
 				const continuous = Math.min(maxIdx, idx + sub * .999);
-				const approxVel = 1e3 / dur;
 				springRef.current = {
 					pos: continuous,
-					vel: approxVel
+					vel: 0
 				};
 				targetRef.current = continuous;
-				handleCardCrossed(idx, now, true);
+				handleCardCrossed(idx);
 				syncScrubberDom(continuous, continuous);
-				drawFrame(continuous, approxVel);
+				drawFrame(continuous);
 				rafIdRef.current = requestAnimationFrame(tick);
 				return;
 			}
 			const next = stepFlipbookSpring(springRef.current, targetRef.current, dtSec, 12.5);
 			springRef.current = next;
 			const clampedPos = Math.max(0, Math.min(maxIdx, next.pos));
-			handleCardCrossed(Math.max(0, Math.min(maxIdx, Math.round(clampedPos))), now, true);
+			handleCardCrossed(Math.max(0, Math.min(maxIdx, Math.round(clampedPos))));
 			syncScrubberDom(clampedPos, targetRef.current);
-			drawFrame(clampedPos, next.vel);
+			drawFrame(clampedPos);
 			if (!(!draggingRef.current && Math.abs(next.pos - targetRef.current) < .002 && Math.abs(next.vel) < .01)) rafIdRef.current = requestAnimationFrame(tick);
 		};
 		rafIdRef.current = requestAnimationFrame(tick);
@@ -35789,7 +35645,7 @@ function MultiplesFlipbook({ dataset, renderer, selectedKey, inspectorOpen, onAc
 		lastCardIdxRef.current = idx;
 		setActiveIdx(idx);
 		syncScrubberDom(clampedPos, clampedTarget);
-		drawFrame(clampedPos, 0);
+		drawFrame(clampedPos);
 	}, [
 		count,
 		maxIdx,
@@ -35797,24 +35653,9 @@ function MultiplesFlipbook({ dataset, renderer, selectedKey, inspectorOpen, onAc
 		syncScrubberDom
 	]);
 	React.useEffect(() => {
-		if (!selectedKey || count === 0) return;
-		const idx = days.findIndex((d) => d.dayKey === selectedKey);
-		if (idx < 0 || idx === Math.round(targetRef.current)) return;
-		playingRef.current = false;
-		setPlaying(false);
-		targetRef.current = idx;
-		kickLoop();
-	}, [
-		selectedKey,
-		count,
-		days,
-		kickLoop
-	]);
-	React.useEffect(() => {
-		drawFrame(springRef.current.pos, springRef.current.vel);
+		drawFrame(springRef.current.pos);
 		syncScrubberDom(springRef.current.pos, targetRef.current);
 	}, [
-		onionSkin,
 		isLight,
 		renderer,
 		stagePx,
@@ -35861,7 +35702,6 @@ function MultiplesFlipbook({ dataset, renderer, selectedKey, inspectorOpen, onAc
 			targetRef.current = 0;
 			lastCardIdxRef.current = -1;
 		}
-		ensureAudio();
 		playingRef.current = true;
 		setPlaying(true);
 		kickLoop();
@@ -35869,27 +35709,8 @@ function MultiplesFlipbook({ dataset, renderer, selectedKey, inspectorOpen, onAc
 		count,
 		maxIdx,
 		schedule,
-		ensureAudio,
 		kickLoop
 	]);
-	const toggleOnion = React.useCallback(() => {
-		setOnionSkin((prev) => {
-			const next = !prev;
-			artPref.set("multiples-flipbook-onion", next ? "1" : "0");
-			return next;
-		});
-	}, []);
-	const toggleSound = React.useCallback(() => {
-		setMuted((prev) => {
-			const next = !prev;
-			setAudioMutedPref(next);
-			if (next) {
-				audioRef.current?.close();
-				audioRef.current = null;
-			} else ensureAudio();
-			return next;
-		});
-	}, [ensureAudio]);
 	const posFromClientX = React.useCallback((clientX) => {
 		const el = trackRef.current;
 		if (!el || maxIdx === 0) return 0;
@@ -35904,11 +35725,9 @@ function MultiplesFlipbook({ dataset, renderer, selectedKey, inspectorOpen, onAc
 		try {
 			e.currentTarget.setPointerCapture(e.pointerId);
 		} catch {}
-		ensureAudio();
 		setScrubTarget(posFromClientX(e.clientX), false);
 	}, [
 		count,
-		ensureAudio,
 		posFromClientX,
 		setScrubTarget
 	]);
@@ -35929,7 +35748,6 @@ function MultiplesFlipbook({ dataset, renderer, selectedKey, inspectorOpen, onAc
 		const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
 		if (Math.abs(delta) < 1) return;
 		e.preventDefault();
-		ensureAudio();
 		const step = Math.max(-4, Math.min(4, delta / 55));
 		setScrubTarget(targetRef.current + step, false);
 		if (wheelSnapTimerRef.current) window.clearTimeout(wheelSnapTimerRef.current);
@@ -35937,11 +35755,7 @@ function MultiplesFlipbook({ dataset, renderer, selectedKey, inspectorOpen, onAc
 			wheelSnapTimerRef.current = 0;
 			if (!draggingRef.current && !playingRef.current) setScrubTarget(Math.round(targetRef.current), true);
 		}, 150);
-	}, [
-		count,
-		ensureAudio,
-		setScrubTarget
-	]);
+	}, [count, setScrubTarget]);
 	React.useEffect(() => {
 		const onKeyDown = (e) => {
 			if (isEditableTarget(e.target)) return;
@@ -35987,24 +35801,16 @@ function MultiplesFlipbook({ dataset, renderer, selectedKey, inspectorOpen, onAc
 	}, /* @__PURE__ */ React.createElement("div", {
 		className: "bv-mult-flip-stage",
 		ref: stageRef
-	}, /* @__PURE__ */ React.createElement("button", {
-		type: "button",
-		className: "bv-mult-flip-card-btn",
-		style: {
-			width: `${stagePx}px`,
-			height: `${stagePx}px`
-		},
-		onClick: () => onToggleInspector(activeDay.dayKey),
-		title: "Click to inspect day details",
-		"aria-label": `${formatFlipDate(activeDay.start)}, ${activeDay.totalCount.toLocaleString()} messages. Click to inspect day details.`
 	}, /* @__PURE__ */ React.createElement("canvas", {
 		ref: canvasRef,
 		className: "bv-mult-flip-canvas",
+		role: "img",
+		"aria-label": `${renderer.title} for ${formatFlipDate(activeDay.start)}, ${activeDay.totalCount.toLocaleString()} messages`,
 		style: {
 			width: `${stagePx}px`,
 			height: `${stagePx}px`
 		}
-	}))), /* @__PURE__ */ React.createElement("div", { className: "bv-mult-flip-dock" }, /* @__PURE__ */ React.createElement("div", { className: "bv-mult-flip-meta" }, /* @__PURE__ */ React.createElement("div", { className: "bv-mult-flip-date-group" }, /* @__PURE__ */ React.createElement("span", { className: "bv-mult-flip-date" }, formatFlipDate(activeDay.start)), activeDay.isToday && /* @__PURE__ */ React.createElement("span", { className: "bv-mult-live-pill" }, "Today"), /* @__PURE__ */ React.createElement("span", { className: "bv-mult-flip-msgs" }, activeDay.totalCount.toLocaleString(), " messages")), /* @__PURE__ */ React.createElement("span", {
+	})), /* @__PURE__ */ React.createElement("div", { className: "bv-mult-flip-dock" }, /* @__PURE__ */ React.createElement("div", { className: "bv-mult-flip-meta" }, /* @__PURE__ */ React.createElement("div", { className: "bv-mult-flip-date-group" }, /* @__PURE__ */ React.createElement("span", { className: "bv-mult-flip-date" }, formatFlipDate(activeDay.start)), /* @__PURE__ */ React.createElement("span", { className: "bv-mult-flip-msgs" }, activeDay.totalCount.toLocaleString(), " messages")), /* @__PURE__ */ React.createElement("span", {
 		className: "bv-mult-flip-counter",
 		"aria-live": "polite"
 	}, counterText)), /* @__PURE__ */ React.createElement("div", {
@@ -36043,32 +35849,14 @@ function MultiplesFlipbook({ dataset, renderer, selectedKey, inspectorOpen, onAc
 		ref: thumbRef,
 		className: "bv-mult-flip-thumb",
 		"aria-hidden": true
-	})), /* @__PURE__ */ React.createElement("div", { className: "bv-mult-flip-bar" }, /* @__PURE__ */ React.createElement("div", { className: "bv-mult-flip-actions" }, /* @__PURE__ */ React.createElement("button", {
+	})), /* @__PURE__ */ React.createElement("div", { className: "bv-mult-flip-bar" }, /* @__PURE__ */ React.createElement("button", {
 		type: "button",
 		className: `bv-mult-flip-btn${playing ? " on" : ""}`,
 		"aria-pressed": playing,
 		onClick: togglePlay,
 		disabled: count <= 1,
 		title: playing ? "Pause flipbook (Space)" : "Play slow→fast→slow flipbook (Space)"
-	}, playing ? "Pause" : "Play"), /* @__PURE__ */ React.createElement("button", {
-		type: "button",
-		className: `bv-mult-flip-btn${onionSkin ? " on" : ""}`,
-		"aria-pressed": onionSkin,
-		onClick: toggleOnion,
-		title: "Toggle onion-skin trails of neighboring days"
-	}, "Onion skin"), /* @__PURE__ */ React.createElement("button", {
-		type: "button",
-		className: `bv-mult-flip-btn${!muted ? " on" : ""}`,
-		"aria-pressed": !muted,
-		onClick: toggleSound,
-		title: muted ? "Unmute split-flap click sound" : "Mute split-flap click sound"
-	}, muted ? "Muted" : "Sound")), /* @__PURE__ */ React.createElement("div", { className: "bv-mult-flip-actions" }, /* @__PURE__ */ React.createElement("span", { className: "bv-mult-flip-hint" }, "Drag · Scroll · ←/→ · Space"), /* @__PURE__ */ React.createElement("button", {
-		type: "button",
-		className: `bv-mult-flip-btn${inspectorOpen ? " on" : ""}`,
-		"aria-pressed": inspectorOpen,
-		onClick: () => onToggleInspector(activeDay.dayKey),
-		title: "Inspect active day details"
-	}, "Details")))));
+	}, playing ? "Pause" : "Play"), /* @__PURE__ */ React.createElement("span", { className: "bv-mult-flip-hint" }, "Drag · Scroll · ←/→ · Space"))));
 }
 // src/art-multiples-inspector.tsx
 function fmtSignedPct(delta, baseline) {
@@ -36138,7 +35926,7 @@ var LAYOUT_OPTIONS = [
 	{
 		id: "flipbook",
 		label: "Flipbook",
-		title: "Interactive onion-skin flipbook with eased scrubbing"
+		title: "Interactive flipbook with eased scrubbing"
 	}
 ];
 var DATE_RANGE_PRESETS = [
@@ -36798,15 +36586,7 @@ function SmallMultiplesVignette({ compact = false, onControls }) {
 		"aria-hidden": true
 	}), /* @__PURE__ */ React.createElement("div", { className: "bv-mult-empty-title" }, isLoading ? "Loading relay history…" : "No day history yet")) : /* @__PURE__ */ React.createElement("div", { className: "bv-mult-workspace" }, layout === "flipbook" ? /* @__PURE__ */ React.createElement(MultiplesFlipbook, {
 		dataset,
-		renderer,
-		selectedKey,
-		inspectorOpen: selectedDay != null,
-		onActiveDayChange: (dayKey) => {
-			setSelectedKey((cur) => cur != null ? dayKey : cur);
-		},
-		onToggleInspector: (dayKey) => {
-			setSelectedKey((cur) => cur != null ? null : dayKey);
-		}
+		renderer
 	}) : /* @__PURE__ */ React.createElement("div", { className: `bv-mult-scroll mode-${layout}` }, layout === "grid" ? /* @__PURE__ */ React.createElement("div", {
 		className: `bv-mult-wall zoom-${gridZoom}`,
 		style: { "--mult-wall-min": `${GRID_MIN_CELL_PX[gridZoom]}px` },
@@ -36870,7 +36650,7 @@ function SmallMultiplesVignette({ compact = false, onControls }) {
 			scaleMode: "shared",
 			defsId
 		}), /* @__PURE__ */ React.createElement("span", { className: "bv-mult-cal-day" }, cell.dayNum));
-	})))))), selectedDay && /* @__PURE__ */ React.createElement(MultiplesInspector, {
+	})))))), layout !== "flipbook" && selectedDay && /* @__PURE__ */ React.createElement(MultiplesInspector, {
 		day: selectedDay,
 		dataset,
 		renderer,
