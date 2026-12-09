@@ -6,8 +6,10 @@ import { PresenceVignette } from "../art-presence";
 import { TraceVignette } from "../art-trace";
 import { PulsarVignette } from "../art-pulsar";
 import { ResonatorVignette } from "../art-metal-vignettes";
+import { SmallMultiplesVignette } from "../art-multiples";
 import {
   CoronagraphThumbnail,
+  MultiplesThumbnail,
   PresenceThumbnail,
   PulsarThumbnail,
   ResonatorThumbnail,
@@ -138,6 +140,20 @@ export const VIZ_REGISTRY = [
     Thumbnail: ResonatorThumbnail,
     Component: (props) => <ResonatorVignette {...props} />,
     hasAudio: true,
+  }),
+  defineViz({
+    id: "multiples",
+    title: "Small Multiples",
+    subtitle: "Time-based calendar grid of daily relay miniatures",
+    cadence: "Live + 24h",
+    requires: ["live", "dayHistory"],
+    thumbnailSpec: {
+      motion: "subtle",
+      aspectRatio: "1/1",
+      caption: "Monday-first calendar grid where each day renders a concise 24-hour polar activity disc",
+    },
+    Thumbnail: MultiplesThumbnail,
+    Component: (props) => <SmallMultiplesVignette {...props} />,
   }),
 ] as const;
 

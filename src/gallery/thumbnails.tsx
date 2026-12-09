@@ -869,3 +869,99 @@ export function ResonatorThumbnail({ active, motion }: VizThumbnailProps) {
     </svg>
   );
 }
+
+/**
+ * 08 · Small Multiples — Watch-sized gesture
+ * A crisp 3×3 calendar grid where each cell holds a miniature 24h Coronagraph disc,
+ * conveying time-ordered comparability at a glance.
+ */
+export function MultiplesThumbnail({ active, motion }: VizThumbnailProps) {
+  const pulseA = animClass(motion, "bv-gal-mult-a");
+  const pulseB = animClass(motion, "bv-gal-mult-b");
+  const pulseC = animClass(motion, "bv-gal-mult-c");
+
+  // 9 miniature day signatures: [col, row, radii(8), innerRatio, notable, animCls]
+  const cells: readonly {
+    col: number;
+    row: number;
+    day: number;
+    radii: readonly number[];
+    inner: number;
+    notable?: boolean;
+    cls?: string;
+  }[] = [
+    { col: 0, row: 0, day: 1, radii: [5.5, 7.2, 6.4, 8.8, 7.5, 6.2, 5.8, 5.2], inner: 0.56 },
+    { col: 1, row: 0, day: 2, radii: [6.0, 9.4, 8.2, 10.6, 9.1, 7.2, 6.4, 5.6], inner: 0.62, cls: pulseA },
+    { col: 2, row: 0, day: 3, radii: [5.0, 6.4, 7.8, 7.2, 8.5, 6.8, 5.6, 4.9], inner: 0.54 },
+    { col: 0, row: 1, day: 4, radii: [6.4, 8.2, 10.4, 9.2, 11.0, 8.6, 6.8, 5.9], inner: 0.68, notable: true, cls: pulseB },
+    { col: 1, row: 1, day: 5, radii: [5.8, 7.6, 8.6, 9.4, 7.8, 7.0, 6.2, 5.5], inner: 0.6 },
+    { col: 2, row: 1, day: 6, radii: [4.6, 5.4, 6.2, 5.9, 6.0, 5.2, 4.8, 4.5], inner: 0.5 },
+    { col: 0, row: 2, day: 7, radii: [5.4, 8.0, 7.0, 9.6, 8.8, 7.4, 6.0, 5.2], inner: 0.58 },
+    { col: 1, row: 2, day: 8, radii: [6.8, 9.8, 11.2, 10.2, 9.6, 8.0, 6.9, 6.2], inner: 0.72, cls: pulseC },
+    { col: 2, row: 2, day: 9, radii: [5.6, 7.2, 8.4, 8.0, 7.4, 6.4, 5.8, 5.1], inner: 0.6 },
+  ];
+
+  const miniRing = (cx: number, cy: number, radii: readonly number[], scale = 1): string => {
+    const n = radii.length;
+    let d = "";
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * Math.PI * 2 - Math.PI / 2;
+      const r = radii[i] * scale;
+      d += `${i ? "L" : "M"}${(cx + Math.cos(a) * r).toFixed(1)},${(cy + Math.sin(a) * r).toFixed(1)}`;
+    }
+    return d + "Z";
+  };
+
+  const originX = 15;
+  const originY = 18;
+  const step = 30;
+
+  return (
+    <svg
+      className="bv-gal-svg"
+      viewBox="0 0 120 120"
+      data-active={active ? "true" : "false"}
+      role="img"
+      aria-label="Small Multiples miniature: calendar grid of daily 24-hour polar activity discs"
+    >
+      {/* Subtle calendar header rule & weekday ticks */}
+      <line x1="15" y1="14" x2="105" y2="14" stroke="var(--gal-ink)" strokeOpacity="0.22" strokeWidth="0.7" />
+      <g stroke="var(--gal-ink)" strokeOpacity="0.1" strokeWidth="0.6" fill="none">
+        <line x1="45" y1="18" x2="45" y2="108" />
+        <line x1="75" y1="18" x2="75" y2="108" />
+        <line x1="15" y1="48" x2="105" y2="48" />
+        <line x1="15" y1="78" x2="105" y2="78" />
+      </g>
+
+      {/* 3×3 calendar cells with miniature polar coronas */}
+      {cells.map((cell) => {
+        const x0 = originX + cell.col * step;
+        const y0 = originY + cell.row * step;
+        const cx = x0 + step / 2;
+        const cy = y0 + step / 2 + 1;
+        const outer = miniRing(cx, cy, cell.radii, 1);
+        const inner = miniRing(cx, cy, cell.radii, cell.inner);
+        return (
+          <g key={cell.day} className={cell.cls || undefined} style={{ transformOrigin: `${cx}px ${cy}px` }}>
+            {/* Outer human shade + inner agent core */}
+            <path d={outer} fill="var(--gal-ink)" fillOpacity="0.12" stroke="var(--gal-ink)" strokeWidth="0.95" strokeOpacity="0.82" />
+            <path d={inner} fill="var(--gal-agent)" fillOpacity="0.24" stroke="var(--gal-agent)" strokeWidth="0.75" strokeOpacity="0.8" />
+            <circle cx={cx} cy={cy} r="2.2" fill="var(--gal-paper, transparent)" stroke="var(--gal-ink)" strokeWidth="0.6" strokeOpacity="0.55" />
+            {/* Tiny notable diamond marker */}
+            {cell.notable && (
+              <rect
+                x={x0 + 3.2}
+                y={y0 + 3.2}
+                width="2.6"
+                height="2.6"
+                transform={`rotate(45 ${x0 + 4.5} ${y0 + 4.5})`}
+                fill="var(--gal-ink)"
+                fillOpacity="0.75"
+              />
+            )}
+          </g>
+        );
+      })}
+    </svg>
+  );
+}

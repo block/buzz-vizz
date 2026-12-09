@@ -1245,6 +1245,7 @@ describe("xyz.block.buzz-vizz", () => {
       "trace",
       "pulse",
       "resonator",
+      "multiples",
     ]);
     expect(VIZ_REGISTRY.find((v) => v.id === "resonator")?.requiresHardware).toBe("webgpu");
     expect(() => validateVizRegistry(VIZ_REGISTRY)).not.toThrow();
@@ -3864,7 +3865,7 @@ describe("xyz.block.buzz-vizz", () => {
       setWebGpuSupportForTest("unsupported");
       const { rerender, container } = render(React.createElement(Page));
       expect(screen.queryByRole("button", { name: /Resonator/i })).toBeNull();
-      expect(screen.getByText(/6 views · Local/i)).toBeTruthy();
+      expect(screen.getByText(/7 views · Local/i)).toBeTruthy();
 
       // Open Stream and verify Resonator is absent from the top viz switcher
       fireEvent.click(screen.getByRole("button", { name: /Stream/i }));
@@ -3877,7 +3878,7 @@ describe("xyz.block.buzz-vizz", () => {
 
       await waitFor(() => {
         expect(screen.getByRole("button", { name: /Resonator/i })).toBeTruthy();
-        expect(screen.getByText(/7 views · Local/i)).toBeTruthy();
+        expect(screen.getByText(/8 views · Local/i)).toBeTruthy();
       });
 
       // Opening Resonator mounts zero extra top-bar clutter (always full relay, always redacted, Buzz mark in HUD, bare About only in top-right)
@@ -6582,6 +6583,172 @@ describe("xyz.block.buzz-vizz", () => {
       window.localStorage?.removeItem(`buzz-vizz:pref:${AUDIO_MUTE_PREF}`);
       window.localStorage?.removeItem("buzz-vizz:pref:resonator-muted");
       (window as unknown as { AudioContext: unknown }).AudioContext = prevAC;
+    }
+  });
+
+  it("builds Small Multiples calendar datasets, notable findings, and hotel-stay range edges", async () => {
+    const {
+      buildCalendarMonths,
+      buildMultiplesDataset,
+      computeRangeEdges,
+      formatSlotClock,
+      reach,
+      smoothSlots,
+      summarizeRange,
+    } = await import("./art-multiples-model");
+    const { SLOTS } = await import("./art-drafting-history");
+
+    const makeRow = (year: number, monthIdx: number, day: number, humanPerSlot: number, agentPerSlot: number) => {
+      const start = Math.floor(new Date(year, monthIdx, day, 0, 0, 0, 0).getTime() / 1000);
+      const human = new Uint16Array(SLOTS);
+      const agent = new Uint16Array(SLOTS);
+      for (let q = 0; q < SLOTS; q++) {
+        human[q] = humanPerSlot;
+        agent[q] = agentPerSlot;
+      }
+      return {
+        start,
+        human,
+        agent,
+        total: (humanPerSlot + agentPerSlot) * SLOTS,
+        humans: humanPerSlot > 0 ? [101, 102] : [],
+        agents: agentPerSlot > 0 ? [201] : [],
+      };
+    };
+
+    // 20 days in March 2026, with a huge human+agent record on day 18
+    const rows = Array.from({ length: 20 }, (_, idx) => {
+      const d = idx + 1;
+      if (d === 18) return makeRow(2026, 2, d, 25, 10);
+      return makeRow(2026, 2, d, 4, 2);
+    });
+    const nowSec = Math.floor(new Date(2026, 2, 22, 14, 0, 0).getTime() / 1000);
+    const todayRow = makeRow(2026, 2, 22, 5, 3);
+
+    const ds = buildMultiplesDataset(rows, todayRow, { nowSec });
+    expect(ds.days).toHaveLength(21);
+    expect(ds.days[ds.days.length - 1].isToday).toBe(true);
+    expect(ds.globalScale).toBe(35);
+    expect(ds.days[7].prevWeekIdx).toBe(0);
+    expect(ds.notesByIndex.get(17)?.some((n) => n.tag === "busiest so far")).toBe(true);
+
+    // Circular smoothing & reach
+    const impulse = new Uint16Array(SLOTS);
+    impulse[0] = 4;
+    const sm = smoothSlots(impulse);
+    expect(sm[0]).toBe(2);
+    expect(sm[1]).toBe(1);
+    expect(sm[SLOTS - 1]).toBe(1);
+    expect(reach(25, 100)).toBeCloseTo(0.5);
+    expect(formatSlotClock(0)).toBe("12:00 am");
+    expect(formatSlotClock(48)).toBe("12:00 pm");
+
+    // Calendar month blocks (Monday-first: March 1, 2026 is Sunday -> lead = 6)
+    const monthsOldest = buildCalendarMonths(ds.days, "oldest");
+    expect(monthsOldest).toHaveLength(1);
+    expect(monthsOldest[0].lead).toBe(6);
+    expect(monthsOldest[0].days).toHaveLength(31);
+    expect(monthsOldest[0].activeDays).toBe(21);
+
+    // Range summary & continuous outline edges
+    const summary = summarizeRange(ds.days, 1, 3);
+    expect(summary.dayCount).toBe(3);
+    expect(summary.total).toBe(3 * 6 * SLOTS);
+    expect(summary.agentSharePct).toBe(33);
+
+    const edgesFirst = computeRangeEdges(monthsOldest[0].days, monthsOldest[0].lead, 1, 1, 3);
+    expect(edgesFirst).toContain("e-t");
+    expect(edgesFirst).toContain("e-l");
+    expect(edgesFirst).not.toContain("e-r");
+  });
+
+  it("renders Small Multiples calendar grid with Coronagraph renderer, Day Inspector, and range selection", async () => {
+    const { SmallMultiplesVignette } = await import("./art-multiples");
+    const { MULTIPLES_RENDERERS, getMultiplesRenderer } = await import("./art-multiples-renderers");
+    const { dayHistory, SLOTS } = await import("./art-drafting-history");
+    const { getTodayStore, relayObserver } = await import("./observer");
+
+    expect(MULTIPLES_RENDERERS.length).toBeGreaterThanOrEqual(1);
+    expect(getMultiplesRenderer("coronagraph").id).toBe("coronagraph");
+    expect(getMultiplesRenderer("unknown-fallback").id).toBe("coronagraph");
+
+    const makeRow = (year: number, monthIdx: number, day: number, hVal: number, aVal: number) => {
+      const start = Math.floor(new Date(year, monthIdx, day, 0, 0, 0, 0).getTime() / 1000);
+      const human = new Uint16Array(SLOTS);
+      const agent = new Uint16Array(SLOTS);
+      for (let q = 0; q < SLOTS; q++) {
+        human[q] = hVal;
+        agent[q] = aVal;
+      }
+      return {
+        start,
+        human,
+        agent,
+        total: (hVal + aVal) * SLOTS,
+        humans: [11, 12],
+        agents: [21],
+      };
+    };
+
+    const sampleDays = [
+      makeRow(2026, 2, 10, 3, 2),
+      makeRow(2026, 2, 11, 5, 4),
+      makeRow(2026, 2, 12, 2, 6),
+    ];
+
+    const listSpy = vi.spyOn(dayHistory, "list").mockReturnValue(sampleDays);
+    const subSpy = vi.spyOn(dayHistory, "subscribe").mockImplementation(() => () => {});
+    const todayStore = getTodayStore(relayObserver);
+    todayStore.reset();
+    const todayEnsureSpy = vi.spyOn(todayStore, "ensure").mockResolvedValue(undefined);
+    const origProgress = { ...dayHistory.progress };
+    dayHistory.progress = {
+      phase: "done",
+      daysDone: 3,
+      daysWanted: 3,
+      eventsFetched: 0,
+      first: sampleDays[0].start,
+      frontierSec: sampleDays[0].start,
+    };
+
+    let latestControls: React.ReactNode = null;
+    const onControls = (node: React.ReactNode) => {
+      latestControls = node;
+    };
+
+    try {
+      const view = render(
+        React.createElement(SmallMultiplesVignette, {
+          observer: relayObserver,
+          onControls,
+        }),
+      );
+
+      // Calendar month + 3 rendered Coronagraph day cells
+      const cells = view.container.querySelectorAll("button.bv-mult-cell");
+      expect(cells).toHaveLength(3);
+      expect(cells[0].querySelector("svg.bv-mult-cell-svg")).toBeTruthy();
+      expect(latestControls).toBeTruthy();
+
+      // Clicking a day cell opens the Day Inspector with enlarged 24h Coronagraph disc
+      fireEvent.click(cells[1]);
+      const inspector = view.container.querySelector(".bv-mult-inspector");
+      expect(inspector).toBeTruthy();
+      expect(inspector!.querySelector("svg.bv-mult-detail-svg")).toBeTruthy();
+
+      // Shift+clicking two days locks a hotel-stay range and displays the range summary banner
+      fireEvent.click(cells[0], { shiftKey: true });
+      fireEvent.click(cells[2], { shiftKey: true });
+      const rangeBar = view.container.querySelector(".bv-mult-range-bar");
+      expect(rangeBar).toBeTruthy();
+      expect(rangeBar!.textContent).toContain("3 days");
+
+      view.unmount();
+    } finally {
+      listSpy.mockRestore();
+      subSpy.mockRestore();
+      todayEnsureSpy.mockRestore();
+      dayHistory.progress = origProgress;
     }
   });
 });

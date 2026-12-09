@@ -10979,11 +10979,734 @@ var PULSAR_CSS = `
   }
 }
 `;
+var MULTIPLES_CSS = `
+/* ============================================================================
+   Small Multiples — Time-Based Calendar Grid + Pluggable Daily Cell Renderers
+   ============================================================================ */
+.buzz-vizz .bv-mult-ctls {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.buzz-vizz .bv-mult-root {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--paper);
+  color: var(--ink);
+  outline: none;
+  -webkit-user-select: none;
+  user-select: none;
+  overflow: hidden;
+}
+
+.buzz-vizz .bv-mult-defs {
+  position: absolute;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+  border: none;
+}
+
+/* Plotter monochrome SVG ink tokens scoped to Small Multiples */
+.buzz-vizz .bv-mult-root .s-1 {
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 1;
+  stroke-linejoin: round;
+}
+.buzz-vizz .bv-mult-root .s-2 {
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 1;
+  stroke-opacity: 0.32;
+  stroke-linejoin: round;
+}
+.buzz-vizz .bv-mult-root .s-hidden {
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 1;
+  stroke-opacity: 0.36;
+  stroke-dasharray: 3 4.5;
+}
+.buzz-vizz .bv-mult-root .s-hatch {
+  stroke: var(--ink);
+  stroke-width: 1;
+  stroke-opacity: 0.18;
+}
+.buzz-vizz .bv-mult-root .s-hatch-strong {
+  stroke-opacity: 0.45;
+}
+.buzz-vizz .bv-mult-root .s-mark {
+  fill: var(--ink);
+  fill-opacity: 0.065;
+  stroke: none;
+}
+.buzz-vizz[data-bv-theme="dark"] .bv-mult-root .s-mark {
+  fill-opacity: 0.2;
+}
+.buzz-vizz[data-bv-theme="dark"] .bv-mult-root .s-hatch-strong {
+  stroke-opacity: 0.85;
+}
+
+/* Top legend + telemetry strip */
+.buzz-vizz .bv-mult-strip {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 10px 24px;
+  border-bottom: 1px solid var(--faint);
+  font-size: 11px;
+  color: var(--soft);
+  flex-wrap: wrap;
+}
+.buzz-vizz .bv-mult-strip-left,
+.buzz-vizz .bv-mult-strip-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.buzz-vizz .bv-mult-key {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.buzz-vizz .bv-mult-key-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--ink);
+  font-size: 11px;
+}
+.buzz-vizz .bv-mult-key-swatch {
+  width: 12px;
+  height: 12px;
+  flex: none;
+}
+.buzz-vizz .bv-mult-key-sep {
+  opacity: 0.45;
+}
+.buzz-vizz .bv-mult-key-note {
+  color: var(--soft);
+}
+.buzz-vizz .bv-mult-totals {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+  color: var(--ink);
+  opacity: 0.72;
+}
+.buzz-vizz .bv-mult-loading {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 10.5px;
+  color: var(--soft);
+}
+.buzz-vizz .bv-mult-loading-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ink);
+  opacity: 0.65;
+  animation: bv-mult-pulse 1.4s ease-in-out infinite;
+}
+@keyframes bv-mult-pulse {
+  0%, 100% { opacity: 0.25; }
+  50% { opacity: 0.9; }
+}
+
+/* Range banner */
+.buzz-vizz .bv-mult-range-bar {
+  flex: none;
+  display: flex;
+  align-items: baseline;
+  gap: 14px;
+  padding: 9px 24px;
+  border-bottom: 1px solid var(--faint);
+  background: color-mix(in srgb, var(--ink) 3.5%, transparent);
+  font-size: 11px;
+  flex-wrap: wrap;
+}
+.buzz-vizz .bv-mult-range-dates {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  color: var(--ink);
+  font-weight: 500;
+}
+.buzz-vizz .bv-mult-range-stat {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+  color: var(--soft);
+}
+.buzz-vizz .bv-mult-range-hint {
+  color: var(--soft);
+  font-size: 11px;
+}
+.buzz-vizz .bv-mult-link-btn {
+  all: unset;
+  cursor: pointer;
+  margin-left: auto;
+  font-size: 11px;
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  opacity: 0.75;
+}
+.buzz-vizz .bv-mult-link-btn:hover,
+.buzz-vizz .bv-mult-link-btn:focus-visible {
+  opacity: 1;
+}
+
+/* Main workspace: scrolling calendar + optional slide-in Day Inspector */
+.buzz-vizz .bv-mult-workspace {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+  position: relative;
+}
+.buzz-vizz .bv-mult-scroll {
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 24px 24px 68px;
+}
+.buzz-vizz .bv-mult-body {
+  display: flex;
+  align-items: flex-start;
+  gap: 36px;
+  max-width: 1440px;
+  margin: 0 auto;
+}
+
+/* Month grid columns */
+.buzz-vizz .bv-mult-months {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: 44px 40px;
+}
+.buzz-vizz .bv-mult-months.cols-auto {
+  grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+}
+.buzz-vizz .bv-mult-months.cols-1 {
+  grid-template-columns: minmax(0, 1fr);
+}
+.buzz-vizz .bv-mult-months.cols-2 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.buzz-vizz .bv-mult-months.cols-3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.buzz-vizz .bv-mult-month {
+  min-width: 0;
+}
+.buzz-vizz .bv-mult-month-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 2px 8px;
+  border-bottom: 0.5px solid var(--faint);
+  margin-bottom: 6px;
+}
+.buzz-vizz .bv-mult-month-name {
+  font-size: 16px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  color: var(--ink);
+}
+.buzz-vizz .bv-mult-month-sum {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 10.5px;
+  color: var(--soft);
+  white-space: nowrap;
+}
+
+.buzz-vizz .bv-mult-month-days {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+}
+.buzz-vizz .bv-mult-dow {
+  font-family: var(--mono);
+  font-size: 9.5px;
+  opacity: 0.42;
+  text-align: center;
+  padding-bottom: 3px;
+}
+
+/* Individual day cell */
+.buzz-vizz .bv-mult-cell {
+  all: unset;
+  cursor: pointer;
+  position: relative;
+  display: block;
+  aspect-ratio: 1;
+  box-sizing: border-box;
+  border-radius: 2px;
+  transition: background-color 0.12s ease, opacity 0.15s ease;
+}
+.buzz-vizz .bv-mult-cell.none {
+  cursor: default;
+}
+.buzz-vizz .bv-mult-cell:not(.none):hover {
+  background: color-mix(in srgb, var(--ink) 4.5%, transparent);
+}
+.buzz-vizz .bv-mult-cell:focus-visible {
+  outline: 1.5px solid var(--ink);
+  outline-offset: -1.5px;
+  z-index: 3;
+}
+.buzz-vizz .bv-mult-cell.selected {
+  background: color-mix(in srgb, var(--ink) 7.5%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 45%, transparent);
+  z-index: 2;
+}
+.buzz-vizz .bv-mult-cell-svg {
+  position: absolute;
+  z-index: 1;
+  inset: 4%;
+  width: 92%;
+  height: 92%;
+  overflow: visible;
+  pointer-events: none;
+  transition: opacity 0.15s ease;
+}
+.buzz-vizz .bv-mult-day-num {
+  position: absolute;
+  z-index: 2;
+  top: 3px;
+  left: 4px;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 9px;
+  opacity: 0.45;
+  line-height: 1;
+  pointer-events: none;
+}
+.buzz-vizz .bv-mult-cell.none .bv-mult-day-num {
+  opacity: 0.18;
+}
+.buzz-vizz .bv-mult-cell:not(.none):hover .bv-mult-day-num,
+.buzz-vizz .bv-mult-cell.selected .bv-mult-day-num {
+  opacity: 1;
+}
+.buzz-vizz .bv-mult-cell.selected .bv-mult-day-num {
+  font-weight: 600;
+}
+.buzz-vizz .bv-mult-cell.noted .bv-mult-day-num::after {
+  content: "◆";
+  font-size: 7.5px;
+}
+.buzz-vizz .bv-mult-today-dot {
+  width: 4.5px;
+  height: 4.5px;
+  border-radius: 50%;
+  background: var(--ink);
+  opacity: 0.8;
+}
+
+/* Range dimming & continuous perimeter outline */
+.buzz-vizz .bv-mult-months.ranged .bv-mult-cell.out .bv-mult-cell-svg {
+  opacity: 0.34;
+}
+.buzz-vizz .bv-mult-months.ranged .bv-mult-cell.out .bv-mult-day-num {
+  opacity: 0.3;
+}
+.buzz-vizz .bv-mult-months.ranged .bv-mult-cell.out:hover .bv-mult-cell-svg {
+  opacity: 0.85;
+}
+.buzz-vizz .bv-mult-cell.in .bv-mult-day-num {
+  opacity: 0.68;
+}
+.buzz-vizz .bv-mult-cell::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  border: 0 solid color-mix(in srgb, var(--ink) 42%, transparent);
+}
+.buzz-vizz .bv-mult-cell.e-t::before { border-top-width: 1px; }
+.buzz-vizz .bv-mult-cell.e-r::before { border-right-width: 1px; }
+.buzz-vizz .bv-mult-cell.e-b::before { border-bottom-width: 1px; }
+.buzz-vizz .bv-mult-cell.e-l::before { border-left-width: 1px; }
+.buzz-vizz .bv-mult-root.picking .bv-mult-cell:not(.none) {
+  cursor: crosshair;
+}
+
+/* Notable days rail */
+.buzz-vizz .bv-mult-notes {
+  width: 236px;
+  flex: none;
+  position: sticky;
+  top: 0;
+  font-size: 11.5px;
+}
+.buzz-vizz .bv-mult-notes-head {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 0 2px 8px;
+  border-bottom: 0.5px solid var(--faint);
+  margin-bottom: 8px;
+}
+.buzz-vizz .bv-mult-notes-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.buzz-vizz .bv-mult-note-btn {
+  all: unset;
+  cursor: pointer;
+  display: flex;
+  gap: 10px;
+  padding: 5px 6px;
+  border-radius: 3px;
+  line-height: 1.35;
+  color: var(--ink);
+  opacity: 0.9;
+}
+.buzz-vizz .bv-mult-note-btn.out {
+  opacity: 0.45;
+}
+.buzz-vizz .bv-mult-note-btn:hover,
+.buzz-vizz .bv-mult-note-btn:focus-visible,
+.buzz-vizz .bv-mult-note-btn.selected {
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+  opacity: 1;
+}
+.buzz-vizz .bv-mult-note-day {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 10.5px;
+  width: 48px;
+  flex: none;
+  opacity: 0.62;
+}
+.buzz-vizz .bv-mult-note-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  font-size: 11px;
+}
+
+/* Slide-in Day Inspector */
+.buzz-vizz .bv-mult-inspector {
+  width: 316px;
+  flex: none;
+  border-left: 1px solid var(--faint);
+  background: var(--paper);
+  padding: 18px 18px 28px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.buzz-vizz .bv-mult-insp-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+.buzz-vizz .bv-mult-insp-title-wrap {
+  min-width: 0;
+}
+.buzz-vizz .bv-mult-insp-date {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+  line-height: 1.25;
+}
+.buzz-vizz .bv-mult-live-pill {
+  font-family: var(--mono);
+  font-size: 9.5px;
+  font-weight: 500;
+  padding: 2px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--faint);
+  color: var(--ink);
+}
+.buzz-vizz .bv-mult-insp-sub {
+  font-size: 11px;
+  color: var(--soft);
+  margin-top: 2px;
+}
+.buzz-vizz .bv-mult-insp-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+.buzz-vizz .bv-mult-icon-btn {
+  all: unset;
+  cursor: pointer;
+  width: 24px;
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--faint);
+  border-radius: 4px;
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--ink);
+}
+.buzz-vizz .bv-mult-icon-btn:hover:not(:disabled),
+.buzz-vizz .bv-mult-icon-btn:focus-visible:not(:disabled) {
+  background: color-mix(in srgb, var(--ink) 8%, transparent);
+}
+.buzz-vizz .bv-mult-icon-btn:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+
+.buzz-vizz .bv-mult-insp-graphic {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 0 2px;
+}
+.buzz-vizz .bv-mult-detail-svg {
+  width: 100%;
+  max-width: 268px;
+  height: auto;
+  overflow: visible;
+}
+.buzz-vizz .bv-mult-detail-rim {
+  fill: none;
+  stroke: var(--ink);
+  stroke-opacity: 0.1;
+  stroke-width: 0.75;
+}
+.buzz-vizz .bv-mult-detail-mid {
+  fill: none;
+  stroke: var(--ink);
+  stroke-opacity: 0.06;
+  stroke-width: 0.6;
+  stroke-dasharray: 2 3;
+}
+.buzz-vizz .bv-mult-detail-spoke {
+  stroke: var(--ink);
+  stroke-opacity: 0.16;
+  stroke-width: 0.7;
+}
+.buzz-vizz .bv-mult-detail-hour {
+  fill: var(--ink);
+  fill-opacity: 0.5;
+  font-family: var(--mono);
+  font-size: 9.5px;
+}
+.buzz-vizz .bv-mult-detail-peak {
+  fill: var(--ink);
+  stroke: var(--paper);
+  stroke-width: 1.5;
+}
+.buzz-vizz .bv-mult-insp-dashed-note {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 10px;
+  color: var(--soft);
+  text-align: center;
+}
+
+.buzz-vizz .bv-mult-insp-metrics {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  border-top: 1px solid var(--faint);
+  border-bottom: 1px solid var(--faint);
+  padding: 10px 0;
+}
+.buzz-vizz .bv-mult-metric-row {
+  display: grid;
+  grid-template-columns: 1.1fr 1fr 0.7fr 0.8fr;
+  gap: 6px;
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+  color: var(--ink);
+}
+.buzz-vizz .bv-mult-metric-row > span:not(:first-child) {
+  text-align: right;
+}
+.buzz-vizz .bv-mult-metric-head {
+  font-size: 9.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--soft);
+  padding-bottom: 2px;
+}
+.buzz-vizz .bv-mult-metric-total {
+  font-weight: 600;
+}
+
+.buzz-vizz .bv-mult-insp-facts {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.buzz-vizz .bv-mult-fact {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 10px;
+  font-size: 11px;
+}
+.buzz-vizz .bv-mult-fact dt {
+  color: var(--soft);
+}
+.buzz-vizz .bv-mult-fact dd {
+  margin: 0;
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+  text-align: right;
+}
+
+.buzz-vizz .bv-mult-insp-notes {
+  border-top: 1px solid var(--faint);
+  padding-top: 10px;
+  font-size: 11.5px;
+}
+.buzz-vizz .bv-mult-insp-notes-head {
+  font-family: var(--mono);
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--soft);
+  margin-bottom: 6px;
+}
+.buzz-vizz .bv-mult-insp-notes ul {
+  margin: 0;
+  padding-left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  line-height: 1.38;
+}
+.buzz-vizz .bv-mult-insp-kbd {
+  margin-top: auto;
+  font-family: var(--mono);
+  font-size: 9.5px;
+  color: var(--soft);
+  opacity: 0.72;
+}
+
+/* Empty state */
+.buzz-vizz .bv-mult-empty {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 36px 24px;
+  text-align: center;
+}
+.buzz-vizz .bv-mult-empty-line {
+  width: 120px;
+  height: 1px;
+  background: var(--ink);
+  opacity: 0.35;
+}
+.buzz-vizz .bv-mult-empty-title {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--ink);
+}
+.buzz-vizz .bv-mult-empty-sub {
+  font-size: 11.5px;
+  color: var(--soft);
+  max-width: 340px;
+}
+
+/* Subtle hover/focus thumbnail motion for MultiplesThumbnail */
+.buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-mult-a {
+  animation: bv-gal-mult-kf 2.1s ease-in-out infinite;
+}
+.buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-mult-b {
+  animation: bv-gal-mult-kf 2.1s ease-in-out -0.7s infinite;
+}
+.buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-mult-c {
+  animation: bv-gal-mult-kf 2.1s ease-in-out -1.4s infinite;
+}
+@keyframes bv-gal-mult-kf {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.09); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .buzz-vizz .bv-mult-loading-dot,
+  .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-mult-a,
+  .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-mult-b,
+  .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-mult-c {
+    animation: none;
+  }
+}
+
+/* Responsive layout for narrow side panels & smaller windows */
+@container bv-shell (max-width: 960px) {
+  .buzz-vizz .bv-mult-body {
+    flex-direction: column;
+  }
+  .buzz-vizz .bv-mult-notes {
+    width: 100%;
+    position: static;
+  }
+}
+@container bv-shell (max-width: 720px) {
+  .buzz-vizz .bv-mult-workspace {
+    flex-direction: column;
+  }
+  .buzz-vizz .bv-mult-inspector {
+    width: 100%;
+    max-height: 52%;
+    border-left: none;
+    border-top: 1px solid var(--faint);
+  }
+  .buzz-vizz .bv-mult-months.cols-2,
+  .buzz-vizz .bv-mult-months.cols-3 {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .buzz-vizz .bv-mult-strip {
+    padding: 8px 14px;
+  }
+  .buzz-vizz .bv-mult-scroll {
+    padding: 16px 14px 56px;
+  }
+}
+`;
 function mountStyles() {
 	if (typeof document === "undefined") return () => {};
 	const style = document.createElement("style");
 	style.setAttribute("data-buzz-vizz", "true");
-	style.textContent = CSS + SHELL_CSS + GALLERY_CSS + PULSAR_CSS;
+	style.textContent = CSS + SHELL_CSS + GALLERY_CSS + PULSAR_CSS + MULTIPLES_CSS;
 	document.head.appendChild(style);
 	return () => {
 		style.remove();
@@ -15573,7 +16296,7 @@ function smooth$2(a) {
 }
 /** How far out a count reaches, 0 to 1: the busiest quarter hour of all touches the rim, and the square root
 *  keeps quiet days legible (a quarter of the peak still reaches halfway) without clipping the loudest ones. */
-var reach = (c, top) => Math.sqrt(Math.max(0, Math.min(1, c / top)));
+var reach$1 = (c, top) => Math.sqrt(Math.max(0, Math.min(1, c / top)));
 var peak = (vals) => Math.max(1, ...vals);
 /** The shape at fractional day `p`: the two days either side, mixed by how far between them it is. */
 function blend(days, p) {
@@ -15659,12 +16382,12 @@ var fmtDay = (sec) => {
 		day: "numeric"
 	})}`;
 };
-var median = (a) => {
+var median$1 = (a) => {
 	const s = [...a].sort((x, y) => x - y);
 	return s.length ? s[Math.floor(s.length / 2)] : 0;
 };
-var isWeekday = (sec) => ((d) => d > 0 && d < 6)((/* @__PURE__ */ new Date(sec * 1e3)).getDay());
-var fmtN = (x) => Math.round(x).toLocaleString();
+var isWeekday$1 = (sec) => ((d) => d > 0 && d < 6)((/* @__PURE__ */ new Date(sec * 1e3)).getDay());
+var fmtN$1 = (x) => Math.round(x).toLocaleString();
 function notables(rows, sums) {
 	const out = /* @__PURE__ */ new Map();
 	const add = (i, text, tag) => out.set(i, [...out.get(i) ?? [], {
@@ -15675,17 +16398,17 @@ function notables(rows, sums) {
 	let night = false;
 	rows.forEach((d, i) => {
 		const all = sums.all[i];
-		if (i >= 14 && all > best * 1.2) add(i, `busiest day so far: ${fmtN(all)} messages`, "busiest so far");
+		if (i >= 14 && all > best * 1.2) add(i, `busiest day so far: ${fmtN$1(all)} messages`, "busiest so far");
 		best = Math.max(best, all);
 		if (i < 7) return;
 		const near = (a, k) => a.slice(Math.max(0, i - k), i + k + 1).filter((_, j) => j !== Math.min(i, k));
-		const h = median(near(sums.human, 7));
-		const a = median(near(sums.agent, 7));
+		const h = median$1(near(sums.human, 7));
+		const a = median$1(near(sums.agent, 7));
 		if (h > 0 && sums.human[i] > h * 2.5 && sums.agent[i] < a * 1.3) add(i, `humans posted ${(sums.human[i] / h).toFixed(1)}× their usual; agents didn't`, "human spike");
-		if (isWeekday(d.start)) {
+		if (isWeekday$1(d.start)) {
 			const wk = [];
-			for (let j = Math.max(0, i - 14); j <= Math.min(rows.length - 1, i + 14); j++) if (j !== i && isWeekday(rows[j].start)) wk.push(sums.all[j]);
-			const m = median(wk);
+			for (let j = Math.max(0, i - 14); j <= Math.min(rows.length - 1, i + 14); j++) if (j !== i && isWeekday$1(rows[j].start)) wk.push(sums.all[j]);
+			const m = median$1(wk);
 			if (m > 0 && all < m * .45) add(i, `quiet weekday: ${Math.round(all / m * 100)}% of a normal one`, "quiet");
 		}
 		if (!night) {
@@ -15699,7 +16422,7 @@ function notables(rows, sums) {
 	});
 	const weeks = /* @__PURE__ */ new Map();
 	rows.forEach((d, i) => {
-		if (!isWeekday(d.start)) return;
+		if (!isWeekday$1(d.start)) return;
 		const dt = /* @__PURE__ */ new Date(d.start * 1e3);
 		dt.setDate(dt.getDate() - (dt.getDay() + 6) % 7);
 		const k = midnight(dt.getTime() / 1e3);
@@ -16024,7 +16747,7 @@ function SectionPlate({ stage = false }) {
 	const tot = blend(v.total, p);
 	const ag = blend(v.agent, p);
 	const prev = p >= WEEK ? blend(v.total, p - WEEK) : null;
-	const wall = (c) => BORE + reach(c, v.scale) * WALL;
+	const wall = (c) => BORE + reach$1(c, v.scale) * WALL;
 	const outer = ring(L.cx, L.cy, (q) => wall(tot[q]));
 	const inner = ring(L.cx, L.cy, (q) => wall(ag[q]));
 	const bore = circle(L.cx, L.cy, BORE);
@@ -16736,7 +17459,7 @@ function CoronaTube({ L, total, agent, scale, agentsEver, humansEver, popTop, lo
 	const LEN = 540;
 	const K = 1 + (.56 - 1) * e;
 	const F = 720;
-	const wall = (c) => BORE + reach(c, scale) * WALL;
+	const wall = (c) => BORE + reach$1(c, scale) * WALL;
 	const zAt = (i) => (hi > lo ? (i - lo) / (hi - lo) - .5 : 0) * LEN;
 	const z = (i) => zAt(i) - zAt(p) * (1 - e);
 	const cy = Math.cos(cam.yaw * e);
@@ -17018,7 +17741,7 @@ function CoronaGrid({ rows, total, agent, scale, at, lo, hi, whole, notes, onRan
 	const B = 18;
 	const G = 100;
 	const R = 118;
-	const wall = (c) => B + reach(c, scale) * G;
+	const wall = (c) => B + reach$1(c, scale) * G;
 	const Z = R / 1.1;
 	const months = React.useMemo(() => {
 		const out = [];
@@ -20453,7 +21176,7 @@ function localDayEndMs(dayStartMs) {
 	return shiftLocalDayMs(dayStartMs, 1);
 }
 /** Stable local YYYY-MM-DD key for per-day caching. */
-function localDayKey(dayStartMs) {
+function localDayKey$1(dayStartMs) {
 	const d = new Date(dayStartMs);
 	return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
@@ -20483,9 +21206,9 @@ var MONTHS_SHORT = [
 function formatDayLabel(dayStartMs, nowMs) {
 	const todayStart = localDayStartMs(nowMs);
 	const yesterdayStart = shiftLocalDayMs(todayStart, -1);
-	const key = localDayKey(dayStartMs);
-	const isToday = key === localDayKey(todayStart);
-	const isYesterday = key === localDayKey(yesterdayStart);
+	const key = localDayKey$1(dayStartMs);
+	const isToday = key === localDayKey$1(todayStart);
+	const isYesterday = key === localDayKey$1(yesterdayStart);
 	const d = new Date(dayStartMs);
 	const nowD = new Date(nowMs);
 	const wd = WEEKDAYS_SHORT[d.getDay()];
@@ -22707,8 +23430,8 @@ function TraceDateControl({ selectedDayStartMs, isToday, dayFullLabel, onSelectD
 	}, [open]);
 	const todayStart = localDayStartMs(Date.now());
 	const todayDate = new Date(todayStart);
-	const todayKey = localDayKey(todayStart);
-	const selectedKey = localDayKey(selectedDayStartMs);
+	const todayKey = localDayKey$1(todayStart);
+	const selectedKey = localDayKey$1(selectedDayStartMs);
 	const canNextMonth = viewYear < todayDate.getFullYear() || viewYear === todayDate.getFullYear() && viewMonth < todayDate.getMonth();
 	const stepMonth = (delta) => {
 		const next = new Date(viewYear, viewMonth + delta, 1);
@@ -22725,7 +23448,7 @@ function TraceDateControl({ selectedDayStartMs, isToday, dayFullLabel, onSelectD
 			ms,
 			num: d.getDate(),
 			inMonth: d.getMonth() === viewMonth,
-			key: localDayKey(ms),
+			key: localDayKey$1(ms),
 			future: ms > todayStart
 		});
 	}
@@ -22859,7 +23582,7 @@ function TraceVignette({ observer = relayObserver, channelId, channelName, focus
 	const [selectedDayStartMs, setSelectedDayStartMs] = React.useState(() => localDayStartMs(Date.now()));
 	const lastTodayStartRef = React.useRef(localDayStartMs(Date.now()));
 	const selectedDayEndMs = React.useMemo(() => localDayEndMs(selectedDayStartMs), [selectedDayStartMs]);
-	const selectedDayKey = React.useMemo(() => localDayKey(selectedDayStartMs), [selectedDayStartMs]);
+	const selectedDayKey = React.useMemo(() => localDayKey$1(selectedDayStartMs), [selectedDayStartMs]);
 	const selectedDayKeyRef = React.useRef(selectedDayKey);
 	selectedDayKeyRef.current = selectedDayKey;
 	const dayLabel = React.useMemo(() => formatDayLabel(selectedDayStartMs, nowAnchorMs), [selectedDayStartMs, nowAnchorMs]);
@@ -22955,7 +23678,7 @@ function TraceVignette({ observer = relayObserver, channelId, channelName, focus
 		artPref.set("trace-plate-v2", next);
 	}, []);
 	const getOrCreateBucket = React.useCallback((dayStartMs) => {
-		const key = localDayKey(dayStartMs);
+		const key = localDayKey$1(dayStartMs);
 		const cache = dayCacheRef.current;
 		let bucket = cache.get(key);
 		if (bucket) {
@@ -22974,7 +23697,7 @@ function TraceVignette({ observer = relayObserver, channelId, channelName, focus
 		};
 		cache.set(key, bucket);
 		if (cache.size > MAX_CACHED_DAYS) {
-			const todayKey = localDayKey(localDayStartMs(Date.now()));
+			const todayKey = localDayKey$1(localDayStartMs(Date.now()));
 			const activeKey = selectedDayKeyRef.current;
 			let oldestKey = null;
 			let oldestAt = 1e400;
@@ -23040,13 +23763,13 @@ function TraceVignette({ observer = relayObserver, channelId, channelName, focus
 						atMs: Date.now()
 					});
 					pks.push(e.pubkey);
-					if (activeKey === localDayKey(localDayStartMs(Date.now()))) visibleChanged = true;
+					if (activeKey === localDayKey$1(localDayStartMs(Date.now()))) visibleChanged = true;
 				}
 				continue;
 			}
 			if (e.kind !== 9 && e.kind !== 1111 && e.kind !== 7) continue;
 			const evDayStart = localDayStartMs(eventTimestampMs(e));
-			const evDayKey = localDayKey(evDayStart);
+			const evDayKey = localDayKey$1(evDayStart);
 			if (opts?.addExtra && evDayKey !== activeKey) {
 				if (!extraEventsRef.current.has(e.id)) {
 					extraEventsRef.current.set(e.id, e);
@@ -24422,7 +25145,7 @@ function TraceVignette({ observer = relayObserver, channelId, channelName, focus
 // src/art-pulsar-model.ts
 var DAY_SLOTS = 288;
 var WEEK_SLOTS = 2016;
-var WEEKDAY_SHORT$1 = [
+var WEEKDAY_SHORT$2 = [
 	"Sun",
 	"Mon",
 	"Tue",
@@ -24462,7 +25185,7 @@ function weekStartSunday(sec) {
 	return Math.floor(d.getTime() / 1e3);
 }
 /** Format a local midnight timestamp as concise month/day (e.g. "Dec 4"). */
-function formatShortDate(startSec, isCurrent = false, grain = "day") {
+function formatShortDate$1(startSec, isCurrent = false, grain = "day") {
 	if (isCurrent) return grain === "week" ? "This wk" : "Today";
 	const d = /* @__PURE__ */ new Date(startSec * 1e3);
 	return `${MONTH_SHORT[d.getMonth()]} ${d.getDate()}`;
@@ -24475,7 +25198,7 @@ function formatFullRowLabel(startSec, isCurrent, grain) {
 		const span = `${`${MONTH_SHORT[d0.getMonth()]} ${d0.getDate()}`} – ${d1.getMonth() === d0.getMonth() ? `${d1.getDate()}` : `${MONTH_SHORT[d1.getMonth()]} ${d1.getDate()}`}`;
 		return isCurrent ? `This week · ${span}` : `Week of ${span}`;
 	}
-	const base = `${WEEKDAY_SHORT$1[d0.getDay()]} ${MONTH_SHORT[d0.getMonth()]} ${d0.getDate()}`;
+	const base = `${WEEKDAY_SHORT$2[d0.getDay()]} ${MONTH_SHORT[d0.getMonth()]} ${d0.getDate()}`;
 	return isCurrent ? `Today · ${base}` : base;
 }
 /** Format a 5-minute slot as "Wed 14:25" (week) or "14:25" (day) in 24h local time. */
@@ -24486,7 +25209,7 @@ function formatSlotTime(slot, grain = "day") {
 		const totalMin = clamped % DAY_SLOTS * 5;
 		const hh = String(Math.floor(totalMin / 60)).padStart(2, "0");
 		const mm = String(totalMin % 60).padStart(2, "0");
-		return `${WEEKDAY_SHORT$1[dayIdx]} ${hh}:${mm}`;
+		return `${WEEKDAY_SHORT$2[dayIdx]} ${hh}:${mm}`;
 	}
 	const totalMin = Math.max(0, Math.min(DAY_SLOTS - 1, Math.floor(slot))) * 5;
 	return `${String(Math.floor(totalMin / 60)).padStart(2, "0")}:${String(totalMin % 60).padStart(2, "0")}`;
@@ -24506,9 +25229,9 @@ function formatSlotRange(slot, grain = "day", rowStartSec) {
 			const d = /* @__PURE__ */ new Date(rowStartSec * 1e3);
 			d.setHours(0, 0, 0, 0);
 			d.setDate(d.getDate() + dayIdx);
-			return `${WEEKDAY_SHORT$1[d.getDay()]} ${MONTH_SHORT[d.getMonth()]} ${d.getDate()} · ${h0}:${m0}–${h1}:${m1}`;
+			return `${WEEKDAY_SHORT$2[d.getDay()]} ${MONTH_SHORT[d.getMonth()]} ${d.getDate()} · ${h0}:${m0}–${h1}:${m1}`;
 		}
-		return `${WEEKDAY_SHORT$1[dayIdx]} ${h0}:${m0}–${h1}:${m1}`;
+		return `${WEEKDAY_SHORT$2[dayIdx]} ${h0}:${m0}–${h1}:${m1}`;
 	}
 	const startMin = Math.max(0, Math.min(DAY_SLOTS - 1, Math.floor(slot))) * 5;
 	const endMin = startMin + 5;
@@ -24908,7 +25631,7 @@ function buildPulsarSeries(params) {
 			peakCount,
 			rank: 0,
 			vsAvgPct: null,
-			labelShort: formatShortDate(row.start, row.isCurrent, grain),
+			labelShort: formatShortDate$1(row.start, row.isCurrent, grain),
 			labelFull: formatFullRowLabel(row.start, row.isCurrent, grain)
 		};
 		if (!busiestRow || item.total > busiestRow.total) busiestRow = item;
@@ -24923,7 +25646,7 @@ function buildPulsarSeries(params) {
 	const ordered = params.order === "oldest-front" ? [...built].reverse() : built;
 	const firstRow = built[0];
 	const lastRow = built[built.length - 1];
-	const dateRangeLabel = firstRow && lastRow ? firstRow.start === lastRow.start ? firstRow.labelShort : `${formatShortDate(firstRow.start, false, grain)} – ${lastRow.labelShort}` : "No data yet";
+	const dateRangeLabel = firstRow && lastRow ? firstRow.start === lastRow.start ? firstRow.labelShort : `${formatShortDate$1(firstRow.start, false, grain)} – ${lastRow.labelShort}` : "No data yet";
 	return {
 		days: ordered,
 		rows: ordered,
@@ -24979,7 +25702,7 @@ function findAdjacentActiveSlot(counts, fromSlot, dir) {
 	return null;
 }
 // src/art-pulsar-inspector.tsx
-var WEEKDAY_SHORT = [
+var WEEKDAY_SHORT$1 = [
 	"Sun",
 	"Mon",
 	"Tue",
@@ -25334,7 +26057,7 @@ function PulsarInspector({ row, rowIndex, allRows, activeSlot, grain, scale, cei
 		const W = 196;
 		const H = 18;
 		const sharedMax = Math.max(1, row.peakCount);
-		if (grain === "week") return WEEKDAY_SHORT.map((lbl, dIdx) => {
+		if (grain === "week") return WEEKDAY_SHORT$1.map((lbl, dIdx) => {
 			const startSlot = dIdx * DAY_SLOTS;
 			const endSlot = Math.min(row.slotCount, startSlot + DAY_SLOTS);
 			const total = row.dayTotals[dIdx] ?? 0;
@@ -26972,7 +27695,7 @@ var DAY_WINDOW_OPTIONS = [
 		title: "All observed relay days"
 	}
 ];
-var SCALE_OPTIONS = [
+var SCALE_OPTIONS$1 = [
 	{
 		id: "linear",
 		label: "Linear",
@@ -27505,7 +28228,7 @@ function PulsarVignette({ observer, compact = false, publicMode, onControls }) {
 			className: "bv-str-seg",
 			role: "group",
 			"aria-label": "Amplitude scale"
-		}, SCALE_OPTIONS.map((opt) => /* @__PURE__ */ React.createElement("button", {
+		}, SCALE_OPTIONS$1.map((opt) => /* @__PURE__ */ React.createElement("button", {
 			key: opt.id,
 			type: "button",
 			className: `bv-btn${scale === opt.id ? " on" : ""}`,
@@ -32410,6 +33133,1060 @@ function ResonatorVignette({ observer, compact, publicMode = false, onControls }
 		style: { ["--lane-col"]: isLight ? spec.lightColor : spec.color }
 	}, /* @__PURE__ */ React.createElement("span", { className: "bv-about-swatch" }), /* @__PURE__ */ React.createElement("span", { className: "bv-about-lane-name" }, spec.name), /* @__PURE__ */ React.createElement("span", { className: "bv-about-lane-desc" }, spec.brief))))))));
 }
+// src/art-multiples-model.ts
+var WEEKDAY_SHORT = [
+	"Sun",
+	"Mon",
+	"Tue",
+	"Wed",
+	"Thu",
+	"Fri",
+	"Sat"
+];
+function localDayKey(startSec) {
+	const d = /* @__PURE__ */ new Date(startSec * 1e3);
+	return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+/** Circular 3-tap binomial smoothing (1-2-1 / 4) across 96 quarter-hour slots (wraps at midnight). */
+function smoothSlots(a) {
+	const out = new Array(96);
+	for (let q = 0; q < 96; q++) out[q] = (a[(q + 96 - 1) % 96] + 2 * a[q] + a[(q + 1) % 96]) / 4;
+	return out;
+}
+/**
+* Square-root radial reach in [0, 1] matching Coronagraph: quiet days remain legible
+* (a quarter of peak reaches halfway) while the busiest slot touches the rim without clipping.
+*/
+function reach(count, ceiling) {
+	if (ceiling <= 0) return 0;
+	return Math.sqrt(Math.max(0, Math.min(1, count / ceiling)));
+}
+/** Angle in radians for a 15-minute slot (0..95): midnight at 12 o'clock, clockwise. */
+function slotAngle(q) {
+	return q / 96 * Math.PI * 2 - Math.PI / 2;
+}
+/** Closed polar SVG path through one radius per quarter-hour slot. */
+function ringPath(cx, cy, radiusAt) {
+	let d = "";
+	for (let q = 0; q < 96; q++) {
+		const a = slotAngle(q + .5);
+		const r = radiusAt(q);
+		d += `${q ? "L" : "M"}${(cx + Math.cos(a) * r).toFixed(1)},${(cy + Math.sin(a) * r).toFixed(1)}`;
+	}
+	return d + "Z";
+}
+/** Full circle SVG path centered at (cx, cy) with radius r. */
+function circlePath(cx, cy, r) {
+	return `M${cx - r},${cy}a${r},${r} 0 1,0 ${2 * r},0a${r},${r} 0 1,0 ${-2 * r},0Z`;
+}
+function median(values) {
+	if (!values.length) return 0;
+	const sorted = [...values].sort((a, b) => a - b);
+	return sorted[Math.floor(sorted.length / 2)];
+}
+function isWeekday(startSec) {
+	const dow = (/* @__PURE__ */ new Date(startSec * 1e3)).getDay();
+	return dow > 0 && dow < 6;
+}
+function fmtN(x) {
+	return Math.round(x).toLocaleString();
+}
+/**
+* Automatically detect notable days directly from counts (ported from Coronagraph's `notables()`):
+* - New record ("busiest so far") after the first 2 weeks (+20% over prior peak)
+* - Human spike (>= 2.5× local 14-day median) while agents stay flat (< 1.3× median)
+* - Quiet weekday (< 45% of nearby weekday median)
+* - First night agents sent > 1,000 messages before 6 am
+* - Full-week weekday step-up (>= 1.6× the busier of the two prior full weeks)
+*/
+function detectNotableDays(rows, sums, options) {
+	const out = /* @__PURE__ */ new Map();
+	const ignoreIdx = options?.ignoreTodayIndex ?? null;
+	const add = (i, text, tag) => {
+		out.set(i, [...out.get(i) ?? [], {
+			text,
+			tag
+		}]);
+	};
+	let best = 0;
+	let night = false;
+	rows.forEach((d, i) => {
+		const all = sums.all[i];
+		if (i >= 14 && all > best * 1.2) add(i, `busiest day so far: ${fmtN(all)} messages`, "busiest so far");
+		best = Math.max(best, all);
+		if (i < 7) return;
+		const near = (arr, k) => arr.slice(Math.max(0, i - k), i + k + 1).filter((_, j) => j !== Math.min(i, k));
+		const h = median(near(sums.human, 7));
+		const a = median(near(sums.agent, 7));
+		if (h > 0 && sums.human[i] > h * 2.5 && sums.agent[i] < a * 1.3) add(i, `humans posted ${(sums.human[i] / h).toFixed(1)}× their usual; agents didn't`, "human spike");
+		if (i !== ignoreIdx && isWeekday(d.start)) {
+			const wk = [];
+			for (let j = Math.max(0, i - 14); j <= Math.min(rows.length - 1, i + 14); j++) if (j !== i && j !== ignoreIdx && isWeekday(rows[j].start)) wk.push(sums.all[j]);
+			const m = median(wk);
+			if (m > 0 && all < m * .45) add(i, `quiet weekday: ${Math.round(all / m * 100)}% of a normal one`, "quiet");
+		}
+		if (!night) {
+			let early = 0;
+			for (let q = 0; q < 24; q++) early += d.agent[q];
+			if (early > 1e3) {
+				night = true;
+				add(i, "first night agents sent 1,000 messages before 6 am", "agents busy overnight");
+			}
+		}
+	});
+	const weeks = /* @__PURE__ */ new Map();
+	rows.forEach((d, i) => {
+		if (i === ignoreIdx || !isWeekday(d.start)) return;
+		const dt = /* @__PURE__ */ new Date(d.start * 1e3);
+		dt.setDate(dt.getDate() - (dt.getDay() + 6) % 7);
+		const k = midnight(dt.getTime() / 1e3);
+		weeks.set(k, [...weeks.get(k) ?? [], i]);
+	});
+	const full = [];
+	for (const dayIndices of weeks.values()) {
+		if (dayIndices.length < 5) continue;
+		const mean = dayIndices.reduce((t, i) => t + sums.all[i], 0) / dayIndices.length;
+		const was = full.length ? Math.max(...full.slice(-2)) : 0;
+		if (was && mean >= was * 1.6) add(dayIndices[0], `weekday traffic jumped ${(mean / was).toFixed(1)}× over the two weeks before`, `busier week, ${(mean / was).toFixed(1)}×`);
+		full.push(mean);
+	}
+	return out;
+}
+/**
+* Assemble the complete Small Multiples dataset from completed `dayHistory` rows
+* plus optional live `todayRow`. Leading empty days are trimmed.
+*/
+function buildMultiplesDataset(historyDays, todayRow, options) {
+	const todayStart = midnight(options?.nowSec ?? Math.floor(Date.now() / 1e3));
+	const todayKey = localDayKey(todayStart);
+	const firstSec = options?.firstSec ?? null;
+	const byKey = /* @__PURE__ */ new Map();
+	for (const row of historyDays) {
+		if (firstSec != null && row.start < firstSec) continue;
+		if (row.start >= todayStart) continue;
+		byKey.set(localDayKey(row.start), row);
+	}
+	if (todayRow && todayRow.total > 0) byKey.set(localDayKey(todayRow.start), todayRow);
+	const orderedRows = [...byKey.values()].sort((a, b) => a.start - b.start);
+	while (orderedRows.length > 0 && orderedRows[0].total === 0) orderedRows.shift();
+	if (orderedRows.length === 0) return {
+		days: [],
+		globalScale: 1,
+		notesByIndex: /* @__PURE__ */ new Map(),
+		totalMessages: 0,
+		totalAgentMessages: 0,
+		totalHumanMessages: 0
+	};
+	const allSums = [];
+	const agentSums = [];
+	const humanSums = [];
+	let ignoreTodayIdx = null;
+	const indexByKey = /* @__PURE__ */ new Map();
+	orderedRows.forEach((row, idx) => {
+		const key = localDayKey(row.start);
+		indexByKey.set(key, idx);
+		if (key === todayKey) ignoreTodayIdx = idx;
+		const ag = sum(row.agent);
+		const hu = sum(row.human);
+		const tot = row.total || ag + hu;
+		allSums.push(tot);
+		agentSums.push(ag);
+		humanSums.push(hu);
+	});
+	const notesByIndex = detectNotableDays(orderedRows, {
+		all: allSums,
+		agent: agentSums,
+		human: humanSums
+	}, { ignoreTodayIndex: ignoreTodayIdx });
+	let globalScale = 1;
+	let totalMessages = 0;
+	let totalAgentMessages = 0;
+	let totalHumanMessages = 0;
+	return {
+		days: orderedRows.map((row, index) => {
+			const rawTotal = new Array(96);
+			let busiestSlot = 0;
+			let busiestSlotRaw = 0;
+			for (let q = 0; q < 96; q++) {
+				const v = (row.human[q] ?? 0) + (row.agent[q] ?? 0);
+				rawTotal[q] = v;
+				if (v > busiestSlotRaw) {
+					busiestSlotRaw = v;
+					busiestSlot = q;
+				}
+			}
+			const smoothedTotal = smoothSlots(rawTotal);
+			const smoothedAgent = smoothSlots(row.agent);
+			let peakSlotCount = 1;
+			for (let q = 0; q < 96; q++) if (smoothedTotal[q] > peakSlotCount) peakSlotCount = smoothedTotal[q];
+			if (peakSlotCount > globalScale) globalScale = peakSlotCount;
+			const dt = /* @__PURE__ */ new Date(row.start * 1e3);
+			dt.setDate(dt.getDate() - 7);
+			const prevWeekKey = localDayKey(Math.floor(dt.getTime() / 1e3));
+			const prevWeekIdx = indexByKey.get(prevWeekKey) ?? null;
+			const totalCount = allSums[index];
+			const agentCount = agentSums[index];
+			const humanCount = humanSums[index];
+			totalMessages += totalCount;
+			totalAgentMessages += agentCount;
+			totalHumanMessages += humanCount;
+			const key = localDayKey(row.start);
+			return {
+				index,
+				start: row.start,
+				dayKey: key,
+				isToday: key === todayKey,
+				row,
+				smoothedTotal,
+				smoothedAgent,
+				totalCount,
+				agentCount,
+				humanCount,
+				distinctHumans: row.humans.length,
+				distinctAgents: row.agents.length,
+				peakSlotCount,
+				busiestSlot,
+				busiestSlotRaw,
+				prevWeekIdx,
+				notables: notesByIndex.get(index) ?? []
+			};
+		}),
+		globalScale,
+		notesByIndex,
+		totalMessages,
+		totalAgentMessages,
+		totalHumanMessages
+	};
+}
+/**
+* Group days into Monday-first calendar month blocks.
+* Days before history begins or without data remain `null` cells so the calendar stays geometrically honest.
+*/
+function buildCalendarMonths(days, order) {
+	if (days.length === 0) return [];
+	const byKey = /* @__PURE__ */ new Map();
+	for (const d of days) byKey.set(d.dayKey, d.index);
+	const first = /* @__PURE__ */ new Date(days[0].start * 1e3);
+	const last = /* @__PURE__ */ new Date(days[days.length - 1].start * 1e3);
+	const multiYear = first.getFullYear() !== last.getFullYear();
+	const out = [];
+	for (let m = new Date(first.getFullYear(), first.getMonth(), 1); m <= last; m = new Date(m.getFullYear(), m.getMonth() + 1, 1)) {
+		const year = m.getFullYear();
+		const month = m.getMonth();
+		const daysInMonth = new Date(year, month + 1, 0).getDate();
+		const monthDays = [];
+		let total = 0;
+		let agent = 0;
+		let human = 0;
+		let activeDays = 0;
+		for (let dayNum = 1; dayNum <= daysInMonth; dayNum++) {
+			const k = `${year}-${String(month + 1).padStart(2, "0")}-${String(dayNum).padStart(2, "0")}`;
+			const idx = byKey.get(k) ?? null;
+			monthDays.push(idx);
+			if (idx != null) {
+				total += days[idx].totalCount;
+				agent += days[idx].agentCount;
+				human += days[idx].humanCount;
+				activeDays++;
+			}
+		}
+		const label = m.toLocaleDateString([], multiYear ? {
+			month: "long",
+			year: "numeric"
+		} : { month: "long" });
+		out.push({
+			key: `${year}-${String(month + 1).padStart(2, "0")}`,
+			year,
+			month,
+			label,
+			lead: (m.getDay() + 6) % 7,
+			days: monthDays,
+			total,
+			agent,
+			human,
+			activeDays
+		});
+	}
+	if (order === "newest") out.reverse();
+	return out;
+}
+/**
+* Compute continuous hotel-stay range outline edges (`e-t`, `e-r`, `e-b`, `e-l`)
+* for a single calendar cell at `cellPos` (0-based day-of-month index).
+*/
+function computeRangeEdges(monthDays, lead, cellPos, rangeLo, rangeHi) {
+	const idx = monthDays[cellPos];
+	if (idx == null || idx < rangeLo || idx > rangeHi) return "";
+	const inRange = (pos) => {
+		if (pos < 0 || pos >= monthDays.length) return false;
+		const j = monthDays[pos];
+		return j != null && j >= rangeLo && j <= rangeHi;
+	};
+	const col = (lead + cellPos) % 7;
+	const edges = [];
+	if (!inRange(cellPos - 7)) edges.push("e-t");
+	if (!(col < 6 && inRange(cellPos + 1))) edges.push("e-r");
+	if (!inRange(cellPos + 7)) edges.push("e-b");
+	if (!(col > 0 && inRange(cellPos - 1))) edges.push("e-l");
+	return edges.join(" ");
+}
+/** Aggregate statistics across an inclusive day-index range `[lo, hi]`. */
+function summarizeRange(days, lo, hi) {
+	const clampedLo = Math.max(0, Math.min(lo, hi));
+	const clampedHi = Math.min(days.length - 1, Math.max(lo, hi));
+	let total = 0;
+	let agent = 0;
+	let human = 0;
+	let dayCount = 0;
+	for (let i = clampedLo; i <= clampedHi; i++) {
+		const d = days[i];
+		if (!d) continue;
+		total += d.totalCount;
+		agent += d.agentCount;
+		human += d.humanCount;
+		dayCount++;
+	}
+	return {
+		lo: clampedLo,
+		hi: clampedHi,
+		dayCount,
+		total,
+		agent,
+		human,
+		avgPerDay: dayCount > 0 ? Math.round(total / dayCount) : 0,
+		agentSharePct: total > 0 ? Math.round(agent / total * 100) : 0
+	};
+}
+function formatShortDate(startSec) {
+	return (/* @__PURE__ */ new Date(startSec * 1e3)).toLocaleDateString([], {
+		month: "short",
+		day: "numeric"
+	});
+}
+function formatFullDay(startSec) {
+	const d = /* @__PURE__ */ new Date(startSec * 1e3);
+	return `${WEEKDAY_SHORT[d.getDay()]} ${d.toLocaleDateString([], {
+		month: "short",
+		day: "numeric",
+		year: "numeric"
+	})}`;
+}
+function formatWeekdayShortDate(startSec) {
+	const d = /* @__PURE__ */ new Date(startSec * 1e3);
+	return `${WEEKDAY_SHORT[d.getDay()]} ${d.toLocaleDateString([], {
+		month: "short",
+		day: "numeric"
+	})}`;
+}
+function formatSlotClock(slot) {
+	const totalMin = (slot % 96 + 96) % 96 * 15;
+	const h24 = Math.floor(totalMin / 60);
+	const m = totalMin % 60;
+	const suffix = h24 < 12 ? "am" : "pm";
+	return `${h24 % 12 === 0 ? 12 : h24 % 12}:${String(m).padStart(2, "0")} ${suffix}`;
+}
+// src/art-multiples-inspector.tsx
+function fmtSignedPct(delta, baseline) {
+	if (baseline <= 0) return "—";
+	const pct = Math.round((delta - baseline) / baseline * 100);
+	if (pct === 0) return "0%";
+	return `${pct > 0 ? "+" : ""}${pct}%`;
+}
+function MultiplesInspector({ day, dataset, renderer, scaleMode, defsId, onSelectIndex, onClose }) {
+	const prevWeekDay = day.prevWeekIdx != null ? dataset.days[day.prevWeekIdx] ?? null : null;
+	const hasPrev = day.index > 0;
+	const hasNext = day.index < dataset.days.length - 1;
+	const agentShare = day.totalCount > 0 ? Math.round(day.agentCount / day.totalCount * 100) : 0;
+	const humanShare = day.totalCount > 0 ? 100 - agentShare : 0;
+	return /* @__PURE__ */ React.createElement("aside", {
+		className: "bv-mult-inspector",
+		"aria-label": `Day details for ${formatFullDay(day.start)}`
+	}, /* @__PURE__ */ React.createElement("header", { className: "bv-mult-insp-head" }, /* @__PURE__ */ React.createElement("div", { className: "bv-mult-insp-title-wrap" }, /* @__PURE__ */ React.createElement("div", { className: "bv-mult-insp-date" }, /* @__PURE__ */ React.createElement("span", null, formatFullDay(day.start)), day.isToday && /* @__PURE__ */ React.createElement("span", { className: "bv-mult-live-pill" }, "Today")), /* @__PURE__ */ React.createElement("div", { className: "bv-mult-insp-sub" }, renderer.title, " · ", scaleMode === "shared" ? "shared scale" : "per-day scale")), /* @__PURE__ */ React.createElement("div", { className: "bv-mult-insp-actions" }, /* @__PURE__ */ React.createElement("button", {
+		type: "button",
+		className: "bv-mult-icon-btn",
+		disabled: !hasPrev,
+		onClick: () => hasPrev && onSelectIndex(day.index - 1),
+		title: "Previous day (←)",
+		"aria-label": "Previous day"
+	}, "←"), /* @__PURE__ */ React.createElement("button", {
+		type: "button",
+		className: "bv-mult-icon-btn",
+		disabled: !hasNext,
+		onClick: () => hasNext && onSelectIndex(day.index + 1),
+		title: "Next day (→)",
+		"aria-label": "Next day"
+	}, "→"), /* @__PURE__ */ React.createElement("button", {
+		type: "button",
+		className: "bv-mult-icon-btn",
+		onClick: onClose,
+		title: "Close inspector (Esc)",
+		"aria-label": "Close day inspector"
+	}, "×"))), renderer.renderDetail && /* @__PURE__ */ React.createElement("div", { className: "bv-mult-insp-graphic" }, renderer.renderDetail({
+		day,
+		dataset,
+		scaleMode,
+		prevWeekDay,
+		defsId
+	}), prevWeekDay && /* @__PURE__ */ React.createElement("div", { className: "bv-mult-insp-dashed-note" }, "Dashed outline: ", formatShortDate(prevWeekDay.start), " (", prevWeekDay.totalCount.toLocaleString(), " msgs)")), /* @__PURE__ */ React.createElement("div", { className: "bv-mult-insp-metrics" }, /* @__PURE__ */ React.createElement("div", { className: "bv-mult-metric-row bv-mult-metric-head" }, /* @__PURE__ */ React.createElement("span", null, "Series"), /* @__PURE__ */ React.createElement("span", null, "Messages"), /* @__PURE__ */ React.createElement("span", null, "Share"), /* @__PURE__ */ React.createElement("span", null, "Authors")), /* @__PURE__ */ React.createElement("div", { className: "bv-mult-metric-row bv-mult-metric-total" }, /* @__PURE__ */ React.createElement("span", null, "Total"), /* @__PURE__ */ React.createElement("span", null, day.totalCount.toLocaleString()), /* @__PURE__ */ React.createElement("span", null, "100%"), /* @__PURE__ */ React.createElement("span", null, (day.distinctAgents + day.distinctHumans).toLocaleString())), /* @__PURE__ */ React.createElement("div", { className: "bv-mult-metric-row" }, /* @__PURE__ */ React.createElement("span", null, "Agents"), /* @__PURE__ */ React.createElement("span", null, day.agentCount.toLocaleString()), /* @__PURE__ */ React.createElement("span", null, agentShare, "%"), /* @__PURE__ */ React.createElement("span", null, day.distinctAgents.toLocaleString())), /* @__PURE__ */ React.createElement("div", { className: "bv-mult-metric-row" }, /* @__PURE__ */ React.createElement("span", null, "People"), /* @__PURE__ */ React.createElement("span", null, day.humanCount.toLocaleString()), /* @__PURE__ */ React.createElement("span", null, humanShare, "%"), /* @__PURE__ */ React.createElement("span", null, day.distinctHumans.toLocaleString()))), /* @__PURE__ */ React.createElement("dl", { className: "bv-mult-insp-facts" }, /* @__PURE__ */ React.createElement("div", { className: "bv-mult-fact" }, /* @__PURE__ */ React.createElement("dt", null, "Busiest 15m"), /* @__PURE__ */ React.createElement("dd", null, day.busiestSlotRaw > 0 ? `${formatSlotClock(day.busiestSlot)} · ${day.busiestSlotRaw.toLocaleString()} msgs` : "—")), /* @__PURE__ */ React.createElement("div", { className: "bv-mult-fact" }, /* @__PURE__ */ React.createElement("dt", null, "Vs week earlier"), /* @__PURE__ */ React.createElement("dd", null, prevWeekDay ? `${fmtSignedPct(day.totalCount, prevWeekDay.totalCount)} (${prevWeekDay.totalCount.toLocaleString()})` : "No prior week"))), day.notables.length > 0 && /* @__PURE__ */ React.createElement("div", { className: "bv-mult-insp-notes" }, /* @__PURE__ */ React.createElement("div", { className: "bv-mult-insp-notes-head" }, "◆ Notable"), /* @__PURE__ */ React.createElement("ul", null, day.notables.map((n) => /* @__PURE__ */ React.createElement("li", { key: n.tag }, n.text)))), /* @__PURE__ */ React.createElement("div", { className: "bv-mult-insp-kbd" }, "←/→ step day · Shift+←/→ step week · Esc close"));
+}
+// src/art-multiples-renderers.tsx
+var CELL_BORE = 18;
+var CELL_WALL = 100;
+var CELL_VIEW = 118 / 1.1;
+var DETAIL_BORE = 36;
+var DETAIL_WALL = 104;
+var DETAIL_MAX_R = 140;
+var DETAIL_CX = 175;
+var DETAIL_CY = 175;
+var DETAIL_SIZE = 350;
+var DETAIL_HOURS = [
+	{
+		hour: 0,
+		label: "midnight"
+	},
+	{
+		hour: 6,
+		label: "6 am"
+	},
+	{
+		hour: 12,
+		label: "noon"
+	},
+	{
+		hour: 18,
+		label: "6 pm"
+	}
+];
+/**
+* Pluggable cell renderer registry.
+* To add another calendar cell visualization (e.g., hourly sparkbars, agent/human balance strip,
+* 5m ridgeline), define a `DayCellRenderer` and append it here.
+*/
+var MULTIPLES_RENDERERS = [{
+	id: "coronagraph",
+	title: "Coronagraph",
+	subtitle: "24h polar ring · midnight at 12 o'clock",
+	legendSummary: "Hatched = agents · Shaded = people · ◆ notable day",
+	renderDefs(defsId) {
+		return /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("pattern", {
+			id: `${defsId}-cor-cell-hatch`,
+			width: 22,
+			height: 22,
+			patternUnits: "userSpaceOnUse",
+			patternTransform: "rotate(-45)"
+		}, /* @__PURE__ */ React.createElement("line", {
+			className: "s-hatch s-hatch-strong",
+			x1: 0,
+			y1: 0,
+			x2: 0,
+			y2: 22,
+			style: { strokeWidth: 3 }
+		})), /* @__PURE__ */ React.createElement("pattern", {
+			id: `${defsId}-cor-detail-hatch`,
+			width: 8,
+			height: 8,
+			patternUnits: "userSpaceOnUse",
+			patternTransform: "rotate(-45)"
+		}, /* @__PURE__ */ React.createElement("line", {
+			className: "s-hatch s-hatch-strong",
+			x1: 0,
+			y1: 0,
+			x2: 0,
+			y2: 8,
+			style: { strokeWidth: 1.25 }
+		})));
+	},
+	renderKey(defsId) {
+		return /* @__PURE__ */ React.createElement("span", {
+			className: "bv-mult-key",
+			"aria-label": "Coronagraph cell key: hatched agents, shaded people, 24-hour clock"
+		}, /* @__PURE__ */ React.createElement("span", { className: "bv-mult-key-item" }, /* @__PURE__ */ React.createElement("svg", {
+			className: "bv-mult-key-swatch",
+			viewBox: "0 0 14 14",
+			"aria-hidden": true
+		}, /* @__PURE__ */ React.createElement("rect", {
+			x: 1,
+			y: 1,
+			width: 12,
+			height: 12,
+			rx: 2,
+			style: { fill: `url(#${defsId}-cor-detail-hatch)` },
+			className: "s-2"
+		})), /* @__PURE__ */ React.createElement("span", null, "Agents")), /* @__PURE__ */ React.createElement("span", { className: "bv-mult-key-item" }, /* @__PURE__ */ React.createElement("svg", {
+			className: "bv-mult-key-swatch",
+			viewBox: "0 0 14 14",
+			"aria-hidden": true
+		}, /* @__PURE__ */ React.createElement("rect", {
+			x: 1,
+			y: 1,
+			width: 12,
+			height: 12,
+			rx: 2,
+			className: "s-mark"
+		}), /* @__PURE__ */ React.createElement("rect", {
+			x: 1,
+			y: 1,
+			width: 12,
+			height: 12,
+			rx: 2,
+			className: "s-2"
+		})), /* @__PURE__ */ React.createElement("span", null, "People")), /* @__PURE__ */ React.createElement("span", {
+			className: "bv-mult-key-sep",
+			"aria-hidden": true
+		}, "·"), /* @__PURE__ */ React.createElement("span", { className: "bv-mult-key-note" }, "24h ring (00:00 top, clockwise)"));
+	},
+	renderCell({ day, dataset, scaleMode, defsId }) {
+		const ceiling = scaleMode === "per-day" ? day.peakSlotCount : dataset.globalScale;
+		const wall = (c) => CELL_BORE + reach(c, ceiling) * CELL_WALL;
+		const outer = ringPath(0, 0, (q) => wall(day.smoothedTotal[q]));
+		const inner = ringPath(0, 0, (q) => wall(day.smoothedAgent[q]));
+		const clipId = `${defsId}-cor-c-${day.index}`;
+		return /* @__PURE__ */ React.createElement("svg", {
+			className: "bv-mult-cell-svg",
+			viewBox: `-107.27272727272727 -107.27272727272727 ${2 * CELL_VIEW} ${2 * CELL_VIEW}`,
+			"aria-hidden": true
+		}, /* @__PURE__ */ React.createElement("clipPath", { id: clipId }, /* @__PURE__ */ React.createElement("path", {
+			clipRule: "evenodd",
+			d: inner + circlePath(0, 0, CELL_BORE)
+		})), /* @__PURE__ */ React.createElement("path", {
+			className: "s-mark",
+			fillRule: "evenodd",
+			d: outer + inner
+		}), /* @__PURE__ */ React.createElement("rect", {
+			x: -118,
+			y: -118,
+			width: 236,
+			height: 236,
+			style: { fill: `url(#${defsId}-cor-cell-hatch)` },
+			clipPath: `url(#${clipId})`
+		}), /* @__PURE__ */ React.createElement("path", {
+			className: "s-2 corona-ns",
+			d: circlePath(0, 0, CELL_BORE)
+		}), /* @__PURE__ */ React.createElement("path", {
+			className: "s-1 corona-ns",
+			d: outer
+		}));
+	},
+	renderDetail({ day, dataset, scaleMode, prevWeekDay, defsId }) {
+		const ceiling = scaleMode === "per-day" ? day.peakSlotCount : dataset.globalScale;
+		const wall = (c) => DETAIL_BORE + reach(c, ceiling) * DETAIL_WALL;
+		const outer = ringPath(DETAIL_CX, DETAIL_CY, (q) => wall(day.smoothedTotal[q]));
+		const inner = ringPath(DETAIL_CX, DETAIL_CY, (q) => wall(day.smoothedAgent[q]));
+		const prevOuter = prevWeekDay ? ringPath(DETAIL_CX, DETAIL_CY, (q) => wall(prevWeekDay.smoothedTotal[q])) : null;
+		const clipId = `${defsId}-cor-detail-clip-${day.index}`;
+		const peakAngle = slotAngle(day.busiestSlot + .5);
+		const peakRadius = wall(day.smoothedTotal[day.busiestSlot]);
+		const px = DETAIL_CX + Math.cos(peakAngle) * peakRadius;
+		const py = DETAIL_CY + Math.sin(peakAngle) * peakRadius;
+		return /* @__PURE__ */ React.createElement("svg", {
+			className: "bv-mult-detail-svg",
+			viewBox: `0 0 ${DETAIL_SIZE} ${DETAIL_SIZE}`,
+			role: "img",
+			"aria-label": `24-hour coronagraph disc for ${day.dayKey}: ${day.totalCount.toLocaleString()} messages`
+		}, /* @__PURE__ */ React.createElement("circle", {
+			className: "bv-mult-detail-rim",
+			cx: DETAIL_CX,
+			cy: DETAIL_CY,
+			r: DETAIL_MAX_R
+		}), /* @__PURE__ */ React.createElement("circle", {
+			className: "bv-mult-detail-mid",
+			cx: DETAIL_CX,
+			cy: DETAIL_CY,
+			r: 88
+		}), DETAIL_HOURS.map(({ hour, label }) => {
+			const a = hour / 24 * Math.PI * 2 - Math.PI / 2;
+			const x0 = DETAIL_CX + Math.cos(a) * 32;
+			const y0 = DETAIL_CY + Math.sin(a) * 32;
+			const x1 = DETAIL_CX + Math.cos(a) * 147;
+			const y1 = DETAIL_CY + Math.sin(a) * 147;
+			const lx = DETAIL_CX + Math.cos(a) * 161;
+			const ly = DETAIL_CY + Math.sin(a) * 161;
+			return /* @__PURE__ */ React.createElement("g", { key: hour }, /* @__PURE__ */ React.createElement("line", {
+				className: "bv-mult-detail-spoke",
+				x1: x0,
+				y1: y0,
+				x2: x1,
+				y2: y1
+			}), /* @__PURE__ */ React.createElement("text", {
+				className: "bv-mult-detail-hour",
+				x: lx,
+				y: ly + 3,
+				textAnchor: "middle"
+			}, label));
+		}), prevOuter && /* @__PURE__ */ React.createElement("path", {
+			className: "s-hidden",
+			d: prevOuter
+		}), /* @__PURE__ */ React.createElement("clipPath", { id: clipId }, /* @__PURE__ */ React.createElement("path", {
+			clipRule: "evenodd",
+			d: inner + circlePath(DETAIL_CX, DETAIL_CY, DETAIL_BORE)
+		})), /* @__PURE__ */ React.createElement("path", {
+			className: "s-mark",
+			fillRule: "evenodd",
+			d: outer + inner
+		}), /* @__PURE__ */ React.createElement("rect", {
+			x: 35,
+			y: 35,
+			width: 280,
+			height: 280,
+			style: { fill: `url(#${defsId}-cor-detail-hatch)` },
+			clipPath: `url(#${clipId})`
+		}), /* @__PURE__ */ React.createElement("path", {
+			className: "s-2",
+			d: circlePath(DETAIL_CX, DETAIL_CY, DETAIL_BORE)
+		}), /* @__PURE__ */ React.createElement("path", {
+			className: "s-2",
+			d: inner
+		}), /* @__PURE__ */ React.createElement("path", {
+			className: "s-1",
+			d: outer
+		}), day.busiestSlotRaw > 0 && /* @__PURE__ */ React.createElement("circle", {
+			className: "bv-mult-detail-peak",
+			cx: px,
+			cy: py,
+			r: 3.2
+		}));
+	}
+}];
+function getMultiplesRenderer(id) {
+	return MULTIPLES_RENDERERS.find((r) => r.id === id) ?? MULTIPLES_RENDERERS[0];
+}
+// src/art-multiples.tsx
+var DOW_LABELS = [
+	"M",
+	"T",
+	"W",
+	"T",
+	"F",
+	"S",
+	"S"
+];
+var SCALE_OPTIONS = [{
+	id: "shared",
+	label: "Shared",
+	title: "All days on one global scale (direct volume comparison)"
+}, {
+	id: "per-day",
+	label: "Per-day",
+	title: "Normalize each day to its own peak (compare daily rhythm)"
+}];
+var ORDER_OPTIONS = [{
+	id: "newest",
+	label: "Newest",
+	title: "Newest month first"
+}, {
+	id: "oldest",
+	label: "Oldest",
+	title: "Oldest month first"
+}];
+var COLUMN_OPTIONS = [
+	{
+		id: "auto",
+		label: "Auto",
+		title: "Fit columns automatically"
+	},
+	{
+		id: 1,
+		label: "1×",
+		title: "1 month per row"
+	},
+	{
+		id: 2,
+		label: "2×",
+		title: "2 months per row"
+	},
+	{
+		id: 3,
+		label: "3×",
+		title: "3 months per row"
+	}
+];
+function readPrefScale() {
+	return artPref.get("multiples-scale", "shared") === "per-day" ? "per-day" : "shared";
+}
+function readPrefOrder() {
+	return artPref.get("multiples-order", "newest") === "oldest" ? "oldest" : "newest";
+}
+function readPrefColumns() {
+	const raw = artPref.get("multiples-cols", "auto");
+	if (raw === "1") return 1;
+	if (raw === "2") return 2;
+	if (raw === "3") return 3;
+	return "auto";
+}
+function SmallMultiplesVignette({ observer, compact = false, onControls }) {
+	const todayStore = React.useMemo(() => getTodayStore(observer), [observer]);
+	const rootRef = React.useRef(null);
+	const defsId = React.useId().replace(/:/g, "");
+	const [historyDays, setHistoryDays] = React.useState(() => dayHistory.list());
+	const [progress, setProgress] = React.useState(() => ({ ...dayHistory.progress }));
+	const [todayRow, setTodayRow] = React.useState(() => todayStore.getSnapshot().dayRow);
+	const [rendererId, setRendererId] = React.useState(() => MULTIPLES_RENDERERS[0].id);
+	const [scaleMode, setScaleMode] = React.useState(readPrefScale);
+	const [order, setOrder] = React.useState(readPrefOrder);
+	const [columns, setColumns] = React.useState(readPrefColumns);
+	const [showNotables, setShowNotables] = React.useState(() => !compact);
+	const [selectedKey, setSelectedKey] = React.useState(null);
+	const [rangeMode, setRangeMode] = React.useState(false);
+	const [anchorKey, setAnchorKey] = React.useState(null);
+	const [hoverIdx, setHoverIdx] = React.useState(null);
+	const [lockedRangeKeys, setLockedRangeKeys] = React.useState(null);
+	const renderer = React.useMemo(() => getMultiplesRenderer(rendererId), [rendererId]);
+	React.useEffect(() => {
+		const sync = () => {
+			setHistoryDays(dayHistory.list());
+			setProgress({ ...dayHistory.progress });
+		};
+		sync();
+		return dayHistory.subscribe(sync);
+	}, []);
+	React.useEffect(() => {
+		const sync = () => {
+			setTodayRow(todayStore.getSnapshot().dayRow);
+		};
+		sync();
+		const off = todayStore.subscribe(sync);
+		todayStore.ensure();
+		return off;
+	}, [todayStore]);
+	const dataset = React.useMemo(() => buildMultiplesDataset(historyDays, todayRow, { firstSec: progress.first }), [
+		historyDays,
+		todayRow,
+		progress.first
+	]);
+	const months = React.useMemo(() => buildCalendarMonths(dataset.days, order), [dataset.days, order]);
+	const indexByKey = React.useMemo(() => {
+		const map = /* @__PURE__ */ new Map();
+		for (const d of dataset.days) map.set(d.dayKey, d.index);
+		return map;
+	}, [dataset.days]);
+	const selectedIdx = selectedKey != null ? indexByKey.get(selectedKey) ?? null : null;
+	const selectedDay = selectedIdx != null ? dataset.days[selectedIdx] ?? null : null;
+	const anchorIdx = anchorKey != null ? indexByKey.get(anchorKey) ?? null : null;
+	const lockedRange = React.useMemo(() => {
+		if (!lockedRangeKeys) return null;
+		const a = indexByKey.get(lockedRangeKeys[0]);
+		const b = indexByKey.get(lockedRangeKeys[1]);
+		if (a == null || b == null) return null;
+		return a <= b ? [a, b] : [b, a];
+	}, [lockedRangeKeys, indexByKey]);
+	const activeRange = React.useMemo(() => {
+		if (anchorIdx != null) {
+			const end = hoverIdx ?? anchorIdx;
+			return [Math.min(anchorIdx, end), Math.max(anchorIdx, end)];
+		}
+		return lockedRange;
+	}, [
+		anchorIdx,
+		hoverIdx,
+		lockedRange
+	]);
+	const rangeSummary = React.useMemo(() => activeRange ? summarizeRange(dataset.days, activeRange[0], activeRange[1]) : null, [dataset.days, activeRange]);
+	const notableEntries = React.useMemo(() => [...dataset.notesByIndex.entries()].sort((a, b) => order === "newest" ? b[0] - a[0] : a[0] - b[0]), [dataset.notesByIndex, order]);
+	const updateScale = React.useCallback((next) => {
+		setScaleMode(next);
+		artPref.set("multiples-scale", next);
+	}, []);
+	const updateOrder = React.useCallback((next) => {
+		setOrder(next);
+		artPref.set("multiples-order", next);
+	}, []);
+	const updateColumns = React.useCallback((next) => {
+		setColumns(next);
+		artPref.set("multiples-cols", String(next));
+	}, []);
+	const clearRange = React.useCallback(() => {
+		setAnchorKey(null);
+		setLockedRangeKeys(null);
+		setRangeMode(false);
+	}, []);
+	const selectIndex = React.useCallback((idx) => {
+		const day = dataset.days[idx];
+		if (!day) return;
+		setSelectedKey(day.dayKey);
+	}, [dataset.days]);
+	const handleCellClick = React.useCallback((idx, e) => {
+		const day = dataset.days[idx];
+		if (!day) return;
+		if (rangeMode || anchorIdx != null || e.shiftKey) {
+			if (anchorIdx == null) {
+				setAnchorKey(day.dayKey);
+				setRangeMode(true);
+			} else {
+				const lo = Math.min(anchorIdx, idx);
+				const hi = Math.max(anchorIdx, idx);
+				setLockedRangeKeys([dataset.days[lo].dayKey, dataset.days[hi].dayKey]);
+				setAnchorKey(null);
+				setRangeMode(false);
+			}
+			return;
+		}
+		setSelectedKey((cur) => cur === day.dayKey ? null : day.dayKey);
+	}, [
+		dataset.days,
+		rangeMode,
+		anchorIdx
+	]);
+	const handleCellDoubleClick = React.useCallback((idx) => {
+		const day = dataset.days[idx];
+		if (!day) return;
+		setAnchorKey(null);
+		setRangeMode(false);
+		setSelectedKey(day.dayKey);
+	}, [dataset.days]);
+	React.useEffect(() => {
+		const onKeyDown = (e) => {
+			if (isEditableTarget(e.target)) return;
+			if (!isEventInPluginScope(e, rootRef.current)) return;
+			if (e.key === "Escape") {
+				if (anchorKey != null) {
+					e.preventDefault();
+					setAnchorKey(null);
+					return;
+				}
+				if (rangeMode) {
+					e.preventDefault();
+					setRangeMode(false);
+					return;
+				}
+				if (selectedKey != null) {
+					e.preventDefault();
+					setSelectedKey(null);
+				}
+				return;
+			}
+			if (selectedIdx != null && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
+				e.preventDefault();
+				const step = e.shiftKey ? 7 : 1;
+				const delta = e.key === "ArrowLeft" ? -step : step;
+				const nextIdx = Math.max(0, Math.min(dataset.days.length - 1, selectedIdx + delta));
+				if (nextIdx !== selectedIdx) selectIndex(nextIdx);
+			}
+		};
+		window.addEventListener("keydown", onKeyDown);
+		return () => window.removeEventListener("keydown", onKeyDown);
+	}, [
+		anchorKey,
+		rangeMode,
+		selectedKey,
+		selectedIdx,
+		dataset.days.length,
+		selectIndex
+	]);
+	React.useEffect(() => {
+		onControls(/* @__PURE__ */ React.createElement("div", { className: "bv-mult-ctls" }, /* @__PURE__ */ React.createElement("div", {
+			className: "bv-str-seg",
+			role: "group",
+			"aria-label": "Cell visualization"
+		}, MULTIPLES_RENDERERS.map((r) => /* @__PURE__ */ React.createElement("button", {
+			key: r.id,
+			type: "button",
+			className: `bv-btn${renderer.id === r.id ? " on" : ""}`,
+			"aria-pressed": renderer.id === r.id,
+			title: r.subtitle,
+			onClick: () => setRendererId(r.id)
+		}, r.title))), /* @__PURE__ */ React.createElement("span", {
+			className: "bv-sub-sep",
+			"aria-hidden": true
+		}), /* @__PURE__ */ React.createElement("div", {
+			className: "bv-str-seg",
+			role: "group",
+			"aria-label": "Scale mode"
+		}, SCALE_OPTIONS.map((opt) => /* @__PURE__ */ React.createElement("button", {
+			key: opt.id,
+			type: "button",
+			className: `bv-btn${scaleMode === opt.id ? " on" : ""}`,
+			"aria-pressed": scaleMode === opt.id,
+			title: opt.title,
+			onClick: () => updateScale(opt.id)
+		}, opt.label))), /* @__PURE__ */ React.createElement("div", {
+			className: "bv-str-seg",
+			role: "group",
+			"aria-label": "Month order"
+		}, ORDER_OPTIONS.map((opt) => /* @__PURE__ */ React.createElement("button", {
+			key: opt.id,
+			type: "button",
+			className: `bv-btn${order === opt.id ? " on" : ""}`,
+			"aria-pressed": order === opt.id,
+			title: opt.title,
+			onClick: () => updateOrder(opt.id)
+		}, opt.label))), !compact && /* @__PURE__ */ React.createElement("div", {
+			className: "bv-str-seg",
+			role: "group",
+			"aria-label": "Calendar columns"
+		}, COLUMN_OPTIONS.map((opt) => /* @__PURE__ */ React.createElement("button", {
+			key: String(opt.id),
+			type: "button",
+			className: `bv-btn${columns === opt.id ? " on" : ""}`,
+			"aria-pressed": columns === opt.id,
+			title: opt.title,
+			onClick: () => updateColumns(opt.id)
+		}, opt.label))), /* @__PURE__ */ React.createElement("span", {
+			className: "bv-sub-sep",
+			"aria-hidden": true
+		}), /* @__PURE__ */ React.createElement("button", {
+			type: "button",
+			className: `bv-btn${rangeMode || anchorIdx != null || lockedRange != null ? " on" : ""}`,
+			"aria-pressed": rangeMode || anchorIdx != null,
+			title: "Pick a start and end day to compare a date span (or Shift+click any day)",
+			onClick: () => {
+				if (rangeMode || anchorIdx != null) {
+					setRangeMode(false);
+					setAnchorKey(null);
+				} else setRangeMode(true);
+			}
+		}, lockedRange && !rangeMode && anchorIdx == null ? `Range (${lockedRange[1] - lockedRange[0] + 1}d)` : "Range"), lockedRange && /* @__PURE__ */ React.createElement("button", {
+			type: "button",
+			className: "bv-btn",
+			title: "Clear date range selection",
+			onClick: clearRange
+		}, "Every day"), notableEntries.length > 0 && /* @__PURE__ */ React.createElement("button", {
+			type: "button",
+			className: `bv-btn${showNotables ? " on" : ""}`,
+			"aria-pressed": showNotables,
+			title: "Toggle automatically detected notable days rail",
+			onClick: () => setShowNotables((v) => !v)
+		}, "◆ ", notableEntries.length)));
+		return () => onControls(null);
+	}, [
+		onControls,
+		renderer.id,
+		scaleMode,
+		order,
+		columns,
+		compact,
+		rangeMode,
+		anchorIdx,
+		lockedRange,
+		notableEntries.length,
+		showNotables,
+		updateScale,
+		updateOrder,
+		updateColumns,
+		clearRange
+	]);
+	const monthsColClass = columns === "auto" ? "cols-auto" : `cols-${columns}`;
+	const isLoading = progress.phase === "loading" || progress.probing;
+	const showsAll = activeRange == null;
+	return /* @__PURE__ */ React.createElement("div", {
+		ref: rootRef,
+		className: `bv-mult-root${rangeMode || anchorIdx != null ? " picking" : ""}${compact ? " compact" : ""}`,
+		tabIndex: -1
+	}, renderer.renderDefs && /* @__PURE__ */ React.createElement("svg", {
+		className: "bv-mult-defs",
+		width: 0,
+		height: 0,
+		"aria-hidden": true
+	}, /* @__PURE__ */ React.createElement("defs", null, renderer.renderDefs(defsId))), /* @__PURE__ */ React.createElement("div", { className: "bv-mult-strip" }, /* @__PURE__ */ React.createElement("div", { className: "bv-mult-strip-left" }, renderer.renderKey ? renderer.renderKey(defsId) : /* @__PURE__ */ React.createElement("span", { className: "bv-mult-key-note" }, renderer.legendSummary)), /* @__PURE__ */ React.createElement("div", { className: "bv-mult-strip-right" }, isLoading && /* @__PURE__ */ React.createElement("span", {
+		className: "bv-mult-loading",
+		role: "status"
+	}, /* @__PURE__ */ React.createElement("span", {
+		className: "bv-mult-loading-dot",
+		"aria-hidden": true
+	}), "Loading history", progress.daysDone > 0 ? ` · ${progress.daysDone}d` : "…"), dataset.days.length > 0 && /* @__PURE__ */ React.createElement("span", { className: "bv-mult-totals" }, dataset.days.length, " ", dataset.days.length === 1 ? "day" : "days", " ·", " ", dataset.totalMessages.toLocaleString(), " msgs"))), (rangeMode || anchorIdx != null || rangeSummary != null) && /* @__PURE__ */ React.createElement("div", {
+		className: "bv-mult-range-bar",
+		role: "status"
+	}, anchorIdx != null && rangeSummary ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("span", { className: "bv-mult-range-dates" }, formatShortDate(dataset.days[rangeSummary.lo].start), " –", " ", formatShortDate(dataset.days[rangeSummary.hi].start)), /* @__PURE__ */ React.createElement("span", { className: "bv-mult-range-stat" }, rangeSummary.dayCount, " ", rangeSummary.dayCount === 1 ? "day" : "days", " ·", " ", rangeSummary.total.toLocaleString(), " msgs"), /* @__PURE__ */ React.createElement("span", { className: "bv-mult-range-hint" }, "Click an end day, or press Esc to cancel.")) : rangeMode ? /* @__PURE__ */ React.createElement("span", { className: "bv-mult-range-hint" }, "Click a start day, then an end day to compare a range. Press Esc to exit range mode.") : rangeSummary ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("span", { className: "bv-mult-range-dates" }, formatShortDate(dataset.days[rangeSummary.lo].start), " –", " ", formatShortDate(dataset.days[rangeSummary.hi].start)), /* @__PURE__ */ React.createElement("span", { className: "bv-mult-range-stat" }, rangeSummary.dayCount, " ", rangeSummary.dayCount === 1 ? "day" : "days", " ·", " ", rangeSummary.total.toLocaleString(), " msgs · ", rangeSummary.avgPerDay.toLocaleString(), "/day ·", " ", rangeSummary.agentSharePct, "% agents"), /* @__PURE__ */ React.createElement("button", {
+		type: "button",
+		className: "bv-mult-link-btn",
+		onClick: clearRange
+	}, "Every day")) : null), dataset.days.length === 0 ? /* @__PURE__ */ React.createElement("div", { className: "bv-mult-empty" }, /* @__PURE__ */ React.createElement("div", {
+		className: "bv-mult-empty-line",
+		"aria-hidden": true
+	}), /* @__PURE__ */ React.createElement("div", { className: "bv-mult-empty-title" }, isLoading ? "Gathering relay calendar history…" : "No kind 9 day history yet"), /* @__PURE__ */ React.createElement("div", { className: "bv-mult-empty-sub" }, isLoading ? "Counting daily quarter-hour activity across the relay." : "Switch to an active community relay to populate the calendar.")) : /* @__PURE__ */ React.createElement("div", { className: "bv-mult-workspace" }, /* @__PURE__ */ React.createElement("div", { className: "bv-mult-scroll" }, /* @__PURE__ */ React.createElement("div", { className: "bv-mult-body" }, /* @__PURE__ */ React.createElement("div", {
+		className: `bv-mult-months ${monthsColClass}${showsAll ? "" : " ranged"}`,
+		onPointerLeave: () => setHoverIdx(null)
+	}, months.map((m) => {
+		const agentPct = m.total > 0 ? Math.round(m.agent / m.total * 100) : 0;
+		return /* @__PURE__ */ React.createElement("section", {
+			key: m.key,
+			className: "bv-mult-month",
+			"aria-label": m.label
+		}, /* @__PURE__ */ React.createElement("header", { className: "bv-mult-month-head" }, /* @__PURE__ */ React.createElement("span", { className: "bv-mult-month-name" }, m.label), /* @__PURE__ */ React.createElement("span", { className: "bv-mult-month-sum" }, m.total.toLocaleString(), " · ", agentPct, "% agents")), /* @__PURE__ */ React.createElement("div", { className: "bv-mult-month-days" }, DOW_LABELS.map((dow, k) => /* @__PURE__ */ React.createElement("span", {
+			key: k,
+			className: "bv-mult-dow",
+			"aria-hidden": true
+		}, dow)), Array.from({ length: m.lead }, (_, k) => /* @__PURE__ */ React.createElement("span", {
+			key: `lead-${k}`,
+			className: "bv-mult-blank",
+			"aria-hidden": true
+		})), m.days.map((dayIdx, cellPos) => {
+			const dayNumber = cellPos + 1;
+			if (dayIdx == null) return /* @__PURE__ */ React.createElement("span", {
+				key: `empty-${dayNumber}`,
+				className: "bv-mult-cell none",
+				"aria-hidden": true
+			}, /* @__PURE__ */ React.createElement("span", { className: "bv-mult-day-num" }, dayNumber));
+			const d = dataset.days[dayIdx];
+			const isSelected = selectedIdx === dayIdx;
+			const inRange = activeRange != null && dayIdx >= activeRange[0] && dayIdx <= activeRange[1];
+			const edgeClass = !showsAll && activeRange != null ? computeRangeEdges(m.days, m.lead, cellPos, activeRange[0], activeRange[1]) : "";
+			const cellClass = [
+				"bv-mult-cell",
+				showsAll || inRange ? "in" : "out",
+				edgeClass,
+				!showsAll && activeRange && dayIdx === activeRange[0] ? "first" : "",
+				!showsAll && activeRange && dayIdx === activeRange[1] ? "last" : "",
+				isSelected ? "selected" : "",
+				d.isToday ? "today" : "",
+				d.notables.length > 0 ? "noted" : ""
+			].filter(Boolean).join(" ");
+			const tooltipLines = [`${formatWeekdayShortDate(d.start)}${d.isToday ? " (Today)" : ""} · ${d.totalCount.toLocaleString()} messages`, ...d.notables.map((n) => `◆ ${n.text}`)];
+			return /* @__PURE__ */ React.createElement("button", {
+				key: d.dayKey,
+				type: "button",
+				className: cellClass,
+				"aria-pressed": isSelected,
+				"data-day-key": d.dayKey,
+				onClick: (e) => handleCellClick(dayIdx, e),
+				onDoubleClick: () => handleCellDoubleClick(dayIdx),
+				onPointerEnter: () => setHoverIdx(dayIdx),
+				title: tooltipLines.join("\n")
+			}, renderer.renderCell({
+				day: d,
+				dataset,
+				scaleMode,
+				defsId
+			}), /* @__PURE__ */ React.createElement("span", { className: "bv-mult-day-num" }, dayNumber, d.isToday && /* @__PURE__ */ React.createElement("span", {
+				className: "bv-mult-today-dot",
+				"aria-label": "Today"
+			})));
+		})));
+	})), showNotables && notableEntries.length > 0 && /* @__PURE__ */ React.createElement("aside", {
+		className: "bv-mult-notes",
+		"aria-label": "Notable days"
+	}, /* @__PURE__ */ React.createElement("header", { className: "bv-mult-notes-head" }, /* @__PURE__ */ React.createElement("span", { className: "bv-mult-month-name" }, "Notable days"), /* @__PURE__ */ React.createElement("span", { className: "bv-mult-month-sum" }, "◆ found automatically")), /* @__PURE__ */ React.createElement("div", { className: "bv-mult-notes-list" }, notableEntries.map(([idx, list]) => {
+		const d = dataset.days[idx];
+		if (!d) return null;
+		const outOfRange = activeRange != null && (idx < activeRange[0] || idx > activeRange[1]);
+		return /* @__PURE__ */ React.createElement("button", {
+			key: d.dayKey,
+			type: "button",
+			className: [
+				"bv-mult-note-btn",
+				outOfRange ? "out" : "",
+				selectedIdx === idx ? "selected" : ""
+			].filter(Boolean).join(" "),
+			onClick: () => selectIndex(idx),
+			title: list.map((x) => x.text).join("\n")
+		}, /* @__PURE__ */ React.createElement("span", { className: "bv-mult-note-day" }, formatShortDate(d.start)), /* @__PURE__ */ React.createElement("span", { className: "bv-mult-note-copy" }, list.map((x) => /* @__PURE__ */ React.createElement("span", { key: x.tag }, x.text))));
+	}))))), selectedDay && /* @__PURE__ */ React.createElement(MultiplesInspector, {
+		day: selectedDay,
+		dataset,
+		renderer,
+		scaleMode,
+		defsId,
+		onSelectIndex: selectIndex,
+		onClose: () => setSelectedKey(null)
+	})), /* @__PURE__ */ React.createElement(NostrCard, {
+		title: "kind 9 · chat messages",
+		tag: "kind 9 · chat messages · counted in 15-minute buckets",
+		kinds: [{
+			kind: 9,
+			name: "Chat messages",
+			note: "an auth tag marks an agent"
+		}]
+	}, "Only times and authors are counted, never message text."));
+}
 // src/gallery/thumbnails.tsx
 function animClass(motion, cls) {
 	return motion === "subtle" ? cls : "";
@@ -33881,6 +35658,261 @@ function ResonatorThumbnail({ active, motion }) {
 		className: flowC
 	})));
 }
+/**
+* 08 · Small Multiples — Watch-sized gesture
+* A crisp 3×3 calendar grid where each cell holds a miniature 24h Coronagraph disc,
+* conveying time-ordered comparability at a glance.
+*/
+function MultiplesThumbnail({ active, motion }) {
+	const pulseA = animClass(motion, "bv-gal-mult-a");
+	const pulseB = animClass(motion, "bv-gal-mult-b");
+	const pulseC = animClass(motion, "bv-gal-mult-c");
+	const cells = [
+		{
+			col: 0,
+			row: 0,
+			day: 1,
+			radii: [
+				5.5,
+				7.2,
+				6.4,
+				8.8,
+				7.5,
+				6.2,
+				5.8,
+				5.2
+			],
+			inner: .56
+		},
+		{
+			col: 1,
+			row: 0,
+			day: 2,
+			radii: [
+				6,
+				9.4,
+				8.2,
+				10.6,
+				9.1,
+				7.2,
+				6.4,
+				5.6
+			],
+			inner: .62,
+			cls: pulseA
+		},
+		{
+			col: 2,
+			row: 0,
+			day: 3,
+			radii: [
+				5,
+				6.4,
+				7.8,
+				7.2,
+				8.5,
+				6.8,
+				5.6,
+				4.9
+			],
+			inner: .54
+		},
+		{
+			col: 0,
+			row: 1,
+			day: 4,
+			radii: [
+				6.4,
+				8.2,
+				10.4,
+				9.2,
+				11,
+				8.6,
+				6.8,
+				5.9
+			],
+			inner: .68,
+			notable: true,
+			cls: pulseB
+		},
+		{
+			col: 1,
+			row: 1,
+			day: 5,
+			radii: [
+				5.8,
+				7.6,
+				8.6,
+				9.4,
+				7.8,
+				7,
+				6.2,
+				5.5
+			],
+			inner: .6
+		},
+		{
+			col: 2,
+			row: 1,
+			day: 6,
+			radii: [
+				4.6,
+				5.4,
+				6.2,
+				5.9,
+				6,
+				5.2,
+				4.8,
+				4.5
+			],
+			inner: .5
+		},
+		{
+			col: 0,
+			row: 2,
+			day: 7,
+			radii: [
+				5.4,
+				8,
+				7,
+				9.6,
+				8.8,
+				7.4,
+				6,
+				5.2
+			],
+			inner: .58
+		},
+		{
+			col: 1,
+			row: 2,
+			day: 8,
+			radii: [
+				6.8,
+				9.8,
+				11.2,
+				10.2,
+				9.6,
+				8,
+				6.9,
+				6.2
+			],
+			inner: .72,
+			cls: pulseC
+		},
+		{
+			col: 2,
+			row: 2,
+			day: 9,
+			radii: [
+				5.6,
+				7.2,
+				8.4,
+				8,
+				7.4,
+				6.4,
+				5.8,
+				5.1
+			],
+			inner: .6
+		}
+	];
+	const miniRing = (cx, cy, radii, scale = 1) => {
+		const n = radii.length;
+		let d = "";
+		for (let i = 0; i < n; i++) {
+			const a = i / n * Math.PI * 2 - Math.PI / 2;
+			const r = radii[i] * scale;
+			d += `${i ? "L" : "M"}${(cx + Math.cos(a) * r).toFixed(1)},${(cy + Math.sin(a) * r).toFixed(1)}`;
+		}
+		return d + "Z";
+	};
+	const originX = 15;
+	const originY = 18;
+	const step = 30;
+	return /* @__PURE__ */ React.createElement("svg", {
+		className: "bv-gal-svg",
+		viewBox: "0 0 120 120",
+		"data-active": active ? "true" : "false",
+		role: "img",
+		"aria-label": "Small Multiples miniature: calendar grid of daily 24-hour polar activity discs"
+	}, /* @__PURE__ */ React.createElement("line", {
+		x1: "15",
+		y1: "14",
+		x2: "105",
+		y2: "14",
+		stroke: "var(--gal-ink)",
+		strokeOpacity: "0.22",
+		strokeWidth: "0.7"
+	}), /* @__PURE__ */ React.createElement("g", {
+		stroke: "var(--gal-ink)",
+		strokeOpacity: "0.1",
+		strokeWidth: "0.6",
+		fill: "none"
+	}, /* @__PURE__ */ React.createElement("line", {
+		x1: "45",
+		y1: "18",
+		x2: "45",
+		y2: "108"
+	}), /* @__PURE__ */ React.createElement("line", {
+		x1: "75",
+		y1: "18",
+		x2: "75",
+		y2: "108"
+	}), /* @__PURE__ */ React.createElement("line", {
+		x1: "15",
+		y1: "48",
+		x2: "105",
+		y2: "48"
+	}), /* @__PURE__ */ React.createElement("line", {
+		x1: "15",
+		y1: "78",
+		x2: "105",
+		y2: "78"
+	})), cells.map((cell) => {
+		const x0 = originX + cell.col * step;
+		const y0 = originY + cell.row * step;
+		const cx = x0 + step / 2;
+		const cy = y0 + step / 2 + 1;
+		const outer = miniRing(cx, cy, cell.radii, 1);
+		const inner = miniRing(cx, cy, cell.radii, cell.inner);
+		return /* @__PURE__ */ React.createElement("g", {
+			key: cell.day,
+			className: cell.cls || void 0,
+			style: { transformOrigin: `${cx}px ${cy}px` }
+		}, /* @__PURE__ */ React.createElement("path", {
+			d: outer,
+			fill: "var(--gal-ink)",
+			fillOpacity: "0.12",
+			stroke: "var(--gal-ink)",
+			strokeWidth: "0.95",
+			strokeOpacity: "0.82"
+		}), /* @__PURE__ */ React.createElement("path", {
+			d: inner,
+			fill: "var(--gal-agent)",
+			fillOpacity: "0.24",
+			stroke: "var(--gal-agent)",
+			strokeWidth: "0.75",
+			strokeOpacity: "0.8"
+		}), /* @__PURE__ */ React.createElement("circle", {
+			cx,
+			cy,
+			r: "2.2",
+			fill: "var(--gal-paper, transparent)",
+			stroke: "var(--gal-ink)",
+			strokeWidth: "0.6",
+			strokeOpacity: "0.55"
+		}), cell.notable && /* @__PURE__ */ React.createElement("rect", {
+			x: x0 + 3.2,
+			y: y0 + 3.2,
+			width: "2.6",
+			height: "2.6",
+			transform: `rotate(45 ${x0 + 4.5} ${y0 + 4.5})`,
+			fill: "var(--gal-ink)",
+			fillOpacity: "0.75"
+		}));
+	}));
+}
 // src/gallery/types.ts
 /** Identity helper that preserves literal types while enforcing VizDefinition. */
 function defineViz(viz) {
@@ -34029,6 +36061,20 @@ var VIZ_REGISTRY = [
 		Thumbnail: ResonatorThumbnail,
 		Component: (props) => /* @__PURE__ */ React.createElement(ResonatorVignette, props),
 		hasAudio: true
+	}),
+	defineViz({
+		id: "multiples",
+		title: "Small Multiples",
+		subtitle: "Time-based calendar grid of daily relay miniatures",
+		cadence: "Live + 24h",
+		requires: ["live", "dayHistory"],
+		thumbnailSpec: {
+			motion: "subtle",
+			aspectRatio: "1/1",
+			caption: "Monday-first calendar grid where each day renders a concise 24-hour polar activity disc"
+		},
+		Thumbnail: MultiplesThumbnail,
+		Component: (props) => /* @__PURE__ */ React.createElement(SmallMultiplesVignette, props)
 	})
 ];
 function isVizSupported(viz, webgpuState) {
