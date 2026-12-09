@@ -33,10 +33,19 @@ export const FLIPBOOK_VIDEO_BPS = 4_500_000;
 /** Minimum per-card duration (ms) so every rounded thump plays cleanly without dropping frames. */
 export const FLIPBOOK_MIN_CARD_MS = 95;
 
-/** Brutalist typographic intro sequence timing (ms): 4 hard-stamped beats + hold + shutter cut. */
-export const FLIPBOOK_INTRO_BEATS_MS = [0, 310, 620, 930] as const;
-export const FLIPBOOK_INTRO_SHUTTER_MS = 1860;
-export const FLIPBOOK_INTRO_MS = 1950;
+/**
+ * Brutalist typographic intro sequence timing (ms):
+ *   0..220ms: bare ruled paper lead-in so MediaRecorder's H.264 + AAC pipelines lock before Beat 1
+ *   220/540/860/1180ms: 4 hard-stamped monochrome bands + synced damped thumps
+ *   2120..2210ms: 90ms bare-paper shutter cut straight into Card 01
+ */
+export const FLIPBOOK_INTRO_LEAD_IN_MS = 220;
+export const FLIPBOOK_INTRO_BEATS_MS = [220, 540, 860, 1180] as const;
+export const FLIPBOOK_INTRO_SHUTTER_MS = 2120;
+export const FLIPBOOK_INTRO_MS = 2210;
+
+/** Calibrated WebAudio lookahead (s) matching captureStream video frame-commit latency after canvas paint. */
+const FLIPBOOK_AUDIO_SYNC_LOOKAHEAD_SEC = 0.018;
 
 export type ExportCalendarCols = 1 | 2 | 3 | 4;
 export type ExportGridZoom = 0 | 1 | 2 | 3;
@@ -939,8 +948,16 @@ function createSplitFlapAudioEngine(): SplitFlapAudioEngine | null {
       if (ctx.state === "suspended") {
         await Promise.race([
           ctx.resume().catch(() => {}),
-          new Promise<void>((resolve) => setTimeout(resolve, 80)),
+          new Promise<void>((resolve) => setTimeout(resolve, 100)),
         ]);
+      }
+      // Wait for at least one audio render quantum so ctx.currentTime is actively advancing
+      // before MediaRecorder attaches to dest.stream.
+      if (ctx.currentTime <= 0) {
+        const deadline = performance.now() + 120;
+        while (ctx.currentTime <= 0 && performance.now() < deadline) {
+          await new Promise<void>((resolve) => setTimeout(resolve, 10));
+        }
       }
     };
 
@@ -948,8 +965,8 @@ function createSplitFlapAudioEngine(): SplitFlapAudioEngine | null {
       if (ctx.state === "suspended") {
         void ctx.resume().catch(() => {});
       }
-      // 20ms scheduling lookahead + 68ms monotonic floor prevents dropped or colliding transients
-      const when = Math.max(ctx.currentTime + 0.02, lastScheduledAt + 0.068);
+      // Lookahead calibrated to canvas.captureStream frame-commit latency + monotonic guard
+      const when = Math.max(ctx.currentTime + FLIPBOOK_AUDIO_SYNC_LOOKAHEAD_SEC, lastScheduledAt + 0.068);
       lastScheduledAt = when;
 
       // Subtle deterministic pitch/timbre drift so successive thuds feel physically organic
@@ -1033,13 +1050,27 @@ function fitCanvasFontSize(
 }
 
 /**
+ * Resolve the active phase of the brutalist intro sequence for `elapsedMs`:
+ *   -1: bare ruled paper lead-in (before Beat 1)
+ *    0..3: Beat 1..4 stamped in
+ *    4: bare ruled paper shutter cut right before Card 01
+ */
+export function resolveFlipbookIntroPhase(elapsedMs: number): -1 | 0 | 1 | 2 | 3 | 4 {
+  if (elapsedMs >= FLIPBOOK_INTRO_SHUTTER_MS) return 4;
+  for (let b = FLIPBOOK_INTRO_BEATS_MS.length - 1; b >= 0; b--) {
+    if (elapsedMs >= FLIPBOOK_INTRO_BEATS_MS[b]) return b as 0 | 1 | 2 | 3;
+  }
+  return -1;
+}
+
+/**
  * Paint one frame of the brutalist Swiss typographic intro (960x960) before Day 1 of the Flipbook.
- * Four hard-stamped monochrome bands divided by 1px architectural rules:
- *   Beat 1 (0ms):   BUZZ VIZZ
- *   Beat 2 (310ms): SMALL MULTIPLES
- *   Beat 3 (620ms): STYLE · <RENDERER> (e.g. CORONAGRAPH)
- *   Beat 4 (930ms): RANGE · <DATE SPAN> + <N DAYS> + bottom colophon
- *   Shutter (1860-1950ms): bare ruled paper cut straight into Card 01.
+ * Starts on bare ruled paper (0..220ms lead-in), then stamps four monochrome bands divided by 1px rules:
+ *   Beat 1 (220ms):  BUZZ VIZZ
+ *   Beat 2 (540ms):  SMALL MULTIPLES
+ *   Beat 3 (860ms):  STYLE · <RENDERER> (e.g. CORONAGRAPH)
+ *   Beat 4 (1180ms): RANGE · <DATE SPAN> + <N DAYS> + bottom colophon
+ *   Shutter (2120-2210ms): bare ruled paper cut straight into Card 01.
  */
 export function drawFlipbookIntroFrame(
   ctx: CanvasRenderingContext2D,
@@ -1410,7 +1441,8 @@ export async function recordMultiplesFlipbookReel(opts: {
   const heroSize = Math.round(FLIPBOOK_SIZE * 0.69);
   const hatch = createDiagonalHatchPattern(ctx, palette, heroSize, true);
 
-  // Paint Beat 1 of the brutalist typographic intro before starting MediaRecorder
+  // Paint bare ruled paper lead-in before starting MediaRecorder so H.264 + AAC pipelines
+  // lock into sync before Beat 1 ("BUZZ VIZZ") visually stamps in with its first thump.
   drawFlipbookIntroFrame(ctx, {
     size: FLIPBOOK_SIZE,
     elapsedMs: 0,
@@ -1420,6 +1452,23 @@ export async function recordMultiplesFlipbookReel(opts: {
   });
 
   const videoStream = canvas.captureStream(EXPORT_FPS);
+  const primaryVideoTrack = videoStream.getVideoTracks()[0] as
+    | (MediaStreamTrack & { requestFrame?: () => void })
+    | undefined;
+  const nudgeVideoFrame = () => {
+    try {
+      primaryVideoTrack?.requestFrame?.();
+    } catch {
+      // ignore runtimes where requestFrame is unavailable or restricted
+    }
+  };
+  const touchCanvasKeepalive = () => {
+    // 1x1 corner paper touch keeps WebKit's captureStream emitting steady frames
+    // during static holds without paying a 960x960 full redraw every rAF.
+    ctx.fillStyle = palette.paper;
+    ctx.fillRect(0, 0, 1, 1);
+  };
+
   const tracks: MediaStreamTrack[] = [...videoStream.getVideoTracks()];
   if (hasAudio && audioEngine) {
     tracks.push(...audioEngine.stream.getAudioTracks());
@@ -1438,11 +1487,20 @@ export async function recordMultiplesFlipbookReel(opts: {
 
   return new Promise((resolve, reject) => {
     let rafId = 0;
+    let startFallbackTimer = 0;
     let settled = false;
+    let loopStarted = false;
+    let startTs = -1;
+    let lastIntroBeat = -1;
     let lastTriggeredIdx = -1;
+    let lastVisualKey = "intro:-1";
 
     const cleanup = () => {
       if (rafId) cancelAnimationFrame(rafId);
+      if (startFallbackTimer) {
+        clearTimeout(startFallbackTimer);
+        startFallbackTimer = 0;
+      }
       for (const track of videoStream.getTracks()) {
         try {
           track.stop();
@@ -1505,36 +1563,43 @@ export async function recordMultiplesFlipbookReel(opts: {
       });
     };
 
-    recorder.start(250);
-    const startTs = performance.now();
     const totalReelMs = FLIPBOOK_INTRO_MS + schedule.totalDurationMs;
-    let lastIntroBeat = -1;
 
     const step = (now: number) => {
       if (settled) return;
-      const elapsed = now - startTs;
+      // Anchor timeline to the first rAF callback after MediaRecorder starts so elapsed
+      // uses the exact rAF clock domain and starts at 0 after encoder setup completes.
+      if (startTs < 0) startTs = now;
+      const elapsed = Math.max(0, now - startTs);
       const frac = Math.min(1, elapsed / Math.max(1, totalReelMs));
       opts.onProgress?.(frac);
 
       if (elapsed < FLIPBOOK_INTRO_MS) {
-        // Trigger one crisp mechanical stamp click per brutalist intro band
-        for (let b = lastIntroBeat + 1; b < FLIPBOOK_INTRO_BEATS_MS.length; b++) {
-          if (elapsed >= FLIPBOOK_INTRO_BEATS_MS[b]) {
-            audioEngine?.triggerFlap({
-              index: b,
-              intensity: 0.45 + b * 0.12,
-              durationMs: 310,
-            });
-            lastIntroBeat = b;
-          }
+        const phase = resolveFlipbookIntroPhase(elapsed);
+        const visualKey = `intro:${phase}`;
+        if (visualKey !== lastVisualKey) {
+          // Paint the newly stamped intro band FIRST, then trigger its synced thump
+          drawFlipbookIntroFrame(ctx, {
+            size: FLIPBOOK_SIZE,
+            elapsedMs: elapsed,
+            dataset: opts.dataset,
+            renderer: opts.renderer,
+            palette,
+          });
+          nudgeVideoFrame();
+          lastVisualKey = visualKey;
+        } else {
+          touchCanvasKeepalive();
         }
-        drawFlipbookIntroFrame(ctx, {
-          size: FLIPBOOK_SIZE,
-          elapsedMs: elapsed,
-          dataset: opts.dataset,
-          renderer: opts.renderer,
-          palette,
-        });
+
+        if (phase >= 0 && phase <= 3 && phase > lastIntroBeat) {
+          audioEngine?.triggerFlap({
+            index: phase,
+            intensity: 0.45 + phase * 0.12,
+            durationMs: 320,
+          });
+          lastIntroBeat = phase;
+        }
         rafId = requestAnimationFrame(step);
         return;
       }
@@ -1550,7 +1615,25 @@ export async function recordMultiplesFlipbookReel(opts: {
         }
       }
 
-      // Trigger one tactile split-flap click for each card crossed
+      const visualKey = `card:${idx}`;
+      if (visualKey !== lastVisualKey) {
+        const sinceFlipMs = flipElapsed - schedule.startTimesMs[idx];
+        // Paint the incoming card FIRST, nudge captureStream, then trigger its synced thump
+        drawFlipbookFrame(ctx, {
+          size: FLIPBOOK_SIZE,
+          dayIndex: idx,
+          dataset: opts.dataset,
+          renderer: opts.renderer,
+          palette,
+          hatchPattern: hatch,
+          sinceFlipMs,
+        });
+        nudgeVideoFrame();
+        lastVisualKey = visualKey;
+      } else {
+        touchCanvasKeepalive();
+      }
+
       if (idx > lastTriggeredIdx) {
         const day = days[idx];
         audioEngine?.triggerFlap({
@@ -1561,17 +1644,6 @@ export async function recordMultiplesFlipbookReel(opts: {
         lastTriggeredIdx = idx;
       }
 
-      const sinceFlipMs = flipElapsed - schedule.startTimesMs[idx];
-      drawFlipbookFrame(ctx, {
-        size: FLIPBOOK_SIZE,
-        dayIndex: idx,
-        dataset: opts.dataset,
-        renderer: opts.renderer,
-        palette,
-        hatchPattern: hatch,
-        sinceFlipMs,
-      });
-
       if (elapsed >= totalReelMs) {
         if (recorder.state !== "inactive") {
           recorder.stop();
@@ -1581,7 +1653,22 @@ export async function recordMultiplesFlipbookReel(opts: {
       rafId = requestAnimationFrame(step);
     };
 
-    rafId = requestAnimationFrame(step);
+    const beginLoop = () => {
+      if (settled || loopStarted) return;
+      loopStarted = true;
+      if (startFallbackTimer) {
+        clearTimeout(startFallbackTimer);
+        startFallbackTimer = 0;
+      }
+      touchCanvasKeepalive();
+      nudgeVideoFrame();
+      rafId = requestAnimationFrame(step);
+    };
+
+    recorder.onstart = beginLoop;
+    recorder.start(250);
+    // Safety fallback in case a host runtime doesn't dispatch onstart promptly
+    startFallbackTimer = window.setTimeout(beginLoop, 150);
   });
 }
 

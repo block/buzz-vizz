@@ -6855,6 +6855,7 @@ describe("xyz.block.buzz-vizz", () => {
       const { coronagraphCellRenderer, getMultiplesExportPalette } = await import("./art-multiples-renderers");
       const {
         FLIPBOOK_INTRO_BEATS_MS,
+        FLIPBOOK_INTRO_LEAD_IN_MS,
         FLIPBOOK_INTRO_MS,
         FLIPBOOK_INTRO_SHUTTER_MS,
         FLIPBOOK_MIN_CARD_MS,
@@ -6864,10 +6865,19 @@ describe("xyz.block.buzz-vizz", () => {
         computeFlipSchedule,
         drawFlipbookFrame,
         drawFlipbookIntroFrame,
+        resolveFlipbookIntroPhase,
       } = await import("./art-multiples-export");
       expect(FLIPBOOK_SIZE).toBe(960);
       expect(FLIPBOOK_INTRO_BEATS_MS).toHaveLength(4);
+      expect(FLIPBOOK_INTRO_LEAD_IN_MS).toBeGreaterThanOrEqual(180);
+      expect(FLIPBOOK_INTRO_BEATS_MS[0]).toBe(FLIPBOOK_INTRO_LEAD_IN_MS);
       expect(FLIPBOOK_INTRO_MS).toBeGreaterThan(FLIPBOOK_INTRO_SHUTTER_MS);
+      expect(resolveFlipbookIntroPhase(0)).toBe(-1);
+      expect(resolveFlipbookIntroPhase(FLIPBOOK_INTRO_BEATS_MS[0])).toBe(0);
+      expect(resolveFlipbookIntroPhase(FLIPBOOK_INTRO_BEATS_MS[1])).toBe(1);
+      expect(resolveFlipbookIntroPhase(FLIPBOOK_INTRO_BEATS_MS[2])).toBe(2);
+      expect(resolveFlipbookIntroPhase(FLIPBOOK_INTRO_BEATS_MS[3])).toBe(3);
+      expect(resolveFlipbookIntroPhase(FLIPBOOK_INTRO_SHUTTER_MS)).toBe(4);
 
       // Verify all 4 brutalist typographic intro beats stamp BUZZ VIZZ, SMALL MULTIPLES, CORONAGRAPH, legend, and date range
       const introTexts: string[] = [];
@@ -6910,6 +6920,16 @@ describe("xyz.block.buzz-vizz", () => {
         textAlign: "left",
         textBaseline: "alphabetic",
       } as unknown as CanvasRenderingContext2D;
+      // Lead-in (t=0) draws bare ruled paper with zero text so Beat 1 stamps in with its audio
+      drawFlipbookIntroFrame(mockCtx, {
+        size: FLIPBOOK_SIZE,
+        elapsedMs: 0,
+        dataset: sliced14,
+        renderer: coronagraphCellRenderer,
+        palette: getMultiplesExportPalette(false),
+      });
+      expect(introTexts).toHaveLength(0);
+
       drawFlipbookIntroFrame(mockCtx, {
         size: FLIPBOOK_SIZE,
         elapsedMs: FLIPBOOK_INTRO_BEATS_MS[3] + 50,
