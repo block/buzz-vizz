@@ -34282,6 +34282,10 @@ var FLIPBOOK_INTRO_BEATS_MS = [
 var FLIPBOOK_INTRO_MS = 2210;
 /** Calibrated WebAudio lookahead (s) matching captureStream video frame-commit latency after canvas paint. */
 var FLIPBOOK_AUDIO_SYNC_LOOKAHEAD_SEC = .018;
+/** 30fps keeps hard-cut Flipbook cards crisp (>=95ms each) while halving WKWebView H.264 encode load. */
+var FLIPBOOK_EXPORT_FPS = 30;
+/** Gentle static-hold keepalive interval (ms) to keep WebKit's captureStream clocked without GPU readback stalls. */
+var FLIPBOOK_KEEPALIVE_MS = 120;
 function escapeXml(text) {
 	return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
@@ -35375,14 +35379,17 @@ async function recordMultiplesFlipbookReel(opts) {
 		renderer: opts.renderer,
 		palette
 	});
-	const videoStream = canvas.captureStream(60);
+	const videoStream = canvas.captureStream(FLIPBOOK_EXPORT_FPS);
 	const primaryVideoTrack = videoStream.getVideoTracks()[0];
 	const nudgeVideoFrame = () => {
 		try {
 			primaryVideoTrack?.requestFrame?.();
 		} catch {}
 	};
-	const touchCanvasKeepalive = () => {
+	let lastKeepaliveMs = -120;
+	const touchCanvasKeepalive = (elapsedMs, force = false) => {
+		if (!force && elapsedMs - lastKeepaliveMs < FLIPBOOK_KEEPALIVE_MS) return;
+		lastKeepaliveMs = elapsedMs;
 		ctx.fillStyle = palette.paper;
 		ctx.fillRect(0, 0, 1, 1);
 	};
@@ -35480,7 +35487,8 @@ async function recordMultiplesFlipbookReel(opts) {
 					});
 					nudgeVideoFrame();
 					lastVisualKey = visualKey;
-				} else touchCanvasKeepalive();
+					lastKeepaliveMs = elapsed;
+				} else touchCanvasKeepalive(elapsed);
 				if (soundtrackStartSec == null && phase >= 0 && phase <= 3 && phase > lastIntroBeat) {
 					audioEngine?.triggerFlap({
 						index: phase,
@@ -35512,7 +35520,8 @@ async function recordMultiplesFlipbookReel(opts) {
 				});
 				nudgeVideoFrame();
 				lastVisualKey = visualKey;
-			} else touchCanvasKeepalive();
+				lastKeepaliveMs = elapsed;
+			} else touchCanvasKeepalive(elapsed);
 			if (soundtrackStartSec == null && idx > lastTriggeredIdx) {
 				const day = days[idx];
 				audioEngine?.triggerFlap({
@@ -35536,7 +35545,7 @@ async function recordMultiplesFlipbookReel(opts) {
 				startFallbackTimer = 0;
 			}
 			if (preRenderedSoundtrack && audioEngine) soundtrackStartSec = audioEngine.startSoundtrack(preRenderedSoundtrack);
-			touchCanvasKeepalive();
+			touchCanvasKeepalive(0, true);
 			nudgeVideoFrame();
 			rafId = requestAnimationFrame(step);
 		};

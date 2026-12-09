@@ -5,7 +5,6 @@
 
 import {
   EXPORT_AUDIO_BPS,
-  EXPORT_FPS,
   isRecordingSupported,
   pickTwitterMimeType,
 } from "./art-recorder";
@@ -46,6 +45,10 @@ export const FLIPBOOK_INTRO_MS = 2210;
 
 /** Calibrated WebAudio lookahead (s) matching captureStream video frame-commit latency after canvas paint. */
 const FLIPBOOK_AUDIO_SYNC_LOOKAHEAD_SEC = 0.018;
+/** 30fps keeps hard-cut Flipbook cards crisp (>=95ms each) while halving WKWebView H.264 encode load. */
+const FLIPBOOK_EXPORT_FPS = 30;
+/** Gentle static-hold keepalive interval (ms) to keep WebKit's captureStream clocked without GPU readback stalls. */
+const FLIPBOOK_KEEPALIVE_MS = 120;
 
 export type ExportCalendarCols = 1 | 2 | 3 | 4;
 export type ExportGridZoom = 0 | 1 | 2 | 3;
@@ -1606,7 +1609,7 @@ export async function recordMultiplesFlipbookReel(opts: {
     palette,
   });
 
-  const videoStream = canvas.captureStream(EXPORT_FPS);
+  const videoStream = canvas.captureStream(FLIPBOOK_EXPORT_FPS);
   const primaryVideoTrack = videoStream.getVideoTracks()[0] as
     | (MediaStreamTrack & { requestFrame?: () => void })
     | undefined;
@@ -1617,9 +1620,12 @@ export async function recordMultiplesFlipbookReel(opts: {
       // ignore runtimes where requestFrame is unavailable or restricted
     }
   };
-  const touchCanvasKeepalive = () => {
-    // 1x1 corner paper touch keeps WebKit's captureStream emitting steady frames
-    // during static holds without paying a 960x960 full redraw every rAF.
+  let lastKeepaliveMs = -FLIPBOOK_KEEPALIVE_MS;
+  const touchCanvasKeepalive = (elapsedMs: number, force = false) => {
+    if (!force && elapsedMs - lastKeepaliveMs < FLIPBOOK_KEEPALIVE_MS) return;
+    lastKeepaliveMs = elapsedMs;
+    // 1x1 corner paper touch keeps WebKit's captureStream clocked during static holds
+    // without saturating the H.264 encoder with 60fps full-frame GPU readbacks.
     ctx.fillStyle = palette.paper;
     ctx.fillRect(0, 0, 1, 1);
   };
@@ -1745,8 +1751,9 @@ export async function recordMultiplesFlipbookReel(opts: {
           });
           nudgeVideoFrame();
           lastVisualKey = visualKey;
+          lastKeepaliveMs = elapsed;
         } else {
-          touchCanvasKeepalive();
+          touchCanvasKeepalive(elapsed);
         }
 
         if (soundtrackStartSec == null && phase >= 0 && phase <= 3 && phase > lastIntroBeat) {
@@ -1787,8 +1794,9 @@ export async function recordMultiplesFlipbookReel(opts: {
         });
         nudgeVideoFrame();
         lastVisualKey = visualKey;
+        lastKeepaliveMs = elapsed;
       } else {
-        touchCanvasKeepalive();
+        touchCanvasKeepalive(elapsed);
       }
 
       if (soundtrackStartSec == null && idx > lastTriggeredIdx) {
@@ -1820,7 +1828,7 @@ export async function recordMultiplesFlipbookReel(opts: {
       if (preRenderedSoundtrack && audioEngine) {
         soundtrackStartSec = audioEngine.startSoundtrack(preRenderedSoundtrack);
       }
-      touchCanvasKeepalive();
+      touchCanvasKeepalive(0, true);
       nudgeVideoFrame();
       rafId = requestAnimationFrame(step);
     };
