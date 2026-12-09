@@ -4393,8 +4393,9 @@ var CSS = `
 .art-nostr code { font-family: var(--mono); color: var(--text); }
 .art-nostr-body { margin-top: 4px; line-height: 1.4; }
 
-/* The Buzz logo, white, bottom-left in every vignette and in Present; the Nostr card sits above it. */
+/* The Buzz logo, bottom-right in vignettes with showLogo: true; shifts cleanly left when the unified stage mute control occupies the corner. */
 .art-present > .art-logo { position: absolute; right: 16px; bottom: 14px; flex: none; z-index: 3; pointer-events: none; }
+.art-present.has-stage-audio > .art-logo { right: 64px; bottom: 16px; }
 /* The minimal one-line tag everywhere (the owner's call); the full card is kept in the markup but hidden. */
 .art-nostr { display: none; }
 .art-nostr-tag { display: block; position: absolute; left: 16px; bottom: 14px; padding: 4px 10px; border-radius: 12px; background: var(--bg); z-index: 2; font-family: var(--mono); font-size: 14.3px; color: var(--human); pointer-events: none; white-space: nowrap; }
@@ -4854,22 +4855,6 @@ var SHELL_CSS = `
   letter-spacing: 0.04em;
   border-radius: 5px;
 }
-.buzz-vizz .bv-subbar .bv-sound-btn {
-  width: auto;
-  height: 26px;
-  padding: 0 10px;
-  gap: 6px;
-  border-radius: 5px;
-  border: 0;
-  font-family: var(--bv-font-tech);
-  font-size: 11px;
-  font-weight: 500;
-  letter-spacing: 0.04em;
-}
-.buzz-vizz .bv-subbar .bv-sound-vol {
-  height: 26px;
-  border-radius: 6px;
-}
 .buzz-vizz .bv-tab:focus-visible,
 .buzz-vizz .bv-btn:focus-visible,
 .buzz-vizz .bv-trace-seg-btn:focus-visible,
@@ -5051,6 +5036,10 @@ var SHELL_CSS = `
 }
 .buzz-vizz.bv-compact .art-present > .art-logo {
   right: 10px;
+  bottom: 10px;
+}
+.buzz-vizz.bv-compact .art-present.has-stage-audio > .art-logo {
+  right: 52px;
   bottom: 10px;
 }
 .buzz-vizz.bv-compact .art-nostr-tag {
@@ -6893,50 +6882,62 @@ var SHELL_CSS = `
   }
 }
 
-.buzz-vizz .bv-typing-ctls {
+/* Unified Bottom-Right Stage Mute / Unmute Control across all audio visualizations */
+.buzz-vizz .bv-stage-mute {
+  position: absolute;
+  right: 24px;
+  bottom: 22px;
+  z-index: 5;
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  pointer-events: none;
+  contain: layout style;
+  transform: translateZ(0);
 }
-.buzz-vizz .bv-sound-btn {
+.buzz-vizz.bv-compact .bv-stage-mute,
+.buzz-vizz .bv-metal-stage.is-compact .bv-stage-mute {
+  right: 14px;
+  bottom: 14px;
+}
+.buzz-vizz .bv-stage-mute-btn {
+  pointer-events: auto;
+  appearance: none;
+  border: 0;
+  background: transparent;
+  padding: 7px;
+  margin: -7px;
+  border-radius: 6px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 30px;
-  height: 30px;
-  padding: 0;
-  border-radius: var(--radius-capsule, 999px);
-  border: 1px solid var(--border-standard, var(--border));
-  background: transparent;
-  color: var(--text-subtle, var(--muted));
+  color: rgba(204, 220, 246, 0.44);
   cursor: pointer;
-  transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+  transition: color 180ms ease;
 }
-.buzz-vizz .bv-sound-btn:hover {
-  background: var(--affordance-row-hover, var(--bg-hover));
-  border-color: var(--border-prominent, var(--border));
-  color: var(--text-standard, var(--text));
+.buzz-vizz .bv-stage-mute-btn.is-on {
+  color: rgba(232, 242, 255, 0.78);
 }
-.buzz-vizz .bv-sound-btn.on {
-  background: var(--affordance-subtle, var(--bg-active));
-  border-color: var(--border-prominent, var(--border));
-  color: var(--text-standard, var(--text));
+.buzz-vizz .bv-stage-mute-btn:hover,
+.buzz-vizz .bv-stage-mute-btn:focus-visible {
+  color: rgba(248, 251, 255, 0.98);
 }
-.buzz-vizz .bv-sound-vol {
-  display: inline-flex;
-  align-items: center;
-  height: 30px;
-  padding: 0 10px;
-  border-radius: var(--radius-capsule, 999px);
-  background: var(--surface-inset, var(--bg));
-  border: 1px solid var(--border-standard, var(--border));
+.buzz-vizz .bv-stage-mute-btn:focus-visible {
+  outline: 2px solid var(--border-focus, var(--accent));
+  outline-offset: 2px;
 }
-.buzz-vizz .bv-sound-vol input {
-  width: 78px;
-  margin: 0;
-  padding: 0;
-  accent-color: var(--text-standard, var(--text));
-  cursor: pointer;
+.buzz-vizz[data-bv-theme="light"] .bv-stage-mute-btn,
+.buzz-vizz .bv-stage-mute.is-light .bv-stage-mute-btn {
+  color: rgba(26, 36, 52, 0.44);
+}
+.buzz-vizz[data-bv-theme="light"] .bv-stage-mute-btn.is-on,
+.buzz-vizz .bv-stage-mute.is-light .bv-stage-mute-btn.is-on {
+  color: rgba(18, 28, 44, 0.82);
+}
+.buzz-vizz[data-bv-theme="light"] .bv-stage-mute-btn:hover,
+.buzz-vizz[data-bv-theme="light"] .bv-stage-mute-btn:focus-visible,
+.buzz-vizz .bv-stage-mute.is-light .bv-stage-mute-btn:hover,
+.buzz-vizz .bv-stage-mute.is-light .bv-stage-mute-btn:focus-visible {
+  color: #0c121d;
 }
 .buzz-vizz .bv-sr-only {
   position: absolute;
@@ -8632,40 +8633,6 @@ var GALLERY_CSS = `
   color: #f4f8ff;
 }
 
-/* Bottom-Right: Solo Mute / Unmute Control */
-.buzz-vizz .bv-res-br {
-  position: absolute;
-  right: 24px;
-  bottom: 22px;
-  z-index: 5;
-  display: inline-flex;
-  align-items: center;
-  pointer-events: none;
-  contain: layout style;
-  transform: translateZ(0);
-}
-.buzz-vizz .bv-res-mute-btn {
-  pointer-events: auto;
-  appearance: none;
-  border: 0;
-  background: transparent;
-  padding: 7px;
-  margin: -7px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: rgba(204, 220, 246, 0.44);
-  cursor: pointer;
-  transition: color 180ms ease;
-}
-.buzz-vizz .bv-res-mute-btn.is-on {
-  color: rgba(232, 242, 255, 0.78);
-}
-.buzz-vizz .bv-res-mute-btn:hover,
-.buzz-vizz .bv-res-mute-btn:focus-visible {
-  color: rgba(248, 251, 255, 0.98);
-  outline: none;
-}
 .buzz-vizz .bv-res-tempo {
   display: inline-flex;
   align-items: baseline;
@@ -8907,10 +8874,6 @@ var GALLERY_CSS = `
   min-width: 0;
   gap: 5px;
 }
-.buzz-vizz .bv-metal-stage.is-compact .bv-res-br {
-  right: 12px;
-  bottom: 12px;
-}
 .buzz-vizz .bv-metal-stage.is-compact .bv-res-wave {
   width: 72px;
   height: 18px;
@@ -9003,17 +8966,6 @@ var GALLERY_CSS = `
   color: rgba(34, 46, 66, 0.56);
   text-shadow: 0 1px 8px rgba(246, 245, 242, 0.92);
 }
-.buzz-vizz .bv-metal-stage.is-light .bv-res-mute-btn {
-  color: rgba(26, 36, 52, 0.44);
-}
-.buzz-vizz .bv-metal-stage.is-light .bv-res-mute-btn.is-on {
-  color: rgba(18, 28, 44, 0.82);
-  filter: none;
-}
-.buzz-vizz .bv-metal-stage.is-light .bv-res-mute-btn:hover,
-.buzz-vizz .bv-metal-stage.is-light .bv-res-mute-btn:focus-visible {
-  color: #0c121d;
-}
 .buzz-vizz .bv-metal-stage.is-light .bv-about-backdrop {
   background: rgba(236, 234, 228, 0.76);
 }
@@ -9103,7 +9055,7 @@ var GALLERY_CSS = `
 }
 .buzz-vizz .bv-metal-stage.is-interpreting .bv-res-tl,
 .buzz-vizz .bv-metal-stage.is-interpreting .bv-res-tr,
-.buzz-vizz .bv-metal-stage.is-interpreting .bv-res-br {
+.buzz-vizz .bv-metal-stage.is-interpreting .bv-stage-mute {
   z-index: 12;
 }
 .buzz-vizz .bv-metal-stage.is-interpreting .bv-res-wave {
@@ -11065,6 +11017,24 @@ var artPref = {
 		} catch {}
 	}
 };
+var AUDIO_MUTE_PREF = "audio-muted";
+var LEGACY_RESONATOR_MUTE_PREF = "resonator-muted";
+/**
+* Shared mute preference across all audio-enabled visualizations.
+* Sound defaults to ON (video-player behavior) unless the user explicitly muted.
+* Falls back to legacy "resonator-muted" when the unified key has not been set yet.
+*/
+function isAudioMutedPref() {
+	const unified = artPref.get(AUDIO_MUTE_PREF, "");
+	if (unified === "1") return true;
+	if (unified === "0") return false;
+	return artPref.get(LEGACY_RESONATOR_MUTE_PREF, "0") === "1";
+}
+function setAudioMutedPref(muted) {
+	const value = muted ? "1" : "0";
+	artPref.set(AUDIO_MUTE_PREF, value);
+	artPref.set(LEGACY_RESONATOR_MUTE_PREF, value);
+}
 /** Stable 32-bit FNV-1a hash, for pan, pitch, and deterministic jitter. */
 function hashStr(s) {
 	let h = 0x811c9dc5;
@@ -11128,21 +11098,27 @@ var RateGate = class {
 	}
 };
 /**
-* Shared AudioContext output for Buzz Vizz vignettes. Starts muted and only
-* creates the AudioContext inside a user click (autoplay policy).
+* Shared AudioContext output for Buzz Vizz vignettes (such as Typing).
+* Matches the unified video-player audio model: auto-starts when unmuted,
+* stays honestly muted until the next gesture if autoplay is blocked, persists
+* the shared mute preference across visualizations, fades smoothly without clicks,
+* and exposes a live MediaStream tap for video recording.
 */
 var ArtAudio = class {
 	muted = true;
 	volume = ((v) => Number.isFinite(v) && v >= .05 ? Math.min(1, v) : .6)(Number(artPref.get("volume", "0.6")));
 	played = 0;
-	wantsSound = artPref.get("sound", "0") === "1";
+	wantsSound = !isAudioMutedPref();
 	ctx = null;
 	bus = null;
 	noise = null;
 	master = null;
+	mediaDest = null;
 	subs = /* @__PURE__ */ new Set();
 	disposed = false;
+	surfaceHidden = false;
 	suspendTimer = null;
+	unlockCleanup = null;
 	constructor() {
 		if (typeof document !== "undefined") document.addEventListener("visibilitychange", this.onVisibility);
 	}
@@ -11155,17 +11131,47 @@ var ArtAudio = class {
 	emit() {
 		this.subs.forEach((s) => s());
 	}
+	get effectiveHidden() {
+		return typeof document !== "undefined" && document.hidden || this.surfaceHidden;
+	}
+	get savedMuted() {
+		return isAudioMutedPref();
+	}
+	get enabled() {
+		return !this.muted;
+	}
+	/** True when audio is both enabled and actively running (not blocked by autoplay policy). */
+	get audible() {
+		return !this.disposed && !this.muted && !!this.ctx && this.ctx.state === "running";
+	}
 	/** True when sounds can be scheduled right now. */
 	get ready() {
-		return !!this.ctx && !this.muted && this.ctx.state === "running" && !document.hidden && !this.disposed;
+		return this.audible && !this.effectiveHidden;
 	}
 	get supported() {
 		return typeof window !== "undefined" && typeof window.AudioContext === "function";
+	}
+	/**
+	* Returns a live MediaStream tap of the master audio bus when sound is active,
+	* allowing the video exporter to mux live audio into recorded MP4/WebM clips.
+	*/
+	getMediaStream() {
+		if (!this.audible || !this.ctx || !this.master) return null;
+		if (typeof this.ctx.createMediaStreamDestination !== "function") return null;
+		if (!this.mediaDest) try {
+			this.mediaDest = this.ctx.createMediaStreamDestination();
+			this.master.connect(this.mediaDest);
+		} catch {
+			this.mediaDest = null;
+			return null;
+		}
+		return this.mediaDest.stream;
 	}
 	build() {
 		if (!this.supported) return;
 		const ctx = new AudioContext({ latencyHint: "interactive" });
 		this.ctx = ctx;
+		this.mediaDest = null;
 		ctx.onstatechange = () => this.emit();
 		const bus = ctx.createGain();
 		const comp = ctx.createDynamicsCompressor();
@@ -11176,6 +11182,7 @@ var ArtAudio = class {
 		comp.release.value = .15;
 		const master = ctx.createGain();
 		master.gain.value = 0;
+		master.gain.setValueAtTime(0, 0);
 		const verb = ctx.createConvolver();
 		const len = Math.floor(ctx.sampleRate * 1.2);
 		const ir = ctx.createBuffer(2, len, ctx.sampleRate);
@@ -11206,37 +11213,109 @@ var ArtAudio = class {
 		if (this.muted || !this.ctx) return "off";
 		return this.ctx.state;
 	}
-	enable() {
+	clearUnlockHook() {
+		if (this.unlockCleanup) {
+			this.unlockCleanup();
+			this.unlockCleanup = null;
+		}
+	}
+	armAutoplayUnlock() {
+		if (this.unlockCleanup || typeof window === "undefined") return;
+		const onGesture = () => {
+			this.clearUnlockHook();
+			if (this.disposed || this.muted) return;
+			const ctx = this.ctx;
+			if (ctx && ctx.state === "suspended") ctx.resume().then(() => {
+				if (this.disposed || this.muted || this.ctx !== ctx) return;
+				if (this.master && ctx.state === "running") this.master.gain.setTargetAtTime(this.level(), ctx.currentTime, .06);
+				this.emit();
+			}).catch(() => {});
+		};
+		window.addEventListener("pointerdown", onGesture, {
+			capture: true,
+			passive: true
+		});
+		window.addEventListener("keydown", onGesture, { capture: true });
+		this.unlockCleanup = () => {
+			window.removeEventListener("pointerdown", onGesture, { capture: true });
+			window.removeEventListener("keydown", onGesture, { capture: true });
+		};
+	}
+	/**
+	* Attempt to start audio on mount unless the user previously muted sound.
+	* If the browser/WebView blocks autoplay until a gesture, stays honestly
+	* muted in UI and unlocks cleanly on the next gesture.
+	*/
+	autoStart() {
+		if (this.disposed || !this.supported || this.savedMuted) return;
+		this.enable({
+			persist: false,
+			fadeTau: .14
+		});
+	}
+	enable(opts) {
 		if (this.disposed || !this.supported) return;
 		if (!this.ctx || this.ctx.state === "closed") this.build();
 		const ctx = this.ctx;
 		if (!ctx || !this.master) return;
-		if (this.suspendTimer) clearTimeout(this.suspendTimer);
-		const resumed = ctx.resume();
+		if (this.suspendTimer) {
+			clearTimeout(this.suspendTimer);
+			this.suspendTimer = null;
+		}
 		this.muted = false;
 		this.wantsSound = true;
-		artPref.set("sound", "1");
-		this.master.gain.cancelScheduledValues(ctx.currentTime);
-		this.master.gain.setValueAtTime(this.level(), ctx.currentTime);
+		if (opts?.persist !== false) setAudioMutedPref(false);
+		const tau = opts?.fadeTau ?? .05;
+		if (this.effectiveHidden) {
+			if (ctx.state === "running") ctx.suspend();
+			this.emit();
+			return;
+		}
+		const resumed = ctx.resume();
+		if (ctx.state === "running") {
+			this.clearUnlockHook();
+			this.master.gain.setTargetAtTime(this.level(), ctx.currentTime, tau);
+		}
 		this.emit();
-		resumed.then(() => this.emit());
+		resumed.then(() => {
+			if (this.disposed || this.muted || this.ctx !== ctx) return;
+			if (ctx.state === "suspended") {
+				this.armAutoplayUnlock();
+				this.emit();
+				return;
+			}
+			this.clearUnlockHook();
+			if (this.master) this.master.gain.setTargetAtTime(this.level(), ctx.currentTime, tau);
+			this.emit();
+		}).catch(() => {
+			if (!this.disposed && !this.muted && this.ctx === ctx) {
+				this.armAutoplayUnlock();
+				this.emit();
+			}
+		});
 	}
 	disable() {
 		this.muted = true;
 		this.wantsSound = false;
-		artPref.set("sound", "0");
+		this.clearUnlockHook();
+		if (this.suspendTimer) {
+			clearTimeout(this.suspendTimer);
+			this.suspendTimer = null;
+		}
+		setAudioMutedPref(true);
 		const ctx = this.ctx;
 		if (ctx && this.master) {
-			this.master.gain.setTargetAtTime(0, ctx.currentTime, .03);
+			this.master.gain.setTargetAtTime(0, ctx.currentTime, .022);
 			this.suspendTimer = setTimeout(() => {
-				if (this.muted && ctx.state === "running") ctx.suspend();
+				this.suspendTimer = null;
+				if (this.muted && !this.disposed && ctx.state === "running") ctx.suspend();
 			}, 250);
 		}
 		this.emit();
 	}
 	toggle() {
-		if (this.muted) this.enable();
-		else this.disable();
+		if (this.audible) this.disable();
+		else this.enable();
 	}
 	setVolume(v) {
 		this.volume = Math.min(1, Math.max(0, v));
@@ -11244,20 +11323,48 @@ var ArtAudio = class {
 		if (this.ctx && this.master && !this.muted) this.master.gain.setTargetAtTime(this.level(), this.ctx.currentTime, .02);
 		this.emit();
 	}
-	onVisibility = () => {
+	setSurfaceHidden(hidden) {
+		if (this.surfaceHidden === hidden) return;
+		this.surfaceHidden = hidden;
+		this.syncVisibility();
+	}
+	syncVisibility() {
 		const ctx = this.ctx;
 		if (!ctx || this.disposed) return;
-		if (document.hidden) ctx.suspend();
-		else if (!this.muted) ctx.resume();
+		if (this.effectiveHidden) {
+			if (this.master && ctx.state === "running") this.master.gain.setTargetAtTime(0, ctx.currentTime, .02);
+			if (ctx.state === "running") ctx.suspend();
+		} else if (!this.muted) ctx.resume().then(() => {
+			if (this.disposed || this.muted || this.ctx !== ctx || this.effectiveHidden) return;
+			if (this.master && ctx.state === "running") this.master.gain.setTargetAtTime(this.level(), ctx.currentTime, .06);
+			this.emit();
+		}).catch(() => {});
+	}
+	onVisibility = () => {
+		this.syncVisibility();
 	};
 	dispose() {
 		this.disposed = true;
+		const hadOutput = !this.muted && !!this.ctx && this.ctx.state === "running";
+		this.muted = true;
+		this.clearUnlockHook();
 		if (typeof document !== "undefined") document.removeEventListener("visibilitychange", this.onVisibility);
-		if (this.suspendTimer) clearTimeout(this.suspendTimer);
+		if (this.suspendTimer) {
+			clearTimeout(this.suspendTimer);
+			this.suspendTimer = null;
+		}
 		const ctx = this.ctx;
-		this.ctx = this.bus = this.master = this.noise = null;
-		if (ctx && ctx.state !== "closed") ctx.close();
+		const master = this.master;
+		this.ctx = this.bus = this.master = this.noise = this.mediaDest = null;
 		this.subs.clear();
+		if (!ctx || ctx.state === "closed") return;
+		if (hadOutput && master) {
+			const now = ctx.currentTime;
+			master.gain.setTargetAtTime(0, now, .022);
+			setTimeout(() => {
+				if (ctx.state !== "closed") ctx.close();
+			}, 220);
+		} else ctx.close();
 	}
 };
 var SCALE = [
@@ -14695,6 +14802,56 @@ function StreamVignette({ observer, compact = false, publicMode = false, onContr
 		onClick: () => dismissSelection(true)
 	}, autoPausedBySelectRef.current ? "Resume" : "Close"), /* @__PURE__ */ React.createElement("span", { className: "bv-str-hint" }, "Paused · scroll paper · click another mark or Esc")) : /* @__PURE__ */ React.createElement("div", { className: "bv-str-hint" }, "Click to pause & read details")));
 }
+// src/art-audio-control.tsx
+function StageMuteControl({ audio, scopeRef, tone, hotkeyEnabled = true }) {
+	const [soundOn, setSoundOn] = React.useState(() => Boolean(audio?.audible));
+	React.useEffect(() => {
+		if (!audio) {
+			setSoundOn(false);
+			return;
+		}
+		const sync = () => setSoundOn(audio.audible);
+		const unsub = audio.subscribe(sync);
+		sync();
+		return unsub;
+	}, [audio]);
+	React.useEffect(() => {
+		if (!audio?.supported || !hotkeyEnabled) return;
+		const onKey = (ev) => {
+			if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
+			if (ev.key !== "m" && ev.key !== "M") return;
+			if (!isEventInPluginScope(ev, scopeRef.current)) return;
+			if (isEditableTarget(ev.target)) return;
+			ev.preventDefault();
+			audio.toggle();
+		};
+		window.addEventListener("keydown", onKey);
+		return () => window.removeEventListener("keydown", onKey);
+	}, [
+		audio,
+		scopeRef,
+		hotkeyEnabled
+	]);
+	if (!audio?.supported) return null;
+	return /* @__PURE__ */ React.createElement("div", { className: `bv-stage-mute${tone ? ` is-${tone}` : ""}` }, /* @__PURE__ */ React.createElement("button", {
+		type: "button",
+		className: `bv-stage-mute-btn${soundOn ? " is-on" : ""}`,
+		onClick: () => audio.toggle(),
+		"aria-pressed": !soundOn,
+		"aria-label": soundOn ? "Mute sound" : "Unmute sound",
+		title: soundOn ? "Mute sound (M)" : "Unmute sound (M)"
+	}, /* @__PURE__ */ React.createElement("svg", {
+		width: "18",
+		height: "18",
+		viewBox: "0 0 20 20",
+		fill: "none",
+		stroke: "currentColor",
+		strokeWidth: "1.35",
+		strokeLinecap: "round",
+		strokeLinejoin: "round",
+		"aria-hidden": "true"
+	}, /* @__PURE__ */ React.createElement("path", { d: "M3.5 7.75H6.8L10.75 4.25V15.75L6.8 12.25H3.5V7.75Z" }), soundOn ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("path", { d: "M13.5 7.3C14.55 8.15 15.15 9.05 15.15 10C15.15 10.95 14.55 11.85 13.5 12.7" }), /* @__PURE__ */ React.createElement("path", { d: "M15.7 5.2C17.25 6.45 18.1 8.1 18.1 10C18.1 11.9 17.25 13.55 15.7 14.8" })) : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("path", { d: "M13.75 7.75L18 12.25" }), /* @__PURE__ */ React.createElement("path", { d: "M18 7.75L13.75 12.25" })))));
+}
 // src/art-nostr.tsx
 function NostrCard({ title, kinds, tag, live, children }) {
 	const lines = Array.isArray(tag) ? tag : [tag ?? title];
@@ -15245,21 +15402,17 @@ function TypingVignette({ onControls }) {
 	const wrap = React.useRef(null);
 	const canvas = React.useRef(null);
 	const audioRef = React.useRef(null);
+	const statsRef = React.useRef(EMPTY);
+	const [audioEngine, setAudioEngine] = React.useState(null);
 	const [stats, setStats] = React.useState(EMPTY);
 	const [ms, setMs] = React.useState(0);
-	const [soundOn, setSoundOn] = React.useState(false);
-	const [volume, setVolume] = React.useState(.6);
 	React.useEffect(() => {
 		const el = wrap.current;
 		const cv = canvas.current;
 		const audio = new ArtAudio();
 		audioRef.current = audio;
-		setSoundOn(!audio.muted);
-		setVolume(audio.volume);
-		const unsubAudio = audio.subscribe(() => {
-			setSoundOn(!audio.muted);
-			setVolume(audio.volume);
-		});
+		setAudioEngine(audio);
+		audio.autoStart();
 		const scene = new TypingScene(cv);
 		const synth = new TypingSynth(audio);
 		scene.onSend = (channel, agent) => synth.send({
@@ -15297,8 +15450,9 @@ function TypingVignette({ onControls }) {
 			return a;
 		};
 		const liveSeenAt = /* @__PURE__ */ new Map();
+		let visible = !document.hidden;
 		const unsubLive = subscribeLive((batch) => {
-			if (document.hidden) return;
+			if (!visible) return;
 			const typing = batch.filter((e) => e.kind === TYPING_KIND).slice(0, MAX_PER_BATCH);
 			if (!typing.length) return;
 			const cutoff = Date.now() / 1e3 - 4;
@@ -15322,7 +15476,6 @@ function TypingVignette({ onControls }) {
 			});
 		});
 		const offTheme = subscribeHostTheme(() => scene.refreshTheme(), cv);
-		let visible = !document.hidden;
 		const feedSnapshot = () => {
 			if (!visible) return;
 			const entries = getTypingSnapshot();
@@ -15366,13 +15519,16 @@ function TypingVignette({ onControls }) {
 		};
 		const offVis = observeElementVisibility(wrap.current ?? el, (nextVisible) => {
 			visible = nextVisible;
+			audio.setSurfaceHidden(!nextVisible);
 			if (visible) start();
 			else stop();
 		});
 		start();
 		const poll = window.setInterval(() => {
 			if (visible) {
-				setStats(scene.stats(performance.now()));
+				const nextStats = scene.stats(performance.now());
+				statsRef.current = nextStats;
+				setStats(nextStats);
 				setMs(scene.frameMs);
 			}
 		}, 500);
@@ -15384,66 +15540,28 @@ function TypingVignette({ onControls }) {
 			window.clearInterval(typingPulse);
 			unsubLive();
 			unsubTyping();
-			unsubAudio();
 			if (fitRaf && typeof cancelAnimationFrame === "function") cancelAnimationFrame(fitRaf);
 			ro?.disconnect();
 			motion?.removeEventListener?.("change", onMotion);
 			audio.dispose();
 			if (audioRef.current === audio) audioRef.current = null;
+			setAudioEngine((cur) => cur === audio ? null : cur);
 		};
 	}, []);
 	React.useEffect(() => {
-		if (!onControls) return;
-		onControls(/* @__PURE__ */ React.createElement("div", { className: "bv-typing-ctls" }, /* @__PURE__ */ React.createElement("button", {
-			type: "button",
-			className: `bv-sound-btn${soundOn ? " on" : ""}`,
-			"aria-pressed": soundOn,
-			"aria-label": soundOn ? "Mute typing sound" : "Unmute typing sound",
-			onClick: () => audioRef.current?.toggle(),
-			title: soundOn ? "Mute typing sound" : "Unmute typing sound"
-		}, soundOn ? /* @__PURE__ */ React.createElement("svg", {
-			width: "14",
-			height: "14",
-			viewBox: "0 0 24 24",
-			fill: "none",
-			stroke: "currentColor",
-			strokeWidth: "1.8",
-			strokeLinecap: "round",
-			strokeLinejoin: "round",
-			"aria-hidden": true
-		}, /* @__PURE__ */ React.createElement("polygon", { points: "11 5 6 9 2 9 2 15 6 15 11 19 11 5" }), /* @__PURE__ */ React.createElement("path", { d: "M15.54 8.46a5 5 0 0 1 0 7.07" }), /* @__PURE__ */ React.createElement("path", { d: "M19.07 4.93a10 10 0 0 1 0 14.14" })) : /* @__PURE__ */ React.createElement("svg", {
-			width: "14",
-			height: "14",
-			viewBox: "0 0 24 24",
-			fill: "none",
-			stroke: "currentColor",
-			strokeWidth: "1.8",
-			strokeLinecap: "round",
-			strokeLinejoin: "round",
-			"aria-hidden": true
-		}, /* @__PURE__ */ React.createElement("path", { d: "M11 5 6 9H2v6h4l5 4V5Z" }), /* @__PURE__ */ React.createElement("line", {
-			x1: "22",
-			y1: "2",
-			x2: "2",
-			y2: "22"
-		})), /* @__PURE__ */ React.createElement("span", { "aria-hidden": true }, soundOn ? "Sound on" : "Sound off")), soundOn && /* @__PURE__ */ React.createElement("label", {
-			className: "bv-sound-vol",
-			title: "Keyboard synth volume"
-		}, /* @__PURE__ */ React.createElement("span", { className: "bv-sr-only" }, "Volume"), /* @__PURE__ */ React.createElement("input", {
-			type: "range",
-			min: .05,
-			max: 1,
-			step: .05,
-			value: volume,
-			"aria-label": "Sound volume",
-			onChange: (e) => audioRef.current?.setVolume(Number(e.target.value))
-		}))));
-		return () => onControls(null);
-	}, [
-		onControls,
-		soundOn,
-		volume
-	]);
+		return registerActiveCaptureBridge("typing", {
+			getAudioStream: () => audioRef.current?.getMediaStream() ?? null,
+			getLiveTelemetry: () => {
+				const rate = statsRef.current.perSec;
+				if (rate <= 0) return null;
+				return `${rate.toFixed(1)} typing/s`;
+			}
+		});
+	}, []);
+	React.useEffect(() => {
+		onControls?.(null);
+		return () => onControls?.(null);
+	}, [onControls]);
 	const total = stats.humans + stats.agents;
 	return /* @__PURE__ */ React.createElement("div", {
 		className: "art-stage art-typing",
@@ -15462,7 +15580,10 @@ function TypingVignette({ onControls }) {
 	}, /* @__PURE__ */ React.createElement("strong", null, stats.humans), " human"), /* @__PURE__ */ React.createElement("span", {
 		className: "art-dot art-dot-agent",
 		title: "Agents typing in the last few seconds"
-	}, /* @__PURE__ */ React.createElement("strong", null, stats.agents), " agent"), location.hash.includes("perf") && /* @__PURE__ */ React.createElement("span", { title: "Build, dither and draw, per frame" }, ms.toFixed(2), " ms/frame"), total === 0 && /* @__PURE__ */ React.createElement("span", { className: "muted" }, "listening…")), /* @__PURE__ */ React.createElement(NostrCard, {
+	}, /* @__PURE__ */ React.createElement("strong", null, stats.agents), " agent"), location.hash.includes("perf") && /* @__PURE__ */ React.createElement("span", { title: "Build, dither and draw, per frame" }, ms.toFixed(2), " ms/frame"), total === 0 && /* @__PURE__ */ React.createElement("span", { className: "muted" }, "listening…")), /* @__PURE__ */ React.createElement(StageMuteControl, {
+		audio: audioEngine,
+		scopeRef: wrap
+	}), /* @__PURE__ */ React.createElement(NostrCard, {
 		title: "kind 20002 · typing",
 		tag: "kind 20002 · typing · ephemeral",
 		kinds: [{
@@ -28223,7 +28344,6 @@ var RelationalTracker = class {
 	}
 };
 // src/art-resonator-audio.ts
-var RESONATOR_MUTE_PREF = "resonator-muted";
 /** Map normalized Resonator field coordinates [0, 1]^2 into stereo pan + acoustic depth cues. */
 function mapFieldToSpace(x, y) {
 	const cx = Number.isFinite(x) ? Math.max(0, Math.min(1, x)) : .5;
@@ -28393,6 +28513,7 @@ var ResonatorAudioEngine = class {
 	bridgeGate = new RateGate(1.5, 1, 0, 3);
 	_enabled = false;
 	_paused = false;
+	_surfaceHidden = false;
 	_disposed = false;
 	hasFadedIn = false;
 	hasOutput = false;
@@ -28412,9 +28533,12 @@ var ResonatorAudioEngine = class {
 	get enabled() {
 		return this._enabled;
 	}
-	/** True when the user explicitly muted Resonator in a prior visit. */
+	get effectiveHidden() {
+		return typeof document !== "undefined" && document.hidden || this._surfaceHidden;
+	}
+	/** True when the user explicitly muted sound in a prior visit (shared across audio views). */
 	get savedMuted() {
-		return artPref.get(RESONATOR_MUTE_PREF, "0") === "1";
+		return isAudioMutedPref();
 	}
 	/** True when audio is both enabled and actively running (not paused by autoplay policy). */
 	get audible() {
@@ -28437,7 +28561,7 @@ var ResonatorAudioEngine = class {
 		return this.mediaDest.stream;
 	}
 	get ready() {
-		return !this._disposed && this._enabled && !!this.ctx && this.ctx.state === "running" && (typeof document === "undefined" || !document.hidden);
+		return !this._disposed && this._enabled && !!this.ctx && this.ctx.state === "running" && !this.effectiveHidden;
 	}
 	subscribe(cb) {
 		this.subs.add(cb);
@@ -28757,7 +28881,7 @@ var ResonatorAudioEngine = class {
 		if (!ctx || !this.masterGain) return;
 		this.clearTimers();
 		this._enabled = true;
-		if (opts?.persist !== false) artPref.set(RESONATOR_MUTE_PREF, "0");
+		if (opts?.persist !== false) setAudioMutedPref(false);
 		const tau = opts?.fadeTau ?? .16;
 		const settleMs = opts?.settleMs ?? (createdFresh ? 90 : 35);
 		if (!createdFresh && (this.hasFadedIn || this.hasOutput) && ctx.state === "running") {
@@ -28792,7 +28916,7 @@ var ResonatorAudioEngine = class {
 		this._enabled = false;
 		this.clearUnlockHook();
 		this.clearTimers();
-		artPref.set(RESONATOR_MUTE_PREF, "1");
+		setAudioMutedPref(true);
 		const ctx = this.ctx;
 		if (ctx && this.masterGain) {
 			if (this.hasOutput && ctx.state === "running") {
@@ -29308,17 +29432,22 @@ var ResonatorAudioEngine = class {
 			];
 		}
 	}
-	onVisibility = () => {
+	setSurfaceHidden(hidden) {
+		if (this._surfaceHidden === hidden) return;
+		this._surfaceHidden = hidden;
+		this.syncVisibility();
+	}
+	syncVisibility() {
 		const ctx = this.ctx;
 		if (!ctx || this._disposed) return;
-		if (document.hidden) {
+		if (this.effectiveHidden) {
 			this.clearTimers();
 			if (this.hasOutput && this.masterGain && ctx.state === "running") {
 				const now = ctx.currentTime;
 				this.masterGain.gain.setTargetAtTime(0, now, .022);
 				this.suspendTimer = setTimeout(() => {
 					this.suspendTimer = null;
-					if (!this._disposed && document.hidden && ctx.state === "running") {
+					if (!this._disposed && this.effectiveHidden && ctx.state === "running") {
 						this.hasFadedIn = false;
 						this.hasOutput = false;
 						this.pinSilent(ctx);
@@ -29334,10 +29463,13 @@ var ResonatorAudioEngine = class {
 			this.clearTimers();
 			this.pinSilent(ctx);
 			ctx.resume().then(() => {
-				if (this._disposed || !this._enabled || this.ctx !== ctx || document.hidden) return;
+				if (this._disposed || !this._enabled || this.ctx !== ctx || this.effectiveHidden) return;
 				this.scheduleFadeIn(ctx, .22, 60);
 			}).catch(() => {});
 		}
+	}
+	onVisibility = () => {
+		this.syncVisibility();
 	};
 	dispose() {
 		this._disposed = true;
@@ -31397,7 +31529,7 @@ function fit16x9Frame(stageW, stageH) {
 }
 function ResonatorVignette({ observer, compact, publicMode = false, onControls }) {
 	const [showAbout, setShowAbout] = React.useState(false);
-	const [soundOn, setSoundOn] = React.useState(false);
+	const [audioEngine, setAudioEngine] = React.useState(null);
 	const [isLight, setIsLight] = React.useState(() => isHostLightTheme());
 	const [gpuError, setGpuError] = React.useState(null);
 	const [retryEpoch, setRetryEpoch] = React.useState(0);
@@ -31424,7 +31556,6 @@ function ResonatorVignette({ observer, compact, publicMode = false, onControls }
 	const visibleRef = React.useRef(true);
 	const frameCbRef = React.useRef(null);
 	const audioRef = React.useRef(null);
-	if (!audioRef.current) audioRef.current = new ResonatorAudioEngine();
 	const trackerRef = React.useRef(null);
 	if (!trackerRef.current) trackerRef.current = new RelationalTracker();
 	const recordedHeroRef = React.useRef([]);
@@ -31556,6 +31687,7 @@ function ResonatorVignette({ observer, compact, publicMode = false, onControls }
 			stopVisibility = observeElementVisibility(stage, (nextVisible) => {
 				visible = nextVisible;
 				visibleRef.current = nextVisible;
+				audioRef.current?.setSurfaceHidden(!nextVisible);
 				if (!visible) {
 					if (rafId) {
 						cancelAnimationFrame(rafId);
@@ -31593,16 +31725,14 @@ function ResonatorVignette({ observer, compact, publicMode = false, onControls }
 		return subscribeHostTheme(sync, stageRef.current);
 	}, []);
 	React.useEffect(() => {
-		const audio = audioRef.current;
-		if (!audio) return;
-		const sync = () => setSoundOn(audio.audible);
-		const unsub = audio.subscribe(sync);
+		const audio = new ResonatorAudioEngine();
+		audioRef.current = audio;
+		setAudioEngine(audio);
 		audio.autoStart();
-		sync();
 		return () => {
-			unsub();
 			audio.dispose();
-			audioRef.current = null;
+			if (audioRef.current === audio) audioRef.current = null;
+			setAudioEngine((cur) => cur === audio ? null : cur);
 		};
 	}, []);
 	React.useEffect(() => {
@@ -31946,9 +32076,6 @@ function ResonatorVignette({ observer, compact, publicMode = false, onControls }
 			if (ev.key === "?" || ev.key === "i" || ev.key === "I") {
 				ev.preventDefault();
 				setShowAbout((prev) => !prev);
-			} else if (ev.key === "m" || ev.key === "M") {
-				ev.preventDefault();
-				audioRef.current?.toggle();
 			}
 		};
 		window.addEventListener("keydown", onKey);
@@ -32060,24 +32187,12 @@ function ResonatorVignette({ observer, compact, publicMode = false, onControls }
 	}), /* @__PURE__ */ React.createElement("span", {
 		ref: rateUnitRef,
 		className: "bv-res-rate-unit"
-	}, "quiet"))), audioRef.current?.supported && /* @__PURE__ */ React.createElement("div", { className: "bv-res-br" }, /* @__PURE__ */ React.createElement("button", {
-		type: "button",
-		className: `bv-res-mute-btn${soundOn ? " is-on" : ""}`,
-		onClick: () => audioRef.current?.toggle(),
-		"aria-pressed": !soundOn,
-		"aria-label": soundOn ? "Mute sound" : "Unmute sound",
-		title: soundOn ? "Mute sound (M)" : "Unmute sound (M)"
-	}, /* @__PURE__ */ React.createElement("svg", {
-		width: "18",
-		height: "18",
-		viewBox: "0 0 20 20",
-		fill: "none",
-		stroke: "currentColor",
-		strokeWidth: "1.35",
-		strokeLinecap: "round",
-		strokeLinejoin: "round",
-		"aria-hidden": "true"
-	}, /* @__PURE__ */ React.createElement("path", { d: "M3.5 7.75H6.8L10.75 4.25V15.75L6.8 12.25H3.5V7.75Z" }), soundOn ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("path", { d: "M13.5 7.3C14.55 8.15 15.15 9.05 15.15 10C15.15 10.95 14.55 11.85 13.5 12.7" }), /* @__PURE__ */ React.createElement("path", { d: "M15.7 5.2C17.25 6.45 18.1 8.1 18.1 10C18.1 11.9 17.25 13.55 15.7 14.8" })) : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("path", { d: "M13.75 7.75L18 12.25" }), /* @__PURE__ */ React.createElement("path", { d: "M18 7.75L13.75 12.25" })))))), interpreter && !gpuError && /* @__PURE__ */ React.createElement("div", {
+	}, "quiet"))), /* @__PURE__ */ React.createElement(StageMuteControl, {
+		audio: audioEngine,
+		scopeRef: stageRef,
+		tone: isLight ? "light" : "dark",
+		hotkeyEnabled: !gpuError
+	})), interpreter && !gpuError && /* @__PURE__ */ React.createElement("div", {
 		className: "bv-res-interp",
 		role: "region",
 		"aria-label": "Resonator Field Interpreter",
@@ -33838,7 +33953,8 @@ var VIZ_REGISTRY = [
 		},
 		Thumbnail: TypingThumbnail,
 		Component: ({ onControls }) => /* @__PURE__ */ React.createElement(TypingVignette, { onControls }),
-		showLogo: true
+		showLogo: true,
+		hasAudio: true
 	}),
 	defineViz({
 		id: "coronagraph",
@@ -33929,7 +34045,8 @@ var VIZ_REGISTRY = [
 		},
 		Thumbnail: ResonatorThumbnail,
 		Component: (props) => /* @__PURE__ */ React.createElement(ResonatorVignette, props),
-		showLogo: false
+		showLogo: false,
+		hasAudio: true
 	})
 ];
 function isVizSupported(viz, webgpuState) {
@@ -34669,7 +34786,7 @@ function BuzzVizzPage({ title = "Buzz Vizz", compact = false, initialVizId = nul
 		onOpenFullPage: handleOpenFullPage,
 		onCloseFullPage: handleCloseFullPage
 	}) : /* @__PURE__ */ React.createElement("div", {
-		className: "art-present",
+		className: `art-present${activeViz.hasAudio ? " has-stage-audio" : ""}`,
 		ref: stageRef,
 		key: `${activeViz.id}:${cacheEpoch}`
 	}, /* @__PURE__ */ React.createElement(activeViz.Component, {

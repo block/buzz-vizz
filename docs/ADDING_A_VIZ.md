@@ -84,6 +84,8 @@ defineViz({
   Thumbnail: MyVizThumbnail,
   Component: (props) => <MyViz {...props} />,
   showLogo: true,
+  // Set hasAudio: true and render <StageMuteControl audio={engine} scopeRef={stageRef} />
+  // if your visualization synthesizes Web Audio (shares mute preference & M shortcut).
 }),
 ```
 

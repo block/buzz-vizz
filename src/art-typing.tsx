@@ -1,10 +1,13 @@
 // The Typing vignette: kind 20002 (ephemeral, never stored) as a Bayer-dithered
-// field of discs (humans on the left, agents on the right) with optional
-// synthesized mechanical/felted keyboard sound.
+// field of discs (humans on the left, agents on the right) with synthesized
+// mechanical/felted keyboard sound controlled via the unified bottom-right
+// StageMuteControl (and M shortcut).
 import type { ReactNode } from "react";
 import { React } from "./react";
 import { ArtAudio, planOffsets, TypingSynth } from "./art-audio";
+import { StageMuteControl } from "./art-audio-control";
 import { NostrCard } from "./art-nostr";
+import { registerActiveCaptureBridge } from "./art-recorder";
 import { TypingScene, type TypingStats } from "./art-typing-scene";
 import { subscribeHostTheme } from "./host-theme";
 import { observeElementVisibility } from "./visibility";
@@ -27,22 +30,18 @@ export function TypingVignette({ onControls }: { onControls?: (controls: ReactNo
   const wrap = React.useRef<HTMLDivElement>(null);
   const canvas = React.useRef<HTMLCanvasElement>(null);
   const audioRef = React.useRef<ArtAudio | null>(null);
+  const statsRef = React.useRef<TypingStats>(EMPTY);
+  const [audioEngine, setAudioEngine] = React.useState<ArtAudio | null>(null);
   const [stats, setStats] = React.useState<TypingStats>(EMPTY);
   const [ms, setMs] = React.useState(0);
-  const [soundOn, setSoundOn] = React.useState(false);
-  const [volume, setVolume] = React.useState(0.6);
 
   React.useEffect(() => {
     const el = wrap.current!;
     const cv = canvas.current!;
     const audio = new ArtAudio();
     audioRef.current = audio;
-    setSoundOn(!audio.muted);
-    setVolume(audio.volume);
-    const unsubAudio = audio.subscribe(() => {
-      setSoundOn(!audio.muted);
-      setVolume(audio.volume);
-    });
+    setAudioEngine(audio);
+    audio.autoStart();
 
     const scene = new TypingScene(cv);
     const synth = new TypingSynth(audio);
@@ -87,8 +86,9 @@ export function TypingVignette({ onControls }: { onControls?: (controls: ReactNo
     // never double-fires when the full relay firehose is already delivering events.
     const liveSeenAt = new Map<string, number>();
 
+    let visible = !document.hidden;
     const unsubLive = subscribeLive((batch) => {
-      if (document.hidden) return;
+      if (!visible) return;
       const typing = batch.filter((e) => e.kind === TYPING_KIND).slice(0, MAX_PER_BATCH);
       if (!typing.length) return;
       const cutoff = Date.now() / 1000 - 4;
@@ -107,7 +107,6 @@ export function TypingVignette({ onControls }: { onControls?: (controls: ReactNo
 
     // Fallback for unpaired mode: mirror Buzz's built-in typing snapshot for joined channels.
     const offTheme = subscribeHostTheme(() => scene.refreshTheme(), cv);
-    let visible = !document.hidden;
     const feedSnapshot = () => {
       if (!visible) return;
       const entries = getTypingSnapshot();
@@ -145,6 +144,7 @@ export function TypingVignette({ onControls }: { onControls?: (controls: ReactNo
     };
     const offVis = observeElementVisibility(wrap.current ?? el, (nextVisible) => {
       visible = nextVisible;
+      audio.setSurfaceHidden(!nextVisible);
       if (visible) start();
       else stop();
     });
@@ -152,7 +152,9 @@ export function TypingVignette({ onControls }: { onControls?: (controls: ReactNo
 
     const poll = window.setInterval(() => {
       if (visible) {
-        setStats(scene.stats(performance.now()));
+        const nextStats = scene.stats(performance.now());
+        statsRef.current = nextStats;
+        setStats(nextStats);
         setMs(scene.frameMs);
       }
     }, 500);
@@ -165,59 +167,32 @@ export function TypingVignette({ onControls }: { onControls?: (controls: ReactNo
       window.clearInterval(typingPulse);
       unsubLive();
       unsubTyping();
-      unsubAudio();
       if (fitRaf && typeof cancelAnimationFrame === "function") cancelAnimationFrame(fitRaf);
       ro?.disconnect();
       motion?.removeEventListener?.("change", onMotion);
       audio.dispose();
       if (audioRef.current === audio) audioRef.current = null;
+      setAudioEngine((cur) => (cur === audio ? null : cur));
     };
   }, []);
 
+  // Register Typing's live audio stream for 16:9 video export when unmuted.
   React.useEffect(() => {
-    if (!onControls) return;
-    onControls(
-      <div className="bv-typing-ctls">
-        <button
-          type="button"
-          className={`bv-sound-btn${soundOn ? " on" : ""}`}
-          aria-pressed={soundOn}
-          aria-label={soundOn ? "Mute typing sound" : "Unmute typing sound"}
-          onClick={() => audioRef.current?.toggle()}
-          title={soundOn ? "Mute typing sound" : "Unmute typing sound"}
-        >
-          {soundOn ? (
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-              <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
-              <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
-              <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
-            </svg>
-          ) : (
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-              <path d="M11 5 6 9H2v6h4l5 4V5Z" />
-              <line x1="22" y1="2" x2="2" y2="22" />
-            </svg>
-          )}
-          <span aria-hidden>{soundOn ? "Sound on" : "Sound off"}</span>
-        </button>
-        {soundOn && (
-          <label className="bv-sound-vol" title="Keyboard synth volume">
-            <span className="bv-sr-only">Volume</span>
-            <input
-              type="range"
-              min={0.05}
-              max={1}
-              step={0.05}
-              value={volume}
-              aria-label="Sound volume"
-              onChange={(e) => audioRef.current?.setVolume(Number(e.target.value))}
-            />
-          </label>
-        )}
-      </div>,
-    );
-    return () => onControls(null);
-  }, [onControls, soundOn, volume]);
+    return registerActiveCaptureBridge("typing", {
+      getAudioStream: () => audioRef.current?.getMediaStream() ?? null,
+      getLiveTelemetry: () => {
+        const rate = statsRef.current.perSec;
+        if (rate <= 0) return null;
+        return `${rate.toFixed(1)} typing/s`;
+      },
+    });
+  }, []);
+
+  // No top subbar clutter: audio mute/unmute lives in the unified bottom-right stage control.
+  React.useEffect(() => {
+    onControls?.(null);
+    return () => onControls?.(null);
+  }, [onControls]);
 
   const total = stats.humans + stats.agents;
   return (
@@ -239,6 +214,7 @@ export function TypingVignette({ onControls }: { onControls?: (controls: ReactNo
         {location.hash.includes("perf") && <span title="Build, dither and draw, per frame">{ms.toFixed(2)} ms/frame</span>}
         {total === 0 && <span className="muted">listening…</span>}
       </div>
+      <StageMuteControl audio={audioEngine} scopeRef={wrap} />
       <NostrCard
         title="kind 20002 · typing"
         tag="kind 20002 · typing · ephemeral"

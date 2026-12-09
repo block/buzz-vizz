@@ -13,10 +13,8 @@
 //   4. Stereo-panning filament air sweeps synced to causal SignalBridges so
 //      replies, mentions, citations, and agent handoffs glide across the room.
 
-import { artPref, RateGate } from "./art-audio";
+import { isAudioMutedPref, RateGate, setAudioMutedPref, type AudioControlEngine } from "./art-audio";
 import type { BridgeKind, ClassifiedSignal, SignalBridge, SignalLane } from "./art-metal-events";
-
-const RESONATOR_MUTE_PREF = "resonator-muted";
 
 export interface SpatialCoords {
   pan: number;
@@ -200,7 +198,7 @@ interface BedNodes {
   airLpR: BiquadFilterNode;
 }
 
-export class ResonatorAudioEngine {
+export class ResonatorAudioEngine implements AudioControlEngine {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
   private teardownGain: GainNode | null = null;
@@ -219,6 +217,7 @@ export class ResonatorAudioEngine {
 
   private _enabled = false;
   private _paused = false;
+  private _surfaceHidden = false;
   private _disposed = false;
   private hasFadedIn = false;
   private hasOutput = false;
@@ -246,9 +245,13 @@ export class ResonatorAudioEngine {
     return this._enabled;
   }
 
-  /** True when the user explicitly muted Resonator in a prior visit. */
+  private get effectiveHidden(): boolean {
+    return (typeof document !== "undefined" && document.hidden) || this._surfaceHidden;
+  }
+
+  /** True when the user explicitly muted sound in a prior visit (shared across audio views). */
   get savedMuted(): boolean {
-    return artPref.get(RESONATOR_MUTE_PREF, "0") === "1";
+    return isAudioMutedPref();
   }
 
   /** True when audio is both enabled and actively running (not paused by autoplay policy). */
@@ -281,7 +284,7 @@ export class ResonatorAudioEngine {
       this._enabled &&
       !!this.ctx &&
       this.ctx.state === "running" &&
-      (typeof document === "undefined" || !document.hidden)
+      !this.effectiveHidden
     );
   }
 
@@ -693,7 +696,7 @@ export class ResonatorAudioEngine {
 
     this._enabled = true;
     if (opts?.persist !== false) {
-      artPref.set(RESONATOR_MUTE_PREF, "0");
+      setAudioMutedPref(false);
     }
 
     const tau = opts?.fadeTau ?? 0.16;
@@ -740,7 +743,7 @@ export class ResonatorAudioEngine {
     this._enabled = false;
     this.clearUnlockHook();
     this.clearTimers();
-    artPref.set(RESONATOR_MUTE_PREF, "1");
+    setAudioMutedPref(true);
     const ctx = this.ctx;
     if (ctx && this.masterGain) {
       if (this.hasOutput && ctx.state === "running") {
@@ -1357,17 +1360,23 @@ export class ResonatorAudioEngine {
     }
   }
 
-  private onVisibility = (): void => {
+  setSurfaceHidden(hidden: boolean): void {
+    if (this._surfaceHidden === hidden) return;
+    this._surfaceHidden = hidden;
+    this.syncVisibility();
+  }
+
+  private syncVisibility(): void {
     const ctx = this.ctx;
     if (!ctx || this._disposed) return;
-    if (document.hidden) {
+    if (this.effectiveHidden) {
       this.clearTimers();
       if (this.hasOutput && this.masterGain && ctx.state === "running") {
         const now = ctx.currentTime;
         this.masterGain.gain.setTargetAtTime(0, now, 0.022);
         this.suspendTimer = setTimeout(() => {
           this.suspendTimer = null;
-          if (!this._disposed && document.hidden && ctx.state === "running") {
+          if (!this._disposed && this.effectiveHidden && ctx.state === "running") {
             this.hasFadedIn = false;
             this.hasOutput = false;
             this.pinSilent(ctx);
@@ -1385,11 +1394,15 @@ export class ResonatorAudioEngine {
       void ctx
         .resume()
         .then(() => {
-          if (this._disposed || !this._enabled || this.ctx !== ctx || document.hidden) return;
+          if (this._disposed || !this._enabled || this.ctx !== ctx || this.effectiveHidden) return;
           this.scheduleFadeIn(ctx, 0.22, 60);
         })
         .catch(() => {});
     }
+  }
+
+  private onVisibility = (): void => {
+    this.syncVisibility();
   };
 
   dispose(): void {

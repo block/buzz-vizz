@@ -780,7 +780,11 @@ export function BuzzVizzPage({
             onCloseFullPage={handleCloseFullPage}
           />
         ) : (
-          <div className="art-present" ref={stageRef} key={`${activeViz.id}:${cacheEpoch}`}>
+          <div
+            className={`art-present${activeViz.hasAudio ? " has-stage-audio" : ""}`}
+            ref={stageRef}
+            key={`${activeViz.id}:${cacheEpoch}`}
+          >
             <activeViz.Component
               observer={relayObserver}
               compact={compact}

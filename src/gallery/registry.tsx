@@ -57,6 +57,7 @@ export const VIZ_REGISTRY = [
     Thumbnail: TypingThumbnail,
     Component: ({ onControls }) => <TypingVignette onControls={onControls} />,
     showLogo: true,
+    hasAudio: true,
   }),
   defineViz({
     id: "coronagraph",
@@ -143,6 +144,7 @@ export const VIZ_REGISTRY = [
     Thumbnail: ResonatorThumbnail,
     Component: (props) => <ResonatorVignette {...props} />,
     showLogo: false,
+    hasAudio: true,
   }),
 ] as const;
 
