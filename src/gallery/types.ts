@@ -53,7 +53,6 @@ export type VizDefinition<Id extends string = string> = {
   readonly thumbnailSpec: VizThumbnailSpec;
   readonly Thumbnail: (props: VizThumbnailProps) => ReactElement;
   readonly Component: (props: VizComponentProps) => ReactElement;
-  readonly showLogo?: boolean;
   /** True when this visualization synthesizes audio and renders the unified bottom-right StageMuteControl. */
   readonly hasAudio?: boolean;
 };

@@ -2,7 +2,6 @@
 import type { ReactNode } from "react";
 import { React } from "./react";
 import { artPref } from "./art-audio";
-import { BuzzLogo } from "./art-logo";
 import {
   formatFileSize,
   formatRecordDuration,
@@ -780,11 +779,7 @@ export function BuzzVizzPage({
             onCloseFullPage={handleCloseFullPage}
           />
         ) : (
-          <div
-            className={`art-present${activeViz.hasAudio ? " has-stage-audio" : ""}`}
-            ref={stageRef}
-            key={`${activeViz.id}:${cacheEpoch}`}
-          >
+          <div className="art-present" ref={stageRef} key={`${activeViz.id}:${cacheEpoch}`}>
             <activeViz.Component
               observer={relayObserver}
               compact={compact}
@@ -794,7 +789,6 @@ export function BuzzVizzPage({
               focusEventId={focusEventId}
               onControls={setControls}
             />
-            {activeViz.showLogo && <BuzzLogo />}
           </div>
         )}
       </div>

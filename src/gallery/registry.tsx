@@ -41,7 +41,6 @@ export const VIZ_REGISTRY = [
     },
     Thumbnail: StreamThumbnail,
     Component: (props) => <StreamVignette {...props} />,
-    showLogo: false,
   }),
   defineViz({
     id: "typing",
@@ -56,7 +55,6 @@ export const VIZ_REGISTRY = [
     },
     Thumbnail: TypingThumbnail,
     Component: ({ onControls }) => <TypingVignette onControls={onControls} />,
-    showLogo: true,
     hasAudio: true,
   }),
   defineViz({
@@ -72,7 +70,6 @@ export const VIZ_REGISTRY = [
     },
     Thumbnail: CoronagraphThumbnail,
     Component: () => <CoronagraphVignette />,
-    showLogo: true,
   }),
   defineViz({
     id: "presence",
@@ -87,7 +84,6 @@ export const VIZ_REGISTRY = [
     },
     Thumbnail: PresenceThumbnail,
     Component: ({ onControls, publicMode }) => <PresenceVignette onControls={onControls} publicMode={publicMode} />,
-    showLogo: true,
   }),
   defineViz({
     id: "trace",
@@ -112,7 +108,6 @@ export const VIZ_REGISTRY = [
         onControls={onControls}
       />
     ),
-    showLogo: false,
   }),
   defineViz({
     id: "pulse",
@@ -127,7 +122,6 @@ export const VIZ_REGISTRY = [
     },
     Thumbnail: PulsarThumbnail,
     Component: (props) => <PulsarVignette {...props} />,
-    showLogo: true,
   }),
   defineViz({
     id: "resonator",
@@ -143,7 +137,6 @@ export const VIZ_REGISTRY = [
     },
     Thumbnail: ResonatorThumbnail,
     Component: (props) => <ResonatorVignette {...props} />,
-    showLogo: false,
     hasAudio: true,
   }),
 ] as const;

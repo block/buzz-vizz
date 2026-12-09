@@ -4393,9 +4393,6 @@ var CSS = `
 .art-nostr code { font-family: var(--mono); color: var(--text); }
 .art-nostr-body { margin-top: 4px; line-height: 1.4; }
 
-/* The Buzz logo, bottom-right in vignettes with showLogo: true; shifts cleanly left when the unified stage mute control occupies the corner. */
-.art-present > .art-logo { position: absolute; right: 16px; bottom: 14px; flex: none; z-index: 3; pointer-events: none; }
-.art-present.has-stage-audio > .art-logo { right: 64px; bottom: 16px; }
 /* The minimal one-line tag everywhere (the owner's call); the full card is kept in the markup but hidden. */
 .art-nostr { display: none; }
 .art-nostr-tag { display: block; position: absolute; left: 16px; bottom: 14px; padding: 4px 10px; border-radius: 12px; background: var(--bg); z-index: 2; font-family: var(--mono); font-size: 14.3px; color: var(--human); pointer-events: none; white-space: nowrap; }
@@ -5033,14 +5030,6 @@ var SHELL_CSS = `
 }
 .buzz-vizz.bv-compact .corona-stage {
   padding: 6px 10px 36px;
-}
-.buzz-vizz.bv-compact .art-present > .art-logo {
-  right: 10px;
-  bottom: 10px;
-}
-.buzz-vizz.bv-compact .art-present.has-stage-audio > .art-logo {
-  right: 52px;
-  bottom: 10px;
 }
 .buzz-vizz.bv-compact .art-nostr-tag {
   left: 10px;
@@ -11482,82 +11471,6 @@ var TypingSynth = class {
 		this.burst(d, at + .05, "bandpass", rnd(2200, 2800), 1.2, .25 * weight, 6e-4, .018);
 	}
 };
-// src/art-logo.tsx
-var BLINK = {
-	values: "27;2;27;2;27;27",
-	keyTimes: "0;0.019;0.037;0.056;0.103;1",
-	dur: "7s",
-	begin: "2s",
-	repeatCount: "indefinite"
-};
-function BuzzLogo({ className = "art-logo", width = 44, height = 29 } = {}) {
-	const maskId = React.useId();
-	return /* @__PURE__ */ React.createElement("svg", {
-		className,
-		viewBox: "0 0 466 309",
-		width,
-		height,
-		"aria-label": "Buzz",
-		role: "img",
-		focusable: "false"
-	}, /* @__PURE__ */ React.createElement("defs", null, /* @__PURE__ */ React.createElement("mask", { id: maskId }, /* @__PURE__ */ React.createElement("circle", {
-		cx: "91.7",
-		cy: "154.5",
-		r: "91.7",
-		fill: "white"
-	}), /* @__PURE__ */ React.createElement("circle", {
-		cx: "374.3",
-		cy: "154.5",
-		r: "91.7",
-		fill: "white"
-	}), /* @__PURE__ */ React.createElement("rect", {
-		x: "128",
-		y: "0",
-		width: "210",
-		height: "309",
-		rx: "34",
-		fill: "white"
-	}), /* @__PURE__ */ React.createElement("ellipse", {
-		cx: "193.3",
-		cy: "84.4",
-		rx: "27",
-		ry: "27",
-		fill: "black"
-	}, /* @__PURE__ */ React.createElement("animate", {
-		attributeName: "ry",
-		...BLINK
-	})), /* @__PURE__ */ React.createElement("ellipse", {
-		cx: "276",
-		cy: "84.4",
-		rx: "27",
-		ry: "27",
-		fill: "black"
-	}, /* @__PURE__ */ React.createElement("animate", {
-		attributeName: "ry",
-		...BLINK
-	})), /* @__PURE__ */ React.createElement("rect", {
-		x: "166.3",
-		y: "157.2",
-		width: "136.9",
-		height: "38.3",
-		rx: "5",
-		fill: "black"
-	}), /* @__PURE__ */ React.createElement("rect", {
-		x: "166.9",
-		y: "235.1",
-		width: "136.2",
-		height: "37.6",
-		rx: "5",
-		fill: "black"
-	}))), /* @__PURE__ */ React.createElement("rect", {
-		className: "art-logo-fill",
-		x: "0",
-		y: "0",
-		width: "466",
-		height: "309",
-		mask: `url(#${maskId})`
-	}));
-}
 // src/art-recorder.ts
 var EXPORT_WIDTH = 1280;
 var EXPORT_VIDEO_BPS = 8e6;
@@ -27799,6 +27712,82 @@ function PulsarVignette({ observer, compact = false, publicMode, onControls }) {
 		}
 	}))));
 }
+// src/art-logo.tsx
+var BLINK = {
+	values: "27;2;27;2;27;27",
+	keyTimes: "0;0.019;0.037;0.056;0.103;1",
+	dur: "7s",
+	begin: "2s",
+	repeatCount: "indefinite"
+};
+function BuzzLogo({ className = "art-logo", width = 44, height = 29 } = {}) {
+	const maskId = React.useId();
+	return /* @__PURE__ */ React.createElement("svg", {
+		className,
+		viewBox: "0 0 466 309",
+		width,
+		height,
+		"aria-label": "Buzz",
+		role: "img",
+		focusable: "false"
+	}, /* @__PURE__ */ React.createElement("defs", null, /* @__PURE__ */ React.createElement("mask", { id: maskId }, /* @__PURE__ */ React.createElement("circle", {
+		cx: "91.7",
+		cy: "154.5",
+		r: "91.7",
+		fill: "white"
+	}), /* @__PURE__ */ React.createElement("circle", {
+		cx: "374.3",
+		cy: "154.5",
+		r: "91.7",
+		fill: "white"
+	}), /* @__PURE__ */ React.createElement("rect", {
+		x: "128",
+		y: "0",
+		width: "210",
+		height: "309",
+		rx: "34",
+		fill: "white"
+	}), /* @__PURE__ */ React.createElement("ellipse", {
+		cx: "193.3",
+		cy: "84.4",
+		rx: "27",
+		ry: "27",
+		fill: "black"
+	}, /* @__PURE__ */ React.createElement("animate", {
+		attributeName: "ry",
+		...BLINK
+	})), /* @__PURE__ */ React.createElement("ellipse", {
+		cx: "276",
+		cy: "84.4",
+		rx: "27",
+		ry: "27",
+		fill: "black"
+	}, /* @__PURE__ */ React.createElement("animate", {
+		attributeName: "ry",
+		...BLINK
+	})), /* @__PURE__ */ React.createElement("rect", {
+		x: "166.3",
+		y: "157.2",
+		width: "136.9",
+		height: "38.3",
+		rx: "5",
+		fill: "black"
+	}), /* @__PURE__ */ React.createElement("rect", {
+		x: "166.9",
+		y: "235.1",
+		width: "136.2",
+		height: "37.6",
+		rx: "5",
+		fill: "black"
+	}))), /* @__PURE__ */ React.createElement("rect", {
+		className: "art-logo-fill",
+		x: "0",
+		y: "0",
+		width: "466",
+		height: "309",
+		mask: `url(#${maskId})`
+	}));
+}
 // src/art-metal-events.ts
 var PRIVATE_ONLY_KINDS = /* @__PURE__ */ new Set([
 	1059,
@@ -33937,8 +33926,7 @@ var VIZ_REGISTRY = [
 			caption: "Continuous fanfold telemetry printer of live Nostr events with tractor-feed sprockets and plotted ink marks"
 		},
 		Thumbnail: StreamThumbnail,
-		Component: (props) => /* @__PURE__ */ React.createElement(StreamVignette, props),
-		showLogo: false
+		Component: (props) => /* @__PURE__ */ React.createElement(StreamVignette, props)
 	}),
 	defineViz({
 		id: "typing",
@@ -33953,7 +33941,6 @@ var VIZ_REGISTRY = [
 		},
 		Thumbnail: TypingThumbnail,
 		Component: ({ onControls }) => /* @__PURE__ */ React.createElement(TypingVignette, { onControls }),
-		showLogo: true,
 		hasAudio: true
 	}),
 	defineViz({
@@ -33968,8 +33955,7 @@ var VIZ_REGISTRY = [
 			caption: "Hatched polar section comparing agent and human density across days"
 		},
 		Thumbnail: CoronagraphThumbnail,
-		Component: () => /* @__PURE__ */ React.createElement(CoronagraphVignette, null),
-		showLogo: true
+		Component: () => /* @__PURE__ */ React.createElement(CoronagraphVignette, null)
 	}),
 	defineViz({
 		id: "presence",
@@ -33990,8 +33976,7 @@ var VIZ_REGISTRY = [
 		Component: ({ onControls, publicMode }) => /* @__PURE__ */ React.createElement(PresenceVignette, {
 			onControls,
 			publicMode
-		}),
-		showLogo: true
+		})
 	}),
 	defineViz({
 		id: "trace",
@@ -34013,8 +33998,7 @@ var VIZ_REGISTRY = [
 			compact,
 			publicMode,
 			onControls
-		}),
-		showLogo: false
+		})
 	}),
 	defineViz({
 		id: "pulse",
@@ -34028,8 +34012,7 @@ var VIZ_REGISTRY = [
 			caption: "Stacked Unknown Pleasures ridgelines where each row is a week (Sun–Sat) of 5-minute relay activity"
 		},
 		Thumbnail: PulsarThumbnail,
-		Component: (props) => /* @__PURE__ */ React.createElement(PulsarVignette, props),
-		showLogo: true
+		Component: (props) => /* @__PURE__ */ React.createElement(PulsarVignette, props)
 	}),
 	defineViz({
 		id: "resonator",
@@ -34045,7 +34028,6 @@ var VIZ_REGISTRY = [
 		},
 		Thumbnail: ResonatorThumbnail,
 		Component: (props) => /* @__PURE__ */ React.createElement(ResonatorVignette, props),
-		showLogo: false,
 		hasAudio: true
 	})
 ];
@@ -34786,7 +34768,7 @@ function BuzzVizzPage({ title = "Buzz Vizz", compact = false, initialVizId = nul
 		onOpenFullPage: handleOpenFullPage,
 		onCloseFullPage: handleCloseFullPage
 	}) : /* @__PURE__ */ React.createElement("div", {
-		className: `art-present${activeViz.hasAudio ? " has-stage-audio" : ""}`,
+		className: "art-present",
 		ref: stageRef,
 		key: `${activeViz.id}:${cacheEpoch}`
 	}, /* @__PURE__ */ React.createElement(activeViz.Component, {
@@ -34797,7 +34779,7 @@ function BuzzVizzPage({ title = "Buzz Vizz", compact = false, initialVizId = nul
 		channelName,
 		focusEventId,
 		onControls: setControls
-	}), activeViz.showLogo && /* @__PURE__ */ React.createElement(BuzzLogo, null))));
+	}))));
 }
 // src/index.tsx
 var inject = [

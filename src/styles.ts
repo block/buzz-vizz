@@ -84,9 +84,6 @@ const CSS = `
 .art-nostr code { font-family: var(--mono); color: var(--text); }
 .art-nostr-body { margin-top: 4px; line-height: 1.4; }
 
-/* The Buzz logo, bottom-right in vignettes with showLogo: true; shifts cleanly left when the unified stage mute control occupies the corner. */
-.art-present > .art-logo { position: absolute; right: 16px; bottom: 14px; flex: none; z-index: 3; pointer-events: none; }
-.art-present.has-stage-audio > .art-logo { right: 64px; bottom: 16px; }
 /* The minimal one-line tag everywhere (the owner's call); the full card is kept in the markup but hidden. */
 .art-nostr { display: none; }
 .art-nostr-tag { display: block; position: absolute; left: 16px; bottom: 14px; padding: 4px 10px; border-radius: 12px; background: var(--bg); z-index: 2; font-family: var(--mono); font-size: 14.3px; color: var(--human); pointer-events: none; white-space: nowrap; }
@@ -725,14 +722,6 @@ const SHELL_CSS = `
 }
 .buzz-vizz.bv-compact .corona-stage {
   padding: 6px 10px 36px;
-}
-.buzz-vizz.bv-compact .art-present > .art-logo {
-  right: 10px;
-  bottom: 10px;
-}
-.buzz-vizz.bv-compact .art-present.has-stage-audio > .art-logo {
-  right: 52px;
-  bottom: 10px;
 }
 .buzz-vizz.bv-compact .art-nostr-tag {
   left: 10px;

@@ -272,17 +272,19 @@ describe("xyz.block.buzz-vizz", () => {
     expect(screen.getByRole("button", { name: /Find me/i })).toBeTruthy();
     expect(screen.getByRole("button", { name: /Play sequence/i })).toBeTruthy();
 
-    // Switch directly to Typing via inline switcher (no subbar; mute lives in bottom-right stage control when Web Audio is available)
+    // Switch directly to Typing via inline switcher (no subbar, no bottom-right Buzz icon; mute lives in bottom-right stage control when Web Audio is available)
     fireEvent.click(screen.getByRole("button", { name: "Typing" }));
     expect(screen.getByRole("button", { name: "Typing" }).getAttribute("aria-current")).toBe("page");
     expect(screen.getByRole("img", { name: /Typing across the relay, as a field of keys/i })).toBeTruthy();
     expect(screen.queryByRole("toolbar", { name: /Typing controls/i })).toBeNull();
+    expect(screen.queryByRole("img", { name: "Buzz" })).toBeNull();
     expect(screen.getByText(/typing\/s/i)).toBeTruthy();
 
     // Switch directly to Coronagraph via inline switcher
     fireEvent.click(screen.getByRole("button", { name: "Coronagraph" }));
     expect(screen.getByRole("button", { name: "Coronagraph" }).getAttribute("aria-current")).toBe("page");
     expect(screen.getByRole("img", { name: "Section through the relay" })).toBeTruthy();
+    expect(screen.queryByRole("img", { name: "Buzz" })).toBeNull();
     expect(screen.queryByRole("button", { name: /Find me/i })).toBeNull();
 
     // Return to Gallery home via ← Gallery
