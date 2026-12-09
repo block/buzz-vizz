@@ -272,17 +272,19 @@ describe("xyz.block.buzz-vizz", () => {
     expect(screen.getByRole("button", { name: /Find me/i })).toBeTruthy();
     expect(screen.getByRole("button", { name: /Play sequence/i })).toBeTruthy();
 
-    // Switch directly to Typing via inline switcher
+    // Switch directly to Typing via inline switcher (no subbar, no bottom-right Buzz icon; mute lives in bottom-right stage control when Web Audio is available)
     fireEvent.click(screen.getByRole("button", { name: "Typing" }));
     expect(screen.getByRole("button", { name: "Typing" }).getAttribute("aria-current")).toBe("page");
     expect(screen.getByRole("img", { name: /Typing across the relay, as a field of keys/i })).toBeTruthy();
-    expect(screen.getByRole("button", { name: /Unmute typing sound/i })).toBeTruthy();
+    expect(screen.queryByRole("toolbar", { name: /Typing controls/i })).toBeNull();
+    expect(screen.queryByRole("img", { name: "Buzz" })).toBeNull();
     expect(screen.getByText(/typing\/s/i)).toBeTruthy();
 
     // Switch directly to Coronagraph via inline switcher
     fireEvent.click(screen.getByRole("button", { name: "Coronagraph" }));
     expect(screen.getByRole("button", { name: "Coronagraph" }).getAttribute("aria-current")).toBe("page");
     expect(screen.getByRole("img", { name: "Section through the relay" })).toBeTruthy();
+    expect(screen.queryByRole("img", { name: "Buzz" })).toBeNull();
     expect(screen.queryByRole("button", { name: /Find me/i })).toBeNull();
 
     // Return to Gallery home via ← Gallery
@@ -4273,6 +4275,7 @@ describe("xyz.block.buzz-vizz", () => {
     const prevAC = window.AudioContext;
     (window as unknown as { AudioContext: unknown }).AudioContext = MockAudioContext;
     try {
+      window.localStorage?.removeItem("buzz-vizz:pref:audio-muted");
       window.localStorage?.removeItem("buzz-vizz:pref:resonator-muted");
       const engine = new ResonatorAudioEngine();
       expect(engine.supported).toBe(true);
@@ -4435,6 +4438,7 @@ describe("xyz.block.buzz-vizz", () => {
         vi.useRealTimers();
       }
     } finally {
+      window.localStorage?.removeItem("buzz-vizz:pref:audio-muted");
       window.localStorage?.removeItem("buzz-vizz:pref:resonator-muted");
       (window as unknown as { AudioContext: unknown }).AudioContext = prevAC;
     }
@@ -6203,7 +6207,7 @@ describe("xyz.block.buzz-vizz", () => {
       .join("\n");
     unmountStyles();
 
-    for (const sel of [".bv-res-tl", ".bv-res-tr", ".bv-res-bl", ".bv-res-br"]) {
+    for (const sel of [".bv-res-tl", ".bv-res-tr", ".bv-res-bl", ".bv-stage-mute"]) {
       const escaped = sel.replace(".", "\\.");
       const block = cssText.match(new RegExp(`\\.buzz-vizz ${escaped}\\s*\\{[^}]*\\}`))?.[0] ?? "";
       expect(block).toContain("contain: layout style;");
@@ -6430,6 +6434,154 @@ describe("xyz.block.buzz-vizz", () => {
       engine.destroy();
     } finally {
       Object.defineProperty(navigator, "gpu", { configurable: true, value: origGpu });
+    }
+  });
+
+  it("unifies mute/unmute UI, M hotkey, shared preference, autoplay unlock, and audio capture across Typing and Resonator", async () => {
+    setupDomMocks();
+    const { VIZ_REGISTRY } = await import("./gallery");
+    expect(VIZ_REGISTRY.filter((v) => v.hasAudio).map((v) => v.id)).toEqual(["typing", "resonator"]);
+
+    const { ArtAudio, AUDIO_MUTE_PREF, isAudioMutedPref } = await import("./art-audio");
+    const { ResonatorAudioEngine } = await import("./art-resonator-audio");
+    const { TypingVignette } = await import("./art-typing");
+    const { getActiveCaptureBridge } = await import("./art-recorder");
+
+    let autoplayBlocked = false;
+    const makeParam = (init = 0) => ({
+      value: init,
+      setValueAtTime: vi.fn(),
+      linearRampToValueAtTime: vi.fn(),
+      exponentialRampToValueAtTime: vi.fn(),
+      setTargetAtTime: vi.fn(),
+      cancelScheduledValues: vi.fn(),
+    });
+    const makeNode = () => ({ connect: vi.fn(), disconnect: vi.fn() });
+    const fakeStream = { getAudioTracks: () => [{ readyState: "live" }] } as unknown as MediaStream;
+
+    class MockWebAudioContext {
+      sampleRate = 48000;
+      currentTime = 1.0;
+      state: AudioContextState = autoplayBlocked ? "suspended" : "running";
+      destination = makeNode();
+      onstatechange: (() => void) | null = null;
+      createGain = () => ({ ...makeNode(), gain: makeParam(1) });
+      createBiquadFilter = () => ({ ...makeNode(), type: "lowpass", frequency: makeParam(440), Q: makeParam(1), gain: makeParam(0) });
+      createDynamicsCompressor = () => ({
+        ...makeNode(),
+        threshold: makeParam(-16),
+        knee: makeParam(12),
+        ratio: makeParam(4),
+        attack: makeParam(0.003),
+        release: makeParam(0.15),
+      });
+      createConvolver = () => ({ ...makeNode(), buffer: null });
+      createStereoPanner = () => ({ ...makeNode(), pan: makeParam(0) });
+      createBuffer = (channels: number, length: number, sr: number) => {
+        const data = Array.from({ length: channels }, () => new Float32Array(length));
+        return { duration: length / sr, numberOfChannels: channels, length, sampleRate: sr, getChannelData: (c: number) => data[c] };
+      };
+      createBufferSource = () => ({ ...makeNode(), buffer: null, loop: false, start: vi.fn(), stop: vi.fn() });
+      createOscillator = () => ({ ...makeNode(), type: "sine", frequency: makeParam(146), start: vi.fn(), stop: vi.fn() });
+      createMediaStreamDestination = () => ({ ...makeNode(), stream: fakeStream });
+      resume = vi.fn(() => {
+        if (!autoplayBlocked) this.state = "running";
+        return Promise.resolve();
+      });
+      suspend = vi.fn(() => {
+        this.state = "suspended";
+        return Promise.resolve();
+      });
+      close = vi.fn(() => {
+        this.state = "closed";
+        return Promise.resolve();
+      });
+    }
+
+    const prevAC = window.AudioContext;
+    (window as unknown as { AudioContext: unknown }).AudioContext = MockWebAudioContext;
+    try {
+      window.localStorage?.removeItem(`buzz-vizz:pref:${AUDIO_MUTE_PREF}`);
+      window.localStorage?.removeItem("buzz-vizz:pref:resonator-muted");
+
+      // Legacy resonator-muted preference migrates seamlessly into the shared mute preference
+      window.localStorage?.setItem("buzz-vizz:pref:resonator-muted", "1");
+      expect(isAudioMutedPref()).toBe(true);
+      window.localStorage?.removeItem("buzz-vizz:pref:resonator-muted");
+      expect(isAudioMutedPref()).toBe(false);
+
+      // Typing mounts with no subbar controls and starts unmuted by default in bottom-right StageMuteControl
+      const controlsSpy = vi.fn();
+      const view = render(
+        React.createElement(
+          "div",
+          { className: "buzz-vizz", tabIndex: -1 },
+          React.createElement(TypingVignette, { onControls: controlsSpy }),
+        ),
+      );
+      expect(controlsSpy).toHaveBeenCalledWith(null);
+
+      const muteBtn = screen.getByRole("button", { name: "Mute sound" });
+      expect(muteBtn.getAttribute("aria-pressed")).toBe("false");
+      expect(muteBtn.getAttribute("title")).toBe("Mute sound (M)");
+
+      // Typing exposes its live audio MediaStream for 16:9 video export while unmuted
+      expect(getActiveCaptureBridge("typing")?.getAudioStream?.()).toBe(fakeStream);
+
+      // Clicking the bottom-right control mutes Typing and persists the shared preference for Resonator
+      fireEvent.click(muteBtn);
+      expect(screen.getByRole("button", { name: "Unmute sound" }).getAttribute("aria-pressed")).toBe("true");
+      expect(isAudioMutedPref()).toBe(true);
+      expect(getActiveCaptureBridge("typing")?.getAudioStream?.()).toBeNull();
+
+      // Resonator honors the mute toggled inside Typing
+      const resAfterTypingMute = new ResonatorAudioEngine();
+      expect(resAfterTypingMute.savedMuted).toBe(true);
+      resAfterTypingMute.autoStart();
+      expect(resAfterTypingMute.enabled).toBe(false);
+      resAfterTypingMute.dispose();
+
+      // Scoped M shortcut unmutes Typing when focus is inside the plugin shell
+      const shell = view.container.querySelector(".buzz-vizz") as HTMLElement;
+      shell.focus();
+      fireEvent.keyDown(shell, { key: "m" });
+      expect(screen.getByRole("button", { name: "Mute sound" }).getAttribute("aria-pressed")).toBe("false");
+      expect(isAudioMutedPref()).toBe(false);
+
+      // M inside an editable input is ignored
+      const input = document.createElement("input");
+      shell.appendChild(input);
+      input.focus();
+      fireEvent.keyDown(input, { key: "m" });
+      expect(screen.getByRole("button", { name: "Mute sound" }).getAttribute("aria-pressed")).toBe("false");
+      input.remove();
+
+      view.unmount();
+
+      // Autoplay-blocked ArtAudio stays honestly muted until a user gesture unlocks it
+      autoplayBlocked = true;
+      const blocked = new ArtAudio();
+      blocked.autoStart();
+      await Promise.resolve();
+      expect(blocked.enabled).toBe(true);
+      expect(blocked.audible).toBe(false);
+
+      autoplayBlocked = false;
+      window.dispatchEvent(new Event("pointerdown"));
+      await Promise.resolve();
+      expect(blocked.audible).toBe(true);
+
+      // Surface visibility (hidden keepOpen side panel) suspends & resumes cleanly
+      blocked.setSurfaceHidden(true);
+      expect(blocked.ready).toBe(false);
+      blocked.setSurfaceHidden(false);
+      await Promise.resolve();
+      expect(blocked.ready).toBe(true);
+      blocked.dispose();
+    } finally {
+      window.localStorage?.removeItem(`buzz-vizz:pref:${AUDIO_MUTE_PREF}`);
+      window.localStorage?.removeItem("buzz-vizz:pref:resonator-muted");
+      (window as unknown as { AudioContext: unknown }).AudioContext = prevAC;
     }
   });
 });

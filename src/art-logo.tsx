@@ -1,4 +1,4 @@
-// The Buzz bee, in the corner of every vignette (and in Present).
+// The Buzz bee mark (used in Resonator's top-left brand lockup).
 import { React } from "./react";
 
 const BLINK = { values: "27;2;27;2;27;27", keyTimes: "0;0.019;0.037;0.056;0.103;1", dur: "7s", begin: "2s", repeatCount: "indefinite" } as const;

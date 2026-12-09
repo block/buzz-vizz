@@ -18,6 +18,7 @@ import {
   knownNeighborhoodPeople,
   neighborhoodRegions,
 } from "./art-neighborhoods";
+import { StageMuteControl } from "./art-audio-control";
 import { ResonatorAudioEngine } from "./art-resonator-audio";
 import { ResonatorFieldEngine } from "./art-resonator-field-webgpu";
 import { registerActiveCaptureBridge } from "./art-recorder";
@@ -155,7 +156,7 @@ function fit16x9Frame(stageW: number, stageH: number): { width: number; height: 
 
 export function ResonatorVignette({ observer, compact, publicMode = false, onControls }: VizComponentProps) {
   const [showAbout, setShowAbout] = React.useState<boolean>(false);
-  const [soundOn, setSoundOn] = React.useState<boolean>(false);
+  const [audioEngine, setAudioEngine] = React.useState<ResonatorAudioEngine | null>(null);
   const [isLight, setIsLight] = React.useState<boolean>(() => isHostLightTheme());
   const [gpuError, setGpuError] = React.useState<string | null>(null);
   const [retryEpoch, setRetryEpoch] = React.useState<number>(0);
@@ -180,7 +181,6 @@ export function ResonatorVignette({ observer, compact, publicMode = false, onCon
   const visibleRef = React.useRef<boolean>(true);
   const frameCbRef = React.useRef<((canvas: HTMLCanvasElement) => void) | null>(null);
   const audioRef = React.useRef<ResonatorAudioEngine | null>(null);
-  if (!audioRef.current) audioRef.current = new ResonatorAudioEngine();
   const trackerRef = React.useRef<RelationalTracker | null>(null);
   if (!trackerRef.current) trackerRef.current = new RelationalTracker();
 
@@ -342,6 +342,7 @@ export function ResonatorVignette({ observer, compact, publicMode = false, onCon
         const offVis = observeElementVisibility(stage, (nextVisible) => {
           visible = nextVisible;
           visibleRef.current = nextVisible;
+          audioRef.current?.setSurfaceHidden(!nextVisible);
           if (!visible) {
             if (rafId) {
               cancelAnimationFrame(rafId);
@@ -386,19 +387,17 @@ export function ResonatorVignette({ observer, compact, publicMode = false, onCon
     return subscribeHostTheme(sync, stageRef.current);
   }, []);
 
-  // Start the spatial foley soundscape by default (unless previously muted), stay synced
-  // with actual running audio state, and dispose cleanly on unmount.
+  // Start the spatial foley soundscape by default (unless previously muted)
+  // and dispose cleanly on unmount.
   React.useEffect(() => {
-    const audio = audioRef.current;
-    if (!audio) return;
-    const sync = () => setSoundOn(audio.audible);
-    const unsub = audio.subscribe(sync);
+    const audio = new ResonatorAudioEngine();
+    audioRef.current = audio;
+    setAudioEngine(audio);
     audio.autoStart();
-    sync();
     return () => {
-      unsub();
       audio.dispose();
-      audioRef.current = null;
+      if (audioRef.current === audio) audioRef.current = null;
+      setAudioEngine((cur) => (cur === audio ? null : cur));
     };
   }, []);
 
@@ -785,7 +784,7 @@ export function ResonatorVignette({ observer, compact, publicMode = false, onCon
   );
 
   // Scoped keyboard shortcuts: Space = Pause/Interpret, Esc = Close About or Resume,
-  // ArrowLeft/Right = Step neighborhoods, ? / I = Toggle About, M = Toggle Sound
+  // ArrowLeft/Right = Step neighborhoods, ? / I = Toggle About (M handled by StageMuteControl)
   React.useEffect(() => {
     const onKey = (ev: KeyboardEvent) => {
       if (ev.metaKey || ev.ctrlKey || ev.altKey) return;
@@ -824,9 +823,6 @@ export function ResonatorVignette({ observer, compact, publicMode = false, onCon
       if (ev.key === "?" || ev.key === "i" || ev.key === "I") {
         ev.preventDefault();
         setShowAbout((prev) => !prev);
-      } else if (ev.key === "m" || ev.key === "M") {
-        ev.preventDefault();
-        audioRef.current?.toggle();
       }
     };
     window.addEventListener("keydown", onKey);
@@ -985,44 +981,13 @@ export function ResonatorVignette({ observer, compact, publicMode = false, onCon
             </div>
           </div>
 
-          {/* Bottom-Right: Solo Mute / Unmute Control (video-player placement) */}
-          {audioRef.current?.supported && (
-            <div className="bv-res-br">
-              <button
-                type="button"
-                className={`bv-res-mute-btn${soundOn ? " is-on" : ""}`}
-                onClick={() => audioRef.current?.toggle()}
-                aria-pressed={!soundOn}
-                aria-label={soundOn ? "Mute sound" : "Unmute sound"}
-                title={soundOn ? "Mute sound (M)" : "Unmute sound (M)"}
-              >
-                <svg
-                  width="18"
-                  height="18"
-                  viewBox="0 0 20 20"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.35"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  aria-hidden="true"
-                >
-                  <path d="M3.5 7.75H6.8L10.75 4.25V15.75L6.8 12.25H3.5V7.75Z" />
-                  {soundOn ? (
-                    <>
-                      <path d="M13.5 7.3C14.55 8.15 15.15 9.05 15.15 10C15.15 10.95 14.55 11.85 13.5 12.7" />
-                      <path d="M15.7 5.2C17.25 6.45 18.1 8.1 18.1 10C18.1 11.9 17.25 13.55 15.7 14.8" />
-                    </>
-                  ) : (
-                    <>
-                      <path d="M13.75 7.75L18 12.25" />
-                      <path d="M18 7.75L13.75 12.25" />
-                    </>
-                  )}
-                </svg>
-              </button>
-            </div>
-          )}
+          {/* Bottom-Right: Unified Stage Mute / Unmute Control (video-player placement) */}
+          <StageMuteControl
+            audio={audioEngine}
+            scopeRef={stageRef}
+            tone={isLight ? "light" : "dark"}
+            hotkeyEnabled={!gpuError}
+          />
         </>
       )}
 

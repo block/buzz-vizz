@@ -2,7 +2,6 @@
 import type { ReactNode } from "react";
 import { React } from "./react";
 import { artPref } from "./art-audio";
-import { BuzzLogo } from "./art-logo";
 import {
   formatFileSize,
   formatRecordDuration,
@@ -790,7 +789,6 @@ export function BuzzVizzPage({
               focusEventId={focusEventId}
               onControls={setControls}
             />
-            {activeViz.showLogo && <BuzzLogo />}
           </div>
         )}
       </div>

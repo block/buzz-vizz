@@ -84,8 +84,6 @@ const CSS = `
 .art-nostr code { font-family: var(--mono); color: var(--text); }
 .art-nostr-body { margin-top: 4px; line-height: 1.4; }
 
-/* The Buzz logo, white, bottom-left in every vignette and in Present; the Nostr card sits above it. */
-.art-present > .art-logo { position: absolute; right: 16px; bottom: 14px; flex: none; z-index: 3; pointer-events: none; }
 /* The minimal one-line tag everywhere (the owner's call); the full card is kept in the markup but hidden. */
 .art-nostr { display: none; }
 .art-nostr-tag { display: block; position: absolute; left: 16px; bottom: 14px; padding: 4px 10px; border-radius: 12px; background: var(--bg); z-index: 2; font-family: var(--mono); font-size: 14.3px; color: var(--human); pointer-events: none; white-space: nowrap; }
@@ -546,22 +544,6 @@ const SHELL_CSS = `
   letter-spacing: 0.04em;
   border-radius: 5px;
 }
-.buzz-vizz .bv-subbar .bv-sound-btn {
-  width: auto;
-  height: 26px;
-  padding: 0 10px;
-  gap: 6px;
-  border-radius: 5px;
-  border: 0;
-  font-family: var(--bv-font-tech);
-  font-size: 11px;
-  font-weight: 500;
-  letter-spacing: 0.04em;
-}
-.buzz-vizz .bv-subbar .bv-sound-vol {
-  height: 26px;
-  border-radius: 6px;
-}
 .buzz-vizz .bv-tab:focus-visible,
 .buzz-vizz .bv-btn:focus-visible,
 .buzz-vizz .bv-trace-seg-btn:focus-visible,
@@ -740,10 +722,6 @@ const SHELL_CSS = `
 }
 .buzz-vizz.bv-compact .corona-stage {
   padding: 6px 10px 36px;
-}
-.buzz-vizz.bv-compact .art-present > .art-logo {
-  right: 10px;
-  bottom: 10px;
 }
 .buzz-vizz.bv-compact .art-nostr-tag {
   left: 10px;
@@ -2585,50 +2563,62 @@ const SHELL_CSS = `
   }
 }
 
-.buzz-vizz .bv-typing-ctls {
+/* Unified Bottom-Right Stage Mute / Unmute Control across all audio visualizations */
+.buzz-vizz .bv-stage-mute {
+  position: absolute;
+  right: 24px;
+  bottom: 22px;
+  z-index: 5;
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  pointer-events: none;
+  contain: layout style;
+  transform: translateZ(0);
 }
-.buzz-vizz .bv-sound-btn {
+.buzz-vizz.bv-compact .bv-stage-mute,
+.buzz-vizz .bv-metal-stage.is-compact .bv-stage-mute {
+  right: 14px;
+  bottom: 14px;
+}
+.buzz-vizz .bv-stage-mute-btn {
+  pointer-events: auto;
+  appearance: none;
+  border: 0;
+  background: transparent;
+  padding: 7px;
+  margin: -7px;
+  border-radius: 6px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 30px;
-  height: 30px;
-  padding: 0;
-  border-radius: var(--radius-capsule, 999px);
-  border: 1px solid var(--border-standard, var(--border));
-  background: transparent;
-  color: var(--text-subtle, var(--muted));
+  color: rgba(204, 220, 246, 0.44);
   cursor: pointer;
-  transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
+  transition: color 180ms ease;
 }
-.buzz-vizz .bv-sound-btn:hover {
-  background: var(--affordance-row-hover, var(--bg-hover));
-  border-color: var(--border-prominent, var(--border));
-  color: var(--text-standard, var(--text));
+.buzz-vizz .bv-stage-mute-btn.is-on {
+  color: rgba(232, 242, 255, 0.78);
 }
-.buzz-vizz .bv-sound-btn.on {
-  background: var(--affordance-subtle, var(--bg-active));
-  border-color: var(--border-prominent, var(--border));
-  color: var(--text-standard, var(--text));
+.buzz-vizz .bv-stage-mute-btn:hover,
+.buzz-vizz .bv-stage-mute-btn:focus-visible {
+  color: rgba(248, 251, 255, 0.98);
 }
-.buzz-vizz .bv-sound-vol {
-  display: inline-flex;
-  align-items: center;
-  height: 30px;
-  padding: 0 10px;
-  border-radius: var(--radius-capsule, 999px);
-  background: var(--surface-inset, var(--bg));
-  border: 1px solid var(--border-standard, var(--border));
+.buzz-vizz .bv-stage-mute-btn:focus-visible {
+  outline: 2px solid var(--border-focus, var(--accent));
+  outline-offset: 2px;
 }
-.buzz-vizz .bv-sound-vol input {
-  width: 78px;
-  margin: 0;
-  padding: 0;
-  accent-color: var(--text-standard, var(--text));
-  cursor: pointer;
+.buzz-vizz[data-bv-theme="light"] .bv-stage-mute-btn,
+.buzz-vizz .bv-stage-mute.is-light .bv-stage-mute-btn {
+  color: rgba(26, 36, 52, 0.44);
+}
+.buzz-vizz[data-bv-theme="light"] .bv-stage-mute-btn.is-on,
+.buzz-vizz .bv-stage-mute.is-light .bv-stage-mute-btn.is-on {
+  color: rgba(18, 28, 44, 0.82);
+}
+.buzz-vizz[data-bv-theme="light"] .bv-stage-mute-btn:hover,
+.buzz-vizz[data-bv-theme="light"] .bv-stage-mute-btn:focus-visible,
+.buzz-vizz .bv-stage-mute.is-light .bv-stage-mute-btn:hover,
+.buzz-vizz .bv-stage-mute.is-light .bv-stage-mute-btn:focus-visible {
+  color: #0c121d;
 }
 .buzz-vizz .bv-sr-only {
   position: absolute;
@@ -4325,40 +4315,6 @@ const GALLERY_CSS = `
   color: #f4f8ff;
 }
 
-/* Bottom-Right: Solo Mute / Unmute Control */
-.buzz-vizz .bv-res-br {
-  position: absolute;
-  right: 24px;
-  bottom: 22px;
-  z-index: 5;
-  display: inline-flex;
-  align-items: center;
-  pointer-events: none;
-  contain: layout style;
-  transform: translateZ(0);
-}
-.buzz-vizz .bv-res-mute-btn {
-  pointer-events: auto;
-  appearance: none;
-  border: 0;
-  background: transparent;
-  padding: 7px;
-  margin: -7px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: rgba(204, 220, 246, 0.44);
-  cursor: pointer;
-  transition: color 180ms ease;
-}
-.buzz-vizz .bv-res-mute-btn.is-on {
-  color: rgba(232, 242, 255, 0.78);
-}
-.buzz-vizz .bv-res-mute-btn:hover,
-.buzz-vizz .bv-res-mute-btn:focus-visible {
-  color: rgba(248, 251, 255, 0.98);
-  outline: none;
-}
 .buzz-vizz .bv-res-tempo {
   display: inline-flex;
   align-items: baseline;
@@ -4600,10 +4556,6 @@ const GALLERY_CSS = `
   min-width: 0;
   gap: 5px;
 }
-.buzz-vizz .bv-metal-stage.is-compact .bv-res-br {
-  right: 12px;
-  bottom: 12px;
-}
 .buzz-vizz .bv-metal-stage.is-compact .bv-res-wave {
   width: 72px;
   height: 18px;
@@ -4696,17 +4648,6 @@ const GALLERY_CSS = `
   color: rgba(34, 46, 66, 0.56);
   text-shadow: 0 1px 8px rgba(246, 245, 242, 0.92);
 }
-.buzz-vizz .bv-metal-stage.is-light .bv-res-mute-btn {
-  color: rgba(26, 36, 52, 0.44);
-}
-.buzz-vizz .bv-metal-stage.is-light .bv-res-mute-btn.is-on {
-  color: rgba(18, 28, 44, 0.82);
-  filter: none;
-}
-.buzz-vizz .bv-metal-stage.is-light .bv-res-mute-btn:hover,
-.buzz-vizz .bv-metal-stage.is-light .bv-res-mute-btn:focus-visible {
-  color: #0c121d;
-}
 .buzz-vizz .bv-metal-stage.is-light .bv-about-backdrop {
   background: rgba(236, 234, 228, 0.76);
 }
@@ -4796,7 +4737,7 @@ const GALLERY_CSS = `
 }
 .buzz-vizz .bv-metal-stage.is-interpreting .bv-res-tl,
 .buzz-vizz .bv-metal-stage.is-interpreting .bv-res-tr,
-.buzz-vizz .bv-metal-stage.is-interpreting .bv-res-br {
+.buzz-vizz .bv-metal-stage.is-interpreting .bv-stage-mute {
   z-index: 12;
 }
 .buzz-vizz .bv-metal-stage.is-interpreting .bv-res-wave {

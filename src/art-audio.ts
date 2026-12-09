@@ -1,7 +1,8 @@
-// Audio and preferences for Buzz Vizz: localStorage helpers, a shared Web Audio
-// output (ArtAudio) that starts muted, plus the keyboard synth (TypingSynth) for
-// the Typing visualization. Everything is synthesized with Web Audio: no sample
-// files, no network.
+// Audio and preferences for Buzz Vizz: localStorage helpers, unified mute
+// preference across audio visualizations, a shared Web Audio output (ArtAudio)
+// with video-player autoplay & click-free fades, plus the keyboard synth
+// (TypingSynth) for the Typing visualization. Everything is synthesized with
+// Web Audio: no sample files, no network.
 
 // ---------------------------------------------------------------- preferences
 
@@ -24,6 +25,35 @@ export const artPref = {
     }
   },
 };
+
+export const AUDIO_MUTE_PREF = "audio-muted";
+const LEGACY_RESONATOR_MUTE_PREF = "resonator-muted";
+
+/**
+ * Shared mute preference across all audio-enabled visualizations.
+ * Sound defaults to ON (video-player behavior) unless the user explicitly muted.
+ * Falls back to legacy "resonator-muted" when the unified key has not been set yet.
+ */
+export function isAudioMutedPref(): boolean {
+  const unified = artPref.get(AUDIO_MUTE_PREF, "");
+  if (unified === "1") return true;
+  if (unified === "0") return false;
+  return artPref.get(LEGACY_RESONATOR_MUTE_PREF, "0") === "1";
+}
+
+export function setAudioMutedPref(muted: boolean): void {
+  const value = muted ? "1" : "0";
+  artPref.set(AUDIO_MUTE_PREF, value);
+  artPref.set(LEGACY_RESONATOR_MUTE_PREF, value);
+}
+
+/** Minimal shared contract consumed by StageMuteControl across all audio visualizations. */
+export interface AudioControlEngine {
+  readonly supported: boolean;
+  readonly audible: boolean;
+  subscribe(cb: () => void): () => void;
+  toggle(): void;
+}
 
 // ---------------------------------------------------------------- pure helpers
 
@@ -94,21 +124,27 @@ export class RateGate {
 // ---------------------------------------------------------------- shared output
 
 /**
- * Shared AudioContext output for Buzz Vizz vignettes. Starts muted and only
- * creates the AudioContext inside a user click (autoplay policy).
+ * Shared AudioContext output for Buzz Vizz vignettes (such as Typing).
+ * Matches the unified video-player audio model: auto-starts when unmuted,
+ * stays honestly muted until the next gesture if autoplay is blocked, persists
+ * the shared mute preference across visualizations, fades smoothly without clicks,
+ * and exposes a live MediaStream tap for video recording.
  */
-export class ArtAudio {
+export class ArtAudio implements AudioControlEngine {
   muted = true;
   volume = ((v) => (Number.isFinite(v) && v >= 0.05 ? Math.min(1, v) : 0.6))(Number(artPref.get("volume", "0.6")));
   played = 0;
-  wantsSound = artPref.get("sound", "0") === "1";
+  wantsSound = !isAudioMutedPref();
   ctx: AudioContext | null = null;
   bus: GainNode | null = null;
   noise: AudioBuffer | null = null;
   private master: GainNode | null = null;
+  private mediaDest: MediaStreamAudioDestinationNode | null = null;
   private subs = new Set<() => void>();
   private disposed = false;
+  private surfaceHidden = false;
   private suspendTimer: ReturnType<typeof setTimeout> | null = null;
+  private unlockCleanup: (() => void) | null = null;
 
   constructor() {
     if (typeof document !== "undefined") {
@@ -124,18 +160,51 @@ export class ArtAudio {
   private emit() {
     this.subs.forEach((s) => s());
   }
+  private get effectiveHidden(): boolean {
+    return (typeof document !== "undefined" && document.hidden) || this.surfaceHidden;
+  }
+  get savedMuted(): boolean {
+    return isAudioMutedPref();
+  }
+  get enabled(): boolean {
+    return !this.muted;
+  }
+  /** True when audio is both enabled and actively running (not blocked by autoplay policy). */
+  get audible(): boolean {
+    return !this.disposed && !this.muted && !!this.ctx && this.ctx.state === "running";
+  }
   /** True when sounds can be scheduled right now. */
   get ready(): boolean {
-    return !!this.ctx && !this.muted && this.ctx.state === "running" && !document.hidden && !this.disposed;
+    return this.audible && !this.effectiveHidden;
   }
   get supported(): boolean {
     return typeof window !== "undefined" && typeof window.AudioContext === "function";
+  }
+
+  /**
+   * Returns a live MediaStream tap of the master audio bus when sound is active,
+   * allowing the video exporter to mux live audio into recorded MP4/WebM clips.
+   */
+  getMediaStream(): MediaStream | null {
+    if (!this.audible || !this.ctx || !this.master) return null;
+    if (typeof this.ctx.createMediaStreamDestination !== "function") return null;
+    if (!this.mediaDest) {
+      try {
+        this.mediaDest = this.ctx.createMediaStreamDestination();
+        this.master.connect(this.mediaDest);
+      } catch {
+        this.mediaDest = null;
+        return null;
+      }
+    }
+    return this.mediaDest.stream;
   }
 
   private build() {
     if (!this.supported) return;
     const ctx = new AudioContext({ latencyHint: "interactive" });
     this.ctx = ctx;
+    this.mediaDest = null;
     ctx.onstatechange = () => this.emit();
     const bus = ctx.createGain();
     const comp = ctx.createDynamicsCompressor();
@@ -146,6 +215,7 @@ export class ArtAudio {
     comp.release.value = 0.15;
     const master = ctx.createGain();
     master.gain.value = 0;
+    master.gain.setValueAtTime(0, 0);
     // A very short room: dry plus a small wet send, so clicks feel set in a space.
     const verb = ctx.createConvolver();
     const len = Math.floor(ctx.sampleRate * 1.2);
@@ -179,38 +249,124 @@ export class ArtAudio {
     if (this.muted || !this.ctx) return "off";
     return this.ctx.state;
   }
-  enable() {
+
+  private clearUnlockHook() {
+    if (this.unlockCleanup) {
+      this.unlockCleanup();
+      this.unlockCleanup = null;
+    }
+  }
+
+  private armAutoplayUnlock() {
+    if (this.unlockCleanup || typeof window === "undefined") return;
+    const onGesture = () => {
+      this.clearUnlockHook();
+      if (this.disposed || this.muted) return;
+      const ctx = this.ctx;
+      if (ctx && ctx.state === "suspended") {
+        void ctx
+          .resume()
+          .then(() => {
+            if (this.disposed || this.muted || this.ctx !== ctx) return;
+            if (this.master && ctx.state === "running") {
+              this.master.gain.setTargetAtTime(this.level(), ctx.currentTime, 0.06);
+            }
+            this.emit();
+          })
+          .catch(() => {});
+      }
+    };
+    window.addEventListener("pointerdown", onGesture, { capture: true, passive: true });
+    window.addEventListener("keydown", onGesture, { capture: true });
+    this.unlockCleanup = () => {
+      window.removeEventListener("pointerdown", onGesture, { capture: true });
+      window.removeEventListener("keydown", onGesture, { capture: true });
+    };
+  }
+
+  /**
+   * Attempt to start audio on mount unless the user previously muted sound.
+   * If the browser/WebView blocks autoplay until a gesture, stays honestly
+   * muted in UI and unlocks cleanly on the next gesture.
+   */
+  autoStart() {
+    if (this.disposed || !this.supported || this.savedMuted) return;
+    this.enable({ persist: false, fadeTau: 0.14 });
+  }
+
+  enable(opts?: { persist?: boolean; fadeTau?: number }) {
     if (this.disposed || !this.supported) return;
     if (!this.ctx || this.ctx.state === "closed") this.build();
     const ctx = this.ctx;
     if (!ctx || !this.master) return;
-    if (this.suspendTimer) clearTimeout(this.suspendTimer);
-    const resumed = ctx.resume();
+    if (this.suspendTimer) {
+      clearTimeout(this.suspendTimer);
+      this.suspendTimer = null;
+    }
     this.muted = false;
     this.wantsSound = true;
-    artPref.set("sound", "1");
-    this.master.gain.cancelScheduledValues(ctx.currentTime);
-    this.master.gain.setValueAtTime(this.level(), ctx.currentTime);
+    if (opts?.persist !== false) {
+      setAudioMutedPref(false);
+    }
+    const tau = opts?.fadeTau ?? 0.05;
+    if (this.effectiveHidden) {
+      if (ctx.state === "running") void ctx.suspend();
+      this.emit();
+      return;
+    }
+    const resumed = ctx.resume();
+    if (ctx.state === "running") {
+      this.clearUnlockHook();
+      this.master.gain.setTargetAtTime(this.level(), ctx.currentTime, tau);
+    }
     this.emit();
-    void resumed.then(() => this.emit());
+    void resumed
+      .then(() => {
+        if (this.disposed || this.muted || this.ctx !== ctx) return;
+        if (ctx.state === "suspended") {
+          this.armAutoplayUnlock();
+          this.emit();
+          return;
+        }
+        this.clearUnlockHook();
+        if (this.master) {
+          this.master.gain.setTargetAtTime(this.level(), ctx.currentTime, tau);
+        }
+        this.emit();
+      })
+      .catch(() => {
+        if (!this.disposed && !this.muted && this.ctx === ctx) {
+          this.armAutoplayUnlock();
+          this.emit();
+        }
+      });
   }
+
   disable() {
     this.muted = true;
     this.wantsSound = false;
-    artPref.set("sound", "0");
+    this.clearUnlockHook();
+    if (this.suspendTimer) {
+      clearTimeout(this.suspendTimer);
+      this.suspendTimer = null;
+    }
+    setAudioMutedPref(true);
     const ctx = this.ctx;
     if (ctx && this.master) {
-      this.master.gain.setTargetAtTime(0, ctx.currentTime, 0.03);
+      this.master.gain.setTargetAtTime(0, ctx.currentTime, 0.022);
       this.suspendTimer = setTimeout(() => {
-        if (this.muted && ctx.state === "running") void ctx.suspend();
+        this.suspendTimer = null;
+        if (this.muted && !this.disposed && ctx.state === "running") void ctx.suspend();
       }, 250);
     }
     this.emit();
   }
+
   toggle() {
-    if (this.muted) this.enable();
-    else this.disable();
+    if (this.audible) this.disable();
+    else this.enable();
   }
+
   setVolume(v: number) {
     this.volume = Math.min(1, Math.max(0, v));
     artPref.set("volume", String(this.volume));
@@ -219,22 +375,65 @@ export class ArtAudio {
     }
     this.emit();
   }
-  private onVisibility = () => {
+
+  setSurfaceHidden(hidden: boolean) {
+    if (this.surfaceHidden === hidden) return;
+    this.surfaceHidden = hidden;
+    this.syncVisibility();
+  }
+
+  private syncVisibility() {
     const ctx = this.ctx;
     if (!ctx || this.disposed) return;
-    if (document.hidden) void ctx.suspend();
-    else if (!this.muted) void ctx.resume();
+    if (this.effectiveHidden) {
+      if (this.master && ctx.state === "running") {
+        this.master.gain.setTargetAtTime(0, ctx.currentTime, 0.02);
+      }
+      if (ctx.state === "running") void ctx.suspend();
+    } else if (!this.muted) {
+      void ctx
+        .resume()
+        .then(() => {
+          if (this.disposed || this.muted || this.ctx !== ctx || this.effectiveHidden) return;
+          if (this.master && ctx.state === "running") {
+            this.master.gain.setTargetAtTime(this.level(), ctx.currentTime, 0.06);
+          }
+          this.emit();
+        })
+        .catch(() => {});
+    }
+  }
+
+  private onVisibility = () => {
+    this.syncVisibility();
   };
+
   dispose() {
     this.disposed = true;
+    const hadOutput = !this.muted && !!this.ctx && this.ctx.state === "running";
+    this.muted = true;
+    this.clearUnlockHook();
     if (typeof document !== "undefined") {
       document.removeEventListener("visibilitychange", this.onVisibility);
     }
-    if (this.suspendTimer) clearTimeout(this.suspendTimer);
+    if (this.suspendTimer) {
+      clearTimeout(this.suspendTimer);
+      this.suspendTimer = null;
+    }
     const ctx = this.ctx;
-    this.ctx = this.bus = this.master = this.noise = null;
-    if (ctx && ctx.state !== "closed") void ctx.close();
+    const master = this.master;
+    this.ctx = this.bus = this.master = this.noise = this.mediaDest = null;
     this.subs.clear();
+    if (!ctx || ctx.state === "closed") return;
+    if (hadOutput && master) {
+      const now = ctx.currentTime;
+      master.gain.setTargetAtTime(0, now, 0.022);
+      setTimeout(() => {
+        if (ctx.state !== "closed") void ctx.close();
+      }, 220);
+    } else {
+      void ctx.close();
+    }
   }
 }
 
