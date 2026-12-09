@@ -1,12 +1,11 @@
-// Poster (high-res PNG + lossless vector SVG) and automated 16:9 MP4 Reel exporter
-// for Small Multiples. Works with any registered `DayCellRenderer` via its
-// `entrance`, `drawCanvasCell`, and `renderSvgExportCell` hooks.
+// Poster (high-res PNG + lossless vector SVG) and Twitter-ready 1:1 Square Flipbook Reel
+// exporter for Small Multiples.
+// The Flipbook Reel flashes through every day in the active range one at a time at 960x960
+// with a slow -> fast -> slow split-flap cadence and synthesized mechanical card-click audio.
 
 import {
+  EXPORT_AUDIO_BPS,
   EXPORT_FPS,
-  EXPORT_HEIGHT,
-  EXPORT_VIDEO_BPS,
-  EXPORT_WIDTH,
   isRecordingSupported,
   pickTwitterMimeType,
 } from "./art-recorder";
@@ -14,6 +13,7 @@ import { revealNativeFile, saveNativeFile } from "./firehose-client";
 import {
   buildMinimalCalendarMonths,
   formatShortDate,
+  formatWeekdayShortDate,
   type MultiplesDataset,
   type MultiplesDay,
   type MultiplesLayout,
@@ -26,6 +26,10 @@ import {
 
 const DOW_LABELS = ["M", "T", "W", "T", "F", "S", "S"] as const;
 
+/** Twitter/X-optimal 1:1 square resolution (divisible by 16 for H.264, sharp yet lightweight). */
+export const FLIPBOOK_SIZE = 960;
+export const FLIPBOOK_VIDEO_BPS = 4_500_000;
+
 export type ExportCalendarCols = 1 | 2 | 3 | 4;
 export type ExportGridZoom = 0 | 1 | 2 | 3;
 
@@ -36,7 +40,7 @@ export type MultiplesExportFilenameConfig = {
   calCols: ExportCalendarCols;
   gridZoom: ExportGridZoom;
   isLight: boolean;
-  kind: "poster" | "reel";
+  kind: "poster" | "flipbook";
   ext: "png" | "svg" | "mp4" | "webm";
 };
 
@@ -76,6 +80,12 @@ export type ExportScene = {
   metaRight: string;
 };
 
+export type FlipSchedule = {
+  startTimesMs: number[];
+  durationsMs: number[];
+  totalDurationMs: number;
+};
+
 export type ExportSaveOutcome =
   | { status: "saved"; path?: string; dir?: string; name: string }
   | { status: "canceled" };
@@ -90,12 +100,15 @@ function escapeXml(text: string): string {
 
 export function buildMultiplesExportFilename(cfg: MultiplesExportFilenameConfig): string {
   const slug = cfg.rendererId.toLowerCase().replace(/[^a-z0-9-]+/g, "-") || "multiples";
-  const density = cfg.layout === "calendar" ? `${cfg.calCols}col` : `z${cfg.gridZoom}`;
   const theme = cfg.isLight ? "light" : "dark";
   const first = cfg.dataset.days[0]?.dayKey;
   const last = cfg.dataset.days[cfg.dataset.days.length - 1]?.dayKey;
   const span = first && last ? (first === last ? first : `${first}-to-${last}`) : "export";
-  return `buzz-small-multiples-${slug}-${cfg.layout}-${density}-${theme}-${cfg.kind}-${span}.${cfg.ext}`;
+  if (cfg.kind === "flipbook") {
+    return `buzz-small-multiples-${slug}-${theme}-flipbook-${FLIPBOOK_SIZE}-${span}.${cfg.ext}`;
+  }
+  const density = cfg.layout === "calendar" ? `${cfg.calCols}col` : `z${cfg.gridZoom}`;
+  return `buzz-small-multiples-${slug}-${cfg.layout}-${density}-${theme}-poster-${span}.${cfg.ext}`;
 }
 
 function buildDateSpanLabel(dataset: MultiplesDataset): string {
@@ -108,27 +121,59 @@ function buildDateSpanLabel(dataset: MultiplesDataset): string {
   return a === b ? `${a}, ${yr}` : `${a} – ${b}, ${yr}`;
 }
 
-/** Pick visually balanced columns for a Grid poster (auto height) or 16:9 Reel (fixed height). */
-function chooseGridColumns(
-  count: number,
-  innerW: number,
-  innerH: number | null,
-  gridZoom: ExportGridZoom = 2,
-): number {
-  if (count <= 1) return 1;
-  if (innerH != null) {
-    let bestCols = 1;
-    let bestSize = 0;
-    for (let cols = 1; cols <= count; cols++) {
-      const rows = Math.ceil(count / cols);
-      const size = Math.min(innerW / cols, innerH / rows);
-      if (size > bestSize) {
-        bestSize = size;
-        bestCols = cols;
-      }
-    }
-    return bestCols;
+function formatFlipbookDate(startSec: number): string {
+  const d = new Date(startSec * 1000);
+  const base = formatWeekdayShortDate(startSec).toUpperCase().replace(", ", " · ");
+  return `${base}, ${d.getFullYear()}`;
+}
+
+/**
+ * Compute a slow -> fast -> slow split-flap timing schedule across `count` days.
+ * Starts deliberate so the viewer reads the glyph, accelerates into a tactile middle
+ * riffle, then decelerates smoothly onto the final card with a crisp closing hold.
+ */
+export function computeFlipSchedule(count: number): FlipSchedule {
+  if (count <= 0) {
+    return { startTimesMs: [], durationsMs: [], totalDurationMs: 0 };
   }
+  if (count === 1) {
+    return { startTimesMs: [0], durationsMs: [1800], totalDurationMs: 1800 };
+  }
+
+  const slowMs = 360;
+  const fastMs = Math.max(40, Math.min(96, Math.round(2200 / Math.max(12, count))));
+  const raw: number[] = [];
+
+  for (let i = 0; i < count; i++) {
+    const u = i / (count - 1);
+    // U-shaped edge weight: 1.0 at first & last cards, 0.0 at midpoint
+    const edge = Math.pow(Math.abs(2 * u - 1), 2.35);
+    raw.push(fastMs + (slowMs - fastMs) * edge);
+  }
+
+  // Keep very long ranges (e.g. 120-365d) punchy for Twitter/X (~9.5s max active run)
+  const rawSum = raw.reduce((a, b) => a + b, 0);
+  const maxActiveMs = 8400;
+  const scale = rawSum > maxActiveMs ? maxActiveMs / rawSum : 1;
+
+  const durationsMs = raw.map((d) => Math.max(26, Math.round(d * scale)));
+  // Give the opening card a touch of poise and the closing card a clean final hold
+  durationsMs[0] += 160;
+  durationsMs[count - 1] += 1050;
+
+  const startTimesMs: number[] = [];
+  let cursor = 0;
+  for (let i = 0; i < count; i++) {
+    startTimesMs.push(cursor);
+    cursor += durationsMs[i];
+  }
+
+  return { startTimesMs, durationsMs, totalDurationMs: cursor };
+}
+
+/** Pick visually balanced columns for a Grid poster according to zoom density. */
+function chooseGridColumns(count: number, gridZoom: ExportGridZoom = 2): number {
+  if (count <= 1) return 1;
   if (gridZoom === 0) return Math.min(count, 14);
   if (gridZoom === 1) return Math.min(count, 10);
   if (gridZoom === 3) return Math.min(count, 5);
@@ -142,7 +187,7 @@ function chooseGridColumns(
 }
 
 /**
- * Compute exact poster / reel geometry for all days, optional calendar headers,
+ * Compute exact poster geometry for all days, optional calendar headers,
  * and colophon footer in either Grid or Calendar mode.
  */
 export function computeExportScene(opts: {
@@ -151,19 +196,15 @@ export function computeExportScene(opts: {
   layout: MultiplesLayout;
   calCols: ExportCalendarCols;
   gridZoom?: ExportGridZoom;
-  mode: "poster" | "reel";
   width: number;
-  height?: number;
 }): ExportScene {
-  const { dataset, renderer, layout, calCols, gridZoom = 2, mode, width } = opts;
+  const { dataset, renderer, layout, calCols, gridZoom = 2, width } = opts;
   const scale = width / 1280;
-  const marginX = Math.round((mode === "reel" ? 44 : 76) * scale);
-  const marginTop = Math.round((mode === "reel" ? 34 : 68) * scale);
-  const footerH = Math.round((mode === "reel" ? 44 : 64) * scale);
-  const marginBottom = Math.round((mode === "reel" ? 20 : 44) * scale);
+  const marginX = Math.round(76 * scale);
+  const marginTop = Math.round(68 * scale);
+  const footerH = Math.round(64 * scale);
+  const marginBottom = Math.round(44 * scale);
   const innerW = width - marginX * 2;
-  const fixedH = mode === "reel" ? opts.height ?? EXPORT_HEIGHT : null;
-  const availH = fixedH != null ? fixedH - marginTop - footerH - marginBottom : null;
 
   const span = buildDateSpanLabel(dataset);
   const titleLeft = `${renderer.title.toUpperCase()}  ·  SMALL MULTIPLES`;
@@ -180,13 +221,13 @@ export function computeExportScene(opts: {
 
   if (layout === "grid") {
     const n = dataset.days.length;
-    const cols = chooseGridColumns(n, innerW, availH, gridZoom);
+    const cols = chooseGridColumns(n, gridZoom);
     const rows = Math.max(1, Math.ceil(n / cols));
-    const cellSize = availH != null ? Math.min(innerW / cols, availH / rows) : innerW / cols;
+    const cellSize = innerW / cols;
     const gridW = cols * cellSize;
     const gridH = rows * cellSize;
     const originX = marginX + (innerW - gridW) * 0.5;
-    const originY = availH != null ? marginTop + (availH - gridH) * 0.5 : marginTop;
+    const originY = marginTop;
 
     for (let i = 0; i < n; i++) {
       const col = i % cols;
@@ -199,7 +240,7 @@ export function computeExportScene(opts: {
       });
     }
 
-    const totalH = fixedH ?? Math.round(originY + gridH + footerH + marginBottom);
+    const totalH = Math.round(originY + gridH + footerH + marginBottom);
     const footerY = totalH - marginBottom - Math.round(footerH * 0.35);
 
     return {
@@ -221,74 +262,39 @@ export function computeExportScene(opts: {
   // Calendar mode: single or multi-month grid ("double small multiple")
   const months = buildMinimalCalendarMonths(dataset.days);
   const monthCount = Math.max(1, months.length);
+  const chosenCols = Math.min(calCols, monthCount);
+  const colGap = Math.round((chosenCols >= 4 ? 18 : chosenCols === 3 ? 22 : 28) * scale);
+  const rowGap = Math.round((chosenCols >= 4 ? 20 : chosenCols === 3 ? 24 : 32) * scale);
+  const showDow = chosenCols < 4;
+  const showDayNums = chosenCols < 3;
+  const cellGap = Math.max(
+    1,
+    Math.round((chosenCols >= 4 ? 1.5 : chosenCols === 3 ? 2.5 : chosenCols === 2 ? 4 : 6) * scale),
+  );
+  const monthW = (innerW - colGap * (chosenCols - 1)) / chosenCols;
+  const cellSize = (monthW - cellGap * 6) / 7;
+  const lblH = Math.round((chosenCols >= 4 ? 15 : 19) * scale);
+  const dowH = showDow ? Math.round((chosenCols >= 3 ? 12 : 15) * scale) : 0;
 
-  const measureCalendarForCols = (cols: number) => {
-    const colGap = Math.round((cols >= 4 ? 18 : cols === 3 ? 22 : 28) * scale);
-    const rowGap = Math.round((cols >= 4 ? 20 : cols === 3 ? 24 : 32) * scale);
-    const showDow = cols < 4;
-    const showDayNums = cols < 3;
-    const cellGap = Math.max(1, Math.round((cols >= 4 ? 1.5 : cols === 3 ? 2.5 : cols === 2 ? 4 : 6) * scale));
-    const monthW = (innerW - colGap * (cols - 1)) / cols;
-    const cellSize = (monthW - cellGap * 6) / 7;
-    const lblH = Math.round((cols >= 4 ? 15 : 19) * scale);
-    const dowH = showDow ? Math.round((cols >= 3 ? 12 : 15) * scale) : 0;
-
-    const rowCount = Math.ceil(monthCount / cols);
-    const rowHeights: number[] = [];
-    for (let r = 0; r < rowCount; r++) {
-      let maxWeeks = 1;
-      for (let c = 0; c < cols; c++) {
-        const m = months[r * cols + c];
-        if (m) maxWeeks = Math.max(maxWeeks, Math.ceil(m.cells.length / 7));
-      }
-      const gridH = maxWeeks * cellSize + Math.max(0, maxWeeks - 1) * cellGap;
-      rowHeights.push(lblH + dowH + gridH);
-    }
-    const contentH = rowHeights.reduce((a, b) => a + b, 0) + Math.max(0, rowCount - 1) * rowGap;
-    return { cols, colGap, rowGap, showDow, showDayNums, cellGap, monthW, cellSize, lblH, dowH, rowHeights, contentH };
-  };
-
-  let chosenCols = Math.min(calCols, monthCount);
-  let metrics = measureCalendarForCols(chosenCols);
-
-  // For fixed 16:9 Reels, pick the column count (1..4) that maximizes rendered cell size inside availH.
-  if (availH != null) {
-    let bestScore = -1;
-    for (let c = 1; c <= Math.min(4, monthCount); c++) {
-      const m = measureCalendarForCols(c);
-      const fitScale = m.contentH > availH ? availH / m.contentH : 1;
-      const effCell = m.cellSize * fitScale;
-      // Small preference bonus for matching the user's current calendar zoom if very close
-      const bonus = c === chosenCols ? 1.04 : 1;
-      if (effCell * bonus > bestScore) {
-        bestScore = effCell * bonus;
-        chosenCols = c;
-        metrics = m;
-      }
-    }
-  }
-
-  const fitScale = availH != null && metrics.contentH > availH ? availH / metrics.contentH : 1;
-  const effW = innerW * fitScale;
-  const effH = metrics.contentH * fitScale;
-  const originX = marginX + (innerW - effW) * 0.5;
-  const originY = availH != null ? marginTop + (availH - effH) * 0.5 : marginTop;
-
-  const colGap = metrics.colGap * fitScale;
-  const rowGap = metrics.rowGap * fitScale;
-  const monthW = metrics.monthW * fitScale;
-  const cellSize = metrics.cellSize * fitScale;
-  const cellGap = metrics.cellGap * fitScale;
-  const lblH = metrics.lblH * fitScale;
-  const dowH = metrics.dowH * fitScale;
-
-  let curY = originY;
   const rowCount = Math.ceil(monthCount / chosenCols);
+  const rowHeights: number[] = [];
+  for (let r = 0; r < rowCount; r++) {
+    let maxWeeks = 1;
+    for (let c = 0; c < chosenCols; c++) {
+      const m = months[r * chosenCols + c];
+      if (m) maxWeeks = Math.max(maxWeeks, Math.ceil(m.cells.length / 7));
+    }
+    const gridH = maxWeeks * cellSize + Math.max(0, maxWeeks - 1) * cellGap;
+    rowHeights.push(lblH + dowH + gridH);
+  }
+  const contentH = rowHeights.reduce((a, b) => a + b, 0) + Math.max(0, rowCount - 1) * rowGap;
+
+  let curY = marginTop;
   for (let r = 0; r < rowCount; r++) {
     for (let c = 0; c < chosenCols; c++) {
       const m = months[r * chosenCols + c];
       if (!m) continue;
-      const mx = originX + c * (monthW + colGap);
+      const mx = marginX + c * (monthW + colGap);
       const my = curY;
       const gridTop = my + lblH + dowH;
       const emptyDays: ExportSceneMonthHeader["emptyDays"] = [];
@@ -306,7 +312,7 @@ export function computeExportScene(opts: {
             y: cy,
             size: cellSize,
             dayNum: slot.dayNum,
-            showDayNum: metrics.showDayNums,
+            showDayNum: showDayNums,
           });
         } else if (slot.kind === "empty") {
           emptyDays.push({
@@ -314,7 +320,7 @@ export function computeExportScene(opts: {
             y: cy,
             size: cellSize,
             dayNum: slot.dayNum,
-            showDayNum: metrics.showDayNums,
+            showDayNum: showDayNums,
           });
         }
       }
@@ -324,17 +330,17 @@ export function computeExportScene(opts: {
         x: mx,
         y: my + lblH * 0.72,
         width: monthW,
-        showDow: metrics.showDow,
+        showDow,
         dowY: my + lblH + dowH * 0.65,
         cellSize,
         cellGap,
         emptyDays,
       });
     }
-    curY += metrics.rowHeights[r] * fitScale + rowGap;
+    curY += rowHeights[r] + rowGap;
   }
 
-  const totalH = fixedH ?? Math.round(originY + effH + footerH + marginBottom);
+  const totalH = Math.round(marginTop + contentH + footerH + marginBottom);
   const footerY = totalH - marginBottom - Math.round(footerH * 0.35);
 
   return {
@@ -357,10 +363,11 @@ function createDiagonalHatchPattern(
   ctx: CanvasRenderingContext2D,
   palette: MultiplesExportPalette,
   cellSize: number,
+  detail = false,
 ): CanvasPattern | null {
   if (typeof document === "undefined") return null;
-  // Match live SVG cell hatch ratio (7 / 214.55 ≈ 3.26% of cell size)
-  const pitch = Math.max(4, Math.round(cellSize * 0.036 * 2) / 2);
+  const ratio = detail ? 0.017 : 0.036;
+  const pitch = Math.max(4, Math.round(cellSize * ratio * 2) / 2);
   const tileSize = Math.max(8, Math.round(pitch * Math.SQRT2));
   const tile = document.createElement("canvas");
   tile.width = tileSize;
@@ -370,9 +377,10 @@ function createDiagonalHatchPattern(
 
   tctx.strokeStyle = palette.hatchStroke;
   tctx.globalAlpha = palette.hatchOpacity;
-  tctx.lineWidth = Math.max(0.75, Math.min(2.2, cellSize * 0.0062));
+  tctx.lineWidth = detail
+    ? Math.max(1.0, Math.min(1.6, cellSize * 0.0022))
+    : Math.max(0.75, Math.min(2.2, cellSize * 0.0062));
   tctx.beginPath();
-  // Seamless 45° diagonal tile
   tctx.moveTo(-tileSize * 0.25, tileSize * 0.75);
   tctx.lineTo(tileSize * 0.75, -tileSize * 0.25);
   tctx.moveTo(0, tileSize);
@@ -384,7 +392,7 @@ function createDiagonalHatchPattern(
   return ctx.createPattern(tile, "repeat");
 }
 
-/** Draw one complete export frame (Poster PNG at progress=1, or 16:9 MP4 Reel at any progress 0..1). */
+/** Draw one complete static Poster frame onto Canvas 2D. */
 export function drawExportSceneToCanvas(
   ctx: CanvasRenderingContext2D,
   scene: ExportScene,
@@ -392,23 +400,16 @@ export function drawExportSceneToCanvas(
     dataset: MultiplesDataset;
     renderer: DayCellRenderer;
     palette: MultiplesExportPalette;
-    progress: number;
-    handAlpha?: number;
-    introAlpha?: number;
-    clockReadout?: string | null;
     hatchPattern?: CanvasPattern | null;
   },
 ): void {
-  const { dataset, renderer, palette, progress, handAlpha = 1, introAlpha = 1, clockReadout } = opts;
+  const { dataset, renderer, palette } = opts;
   const scale = scene.width / 1280;
   const hatch = opts.hatchPattern ?? createDiagonalHatchPattern(ctx, palette, scene.cellSize);
 
-  // Paper backdrop
   ctx.save();
   ctx.fillStyle = palette.paper;
   ctx.fillRect(0, 0, scene.width, scene.height);
-
-  ctx.globalAlpha = Math.max(0, Math.min(1, introAlpha));
 
   // Grid wall shared 1px hairlines
   if (scene.layout === "grid" && scene.gridBounds) {
@@ -432,12 +433,12 @@ export function drawExportSceneToCanvas(
   }
 
   // Calendar month labels, weekday initials, and empty-day corner numerals
+  const monoFont = "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace";
   if (scene.layout === "calendar") {
-    const monoFont = "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace";
     for (const mh of scene.monthHeaders) {
       ctx.save();
       ctx.fillStyle = palette.soft;
-      ctx.globalAlpha = 0.72 * introAlpha;
+      ctx.globalAlpha = 0.72;
       const lblPx = Math.max(8, Math.round((scene.effectiveCols >= 4 ? 9 : 10.5) * scale));
       ctx.font = `500 ${lblPx}px ${monoFont}`;
       ctx.textAlign = "left";
@@ -445,7 +446,7 @@ export function drawExportSceneToCanvas(
       ctx.fillText(mh.label, mh.x + 1, mh.y);
 
       if (mh.showDow) {
-        ctx.globalAlpha = 0.42 * introAlpha;
+        ctx.globalAlpha = 0.42;
         const dowPx = Math.max(7, Math.round((scene.effectiveCols >= 3 ? 7.5 : 8.5) * scale));
         ctx.font = `400 ${dowPx}px ${monoFont}`;
         ctx.textAlign = "center";
@@ -457,7 +458,7 @@ export function drawExportSceneToCanvas(
 
       for (const empty of mh.emptyDays) {
         if (!empty.showDayNum) continue;
-        ctx.globalAlpha = 0.16 * introAlpha;
+        ctx.globalAlpha = 0.16;
         const numPx = Math.max(6.5, Math.round((scene.effectiveCols >= 2 ? 7 : 8) * scale));
         ctx.font = `400 ${numPx}px ${monoFont}`;
         ctx.textAlign = "left";
@@ -469,7 +470,6 @@ export function drawExportSceneToCanvas(
   }
 
   // Daily cell glyphs
-  const monoFont = "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace";
   for (const cell of scene.cells) {
     renderer.drawCanvasCell({
       ctx,
@@ -479,15 +479,13 @@ export function drawExportSceneToCanvas(
       day: cell.day,
       dataset,
       scaleMode: "shared",
-      progress,
       palette,
       hatchPattern: hatch,
-      handAlpha,
     });
     if (cell.showDayNum && cell.dayNum != null) {
       ctx.save();
       ctx.fillStyle = palette.ink;
-      ctx.globalAlpha = 0.34 * introAlpha;
+      ctx.globalAlpha = 0.34;
       const numPx = Math.max(6.5, Math.round((scene.effectiveCols >= 2 ? 7 : 8) * scale));
       ctx.font = `400 ${numPx}px ${monoFont}`;
       ctx.textAlign = "left";
@@ -497,7 +495,7 @@ export function drawExportSceneToCanvas(
     }
   }
 
-  // Archival colophon footer + optional live sweep clock readout
+  // Archival colophon footer
   ctx.save();
   const ruleY = scene.footerY - Math.round(16 * scale);
   ctx.strokeStyle = palette.gridLine;
@@ -507,26 +505,16 @@ export function drawExportSceneToCanvas(
   ctx.lineTo(scene.width - scene.marginX, ruleY);
   ctx.stroke();
 
-  if (clockReadout != null && progress > 0 && progress < 1) {
-    ctx.strokeStyle = palette.ink;
-    ctx.globalAlpha = 0.55 * introAlpha;
-    ctx.beginPath();
-    ctx.moveTo(scene.marginX, ruleY);
-    ctx.lineTo(scene.marginX + (scene.width - scene.marginX * 2) * progress, ruleY);
-    ctx.stroke();
-  }
-
   const colPx = Math.max(9.5, Math.round(10.5 * scale));
   ctx.font = `500 ${colPx}px ${monoFont}`;
   ctx.fillStyle = palette.soft;
-  ctx.globalAlpha = 0.78 * introAlpha;
+  ctx.globalAlpha = 0.78;
   ctx.textBaseline = "alphabetic";
   ctx.textAlign = "left";
   ctx.fillText(scene.titleLeft, scene.marginX, scene.footerY);
 
   ctx.textAlign = "right";
-  const rightText = clockReadout ? `${scene.metaRight}   ·   ${clockReadout}` : scene.metaRight;
-  ctx.fillText(rightText, scene.width - scene.marginX, scene.footerY);
+  ctx.fillText(scene.metaRight, scene.width - scene.marginX, scene.footerY);
   ctx.restore();
 
   ctx.restore();
@@ -550,7 +538,6 @@ export function buildPosterSvgString(opts: {
     layout: opts.layout,
     calCols: opts.calCols,
     gridZoom: opts.gridZoom,
-    mode: "poster",
     width,
   });
   const scale = scene.width / 1280;
@@ -663,7 +650,6 @@ export async function renderPosterPngBlob(opts: {
     layout: opts.layout,
     calCols: opts.calCols,
     gridZoom: opts.gridZoom,
-    mode: "poster",
     width: opts.width ?? 2400,
   });
 
@@ -677,8 +663,6 @@ export async function renderPosterPngBlob(opts: {
     dataset: opts.dataset,
     renderer: opts.renderer,
     palette,
-    progress: 1,
-    handAlpha: 0,
   });
 
   return new Promise<Blob>((resolve, reject) => {
@@ -689,18 +673,282 @@ export async function renderPosterPngBlob(opts: {
   });
 }
 
-/** Smooth clock easing: gentle ramp in/out while preserving a crisp, watch-like steady sweep. */
-export function easeSweepClock(t: number): number {
-  const c = Math.max(0, Math.min(1, t));
-  const smooth = c * c * (3 - 2 * c);
-  return c * 0.78 + smooth * 0.22;
+// ---------------------------------------------------------------------------
+// 1:1 Square Flipbook / Split-Flap Reel (960x960 @ 60fps + synthesized audio)
+// ---------------------------------------------------------------------------
+
+type SplitFlapAudioEngine = {
+  stream: MediaStream;
+  triggerFlap: (opts: { index: number; intensity: number; durationMs: number }) => void;
+  close: () => void;
+};
+
+/**
+ * Pure Web Audio synthesizer producing a crisp, tactile split-flap / heavyweight card-stock
+ * click for each day flip, routed directly into a MediaStream for MP4 audio muxing.
+ */
+function createSplitFlapAudioEngine(): SplitFlapAudioEngine | null {
+  if (typeof window === "undefined") return null;
+  const AudioCtx =
+    window.AudioContext ||
+    (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+  if (typeof AudioCtx !== "function") return null;
+
+  try {
+    const ctx = new AudioCtx();
+    if (ctx.state === "suspended") {
+      void ctx.resume().catch(() => {});
+    }
+    if (typeof ctx.createMediaStreamDestination !== "function") {
+      void ctx.close().catch(() => {});
+      return null;
+    }
+
+    const dest = ctx.createMediaStreamDestination();
+    const master = ctx.createGain();
+    master.gain.value = 0.62;
+    master.connect(dest);
+
+    // Subtle silent keepalive so WKWebView/Safari AAC encoders always receive steady audio frames
+    const keepOsc = ctx.createOscillator();
+    const keepGain = ctx.createGain();
+    keepOsc.frequency.value = 40;
+    keepGain.gain.value = 0.00001;
+    keepOsc.connect(keepGain);
+    keepGain.connect(master);
+    keepOsc.start();
+
+    // Pre-generate 45ms crisp white noise buffer once for mechanical card-flap snaps
+    const sampleRate = ctx.sampleRate || 48000;
+    const noiseLen = Math.max(512, Math.round(sampleRate * 0.045));
+    const noiseBuf = ctx.createBuffer(1, noiseLen, sampleRate);
+    const data = noiseBuf.getChannelData(0);
+    let seed = 0x51a7f1a9;
+    for (let i = 0; i < noiseLen; i++) {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      data[i] = (seed / 0xffffffff) * 2 - 1;
+    }
+
+    const triggerFlap = ({ index, intensity, durationMs }: { index: number; intensity: number; durationMs: number }) => {
+      const now = ctx.currentTime + 0.004;
+      // Deterministic gentle pitch/timbre jitter so successive flaps sound physically organic
+      const jitter = (((index * 7919) % 100) / 100 - 0.5) * 0.14;
+      const fastFactor = Math.max(0, Math.min(1, (160 - durationMs) / 120));
+      const snapDecay = 0.017 - fastFactor * 0.008; // tighter crisp tick during rapid middle riffle
+      const bodyDecay = 0.022 - fastFactor * 0.009;
+      const clampedIntensity = Math.max(0.15, Math.min(1, intensity));
+
+      // Layer 1: Stiff flap / card-stock snap (bandpass noise burst)
+      const noiseSrc = ctx.createBufferSource();
+      noiseSrc.buffer = noiseBuf;
+      const bp = ctx.createBiquadFilter();
+      bp.type = "bandpass";
+      bp.frequency.setValueAtTime((2250 + clampedIntensity * 380) * (1 + jitter), now);
+      bp.Q.setValueAtTime(1.9, now);
+
+      const snapGain = ctx.createGain();
+      const snapPeak = (0.34 + clampedIntensity * 0.14) * (1 - fastFactor * 0.15);
+      snapGain.gain.setValueAtTime(0.0001, now);
+      snapGain.gain.linearRampToValueAtTime(snapPeak, now + 0.0012);
+      snapGain.gain.exponentialRampToValueAtTime(0.0001, now + snapDecay);
+
+      noiseSrc.connect(bp);
+      bp.connect(snapGain);
+      snapGain.connect(master);
+      noiseSrc.start(now);
+      noiseSrc.stop(now + snapDecay + 0.005);
+
+      // Layer 2: Warm mechanical housing knock (damped low-mid transient)
+      const osc = ctx.createOscillator();
+      osc.type = "triangle";
+      const fStart = (195 + clampedIntensity * 45) * (1 + jitter * 0.5);
+      osc.frequency.setValueAtTime(fStart, now);
+      osc.frequency.exponentialRampToValueAtTime(72, now + bodyDecay);
+
+      const bodyGain = ctx.createGain();
+      const bodyPeak = (0.22 + clampedIntensity * 0.12) * (1 - fastFactor * 0.22);
+      bodyGain.gain.setValueAtTime(0.0001, now);
+      bodyGain.gain.linearRampToValueAtTime(bodyPeak, now + 0.0015);
+      bodyGain.gain.exponentialRampToValueAtTime(0.0001, now + bodyDecay);
+
+      osc.connect(bodyGain);
+      bodyGain.connect(master);
+      osc.start(now);
+      osc.stop(now + bodyDecay + 0.005);
+    };
+
+    const close = () => {
+      try {
+        keepOsc.stop();
+      } catch {
+        // ignore
+      }
+      void ctx.close().catch(() => {});
+    };
+
+    return { stream: dest.stream, triggerFlap, close };
+  } catch {
+    return null;
+  }
+}
+
+/** Paint one crisp 960x960 1:1 Flipbook card frame onto Canvas 2D. */
+export function drawFlipbookFrame(
+  ctx: CanvasRenderingContext2D,
+  opts: {
+    size: number;
+    dayIndex: number;
+    dataset: MultiplesDataset;
+    renderer: DayCellRenderer;
+    palette: MultiplesExportPalette;
+    hatchPattern: CanvasPattern | null;
+    /** Milliseconds elapsed since the active card flipped into place (drives subtle split-flap snap). */
+    sinceFlipMs: number;
+  },
+): void {
+  const { size, dayIndex, dataset, renderer, palette, hatchPattern, sinceFlipMs } = opts;
+  const day = dataset.days[dayIndex];
+  if (!day) return;
+
+  const pad = Math.round(size * 0.056); // ~54px at 960
+  const monoFont = "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace";
+
+  ctx.save();
+  ctx.fillStyle = palette.paper;
+  ctx.fillRect(0, 0, size, size);
+
+  // Top header row: renderer label (left) + tabular card index (right)
+  const topY = Math.round(pad * 1.12);
+  ctx.font = `500 ${Math.round(size * 0.0135)}px ${monoFont}`;
+  ctx.fillStyle = palette.soft;
+  ctx.globalAlpha = 0.72;
+  ctx.textBaseline = "alphabetic";
+  ctx.textAlign = "left";
+  ctx.fillText(renderer.title.toUpperCase(), pad, topY);
+
+  const countWidth = String(dataset.days.length).length;
+  const counterText = `${String(dayIndex + 1).padStart(countWidth, "0")} / ${dataset.days.length}`;
+  ctx.textAlign = "right";
+  ctx.fillText(counterText, size - pad, topY);
+
+  // Subtle top hairline
+  const topRuleY = topY + Math.round(size * 0.017);
+  ctx.strokeStyle = palette.gridLine;
+  ctx.globalAlpha = 1;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(pad, topRuleY);
+  ctx.lineTo(size - pad, topRuleY);
+  ctx.stroke();
+
+  // Centered hero square Small Multiple
+  const heroSize = Math.round(size * 0.69);
+  const heroX = Math.round((size - heroSize) * 0.5);
+  const heroY = Math.round((size - heroSize) * 0.5) - Math.round(size * 0.008);
+
+  renderer.drawCanvasCell({
+    ctx,
+    x: heroX,
+    y: heroY,
+    size: heroSize,
+    day,
+    dataset,
+    scaleMode: "shared",
+    palette,
+    hatchPattern,
+    detail: true,
+  });
+
+  // Subtle split-flap horizontal hinge glint for ~38ms immediately after a card clicks in
+  if (sinceFlipMs >= 0 && sinceFlipMs < 38) {
+    const snapAlpha = (1 - sinceFlipMs / 38) * 0.14;
+    const midY = Math.round(heroY + heroSize * 0.5) + 0.5;
+    ctx.save();
+    ctx.strokeStyle = palette.ink;
+    ctx.globalAlpha = snapAlpha;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(pad, midY);
+    ctx.lineTo(size - pad, midY);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Bottom metadata row: crisp weekday + date (left) and message count (right)
+  const barY = size - Math.round(pad * 0.85);
+  const metaY = barY - Math.round(size * 0.028);
+
+  ctx.fillStyle = palette.ink;
+  ctx.globalAlpha = 0.92;
+  ctx.font = `500 ${Math.round(size * 0.017)}px ${monoFont}`;
+  ctx.textAlign = "left";
+  ctx.textBaseline = "alphabetic";
+  ctx.fillText(formatFlipbookDate(day.start), pad, metaY);
+
+  ctx.fillStyle = palette.soft;
+  ctx.globalAlpha = 0.8;
+  ctx.font = `500 ${Math.round(size * 0.0145)}px ${monoFont}`;
+  ctx.textAlign = "right";
+  ctx.fillText(`${day.totalCount.toLocaleString()} MESSAGES`, size - pad, metaY);
+
+  // Bottom split-flap progress rule + per-day index ticks
+  const trackW = size - pad * 2;
+  const totalDays = dataset.days.length;
+  const frac = totalDays <= 1 ? 1 : dayIndex / (totalDays - 1);
+
+  ctx.save();
+  ctx.strokeStyle = palette.gridLine;
+  ctx.globalAlpha = 1;
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(pad, barY);
+  ctx.lineTo(pad + trackW, barY);
+  ctx.stroke();
+
+  // Active sweep fill along bottom hairline
+  ctx.strokeStyle = palette.ink;
+  ctx.globalAlpha = 0.78;
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(pad, barY);
+  ctx.lineTo(pad + trackW * frac, barY);
+  ctx.stroke();
+
+  // Crisp subtle day ticks (when count <= 95 so they stay legible)
+  if (totalDays > 1 && totalDays <= 95) {
+    ctx.beginPath();
+    for (let i = 0; i < totalDays; i++) {
+      const tx = pad + (i / (totalDays - 1)) * trackW;
+      const tickH = i === dayIndex ? 6 : 2.5;
+      ctx.moveTo(tx, barY - tickH);
+      ctx.lineTo(tx, barY + tickH);
+    }
+    ctx.strokeStyle = palette.ink;
+    ctx.globalAlpha = 0.22;
+    ctx.lineWidth = 1;
+    ctx.stroke();
+  }
+
+  // Active day marker tick
+  const curX = pad + frac * trackW;
+  ctx.strokeStyle = palette.ink;
+  ctx.globalAlpha = 0.95;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(curX, barY - 6);
+  ctx.lineTo(curX, barY + 6);
+  ctx.stroke();
+  ctx.restore();
+
+  ctx.restore();
 }
 
 /**
- * Record an automated 16:9 60fps MP4 (or WebM fallback) Reel driven by the active
- * renderer's signature `0 -> 1` entrance choreography.
+ * Record an automated 1:1 square (960x960 @ 60fps) Flipbook MP4 (or WebM fallback)
+ * flashing through every day with slow -> fast -> slow split-flap pacing and
+ * synthesized mechanical card-click sound baked into the audio track.
  */
-export async function recordMultiplesReel(opts: {
+export async function recordMultiplesFlipbookReel(opts: {
   dataset: MultiplesDataset;
   renderer: DayCellRenderer;
   layout: MultiplesLayout;
@@ -709,79 +957,88 @@ export async function recordMultiplesReel(opts: {
   isLight: boolean;
   signal?: AbortSignal;
   onProgress?: (fraction: number) => void;
-}): Promise<{ blob: Blob; ext: "mp4" | "webm"; formatLabel: "MP4" | "WebM"; filename: string }> {
+}): Promise<{ blob: Blob; ext: "mp4" | "webm"; formatLabel: "MP4" | "WebM"; filename: string; hasAudio: boolean }> {
   if (!isRecordingSupported()) {
     throw new Error("Video recording is not supported in this runtime");
   }
-  const mime = pickTwitterMimeType(false);
-  if (!mime) throw new Error("No supported video encoder found");
+  const days = opts.dataset.days;
+  if (days.length === 0) {
+    throw new Error("No days available to record");
+  }
+
+  const audioEngine = createSplitFlapAudioEngine();
+  const hasAudio = audioEngine != null && audioEngine.stream.getAudioTracks().length > 0;
+  const mime = pickTwitterMimeType(hasAudio) ?? pickTwitterMimeType(false);
+  if (!mime) {
+    audioEngine?.close();
+    throw new Error("No supported video encoder found");
+  }
 
   const palette = getMultiplesExportPalette(opts.isLight);
-  const gridZoom = opts.gridZoom ?? 2;
-  const scene = computeExportScene({
-    dataset: opts.dataset,
-    renderer: opts.renderer,
-    layout: opts.layout,
-    calCols: opts.calCols,
-    gridZoom,
-    mode: "reel",
-    width: EXPORT_WIDTH,
-    height: EXPORT_HEIGHT,
-  });
+  const schedule = computeFlipSchedule(days.length);
+  const peakDayTotal = Math.max(1, ...days.map((d) => d.totalCount));
 
   const canvas = document.createElement("canvas");
-  canvas.width = EXPORT_WIDTH;
-  canvas.height = EXPORT_HEIGHT;
+  canvas.width = FLIPBOOK_SIZE;
+  canvas.height = FLIPBOOK_SIZE;
   const ctx = canvas.getContext("2d");
-  if (!ctx) throw new Error("Canvas 2D context unavailable for reel export");
+  if (!ctx) {
+    audioEngine?.close();
+    throw new Error("Canvas 2D context unavailable for flipbook export");
+  }
 
-  const hatch = createDiagonalHatchPattern(ctx, palette, scene.cellSize);
+  const heroSize = Math.round(FLIPBOOK_SIZE * 0.69);
+  const hatch = createDiagonalHatchPattern(ctx, palette, heroSize, true);
 
-  const INTRO_MS = 550;
-  const SWEEP_MS = Math.max(1500, opts.renderer.entrance.reelDurationMs);
-  const HAND_FADE_MS = 320;
-  const HOLD_MS = 1400;
-  const TOTAL_MS = INTRO_MS + SWEEP_MS + HAND_FADE_MS + HOLD_MS;
+  // Paint initial Day 1 frame before starting MediaRecorder
+  drawFlipbookFrame(ctx, {
+    size: FLIPBOOK_SIZE,
+    dayIndex: 0,
+    dataset: opts.dataset,
+    renderer: opts.renderer,
+    palette,
+    hatchPattern: hatch,
+    sinceFlipMs: 100,
+  });
 
-  const stream = canvas.captureStream(EXPORT_FPS);
-  const recOpts: MediaRecorderOptions = { videoBitsPerSecond: EXPORT_VIDEO_BPS };
+  const videoStream = canvas.captureStream(EXPORT_FPS);
+  const tracks: MediaStreamTrack[] = [...videoStream.getVideoTracks()];
+  if (hasAudio && audioEngine) {
+    tracks.push(...audioEngine.stream.getAudioTracks());
+  }
+  const combinedStream = new MediaStream(tracks);
+
+  const recOpts: MediaRecorderOptions = { videoBitsPerSecond: FLIPBOOK_VIDEO_BPS };
+  if (hasAudio) recOpts.audioBitsPerSecond = EXPORT_AUDIO_BPS;
   if (mime.mimeType) recOpts.mimeType = mime.mimeType;
-  const recorder = new MediaRecorder(stream, recOpts);
+
+  const recorder = new MediaRecorder(combinedStream, recOpts);
   const chunks: Blob[] = [];
   recorder.ondataavailable = (ev) => {
     if (ev.data && ev.data.size > 0) chunks.push(ev.data);
   };
 
-  // Paint initial poised frame before starting MediaRecorder
-  drawExportSceneToCanvas(ctx, scene, {
-    dataset: opts.dataset,
-    renderer: opts.renderer,
-    palette,
-    progress: 0,
-    handAlpha: 0,
-    introAlpha: 0.4,
-    clockReadout: opts.renderer.entrance.formatReadout?.(0) ?? null,
-    hatchPattern: hatch,
-  });
-
   return new Promise((resolve, reject) => {
     let rafId = 0;
     let settled = false;
-    const cleanupStream = () => {
+    let lastTriggeredIdx = -1;
+
+    const cleanup = () => {
       if (rafId) cancelAnimationFrame(rafId);
-      for (const track of stream.getTracks()) {
+      for (const track of videoStream.getTracks()) {
         try {
           track.stop();
         } catch {
           // ignore
         }
       }
+      audioEngine?.close();
     };
 
     const onAbort = () => {
       if (settled) return;
       settled = true;
-      cleanupStream();
+      cleanup();
       try {
         if (recorder.state !== "inactive") recorder.stop();
       } catch {
@@ -800,7 +1057,7 @@ export async function recordMultiplesReel(opts: {
       if (settled) return;
       settled = true;
       opts.signal?.removeEventListener("abort", onAbort);
-      cleanupStream();
+      cleanup();
       reject(new Error("Video encoder error"));
     };
 
@@ -808,20 +1065,23 @@ export async function recordMultiplesReel(opts: {
       if (settled) return;
       settled = true;
       opts.signal?.removeEventListener("abort", onAbort);
-      cleanupStream();
-      const blob = new Blob(chunks, { type: mime.mimeType || (mime.ext === "mp4" ? "video/mp4" : "video/webm") });
+      cleanup();
+      const blob = new Blob(chunks, {
+        type: mime.mimeType || (mime.ext === "mp4" ? "video/mp4" : "video/webm"),
+      });
       resolve({
         blob,
         ext: mime.ext,
         formatLabel: mime.formatLabel,
+        hasAudio,
         filename: buildMultiplesExportFilename({
           rendererId: opts.renderer.id,
           dataset: opts.dataset,
           layout: opts.layout,
           calCols: opts.calCols,
-          gridZoom,
+          gridZoom: opts.gridZoom ?? 2,
           isLight: opts.isLight,
-          kind: "reel",
+          kind: "flipbook",
           ext: mime.ext,
         }),
       });
@@ -833,46 +1093,41 @@ export async function recordMultiplesReel(opts: {
     const step = (now: number) => {
       if (settled) return;
       const elapsed = now - startTs;
-      const frac = Math.min(1, elapsed / TOTAL_MS);
+      const frac = Math.min(1, elapsed / Math.max(1, schedule.totalDurationMs));
       opts.onProgress?.(frac);
 
-      let progress = 0;
-      let handAlpha = 1;
-      let introAlpha = 1;
-      let clockReadout: string | null = null;
-
-      if (elapsed < INTRO_MS) {
-        introAlpha = 0.35 + 0.65 * (elapsed / INTRO_MS);
-        progress = 0;
-        handAlpha = 0;
-        clockReadout = opts.renderer.entrance.formatReadout?.(0) ?? null;
-      } else if (elapsed < INTRO_MS + SWEEP_MS) {
-        const raw = (elapsed - INTRO_MS) / SWEEP_MS;
-        progress = easeSweepClock(raw);
-        handAlpha = 1;
-        clockReadout = opts.renderer.entrance.formatReadout?.(progress) ?? null;
-      } else if (elapsed < INTRO_MS + SWEEP_MS + HAND_FADE_MS) {
-        progress = 1;
-        handAlpha = 1 - (elapsed - INTRO_MS - SWEEP_MS) / HAND_FADE_MS;
-        clockReadout = opts.renderer.entrance.formatReadout?.(1) ?? null;
-      } else {
-        progress = 1;
-        handAlpha = 0;
-        clockReadout = null;
+      // Find active day index for current elapsed time
+      let idx = days.length - 1;
+      for (let i = 0; i < schedule.startTimesMs.length; i++) {
+        if (elapsed < schedule.startTimesMs[i] + schedule.durationsMs[i]) {
+          idx = i;
+          break;
+        }
       }
 
-      drawExportSceneToCanvas(ctx, scene, {
+      // Trigger one tactile split-flap click for each card crossed
+      if (idx > lastTriggeredIdx) {
+        const day = days[idx];
+        audioEngine?.triggerFlap({
+          index: idx,
+          intensity: day.totalCount / peakDayTotal,
+          durationMs: schedule.durationsMs[idx],
+        });
+        lastTriggeredIdx = idx;
+      }
+
+      const sinceFlipMs = elapsed - schedule.startTimesMs[idx];
+      drawFlipbookFrame(ctx, {
+        size: FLIPBOOK_SIZE,
+        dayIndex: idx,
         dataset: opts.dataset,
         renderer: opts.renderer,
         palette,
-        progress,
-        handAlpha,
-        introAlpha,
-        clockReadout,
         hatchPattern: hatch,
+        sinceFlipMs,
       });
 
-      if (elapsed >= TOTAL_MS) {
+      if (elapsed >= schedule.totalDurationMs) {
         if (recorder.state !== "inactive") {
           recorder.stop();
         }
@@ -885,7 +1140,7 @@ export async function recordMultiplesReel(opts: {
   });
 }
 
-/** Save an exported Poster (PNG/SVG) or Reel (MP4/WebM) using Buzz's native Save dialog with browser fallback. */
+/** Save an exported Poster (PNG/SVG) or Flipbook Reel (MP4/WebM) using Buzz's native Save dialog with fallback. */
 export async function saveMultiplesExport(opts: {
   blob: Blob;
   filename: string;

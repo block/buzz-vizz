@@ -11077,17 +11077,6 @@ var MULTIPLES_CSS = `
   right: 0;
   min-width: 248px;
 }
-.buzz-vizz .bv-mult-replay-btn {
-  min-width: 26px;
-  padding-left: 6px;
-  padding-right: 6px;
-  font-size: 13px;
-  line-height: 1;
-}
-.buzz-vizz .bv-mult-replay-btn:disabled {
-  opacity: 0.35;
-  cursor: default;
-}
 .buzz-vizz .bv-mult-reel-busy {
   display: inline-flex;
   align-items: center;
@@ -11463,39 +11452,6 @@ var MULTIPLES_CSS = `
   height: 92%;
   overflow: visible;
   pointer-events: none;
-}
-.buzz-vizz .bv-mult-sweep-hand {
-  stroke: var(--ink);
-  stroke-opacity: 0.58;
-  stroke-width: 1px;
-  transform: rotate(var(--mult-sweep-deg, 0deg));
-  will-change: transform;
-}
-.buzz-vizz .bv-mult-sweep-pill {
-  position: absolute;
-  right: 16px;
-  bottom: 14px;
-  z-index: 18;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 9px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--paper) 94%, transparent);
-  border: 1px solid var(--faint);
-  font-family: var(--mono);
-  font-variant-numeric: tabular-nums;
-  font-size: 10.5px;
-  letter-spacing: 0.06em;
-  color: var(--ink);
-  pointer-events: none;
-}
-.buzz-vizz .bv-mult-sweep-dot {
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: var(--ink);
-  opacity: 0.72;
 }
 .buzz-vizz .bv-mult-export-toast {
   position: absolute;
@@ -33688,25 +33644,6 @@ var DETAIL_HOURS = [
 		label: "6 pm"
 	}
 ];
-/** Format 0..1 progress as a 24-hour clock string ("00:00" .. "24:00"). */
-function formatClock24h(progress) {
-	const totalMins = Math.round(Math.max(0, Math.min(1, progress)) * 24 * 60);
-	const h = Math.floor(totalMins / 60);
-	const m = totalMins % 60;
-	return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
-}
-/** Clockwise SVG pie wedge path starting at 12 o'clock (-90°) for a 0..1 sweep. */
-function sweepWedgePath(cx, cy, radius, progress) {
-	if (progress <= 5e-4) return "";
-	if (progress >= .9995) return circlePath(cx, cy, radius);
-	const angle = -Math.PI / 2 + progress * Math.PI * 2;
-	const x0 = cx;
-	const y0 = cy - radius;
-	const x1 = cx + Math.cos(angle) * radius;
-	const y1 = cy + Math.sin(angle) * radius;
-	const largeArc = progress > .5 ? 1 : 0;
-	return `M${cx.toFixed(2)} ${cy.toFixed(2)} L${x0.toFixed(2)} ${y0.toFixed(2)} A${radius.toFixed(2)} ${radius.toFixed(2)} 0 ${largeArc} 1 ${x1.toFixed(2)} ${y1.toFixed(2)} Z`;
-}
 /** Trace a 96-slot closed polar ring onto a Canvas2D path. */
 function tracePolarRing(ctx, cx, cy, radiusAt) {
 	for (let q = 0; q < 96; q++) {
@@ -33719,31 +33656,16 @@ function tracePolarRing(ctx, cx, cy, radiusAt) {
 	}
 	ctx.closePath();
 }
-/** Smoothly sample a circular 96-slot array at any fractional progress 0..1. */
-function sampleCircularSlot(slots, progress) {
-	const pos = (progress % 1 + 1) % 1 * 96;
-	const i0 = Math.floor(pos) % 96;
-	const i1 = (i0 + 1) % 96;
-	const t = pos - Math.floor(pos);
-	return slots[i0] * (1 - t) + slots[i1] * t;
-}
 /**
 * Pluggable cell renderer registry.
-* Every renderer MUST define an `entrance` choreography alongside its cell, canvas, and SVG export hooks.
+* To add another cell visualization, define a `DayCellRenderer` and append it here.
 */
 var MULTIPLES_RENDERERS = [{
 	id: "coronagraph",
 	title: "Coronagraph",
 	subtitle: "24h polar ring · midnight at 12 o'clock",
 	legendSummary: "Hatched = agents · Shaded = people · ◆ notable day",
-	entrance: {
-		label: "24h clock sweep",
-		liveDurationMs: 2600,
-		reelDurationMs: 7200,
-		formatReadout: formatClock24h
-	},
-	renderDefs(defsId, sweepProgress) {
-		const wedgeD = sweepWedgePath(0, 0, CELL_RADIUS * 1.12, sweepProgress);
+	renderDefs(defsId) {
 		return /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("pattern", {
 			id: `${defsId}-cor-cell-hatch`,
 			width: 7,
@@ -33770,14 +33692,6 @@ var MULTIPLES_RENDERERS = [{
 			x2: 0,
 			y2: 5.5,
 			style: { strokeWidth: .9 }
-		})), /* @__PURE__ */ React.createElement("clipPath", {
-			id: `${defsId}-cor-sweep`,
-			clipPathUnits: "userSpaceOnUse"
-		}, wedgeD ? /* @__PURE__ */ React.createElement("path", { d: wedgeD }) : /* @__PURE__ */ React.createElement("rect", {
-			x: 0,
-			y: 0,
-			width: 0,
-			height: 0
 		})));
 	},
 	renderKey(defsId) {
@@ -33819,13 +33733,17 @@ var MULTIPLES_RENDERERS = [{
 			"aria-hidden": true
 		}, "·"), /* @__PURE__ */ React.createElement("span", { className: "bv-mult-key-note" }, "24h ring (00:00 top, clockwise)"));
 	},
-	renderCell({ day, dataset, scaleMode, defsId, isSweeping = false }) {
+	renderCell({ day, dataset, scaleMode, defsId }) {
 		const ceiling = scaleMode === "per-day" ? day.peakSlotCount : dataset.globalScale;
 		const wall = (c) => CELL_BORE + reach(c, ceiling) * CELL_WALL;
 		const outer = ringPath(0, 0, (q) => wall(day.smoothedTotal[q]));
 		const inner = ringPath(0, 0, (q) => wall(day.smoothedAgent[q]));
 		const clipId = `${defsId}-cor-c-${day.index}`;
-		const dataLayers = /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("clipPath", { id: clipId }, /* @__PURE__ */ React.createElement("path", {
+		return /* @__PURE__ */ React.createElement("svg", {
+			className: "bv-mult-cell-svg",
+			viewBox: `-107.27272727272727 -107.27272727272727 ${2 * CELL_VIEW} ${2 * CELL_VIEW}`,
+			"aria-hidden": true
+		}, /* @__PURE__ */ React.createElement("clipPath", { id: clipId }, /* @__PURE__ */ React.createElement("path", {
 			clipRule: "evenodd",
 			d: inner + circlePath(0, 0, CELL_BORE)
 		})), /* @__PURE__ */ React.createElement("path", {
@@ -33840,23 +33758,11 @@ var MULTIPLES_RENDERERS = [{
 			style: { fill: `url(#${defsId}-cor-cell-hatch)` },
 			clipPath: `url(#${clipId})`
 		}), /* @__PURE__ */ React.createElement("path", {
-			className: "s-1 corona-ns",
-			d: outer
-		}));
-		return /* @__PURE__ */ React.createElement("svg", {
-			className: "bv-mult-cell-svg",
-			viewBox: `-107.27272727272727 -107.27272727272727 ${2 * CELL_VIEW} ${2 * CELL_VIEW}`,
-			"aria-hidden": true
-		}, /* @__PURE__ */ React.createElement("path", {
 			className: "s-2 corona-ns",
 			d: circlePath(0, 0, CELL_BORE)
-		}), isSweeping ? /* @__PURE__ */ React.createElement("g", { clipPath: `url(#${defsId}-cor-sweep)` }, dataLayers) : dataLayers, isSweeping && /* @__PURE__ */ React.createElement("line", {
-			className: "bv-mult-sweep-hand corona-ns",
-			x1: 0,
-			y1: -18,
-			x2: 0,
-			y2: -110.91999999999999,
-			style: { transformOrigin: "0px 0px" }
+		}), /* @__PURE__ */ React.createElement("path", {
+			className: "s-1 corona-ns",
+			d: outer
 		}));
 	},
 	renderDetail({ day, dataset, scaleMode, prevWeekDay, defsId }) {
@@ -33938,84 +33844,103 @@ var MULTIPLES_RENDERERS = [{
 			r: 3.2
 		}));
 	},
-	drawCanvasCell({ ctx, x, y, size, day, dataset, scaleMode, progress, palette, hatchPattern, handAlpha = 1 }) {
+	drawCanvasCell({ ctx, x, y, size, day, dataset, scaleMode, palette, hatchPattern, detail = false }) {
 		const cx = x + size * .5;
 		const cy = y + size * .5;
-		const unit = size * .92 / (2 * CELL_VIEW);
+		const unit = size * (detail ? .84 : .92) / (2 * CELL_VIEW);
 		const boreR = CELL_BORE * unit;
 		const maxR = CELL_RADIUS * unit;
 		const ceiling = scaleMode === "per-day" ? day.peakSlotCount : dataset.globalScale;
 		const wallR = (c) => (CELL_BORE + reach(c, ceiling) * CELL_WALL) * unit;
-		const strokeScale = Math.max(.65, Math.min(2.1, size / 120));
+		const strokeScale = detail ? Math.max(1.2, Math.min(2.2, size / 310)) : Math.max(.65, Math.min(2.1, size / 120));
+		if (detail) {
+			const monoFont = "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace";
+			ctx.save();
+			ctx.strokeStyle = palette.ink;
+			ctx.globalAlpha = .11;
+			ctx.lineWidth = 1;
+			ctx.beginPath();
+			ctx.arc(cx, cy, maxR, 0, Math.PI * 2);
+			ctx.stroke();
+			ctx.globalAlpha = .06;
+			ctx.beginPath();
+			ctx.arc(cx, cy, boreR + (maxR - boreR) * .5, 0, Math.PI * 2);
+			ctx.stroke();
+			const cardinals = [
+				{
+					hour: 0,
+					label: "00"
+				},
+				{
+					hour: 6,
+					label: "06"
+				},
+				{
+					hour: 12,
+					label: "12"
+				},
+				{
+					hour: 18,
+					label: "18"
+				}
+			];
+			ctx.font = `400 ${Math.round(Math.max(10, size * .017))}px ${monoFont}`;
+			ctx.fillStyle = palette.soft;
+			ctx.textAlign = "center";
+			ctx.textBaseline = "middle";
+			for (const c of cardinals) {
+				const a = c.hour / 24 * Math.PI * 2 - Math.PI / 2;
+				const cosA = Math.cos(a);
+				const sinA = Math.sin(a);
+				ctx.globalAlpha = .14;
+				ctx.beginPath();
+				ctx.moveTo(cx + cosA * (maxR - 4), cy + sinA * (maxR - 4));
+				ctx.lineTo(cx + cosA * (maxR + 7), cy + sinA * (maxR + 7));
+				ctx.stroke();
+				ctx.globalAlpha = .42;
+				ctx.fillText(c.label, cx + cosA * (maxR + 21), cy + sinA * (maxR + 21));
+			}
+			ctx.restore();
+		}
 		ctx.save();
+		ctx.beginPath();
+		tracePolarRing(ctx, cx, cy, (q) => wallR(day.smoothedTotal[q]));
+		tracePolarRing(ctx, cx, cy, (q) => wallR(day.smoothedAgent[q]));
+		ctx.fillStyle = palette.markFill;
+		ctx.fill("evenodd");
+		if (hatchPattern) {
+			ctx.save();
+			ctx.beginPath();
+			tracePolarRing(ctx, cx, cy, (q) => wallR(day.smoothedAgent[q]));
+			ctx.moveTo(cx + boreR, cy);
+			ctx.arc(cx, cy, boreR, 0, Math.PI * 2, true);
+			ctx.clip("evenodd");
+			ctx.fillStyle = hatchPattern;
+			ctx.fillRect(cx - maxR, cy - maxR, maxR * 2, maxR * 2);
+			ctx.restore();
+		}
 		ctx.beginPath();
 		ctx.arc(cx, cy, boreR, 0, Math.PI * 2);
 		ctx.strokeStyle = palette.ink;
-		ctx.globalAlpha = .68;
-		ctx.lineWidth = .72 * strokeScale;
+		ctx.globalAlpha = .72;
+		ctx.lineWidth = .75 * strokeScale;
+		ctx.stroke();
+		if (detail) {
+			ctx.beginPath();
+			tracePolarRing(ctx, cx, cy, (q) => wallR(day.smoothedAgent[q]));
+			ctx.strokeStyle = palette.ink;
+			ctx.globalAlpha = .42;
+			ctx.lineWidth = .8 * strokeScale;
+			ctx.stroke();
+		}
+		ctx.beginPath();
+		tracePolarRing(ctx, cx, cy, (q) => wallR(day.smoothedTotal[q]));
+		ctx.strokeStyle = palette.ink;
+		ctx.globalAlpha = 1;
+		ctx.lineWidth = (detail ? 1.35 : 1.05) * strokeScale;
+		ctx.lineJoin = "round";
 		ctx.stroke();
 		ctx.restore();
-		const p = Math.max(0, Math.min(1, progress));
-		if (p > .001) {
-			ctx.save();
-			if (p < .999) {
-				const endAngle = -Math.PI / 2 + p * Math.PI * 2;
-				ctx.beginPath();
-				ctx.moveTo(cx, cy);
-				ctx.arc(cx, cy, maxR * 1.15, -Math.PI / 2, endAngle, false);
-				ctx.closePath();
-				ctx.clip();
-			}
-			ctx.beginPath();
-			tracePolarRing(ctx, cx, cy, (q) => wallR(day.smoothedTotal[q]));
-			tracePolarRing(ctx, cx, cy, (q) => wallR(day.smoothedAgent[q]));
-			ctx.fillStyle = palette.markFill;
-			ctx.fill("evenodd");
-			if (hatchPattern) {
-				ctx.save();
-				ctx.beginPath();
-				tracePolarRing(ctx, cx, cy, (q) => wallR(day.smoothedAgent[q]));
-				ctx.moveTo(cx + boreR, cy);
-				ctx.arc(cx, cy, boreR, 0, Math.PI * 2, true);
-				ctx.clip("evenodd");
-				ctx.fillStyle = hatchPattern;
-				ctx.fillRect(cx - maxR, cy - maxR, maxR * 2, maxR * 2);
-				ctx.restore();
-			}
-			ctx.beginPath();
-			tracePolarRing(ctx, cx, cy, (q) => wallR(day.smoothedTotal[q]));
-			ctx.strokeStyle = palette.ink;
-			ctx.lineWidth = 1.05 * strokeScale;
-			ctx.lineJoin = "round";
-			ctx.stroke();
-			ctx.restore();
-		}
-		if (p > .001 && p < .999 && handAlpha > .01) {
-			const a = -Math.PI / 2 + p * Math.PI * 2;
-			const cosA = Math.cos(a);
-			const sinA = Math.sin(a);
-			const activeR = wallR(sampleCircularSlot(day.smoothedTotal, p));
-			ctx.save();
-			ctx.beginPath();
-			ctx.moveTo(cx + cosA * boreR, cy + sinA * boreR);
-			ctx.lineTo(cx + cosA * (maxR * .92), cy + sinA * (maxR * .92));
-			ctx.strokeStyle = palette.ink;
-			ctx.globalAlpha = .22 * handAlpha;
-			ctx.lineWidth = .7 * strokeScale;
-			ctx.stroke();
-			ctx.beginPath();
-			ctx.moveTo(cx + cosA * boreR, cy + sinA * boreR);
-			ctx.lineTo(cx + cosA * activeR, cy + sinA * activeR);
-			ctx.globalAlpha = .65 * handAlpha;
-			ctx.lineWidth = .95 * strokeScale;
-			ctx.stroke();
-			ctx.beginPath();
-			ctx.arc(cx + cosA * activeR, cy + sinA * activeR, Math.max(1.2, 1.75 * strokeScale), 0, Math.PI * 2);
-			ctx.fillStyle = palette.ink;
-			ctx.globalAlpha = .92 * handAlpha;
-			ctx.fill();
-			ctx.restore();
-		}
 	},
 	renderSvgExportDefs(defsId, palette) {
 		return `<pattern id="${defsId}-cor-hatch" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(-45)"><line x1="0" y1="0" x2="0" y2="7" stroke="${palette.hatchStroke}" stroke-opacity="${palette.hatchOpacity}" stroke-width="1.25" /></pattern>`;
@@ -34048,17 +33973,19 @@ var DOW_LABELS$1 = [
 	"S",
 	"S"
 ];
+var FLIPBOOK_VIDEO_BPS = 45e5;
 function escapeXml(text) {
 	return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
 function buildMultiplesExportFilename(cfg) {
 	const slug = cfg.rendererId.toLowerCase().replace(/[^a-z0-9-]+/g, "-") || "multiples";
-	const density = cfg.layout === "calendar" ? `${cfg.calCols}col` : `z${cfg.gridZoom}`;
 	const theme = cfg.isLight ? "light" : "dark";
 	const first = cfg.dataset.days[0]?.dayKey;
 	const last = cfg.dataset.days[cfg.dataset.days.length - 1]?.dayKey;
 	const span = first && last ? first === last ? first : `${first}-to-${last}` : "export";
-	return `buzz-small-multiples-${slug}-${cfg.layout}-${density}-${theme}-${cfg.kind}-${span}.${cfg.ext}`;
+	if (cfg.kind === "flipbook") return `buzz-small-multiples-${slug}-${theme}-flipbook-960-${span}.${cfg.ext}`;
+	const density = cfg.layout === "calendar" ? `${cfg.calCols}col` : `z${cfg.gridZoom}`;
+	return `buzz-small-multiples-${slug}-${cfg.layout}-${density}-${theme}-poster-${span}.${cfg.ext}`;
 }
 function buildDateSpanLabel(dataset) {
 	if (dataset.days.length === 0) return "";
@@ -34069,22 +33996,55 @@ function buildDateSpanLabel(dataset) {
 	const yr = (/* @__PURE__ */ new Date(last * 1e3)).getFullYear();
 	return a === b ? `${a}, ${yr}` : `${a} – ${b}, ${yr}`;
 }
-/** Pick visually balanced columns for a Grid poster (auto height) or 16:9 Reel (fixed height). */
-function chooseGridColumns(count, innerW, innerH, gridZoom = 2) {
-	if (count <= 1) return 1;
-	if (innerH != null) {
-		let bestCols = 1;
-		let bestSize = 0;
-		for (let cols = 1; cols <= count; cols++) {
-			const rows = Math.ceil(count / cols);
-			const size = Math.min(innerW / cols, innerH / rows);
-			if (size > bestSize) {
-				bestSize = size;
-				bestCols = cols;
-			}
-		}
-		return bestCols;
+function formatFlipbookDate(startSec) {
+	const d = /* @__PURE__ */ new Date(startSec * 1e3);
+	return `${formatWeekdayShortDate(startSec).toUpperCase().replace(", ", " · ")}, ${d.getFullYear()}`;
+}
+/**
+* Compute a slow -> fast -> slow split-flap timing schedule across `count` days.
+* Starts deliberate so the viewer reads the glyph, accelerates into a tactile middle
+* riffle, then decelerates smoothly onto the final card with a crisp closing hold.
+*/
+function computeFlipSchedule(count) {
+	if (count <= 0) return {
+		startTimesMs: [],
+		durationsMs: [],
+		totalDurationMs: 0
+	};
+	if (count === 1) return {
+		startTimesMs: [0],
+		durationsMs: [1800],
+		totalDurationMs: 1800
+	};
+	const slowMs = 360;
+	const fastMs = Math.max(40, Math.min(96, Math.round(2200 / Math.max(12, count))));
+	const raw = [];
+	for (let i = 0; i < count; i++) {
+		const u = i / (count - 1);
+		const edge = Math.pow(Math.abs(2 * u - 1), 2.35);
+		raw.push(fastMs + (slowMs - fastMs) * edge);
 	}
+	const rawSum = raw.reduce((a, b) => a + b, 0);
+	const maxActiveMs = 8400;
+	const scale = rawSum > maxActiveMs ? maxActiveMs / rawSum : 1;
+	const durationsMs = raw.map((d) => Math.max(26, Math.round(d * scale)));
+	durationsMs[0] += 160;
+	durationsMs[count - 1] += 1050;
+	const startTimesMs = [];
+	let cursor = 0;
+	for (let i = 0; i < count; i++) {
+		startTimesMs.push(cursor);
+		cursor += durationsMs[i];
+	}
+	return {
+		startTimesMs,
+		durationsMs,
+		totalDurationMs: cursor
+	};
+}
+/** Pick visually balanced columns for a Grid poster according to zoom density. */
+function chooseGridColumns(count, gridZoom = 2) {
+	if (count <= 1) return 1;
 	if (gridZoom === 0) return Math.min(count, 14);
 	if (gridZoom === 1) return Math.min(count, 10);
 	if (gridZoom === 3) return Math.min(count, 5);
@@ -34097,19 +34057,17 @@ function chooseGridColumns(count, innerW, innerH, gridZoom = 2) {
 	return 14;
 }
 /**
-* Compute exact poster / reel geometry for all days, optional calendar headers,
+* Compute exact poster geometry for all days, optional calendar headers,
 * and colophon footer in either Grid or Calendar mode.
 */
 function computeExportScene(opts) {
-	const { dataset, renderer, layout, calCols, gridZoom = 2, mode, width } = opts;
+	const { dataset, renderer, layout, calCols, gridZoom = 2, width } = opts;
 	const scale = width / 1280;
-	const marginX = Math.round((mode === "reel" ? 44 : 76) * scale);
-	const marginTop = Math.round((mode === "reel" ? 34 : 68) * scale);
-	const footerH = Math.round((mode === "reel" ? 44 : 64) * scale);
-	const marginBottom = Math.round((mode === "reel" ? 20 : 44) * scale);
+	const marginX = Math.round(76 * scale);
+	const marginTop = Math.round(68 * scale);
+	const footerH = Math.round(64 * scale);
+	const marginBottom = Math.round(44 * scale);
 	const innerW = width - marginX * 2;
-	const fixedH = mode === "reel" ? opts.height ?? 720 : null;
-	const availH = fixedH != null ? fixedH - marginTop - footerH - marginBottom : null;
 	const span = buildDateSpanLabel(dataset);
 	const titleLeft = `${renderer.title.toUpperCase()}  ·  SMALL MULTIPLES`;
 	const metaRight = [
@@ -34121,13 +34079,13 @@ function computeExportScene(opts) {
 	const monthHeaders = [];
 	if (layout === "grid") {
 		const n = dataset.days.length;
-		const cols = chooseGridColumns(n, innerW, availH, gridZoom);
+		const cols = chooseGridColumns(n, gridZoom);
 		const rows = Math.max(1, Math.ceil(n / cols));
-		const cellSize = availH != null ? Math.min(innerW / cols, availH / rows) : innerW / cols;
+		const cellSize = innerW / cols;
 		const gridW = cols * cellSize;
 		const gridH = rows * cellSize;
 		const originX = marginX + (innerW - gridW) * .5;
-		const originY = availH != null ? marginTop + (availH - gridH) * .5 : marginTop;
+		const originY = marginTop;
 		for (let i = 0; i < n; i++) {
 			const col = i % cols;
 			const row = Math.floor(i / cols);
@@ -34138,7 +34096,7 @@ function computeExportScene(opts) {
 				size: cellSize
 			});
 		}
-		const totalH = fixedH ?? Math.round(originY + gridH + footerH + marginBottom);
+		const totalH = Math.round(originY + gridH + footerH + marginBottom);
 		const footerY = totalH - marginBottom - Math.round(footerH * .35);
 		return {
 			width,
@@ -34164,77 +34122,34 @@ function computeExportScene(opts) {
 	}
 	const months = buildMinimalCalendarMonths(dataset.days);
 	const monthCount = Math.max(1, months.length);
-	const measureCalendarForCols = (cols) => {
-		const colGap = Math.round((cols >= 4 ? 18 : cols === 3 ? 22 : 28) * scale);
-		const rowGap = Math.round((cols >= 4 ? 20 : cols === 3 ? 24 : 32) * scale);
-		const showDow = cols < 4;
-		const showDayNums = cols < 3;
-		const cellGap = Math.max(1, Math.round((cols >= 4 ? 1.5 : cols === 3 ? 2.5 : cols === 2 ? 4 : 6) * scale));
-		const monthW = (innerW - colGap * (cols - 1)) / cols;
-		const cellSize = (monthW - cellGap * 6) / 7;
-		const lblH = Math.round((cols >= 4 ? 15 : 19) * scale);
-		const dowH = showDow ? Math.round((cols >= 3 ? 12 : 15) * scale) : 0;
-		const rowCount = Math.ceil(monthCount / cols);
-		const rowHeights = [];
-		for (let r = 0; r < rowCount; r++) {
-			let maxWeeks = 1;
-			for (let c = 0; c < cols; c++) {
-				const m = months[r * cols + c];
-				if (m) maxWeeks = Math.max(maxWeeks, Math.ceil(m.cells.length / 7));
-			}
-			const gridH = maxWeeks * cellSize + Math.max(0, maxWeeks - 1) * cellGap;
-			rowHeights.push(lblH + dowH + gridH);
-		}
-		return {
-			cols,
-			colGap,
-			rowGap,
-			showDow,
-			showDayNums,
-			cellGap,
-			monthW,
-			cellSize,
-			lblH,
-			dowH,
-			rowHeights,
-			contentH: rowHeights.reduce((a, b) => a + b, 0) + Math.max(0, rowCount - 1) * rowGap
-		};
-	};
-	let chosenCols = Math.min(calCols, monthCount);
-	let metrics = measureCalendarForCols(chosenCols);
-	if (availH != null) {
-		let bestScore = -1;
-		for (let c = 1; c <= Math.min(4, monthCount); c++) {
-			const m = measureCalendarForCols(c);
-			const fitScale = m.contentH > availH ? availH / m.contentH : 1;
-			const effCell = m.cellSize * fitScale;
-			const bonus = c === chosenCols ? 1.04 : 1;
-			if (effCell * bonus > bestScore) {
-				bestScore = effCell * bonus;
-				chosenCols = c;
-				metrics = m;
-			}
-		}
-	}
-	const fitScale = availH != null && metrics.contentH > availH ? availH / metrics.contentH : 1;
-	const effW = innerW * fitScale;
-	const effH = metrics.contentH * fitScale;
-	const originX = marginX + (innerW - effW) * .5;
-	const originY = availH != null ? marginTop + (availH - effH) * .5 : marginTop;
-	const colGap = metrics.colGap * fitScale;
-	const rowGap = metrics.rowGap * fitScale;
-	const monthW = metrics.monthW * fitScale;
-	const cellSize = metrics.cellSize * fitScale;
-	const cellGap = metrics.cellGap * fitScale;
-	const lblH = metrics.lblH * fitScale;
-	const dowH = metrics.dowH * fitScale;
-	let curY = originY;
+	const chosenCols = Math.min(calCols, monthCount);
+	const colGap = Math.round((chosenCols >= 4 ? 18 : chosenCols === 3 ? 22 : 28) * scale);
+	const rowGap = Math.round((chosenCols >= 4 ? 20 : chosenCols === 3 ? 24 : 32) * scale);
+	const showDow = chosenCols < 4;
+	const showDayNums = chosenCols < 3;
+	const cellGap = Math.max(1, Math.round((chosenCols >= 4 ? 1.5 : chosenCols === 3 ? 2.5 : chosenCols === 2 ? 4 : 6) * scale));
+	const monthW = (innerW - colGap * (chosenCols - 1)) / chosenCols;
+	const cellSize = (monthW - cellGap * 6) / 7;
+	const lblH = Math.round((chosenCols >= 4 ? 15 : 19) * scale);
+	const dowH = showDow ? Math.round((chosenCols >= 3 ? 12 : 15) * scale) : 0;
 	const rowCount = Math.ceil(monthCount / chosenCols);
+	const rowHeights = [];
+	for (let r = 0; r < rowCount; r++) {
+		let maxWeeks = 1;
+		for (let c = 0; c < chosenCols; c++) {
+			const m = months[r * chosenCols + c];
+			if (m) maxWeeks = Math.max(maxWeeks, Math.ceil(m.cells.length / 7));
+		}
+		const gridH = maxWeeks * cellSize + Math.max(0, maxWeeks - 1) * cellGap;
+		rowHeights.push(lblH + dowH + gridH);
+	}
+	const contentH = rowHeights.reduce((a, b) => a + b, 0) + Math.max(0, rowCount - 1) * rowGap;
+	let curY = marginTop;
 	for (let r = 0; r < rowCount; r++) {
 		for (let c = 0; c < chosenCols; c++) {
 			const m = months[r * chosenCols + c];
 			if (!m) continue;
-			const mx = originX + c * (monthW + colGap);
+			const mx = marginX + c * (monthW + colGap);
 			const my = curY;
 			const gridTop = my + lblH + dowH;
 			const emptyDays = [];
@@ -34250,14 +34165,14 @@ function computeExportScene(opts) {
 					y: cy,
 					size: cellSize,
 					dayNum: slot.dayNum,
-					showDayNum: metrics.showDayNums
+					showDayNum: showDayNums
 				});
 				else if (slot.kind === "empty") emptyDays.push({
 					x: cx,
 					y: cy,
 					size: cellSize,
 					dayNum: slot.dayNum,
-					showDayNum: metrics.showDayNums
+					showDayNum: showDayNums
 				});
 			}
 			monthHeaders.push({
@@ -34265,17 +34180,16 @@ function computeExportScene(opts) {
 				x: mx,
 				y: my + lblH * .72,
 				width: monthW,
-				showDow: metrics.showDow,
+				showDow,
 				dowY: my + lblH + dowH * .65,
 				cellSize,
 				cellGap,
 				emptyDays
 			});
 		}
-		curY += metrics.rowHeights[r] * fitScale + rowGap;
+		curY += rowHeights[r] + rowGap;
 	}
-	const totalH = fixedH ?? Math.round(originY + effH + footerH + marginBottom);
-	const footerY = totalH - marginBottom - Math.round(footerH * .35);
+	const totalH = Math.round(marginTop + contentH + footerH + marginBottom);
 	return {
 		width,
 		height: totalH,
@@ -34284,16 +34198,16 @@ function computeExportScene(opts) {
 		cellSize,
 		cells,
 		monthHeaders,
-		footerY,
+		footerY: totalH - marginBottom - Math.round(footerH * .35),
 		marginX,
 		titleLeft,
 		metaRight
 	};
 }
 /** Build a fine 45° diagonal hatch CanvasPattern scaled cleanly to the exported cell size. */
-function createDiagonalHatchPattern(ctx, palette, cellSize) {
+function createDiagonalHatchPattern(ctx, palette, cellSize, detail = false) {
 	if (typeof document === "undefined") return null;
-	const pitch = Math.max(4, Math.round(cellSize * .036 * 2) / 2);
+	const pitch = Math.max(4, Math.round(cellSize * (detail ? .017 : .036) * 2) / 2);
 	const tileSize = Math.max(8, Math.round(pitch * Math.SQRT2));
 	const tile = document.createElement("canvas");
 	tile.width = tileSize;
@@ -34302,7 +34216,7 @@ function createDiagonalHatchPattern(ctx, palette, cellSize) {
 	if (!tctx) return null;
 	tctx.strokeStyle = palette.hatchStroke;
 	tctx.globalAlpha = palette.hatchOpacity;
-	tctx.lineWidth = Math.max(.75, Math.min(2.2, cellSize * .0062));
+	tctx.lineWidth = detail ? Math.max(1, Math.min(1.6, cellSize * .0022)) : Math.max(.75, Math.min(2.2, cellSize * .0062));
 	tctx.beginPath();
 	tctx.moveTo(-tileSize * .25, tileSize * .75);
 	tctx.lineTo(tileSize * .75, -tileSize * .25);
@@ -34313,15 +34227,14 @@ function createDiagonalHatchPattern(ctx, palette, cellSize) {
 	tctx.stroke();
 	return ctx.createPattern(tile, "repeat");
 }
-/** Draw one complete export frame (Poster PNG at progress=1, or 16:9 MP4 Reel at any progress 0..1). */
+/** Draw one complete static Poster frame onto Canvas 2D. */
 function drawExportSceneToCanvas(ctx, scene, opts) {
-	const { dataset, renderer, palette, progress, handAlpha = 1, introAlpha = 1, clockReadout } = opts;
+	const { dataset, renderer, palette } = opts;
 	const scale = scene.width / 1280;
 	const hatch = opts.hatchPattern ?? createDiagonalHatchPattern(ctx, palette, scene.cellSize);
 	ctx.save();
 	ctx.fillStyle = palette.paper;
 	ctx.fillRect(0, 0, scene.width, scene.height);
-	ctx.globalAlpha = Math.max(0, Math.min(1, introAlpha));
 	if (scene.layout === "grid" && scene.gridBounds) {
 		const { x, y, width, height, cols, rows } = scene.gridBounds;
 		ctx.save();
@@ -34341,37 +34254,34 @@ function drawExportSceneToCanvas(ctx, scene, opts) {
 		ctx.stroke();
 		ctx.restore();
 	}
-	if (scene.layout === "calendar") {
-		const monoFont = "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace";
-		for (const mh of scene.monthHeaders) {
-			ctx.save();
-			ctx.fillStyle = palette.soft;
-			ctx.globalAlpha = .72 * introAlpha;
-			ctx.font = `500 ${Math.max(8, Math.round((scene.effectiveCols >= 4 ? 9 : 10.5) * scale))}px ${monoFont}`;
-			ctx.textAlign = "left";
-			ctx.textBaseline = "alphabetic";
-			ctx.fillText(mh.label, mh.x + 1, mh.y);
-			if (mh.showDow) {
-				ctx.globalAlpha = .42 * introAlpha;
-				ctx.font = `400 ${Math.max(7, Math.round((scene.effectiveCols >= 3 ? 7.5 : 8.5) * scale))}px ${monoFont}`;
-				ctx.textAlign = "center";
-				for (let k = 0; k < 7; k++) {
-					const dx = mh.x + k * (mh.cellSize + mh.cellGap) + mh.cellSize * .5;
-					ctx.fillText(DOW_LABELS$1[k], dx, mh.dowY);
-				}
-			}
-			for (const empty of mh.emptyDays) {
-				if (!empty.showDayNum) continue;
-				ctx.globalAlpha = .16 * introAlpha;
-				ctx.font = `400 ${Math.max(6.5, Math.round((scene.effectiveCols >= 2 ? 7 : 8) * scale))}px ${monoFont}`;
-				ctx.textAlign = "left";
-				ctx.textBaseline = "top";
-				ctx.fillText(String(empty.dayNum), empty.x + 3 * scale, empty.y + 2.5 * scale);
-			}
-			ctx.restore();
-		}
-	}
 	const monoFont = "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace";
+	if (scene.layout === "calendar") for (const mh of scene.monthHeaders) {
+		ctx.save();
+		ctx.fillStyle = palette.soft;
+		ctx.globalAlpha = .72;
+		ctx.font = `500 ${Math.max(8, Math.round((scene.effectiveCols >= 4 ? 9 : 10.5) * scale))}px ${monoFont}`;
+		ctx.textAlign = "left";
+		ctx.textBaseline = "alphabetic";
+		ctx.fillText(mh.label, mh.x + 1, mh.y);
+		if (mh.showDow) {
+			ctx.globalAlpha = .42;
+			ctx.font = `400 ${Math.max(7, Math.round((scene.effectiveCols >= 3 ? 7.5 : 8.5) * scale))}px ${monoFont}`;
+			ctx.textAlign = "center";
+			for (let k = 0; k < 7; k++) {
+				const dx = mh.x + k * (mh.cellSize + mh.cellGap) + mh.cellSize * .5;
+				ctx.fillText(DOW_LABELS$1[k], dx, mh.dowY);
+			}
+		}
+		for (const empty of mh.emptyDays) {
+			if (!empty.showDayNum) continue;
+			ctx.globalAlpha = .16;
+			ctx.font = `400 ${Math.max(6.5, Math.round((scene.effectiveCols >= 2 ? 7 : 8) * scale))}px ${monoFont}`;
+			ctx.textAlign = "left";
+			ctx.textBaseline = "top";
+			ctx.fillText(String(empty.dayNum), empty.x + 3 * scale, empty.y + 2.5 * scale);
+		}
+		ctx.restore();
+	}
 	for (const cell of scene.cells) {
 		renderer.drawCanvasCell({
 			ctx,
@@ -34381,15 +34291,13 @@ function drawExportSceneToCanvas(ctx, scene, opts) {
 			day: cell.day,
 			dataset,
 			scaleMode: "shared",
-			progress,
 			palette,
-			hatchPattern: hatch,
-			handAlpha
+			hatchPattern: hatch
 		});
 		if (cell.showDayNum && cell.dayNum != null) {
 			ctx.save();
 			ctx.fillStyle = palette.ink;
-			ctx.globalAlpha = .34 * introAlpha;
+			ctx.globalAlpha = .34;
 			ctx.font = `400 ${Math.max(6.5, Math.round((scene.effectiveCols >= 2 ? 7 : 8) * scale))}px ${monoFont}`;
 			ctx.textAlign = "left";
 			ctx.textBaseline = "top";
@@ -34405,23 +34313,14 @@ function drawExportSceneToCanvas(ctx, scene, opts) {
 	ctx.moveTo(scene.marginX, ruleY);
 	ctx.lineTo(scene.width - scene.marginX, ruleY);
 	ctx.stroke();
-	if (clockReadout != null && progress > 0 && progress < 1) {
-		ctx.strokeStyle = palette.ink;
-		ctx.globalAlpha = .55 * introAlpha;
-		ctx.beginPath();
-		ctx.moveTo(scene.marginX, ruleY);
-		ctx.lineTo(scene.marginX + (scene.width - scene.marginX * 2) * progress, ruleY);
-		ctx.stroke();
-	}
 	ctx.font = `500 ${Math.max(9.5, Math.round(10.5 * scale))}px ${monoFont}`;
 	ctx.fillStyle = palette.soft;
-	ctx.globalAlpha = .78 * introAlpha;
+	ctx.globalAlpha = .78;
 	ctx.textBaseline = "alphabetic";
 	ctx.textAlign = "left";
 	ctx.fillText(scene.titleLeft, scene.marginX, scene.footerY);
 	ctx.textAlign = "right";
-	const rightText = clockReadout ? `${scene.metaRight}   ·   ${clockReadout}` : scene.metaRight;
-	ctx.fillText(rightText, scene.width - scene.marginX, scene.footerY);
+	ctx.fillText(scene.metaRight, scene.width - scene.marginX, scene.footerY);
 	ctx.restore();
 	ctx.restore();
 }
@@ -34435,7 +34334,6 @@ function buildPosterSvgString(opts) {
 		layout: opts.layout,
 		calCols: opts.calCols,
 		gridZoom: opts.gridZoom,
-		mode: "poster",
 		width
 	});
 	const scale = scene.width / 1280;
@@ -34509,7 +34407,6 @@ async function renderPosterPngBlob(opts) {
 		layout: opts.layout,
 		calCols: opts.calCols,
 		gridZoom: opts.gridZoom,
-		mode: "poster",
 		width: opts.width ?? 2400
 	});
 	const canvas = document.createElement("canvas");
@@ -34520,9 +34417,7 @@ async function renderPosterPngBlob(opts) {
 	drawExportSceneToCanvas(ctx, scene, {
 		dataset: opts.dataset,
 		renderer: opts.renderer,
-		palette,
-		progress: 1,
-		handAlpha: 0
+		palette
 	});
 	return new Promise((resolve, reject) => {
 		canvas.toBlob((blob) => {
@@ -34531,73 +34426,270 @@ async function renderPosterPngBlob(opts) {
 		}, "image/png");
 	});
 }
-/** Smooth clock easing: gentle ramp in/out while preserving a crisp, watch-like steady sweep. */
-function easeSweepClock(t) {
-	const c = Math.max(0, Math.min(1, t));
-	const smooth = c * c * (3 - 2 * c);
-	return c * .78 + smooth * .22;
+/**
+* Pure Web Audio synthesizer producing a crisp, tactile split-flap / heavyweight card-stock
+* click for each day flip, routed directly into a MediaStream for MP4 audio muxing.
+*/
+function createSplitFlapAudioEngine() {
+	if (typeof window === "undefined") return null;
+	const AudioCtx = window.AudioContext || window.webkitAudioContext;
+	if (typeof AudioCtx !== "function") return null;
+	try {
+		const ctx = new AudioCtx();
+		if (ctx.state === "suspended") ctx.resume().catch(() => {});
+		if (typeof ctx.createMediaStreamDestination !== "function") {
+			ctx.close().catch(() => {});
+			return null;
+		}
+		const dest = ctx.createMediaStreamDestination();
+		const master = ctx.createGain();
+		master.gain.value = .62;
+		master.connect(dest);
+		const keepOsc = ctx.createOscillator();
+		const keepGain = ctx.createGain();
+		keepOsc.frequency.value = 40;
+		keepGain.gain.value = 1e-5;
+		keepOsc.connect(keepGain);
+		keepGain.connect(master);
+		keepOsc.start();
+		const sampleRate = ctx.sampleRate || 48e3;
+		const noiseLen = Math.max(512, Math.round(sampleRate * .045));
+		const noiseBuf = ctx.createBuffer(1, noiseLen, sampleRate);
+		const data = noiseBuf.getChannelData(0);
+		let seed = 0x51a7f1a9;
+		for (let i = 0; i < noiseLen; i++) {
+			seed = seed * 1664525 + 0x3c6ef35f >>> 0;
+			data[i] = seed / 0xffffffff * 2 - 1;
+		}
+		const triggerFlap = ({ index, intensity, durationMs }) => {
+			const now = ctx.currentTime + .004;
+			const jitter = (index * 7919 % 100 / 100 - .5) * .14;
+			const fastFactor = Math.max(0, Math.min(1, (160 - durationMs) / 120));
+			const snapDecay = .017 - fastFactor * .008;
+			const bodyDecay = .022 - fastFactor * .009;
+			const clampedIntensity = Math.max(.15, Math.min(1, intensity));
+			const noiseSrc = ctx.createBufferSource();
+			noiseSrc.buffer = noiseBuf;
+			const bp = ctx.createBiquadFilter();
+			bp.type = "bandpass";
+			bp.frequency.setValueAtTime((2250 + clampedIntensity * 380) * (1 + jitter), now);
+			bp.Q.setValueAtTime(1.9, now);
+			const snapGain = ctx.createGain();
+			const snapPeak = (.34 + clampedIntensity * .14) * (1 - fastFactor * .15);
+			snapGain.gain.setValueAtTime(1e-4, now);
+			snapGain.gain.linearRampToValueAtTime(snapPeak, now + .0012);
+			snapGain.gain.exponentialRampToValueAtTime(1e-4, now + snapDecay);
+			noiseSrc.connect(bp);
+			bp.connect(snapGain);
+			snapGain.connect(master);
+			noiseSrc.start(now);
+			noiseSrc.stop(now + snapDecay + .005);
+			const osc = ctx.createOscillator();
+			osc.type = "triangle";
+			const fStart = (195 + clampedIntensity * 45) * (1 + jitter * .5);
+			osc.frequency.setValueAtTime(fStart, now);
+			osc.frequency.exponentialRampToValueAtTime(72, now + bodyDecay);
+			const bodyGain = ctx.createGain();
+			const bodyPeak = (.22 + clampedIntensity * .12) * (1 - fastFactor * .22);
+			bodyGain.gain.setValueAtTime(1e-4, now);
+			bodyGain.gain.linearRampToValueAtTime(bodyPeak, now + .0015);
+			bodyGain.gain.exponentialRampToValueAtTime(1e-4, now + bodyDecay);
+			osc.connect(bodyGain);
+			bodyGain.connect(master);
+			osc.start(now);
+			osc.stop(now + bodyDecay + .005);
+		};
+		const close = () => {
+			try {
+				keepOsc.stop();
+			} catch {}
+			ctx.close().catch(() => {});
+		};
+		return {
+			stream: dest.stream,
+			triggerFlap,
+			close
+		};
+	} catch {
+		return null;
+	}
+}
+/** Paint one crisp 960x960 1:1 Flipbook card frame onto Canvas 2D. */
+function drawFlipbookFrame(ctx, opts) {
+	const { size, dayIndex, dataset, renderer, palette, hatchPattern, sinceFlipMs } = opts;
+	const day = dataset.days[dayIndex];
+	if (!day) return;
+	const pad = Math.round(size * .056);
+	const monoFont = "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace";
+	ctx.save();
+	ctx.fillStyle = palette.paper;
+	ctx.fillRect(0, 0, size, size);
+	const topY = Math.round(pad * 1.12);
+	ctx.font = `500 ${Math.round(size * .0135)}px ${monoFont}`;
+	ctx.fillStyle = palette.soft;
+	ctx.globalAlpha = .72;
+	ctx.textBaseline = "alphabetic";
+	ctx.textAlign = "left";
+	ctx.fillText(renderer.title.toUpperCase(), pad, topY);
+	const countWidth = String(dataset.days.length).length;
+	const counterText = `${String(dayIndex + 1).padStart(countWidth, "0")} / ${dataset.days.length}`;
+	ctx.textAlign = "right";
+	ctx.fillText(counterText, size - pad, topY);
+	const topRuleY = topY + Math.round(size * .017);
+	ctx.strokeStyle = palette.gridLine;
+	ctx.globalAlpha = 1;
+	ctx.lineWidth = 1;
+	ctx.beginPath();
+	ctx.moveTo(pad, topRuleY);
+	ctx.lineTo(size - pad, topRuleY);
+	ctx.stroke();
+	const heroSize = Math.round(size * .69);
+	const heroX = Math.round((size - heroSize) * .5);
+	const heroY = Math.round((size - heroSize) * .5) - Math.round(size * .008);
+	renderer.drawCanvasCell({
+		ctx,
+		x: heroX,
+		y: heroY,
+		size: heroSize,
+		day,
+		dataset,
+		scaleMode: "shared",
+		palette,
+		hatchPattern,
+		detail: true
+	});
+	if (sinceFlipMs >= 0 && sinceFlipMs < 38) {
+		const snapAlpha = (1 - sinceFlipMs / 38) * .14;
+		const midY = Math.round(heroY + heroSize * .5) + .5;
+		ctx.save();
+		ctx.strokeStyle = palette.ink;
+		ctx.globalAlpha = snapAlpha;
+		ctx.lineWidth = 1;
+		ctx.beginPath();
+		ctx.moveTo(pad, midY);
+		ctx.lineTo(size - pad, midY);
+		ctx.stroke();
+		ctx.restore();
+	}
+	const barY = size - Math.round(pad * .85);
+	const metaY = barY - Math.round(size * .028);
+	ctx.fillStyle = palette.ink;
+	ctx.globalAlpha = .92;
+	ctx.font = `500 ${Math.round(size * .017)}px ${monoFont}`;
+	ctx.textAlign = "left";
+	ctx.textBaseline = "alphabetic";
+	ctx.fillText(formatFlipbookDate(day.start), pad, metaY);
+	ctx.fillStyle = palette.soft;
+	ctx.globalAlpha = .8;
+	ctx.font = `500 ${Math.round(size * .0145)}px ${monoFont}`;
+	ctx.textAlign = "right";
+	ctx.fillText(`${day.totalCount.toLocaleString()} MESSAGES`, size - pad, metaY);
+	const trackW = size - pad * 2;
+	const totalDays = dataset.days.length;
+	const frac = totalDays <= 1 ? 1 : dayIndex / (totalDays - 1);
+	ctx.save();
+	ctx.strokeStyle = palette.gridLine;
+	ctx.globalAlpha = 1;
+	ctx.lineWidth = 1;
+	ctx.beginPath();
+	ctx.moveTo(pad, barY);
+	ctx.lineTo(pad + trackW, barY);
+	ctx.stroke();
+	ctx.strokeStyle = palette.ink;
+	ctx.globalAlpha = .78;
+	ctx.lineWidth = 1.5;
+	ctx.beginPath();
+	ctx.moveTo(pad, barY);
+	ctx.lineTo(pad + trackW * frac, barY);
+	ctx.stroke();
+	if (totalDays > 1 && totalDays <= 95) {
+		ctx.beginPath();
+		for (let i = 0; i < totalDays; i++) {
+			const tx = pad + i / (totalDays - 1) * trackW;
+			const tickH = i === dayIndex ? 6 : 2.5;
+			ctx.moveTo(tx, barY - tickH);
+			ctx.lineTo(tx, barY + tickH);
+		}
+		ctx.strokeStyle = palette.ink;
+		ctx.globalAlpha = .22;
+		ctx.lineWidth = 1;
+		ctx.stroke();
+	}
+	const curX = pad + frac * trackW;
+	ctx.strokeStyle = palette.ink;
+	ctx.globalAlpha = .95;
+	ctx.lineWidth = 2;
+	ctx.beginPath();
+	ctx.moveTo(curX, barY - 6);
+	ctx.lineTo(curX, barY + 6);
+	ctx.stroke();
+	ctx.restore();
+	ctx.restore();
 }
 /**
-* Record an automated 16:9 60fps MP4 (or WebM fallback) Reel driven by the active
-* renderer's signature `0 -> 1` entrance choreography.
+* Record an automated 1:1 square (960x960 @ 60fps) Flipbook MP4 (or WebM fallback)
+* flashing through every day with slow -> fast -> slow split-flap pacing and
+* synthesized mechanical card-click sound baked into the audio track.
 */
-async function recordMultiplesReel(opts) {
+async function recordMultiplesFlipbookReel(opts) {
 	if (!isRecordingSupported()) throw new Error("Video recording is not supported in this runtime");
-	const mime = pickTwitterMimeType(false);
-	if (!mime) throw new Error("No supported video encoder found");
+	const days = opts.dataset.days;
+	if (days.length === 0) throw new Error("No days available to record");
+	const audioEngine = createSplitFlapAudioEngine();
+	const hasAudio = audioEngine != null && audioEngine.stream.getAudioTracks().length > 0;
+	const mime = pickTwitterMimeType(hasAudio) ?? pickTwitterMimeType(false);
+	if (!mime) {
+		audioEngine?.close();
+		throw new Error("No supported video encoder found");
+	}
 	const palette = getMultiplesExportPalette(opts.isLight);
-	const gridZoom = opts.gridZoom ?? 2;
-	const scene = computeExportScene({
+	const schedule = computeFlipSchedule(days.length);
+	const peakDayTotal = Math.max(1, ...days.map((d) => d.totalCount));
+	const canvas = document.createElement("canvas");
+	canvas.width = 960;
+	canvas.height = 960;
+	const ctx = canvas.getContext("2d");
+	if (!ctx) {
+		audioEngine?.close();
+		throw new Error("Canvas 2D context unavailable for flipbook export");
+	}
+	const hatch = createDiagonalHatchPattern(ctx, palette, Math.round(662.4), true);
+	drawFlipbookFrame(ctx, {
+		size: 960,
+		dayIndex: 0,
 		dataset: opts.dataset,
 		renderer: opts.renderer,
-		layout: opts.layout,
-		calCols: opts.calCols,
-		gridZoom,
-		mode: "reel",
-		width: EXPORT_WIDTH,
-		height: 720
+		palette,
+		hatchPattern: hatch,
+		sinceFlipMs: 100
 	});
-	const canvas = document.createElement("canvas");
-	canvas.width = EXPORT_WIDTH;
-	canvas.height = 720;
-	const ctx = canvas.getContext("2d");
-	if (!ctx) throw new Error("Canvas 2D context unavailable for reel export");
-	const hatch = createDiagonalHatchPattern(ctx, palette, scene.cellSize);
-	const INTRO_MS = 550;
-	const SWEEP_MS = Math.max(1500, opts.renderer.entrance.reelDurationMs);
-	const HAND_FADE_MS = 320;
-	const TOTAL_MS = INTRO_MS + SWEEP_MS + HAND_FADE_MS + 1400;
-	const stream = canvas.captureStream(60);
-	const recOpts = { videoBitsPerSecond: EXPORT_VIDEO_BPS };
+	const videoStream = canvas.captureStream(60);
+	const tracks = [...videoStream.getVideoTracks()];
+	if (hasAudio && audioEngine) tracks.push(...audioEngine.stream.getAudioTracks());
+	const combinedStream = new MediaStream(tracks);
+	const recOpts = { videoBitsPerSecond: FLIPBOOK_VIDEO_BPS };
+	if (hasAudio) recOpts.audioBitsPerSecond = EXPORT_AUDIO_BPS;
 	if (mime.mimeType) recOpts.mimeType = mime.mimeType;
-	const recorder = new MediaRecorder(stream, recOpts);
+	const recorder = new MediaRecorder(combinedStream, recOpts);
 	const chunks = [];
 	recorder.ondataavailable = (ev) => {
 		if (ev.data && ev.data.size > 0) chunks.push(ev.data);
 	};
-	drawExportSceneToCanvas(ctx, scene, {
-		dataset: opts.dataset,
-		renderer: opts.renderer,
-		palette,
-		progress: 0,
-		handAlpha: 0,
-		introAlpha: .4,
-		clockReadout: opts.renderer.entrance.formatReadout?.(0) ?? null,
-		hatchPattern: hatch
-	});
 	return new Promise((resolve, reject) => {
 		let rafId = 0;
 		let settled = false;
-		const cleanupStream = () => {
+		let lastTriggeredIdx = -1;
+		const cleanup = () => {
 			if (rafId) cancelAnimationFrame(rafId);
-			for (const track of stream.getTracks()) try {
+			for (const track of videoStream.getTracks()) try {
 				track.stop();
 			} catch {}
+			audioEngine?.close();
 		};
 		const onAbort = () => {
 			if (settled) return;
 			settled = true;
-			cleanupStream();
+			cleanup();
 			try {
 				if (recorder.state !== "inactive") recorder.stop();
 			} catch {}
@@ -34612,26 +34704,27 @@ async function recordMultiplesReel(opts) {
 			if (settled) return;
 			settled = true;
 			opts.signal?.removeEventListener("abort", onAbort);
-			cleanupStream();
+			cleanup();
 			reject(/* @__PURE__ */ new Error("Video encoder error"));
 		};
 		recorder.onstop = () => {
 			if (settled) return;
 			settled = true;
 			opts.signal?.removeEventListener("abort", onAbort);
-			cleanupStream();
+			cleanup();
 			resolve({
 				blob: new Blob(chunks, { type: mime.mimeType || (mime.ext === "mp4" ? "video/mp4" : "video/webm") }),
 				ext: mime.ext,
 				formatLabel: mime.formatLabel,
+				hasAudio,
 				filename: buildMultiplesExportFilename({
 					rendererId: opts.renderer.id,
 					dataset: opts.dataset,
 					layout: opts.layout,
 					calCols: opts.calCols,
-					gridZoom,
+					gridZoom: opts.gridZoom ?? 2,
 					isLight: opts.isLight,
-					kind: "reel",
+					kind: "flipbook",
 					ext: mime.ext
 				})
 			});
@@ -34641,41 +34734,33 @@ async function recordMultiplesReel(opts) {
 		const step = (now) => {
 			if (settled) return;
 			const elapsed = now - startTs;
-			const frac = Math.min(1, elapsed / TOTAL_MS);
+			const frac = Math.min(1, elapsed / Math.max(1, schedule.totalDurationMs));
 			opts.onProgress?.(frac);
-			let progress = 0;
-			let handAlpha = 1;
-			let introAlpha = 1;
-			let clockReadout = null;
-			if (elapsed < INTRO_MS) {
-				introAlpha = .35 + .65 * (elapsed / INTRO_MS);
-				progress = 0;
-				handAlpha = 0;
-				clockReadout = opts.renderer.entrance.formatReadout?.(0) ?? null;
-			} else if (elapsed < INTRO_MS + SWEEP_MS) {
-				progress = easeSweepClock((elapsed - INTRO_MS) / SWEEP_MS);
-				handAlpha = 1;
-				clockReadout = opts.renderer.entrance.formatReadout?.(progress) ?? null;
-			} else if (elapsed < INTRO_MS + SWEEP_MS + HAND_FADE_MS) {
-				progress = 1;
-				handAlpha = 1 - (elapsed - INTRO_MS - SWEEP_MS) / HAND_FADE_MS;
-				clockReadout = opts.renderer.entrance.formatReadout?.(1) ?? null;
-			} else {
-				progress = 1;
-				handAlpha = 0;
-				clockReadout = null;
+			let idx = days.length - 1;
+			for (let i = 0; i < schedule.startTimesMs.length; i++) if (elapsed < schedule.startTimesMs[i] + schedule.durationsMs[i]) {
+				idx = i;
+				break;
 			}
-			drawExportSceneToCanvas(ctx, scene, {
+			if (idx > lastTriggeredIdx) {
+				const day = days[idx];
+				audioEngine?.triggerFlap({
+					index: idx,
+					intensity: day.totalCount / peakDayTotal,
+					durationMs: schedule.durationsMs[idx]
+				});
+				lastTriggeredIdx = idx;
+			}
+			const sinceFlipMs = elapsed - schedule.startTimesMs[idx];
+			drawFlipbookFrame(ctx, {
+				size: 960,
+				dayIndex: idx,
 				dataset: opts.dataset,
 				renderer: opts.renderer,
 				palette,
-				progress,
-				handAlpha,
-				introAlpha,
-				clockReadout,
-				hatchPattern: hatch
+				hatchPattern: hatch,
+				sinceFlipMs
 			});
-			if (elapsed >= TOTAL_MS) {
+			if (elapsed >= schedule.totalDurationMs) {
 				if (recorder.state !== "inactive") recorder.stop();
 				return;
 			}
@@ -34684,7 +34769,7 @@ async function recordMultiplesReel(opts) {
 		rafId = requestAnimationFrame(step);
 	});
 }
-/** Save an exported Poster (PNG/SVG) or Reel (MP4/WebM) using Buzz's native Save dialog with browser fallback. */
+/** Save an exported Poster (PNG/SVG) or Flipbook Reel (MP4/WebM) using Buzz's native Save dialog with fallback. */
 async function saveMultiplesExport(opts) {
 	const nativeRes = await saveNativeFile({
 		blob: opts.blob,
@@ -34825,78 +34910,6 @@ function readPrefGridZoom() {
 	if (raw === 0 || raw === 1 || raw === 2 || raw === 3) return raw;
 	return 2;
 }
-function prefersReducedMotion() {
-	if (typeof window === "undefined" || typeof window.matchMedia !== "function") return false;
-	try {
-		return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-	} catch {
-		return false;
-	}
-}
-/**
-* Isolated 60fps entrance sweep driver.
-* Owns `sweepProgress` state so updating the single shared SVG `<defs>` clipPath,
-* the `--mult-sweep-deg` CSS variable, and the floating clock pill never re-renders
-* the 30-365 individual day cells while sweeping.
-*/
-function MultiplesSweepDriver({ defsId, renderer, rootRef, runId, manualReplay, hasDays, onSweepStateChange }) {
-	const [progress, setProgress] = React.useState(1);
-	React.useEffect(() => {
-		if (!hasDays || runId === 0) {
-			setProgress(1);
-			onSweepStateChange(false);
-			rootRef.current?.style.setProperty("--mult-sweep-deg", "360deg");
-			return;
-		}
-		if (!manualReplay && prefersReducedMotion()) {
-			setProgress(1);
-			onSweepStateChange(false);
-			rootRef.current?.style.setProperty("--mult-sweep-deg", "360deg");
-			return;
-		}
-		let rafId = 0;
-		let active = true;
-		const duration = Math.max(400, renderer.entrance.liveDurationMs);
-		const startTs = performance.now();
-		onSweepStateChange(true);
-		setProgress(0);
-		rootRef.current?.style.setProperty("--mult-sweep-deg", "0deg");
-		const tick = (now) => {
-			if (!active) return;
-			const raw = Math.min(1, (now - startTs) / duration);
-			const eased = easeSweepClock(raw);
-			setProgress(eased);
-			rootRef.current?.style.setProperty("--mult-sweep-deg", `${(eased * 360).toFixed(2)}deg`);
-			if (raw >= 1) {
-				onSweepStateChange(false);
-				return;
-			}
-			rafId = requestAnimationFrame(tick);
-		};
-		rafId = requestAnimationFrame(tick);
-		return () => {
-			active = false;
-			if (rafId) cancelAnimationFrame(rafId);
-		};
-	}, [
-		runId,
-		manualReplay,
-		hasDays,
-		renderer,
-		rootRef,
-		onSweepStateChange
-	]);
-	const readout = progress > .001 && progress < .999 ? renderer.entrance.formatReadout?.(progress) ?? null : null;
-	return /* @__PURE__ */ React.createElement(React.Fragment, null, renderer.renderDefs && /* @__PURE__ */ React.createElement("svg", {
-		className: "bv-mult-defs",
-		width: 0,
-		height: 0,
-		"aria-hidden": true
-	}, /* @__PURE__ */ React.createElement("defs", null, renderer.renderDefs(defsId, progress))), readout && /* @__PURE__ */ React.createElement("div", {
-		className: "bv-mult-sweep-pill",
-		"aria-hidden": true
-	}, /* @__PURE__ */ React.createElement("span", { className: "bv-mult-sweep-dot" }), /* @__PURE__ */ React.createElement("span", null, readout)));
-}
 function DateRangeMenu({ preset, customRange, spanLabel, dayCount, totalAvailableDays, minKey, maxKey, onSelectPreset, onSelectCustom }) {
 	const [open, setOpen] = React.useState(false);
 	const wrapRef = React.useRef(null);
@@ -34991,7 +35004,7 @@ function DateRangeMenu({ preset, customRange, spanLabel, dayCount, totalAvailabl
 		}
 	})))))));
 }
-function ExportMenu({ disabled, entranceLabel, busyKind, reelProgress, canRecordReel, onExportPng, onExportSvg, onRecordReel, onCancelReel }) {
+function ExportMenu({ disabled, busyKind, reelProgress, canRecordReel, onExportPng, onExportSvg, onRecordReel, onCancelReel }) {
 	const [open, setOpen] = React.useState(false);
 	const wrapRef = React.useRef(null);
 	React.useEffect(() => {
@@ -35017,13 +35030,13 @@ function ExportMenu({ disabled, entranceLabel, busyKind, reelProgress, canRecord
 		return /* @__PURE__ */ React.createElement("button", {
 			type: "button",
 			className: "bv-btn bv-mult-reel-busy",
-			"aria-label": "Cancel reel recording",
-			title: "Click to cancel reel recording",
+			"aria-label": "Cancel flipbook export",
+			title: "Click to cancel flipbook export",
 			onClick: onCancelReel
 		}, /* @__PURE__ */ React.createElement("span", {
 			className: "bv-mult-reel-dot",
 			"aria-hidden": true
-		}), /* @__PURE__ */ React.createElement("span", null, "Reel ", pct, "%"));
+		}), /* @__PURE__ */ React.createElement("span", null, "Flipbook ", pct, "%"));
 	}
 	return /* @__PURE__ */ React.createElement("div", {
 		className: "bv-mult-range-wrap",
@@ -35034,7 +35047,7 @@ function ExportMenu({ disabled, entranceLabel, busyKind, reelProgress, canRecord
 		"aria-expanded": open,
 		"aria-haspopup": "menu",
 		"aria-label": "Export",
-		title: "Export Poster (PNG / SVG) or Record 16:9 Reel",
+		title: "Export Poster (PNG / SVG) or 1:1 Flipbook Reel",
 		disabled: disabled || busyKind != null,
 		onClick: () => setOpen((v) => !v)
 	}, /* @__PURE__ */ React.createElement("span", { className: "bv-mult-range-prefix" }, busyKind === "png" || busyKind === "svg" ? "Exporting…" : "Export"), /* @__PURE__ */ React.createElement("svg", {
@@ -35078,12 +35091,12 @@ function ExportMenu({ disabled, entranceLabel, busyKind, reelProgress, canRecord
 		role: "menuitem",
 		className: "bv-mult-range-opt",
 		disabled: !canRecordReel,
-		title: canRecordReel ? `Record 16:9 HD video (${entranceLabel})` : "Video recording unsupported",
+		title: canRecordReel ? "Export 960×960 1:1 square flipbook MP4 with slow→fast→slow split-flap pacing & sound" : "Video recording unsupported",
 		onClick: () => {
 			setOpen(false);
 			onRecordReel();
 		}
-	}, /* @__PURE__ */ React.createElement("span", { className: "bv-mult-range-opt-lbl" }, "Record Reel (MP4)"), /* @__PURE__ */ React.createElement("span", { className: "bv-mult-range-opt-meta" }, "16:9 · ", entranceLabel))));
+	}, /* @__PURE__ */ React.createElement("span", { className: "bv-mult-range-opt-lbl" }, "Flipbook Reel (MP4)"), /* @__PURE__ */ React.createElement("span", { className: "bv-mult-range-opt-meta" }, "1:1 · Split-flap"))));
 }
 function SmallMultiplesVignette({ observer, compact = false, onControls }) {
 	const todayStore = React.useMemo(() => getTodayStore(observer), [observer]);
@@ -35100,11 +35113,6 @@ function SmallMultiplesVignette({ observer, compact = false, onControls }) {
 	const [dateRange, setDateRange] = React.useState(readPrefDateRange);
 	const [customRange, setCustomRange] = React.useState(null);
 	const [selectedKey, setSelectedKey] = React.useState(null);
-	const [entranceRun, setEntranceRun] = React.useState({
-		id: 0,
-		manual: false
-	});
-	const [isSweeping, setIsSweeping] = React.useState(false);
 	const [exportBusy, setExportBusy] = React.useState(null);
 	const [reelProgress, setReelProgress] = React.useState(0);
 	const [exportNotice, setExportNotice] = React.useState(null);
@@ -35144,20 +35152,6 @@ function SmallMultiplesVignette({ observer, compact = false, onControls }) {
 		customRange
 	]);
 	const hasDays = dataset.days.length > 0;
-	React.useEffect(() => {
-		if (!hasDays) return;
-		setEntranceRun((cur) => ({
-			id: cur.id + 1,
-			manual: false
-		}));
-	}, [hasDays, rendererId]);
-	const triggerReplay = React.useCallback(() => {
-		if (!hasDays) return;
-		setEntranceRun((cur) => ({
-			id: cur.id + 1,
-			manual: true
-		}));
-	}, [hasDays]);
 	const calendarMonths = React.useMemo(() => layout === "calendar" ? buildMinimalCalendarMonths(dataset.days) : [], [dataset.days, layout]);
 	const indexByKey = React.useMemo(() => {
 		const map = /* @__PURE__ */ new Map();
@@ -35330,7 +35324,7 @@ function SmallMultiplesVignette({ observer, compact = false, onControls }) {
 		setReelProgress(0);
 		setExportNotice(null);
 		try {
-			const reel = await recordMultiplesReel({
+			const reel = await recordMultiplesFlipbookReel({
 				dataset,
 				renderer,
 				layout,
@@ -35343,20 +35337,20 @@ function SmallMultiplesVignette({ observer, compact = false, onControls }) {
 			const saved = await saveMultiplesExport({
 				blob: reel.blob,
 				filename: reel.filename,
-				prompt: `Save ${reel.formatLabel} Reel`,
+				prompt: `Save ${reel.formatLabel} Flipbook`,
 				mimeType: reel.ext === "mp4" ? "video/mp4" : "video/webm",
 				ext: reel.ext
 			});
 			if (saved.status === "saved") setExportNotice({
 				kind: "saved",
-				label: `${reel.formatLabel} Reel`,
+				label: `${reel.formatLabel} Flipbook`,
 				name: saved.name,
 				path: saved.path
 			});
 		} catch (err) {
 			if (!controller.signal.aborted) setExportNotice({
 				kind: "error",
-				message: err instanceof Error ? err.message : "Reel recording failed"
+				message: err instanceof Error ? err.message : "Flipbook export failed"
 			});
 		} finally {
 			if (reelAbortRef.current === controller) reelAbortRef.current = null;
@@ -35400,11 +35394,6 @@ function SmallMultiplesVignette({ observer, compact = false, onControls }) {
 					handleResetZoom();
 					return;
 				}
-				if (e.key === "r" || e.key === "R") {
-					e.preventDefault();
-					triggerReplay();
-					return;
-				}
 			}
 			if (selectedIdx != null && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
 				e.preventDefault();
@@ -35423,8 +35412,7 @@ function SmallMultiplesVignette({ observer, compact = false, onControls }) {
 		selectIndex,
 		handleZoomOut,
 		handleZoomIn,
-		handleResetZoom,
-		triggerReplay
+		handleResetZoom
 	]);
 	const dateSpanLabel = React.useMemo(() => {
 		if (dataset.days.length === 0) return "";
@@ -35491,16 +35479,8 @@ function SmallMultiplesVignette({ observer, compact = false, onControls }) {
 			maxKey,
 			onSelectPreset: updateDateRange,
 			onSelectCustom: setCustomRange
-		}), /* @__PURE__ */ React.createElement("button", {
-			type: "button",
-			className: `bv-btn bv-mult-replay-btn${isSweeping ? " on" : ""}`,
-			"aria-label": "Replay entrance animation",
-			title: `Replay ${renderer.entrance.label} (R)`,
+		}), /* @__PURE__ */ React.createElement(ExportMenu, {
 			disabled: !hasDays,
-			onClick: triggerReplay
-		}, "↻"), /* @__PURE__ */ React.createElement(ExportMenu, {
-			disabled: !hasDays,
-			entranceLabel: renderer.entrance.label,
 			busyKind: exportBusy,
 			reelProgress,
 			canRecordReel,
@@ -35513,7 +35493,6 @@ function SmallMultiplesVignette({ observer, compact = false, onControls }) {
 	}, [
 		onControls,
 		renderer.id,
-		renderer.entrance.label,
 		layout,
 		calCols,
 		canZoomOut,
@@ -35530,8 +35509,6 @@ function SmallMultiplesVignette({ observer, compact = false, onControls }) {
 		updateLayout,
 		updateDateRange,
 		hasDays,
-		isSweeping,
-		triggerReplay,
 		exportBusy,
 		reelProgress,
 		canRecordReel,
@@ -35544,17 +35521,13 @@ function SmallMultiplesVignette({ observer, compact = false, onControls }) {
 	return /* @__PURE__ */ React.createElement("div", {
 		ref: rootRef,
 		className: `bv-mult-root${compact ? " compact" : ""}`,
-		"data-sweeping": isSweeping ? "true" : "false",
 		tabIndex: -1
-	}, /* @__PURE__ */ React.createElement(MultiplesSweepDriver, {
-		defsId,
-		renderer,
-		rootRef,
-		runId: entranceRun.id,
-		manualReplay: entranceRun.manual,
-		hasDays,
-		onSweepStateChange: setIsSweeping
-	}), dataset.days.length === 0 ? /* @__PURE__ */ React.createElement("div", { className: "bv-mult-empty" }, /* @__PURE__ */ React.createElement("div", {
+	}, renderer.renderDefs && /* @__PURE__ */ React.createElement("svg", {
+		className: "bv-mult-defs",
+		width: 0,
+		height: 0,
+		"aria-hidden": true
+	}, /* @__PURE__ */ React.createElement("defs", null, renderer.renderDefs(defsId))), dataset.days.length === 0 ? /* @__PURE__ */ React.createElement("div", { className: "bv-mult-empty" }, /* @__PURE__ */ React.createElement("div", {
 		className: "bv-mult-empty-line",
 		"aria-hidden": true
 	}), /* @__PURE__ */ React.createElement("div", { className: "bv-mult-empty-title" }, isLoading ? "Loading relay history…" : "No day history yet")) : /* @__PURE__ */ React.createElement("div", { className: "bv-mult-workspace" }, /* @__PURE__ */ React.createElement("div", { className: `bv-mult-scroll mode-${layout}` }, layout === "grid" ? /* @__PURE__ */ React.createElement("div", {
@@ -35578,8 +35551,7 @@ function SmallMultiplesVignette({ observer, compact = false, onControls }) {
 			day: d,
 			dataset,
 			scaleMode: "shared",
-			defsId,
-			isSweeping
+			defsId
 		}));
 	})) : /* @__PURE__ */ React.createElement("div", {
 		className: `bv-mult-cal cols-${calCols}`,
@@ -35619,8 +35591,7 @@ function SmallMultiplesVignette({ observer, compact = false, onControls }) {
 			day: d,
 			dataset,
 			scaleMode: "shared",
-			defsId,
-			isSweeping
+			defsId
 		}), /* @__PURE__ */ React.createElement("span", { className: "bv-mult-cal-day" }, cell.dayNum));
 	})))))), selectedDay && /* @__PURE__ */ React.createElement(MultiplesInspector, {
 		day: selectedDay,

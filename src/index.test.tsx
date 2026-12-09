@@ -6808,21 +6808,24 @@ describe("xyz.block.buzz-vizz", () => {
       expect(inspector).toBeTruthy();
       expect(inspector!.querySelector("svg.bv-mult-detail-svg")).toBeTruthy();
 
-      // Signature entrance animation: Replay button triggers 24h sweep + shared clipPath
-      const replayBtn = screen.getByRole("button", { name: "Replay entrance animation" });
-      fireEvent.click(replayBtn);
-      expect(view.container.querySelector(".bv-mult-root")?.getAttribute("data-sweeping")).toBe("true");
-      expect(view.container.querySelector('clipPath[id$="-cor-sweep"]')).toBeTruthy();
+      // No live entrance animation clutter (no Replay button)
+      expect(screen.queryByRole("button", { name: "Replay entrance animation" })).toBeNull();
 
-      // Export popover exposes Poster (PNG), Poster (SVG), and Record Reel (MP4)
+      // Export popover exposes Poster (PNG), Poster (SVG), and 1:1 Flipbook Reel (MP4)
       fireEvent.click(screen.getByRole("button", { name: "Export" }));
       expect(screen.getByRole("menuitem", { name: /Poster \(PNG\)/i })).toBeTruthy();
       expect(screen.getByRole("menuitem", { name: /Poster \(SVG\)/i })).toBeTruthy();
-      expect(screen.getByRole("menuitem", { name: /Record Reel \(MP4\)/i })).toBeTruthy();
+      expect(screen.getByRole("menuitem", { name: /Flipbook Reel \(MP4\)/i })).toBeTruthy();
 
-      // Pure vector Poster SVG + 16:9 Reel scene geometry + 24h clock sweep helpers + distinct export filenames
-      const { coronagraphCellRenderer, formatClock24h, sweepWedgePath } = await import("./art-multiples-renderers");
-      const { buildMultiplesExportFilename, buildPosterSvgString, computeExportScene } = await import("./art-multiples-export");
+      // Pure vector Poster SVG + slow->fast->slow Flipbook schedule + distinct config-encoded filenames
+      const { coronagraphCellRenderer } = await import("./art-multiples-renderers");
+      const {
+        FLIPBOOK_SIZE,
+        buildMultiplesExportFilename,
+        buildPosterSvgString,
+        computeFlipSchedule,
+      } = await import("./art-multiples-export");
+      expect(FLIPBOOK_SIZE).toBe(960);
       expect(
         buildMultiplesExportFilename({
           rendererId: "coronagraph",
@@ -6843,16 +6846,18 @@ describe("xyz.block.buzz-vizz", () => {
           calCols: 3,
           gridZoom: 2,
           isLight: true,
-          kind: "reel",
+          kind: "flipbook",
           ext: "mp4",
         }),
-      ).toBe("buzz-small-multiples-coronagraph-calendar-3col-light-reel-2026-03-07-to-2026-03-20.mp4");
-      expect(coronagraphCellRenderer.entrance.label).toBe("24h clock sweep");
-      expect(formatClock24h(0)).toBe("00:00");
-      expect(formatClock24h(0.5)).toBe("12:00");
-      expect(formatClock24h(1)).toBe("24:00");
-      expect(sweepWedgePath(0, 0, 100, 0)).toBe("");
-      expect(sweepWedgePath(0, 0, 100, 0.25)).toContain("A100.00 100.00 0 0 1");
+      ).toBe("buzz-small-multiples-coronagraph-light-flipbook-960-2026-03-07-to-2026-03-20.mp4");
+
+      // Slow -> fast -> slow split-flap pacing curve
+      const sched30 = computeFlipSchedule(30);
+      expect(sched30.durationsMs).toHaveLength(30);
+      expect(sched30.durationsMs[0]).toBeGreaterThan(sched30.durationsMs[14] * 3);
+      expect(sched30.durationsMs[29]).toBeGreaterThan(sched30.durationsMs[14] * 3);
+      expect(sched30.totalDurationMs).toBeGreaterThan(3500);
+      expect(sched30.totalDurationMs).toBeLessThan(11000);
 
       const posterSvg = buildPosterSvgString({
         dataset: sliced14,
@@ -6864,25 +6869,6 @@ describe("xyz.block.buzz-vizz", () => {
       expect(posterSvg).toContain("<svg xmlns=\"http://www.w3.org/2000/svg\"");
       expect(posterSvg).toContain("CORONAGRAPH");
       expect(posterSvg).toContain("bvm-exp-cor-hatch");
-
-      const reelScene = computeExportScene({
-        dataset: sliced14,
-        renderer: coronagraphCellRenderer,
-        layout: "grid",
-        calCols: 1,
-        mode: "reel",
-        width: 1280,
-        height: 720,
-      });
-      expect(reelScene.width).toBe(1280);
-      expect(reelScene.height).toBe(720);
-      expect(reelScene.cells).toHaveLength(14);
-      for (const c of reelScene.cells) {
-        expect(c.x).toBeGreaterThanOrEqual(0);
-        expect(c.y).toBeGreaterThanOrEqual(0);
-        expect(c.x + c.size).toBeLessThanOrEqual(1280);
-        expect(c.y + c.size).toBeLessThanOrEqual(720);
-      }
 
       view.unmount();
     } finally {

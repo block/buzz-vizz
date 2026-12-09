@@ -6772,17 +6772,6 @@ const MULTIPLES_CSS = `
   right: 0;
   min-width: 248px;
 }
-.buzz-vizz .bv-mult-replay-btn {
-  min-width: 26px;
-  padding-left: 6px;
-  padding-right: 6px;
-  font-size: 13px;
-  line-height: 1;
-}
-.buzz-vizz .bv-mult-replay-btn:disabled {
-  opacity: 0.35;
-  cursor: default;
-}
 .buzz-vizz .bv-mult-reel-busy {
   display: inline-flex;
   align-items: center;
@@ -7158,39 +7147,6 @@ const MULTIPLES_CSS = `
   height: 92%;
   overflow: visible;
   pointer-events: none;
-}
-.buzz-vizz .bv-mult-sweep-hand {
-  stroke: var(--ink);
-  stroke-opacity: 0.58;
-  stroke-width: 1px;
-  transform: rotate(var(--mult-sweep-deg, 0deg));
-  will-change: transform;
-}
-.buzz-vizz .bv-mult-sweep-pill {
-  position: absolute;
-  right: 16px;
-  bottom: 14px;
-  z-index: 18;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 9px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--paper) 94%, transparent);
-  border: 1px solid var(--faint);
-  font-family: var(--mono);
-  font-variant-numeric: tabular-nums;
-  font-size: 10.5px;
-  letter-spacing: 0.06em;
-  color: var(--ink);
-  pointer-events: none;
-}
-.buzz-vizz .bv-mult-sweep-dot {
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: var(--ink);
-  opacity: 0.72;
 }
 .buzz-vizz .bv-mult-export-toast {
   position: absolute;

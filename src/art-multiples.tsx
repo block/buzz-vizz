@@ -3,16 +3,14 @@
 // Supports:
 //  - `grid`: full-bleed responsive wall of touching squares (zoomable density)
 //  - `calendar`: 7-column Mon–Sun calendar zoomable into a 1–4 column grid of months
-//  - Signature 0 -> 1 entrance choreography per renderer (live 60fps + Replay)
-//  - Poster export (high-res PNG + lossless vector SVG) and automated 16:9 MP4 Reel export
+//  - Poster export (high-res PNG + lossless vector SVG) and 1:1 Flipbook Reel MP4 with split-flap sound
 import { React } from "./react";
 import { artPref } from "./art-audio";
 import { dayHistory, type DayRow, type HistoryProgress } from "./art-drafting-history";
 import {
   buildMultiplesExportFilename,
   buildPosterSvgString,
-  easeSweepClock,
-  recordMultiplesReel,
+  recordMultiplesFlipbookReel,
   renderPosterPngBlob,
   revealNativeFile,
   saveMultiplesExport,
@@ -28,7 +26,7 @@ import {
   type MultiplesLayout,
 } from "./art-multiples-model";
 import { MultiplesInspector } from "./art-multiples-inspector";
-import { getMultiplesRenderer, MULTIPLES_RENDERERS, type DayCellRenderer } from "./art-multiples-renderers";
+import { getMultiplesRenderer, MULTIPLES_RENDERERS } from "./art-multiples-renderers";
 import { isRecordingSupported } from "./art-recorder";
 import type { VizComponentProps } from "./gallery";
 import { isEditableTarget, isEventInPluginScope } from "./keyboard-scope";
@@ -84,104 +82,6 @@ function readPrefGridZoom(): GridZoomLevel {
   const raw = Number(artPref.get("multiples-grid-zoom", "2"));
   if (raw === 0 || raw === 1 || raw === 2 || raw === 3) return raw;
   return 2;
-}
-
-function prefersReducedMotion(): boolean {
-  if (typeof window === "undefined" || typeof window.matchMedia !== "function") return false;
-  try {
-    return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  } catch {
-    return false;
-  }
-}
-
-/**
- * Isolated 60fps entrance sweep driver.
- * Owns `sweepProgress` state so updating the single shared SVG `<defs>` clipPath,
- * the `--mult-sweep-deg` CSS variable, and the floating clock pill never re-renders
- * the 30-365 individual day cells while sweeping.
- */
-function MultiplesSweepDriver({
-  defsId,
-  renderer,
-  rootRef,
-  runId,
-  manualReplay,
-  hasDays,
-  onSweepStateChange,
-}: {
-  defsId: string;
-  renderer: DayCellRenderer;
-  rootRef: React.RefObject<HTMLDivElement | null>;
-  runId: number;
-  manualReplay: boolean;
-  hasDays: boolean;
-  onSweepStateChange: (sweeping: boolean) => void;
-}) {
-  const [progress, setProgress] = React.useState(1);
-
-  React.useEffect(() => {
-    if (!hasDays || runId === 0) {
-      setProgress(1);
-      onSweepStateChange(false);
-      rootRef.current?.style.setProperty("--mult-sweep-deg", "360deg");
-      return;
-    }
-    if (!manualReplay && prefersReducedMotion()) {
-      setProgress(1);
-      onSweepStateChange(false);
-      rootRef.current?.style.setProperty("--mult-sweep-deg", "360deg");
-      return;
-    }
-
-    let rafId = 0;
-    let active = true;
-    const duration = Math.max(400, renderer.entrance.liveDurationMs);
-    const startTs = performance.now();
-
-    onSweepStateChange(true);
-    setProgress(0);
-    rootRef.current?.style.setProperty("--mult-sweep-deg", "0deg");
-
-    const tick = (now: number) => {
-      if (!active) return;
-      const raw = Math.min(1, (now - startTs) / duration);
-      const eased = easeSweepClock(raw);
-      setProgress(eased);
-      rootRef.current?.style.setProperty("--mult-sweep-deg", `${(eased * 360).toFixed(2)}deg`);
-
-      if (raw >= 1) {
-        onSweepStateChange(false);
-        return;
-      }
-      rafId = requestAnimationFrame(tick);
-    };
-
-    rafId = requestAnimationFrame(tick);
-    return () => {
-      active = false;
-      if (rafId) cancelAnimationFrame(rafId);
-    };
-  }, [runId, manualReplay, hasDays, renderer, rootRef, onSweepStateChange]);
-
-  const readout =
-    progress > 0.001 && progress < 0.999 ? renderer.entrance.formatReadout?.(progress) ?? null : null;
-
-  return (
-    <>
-      {renderer.renderDefs && (
-        <svg className="bv-mult-defs" width={0} height={0} aria-hidden>
-          <defs>{renderer.renderDefs(defsId, progress)}</defs>
-        </svg>
-      )}
-      {readout && (
-        <div className="bv-mult-sweep-pill" aria-hidden>
-          <span className="bv-mult-sweep-dot" />
-          <span>{readout}</span>
-        </div>
-      )}
-    </>
-  );
 }
 
 function DateRangeMenu({
@@ -332,7 +232,6 @@ function DateRangeMenu({
 
 function ExportMenu({
   disabled,
-  entranceLabel,
   busyKind,
   reelProgress,
   canRecordReel,
@@ -342,7 +241,6 @@ function ExportMenu({
   onCancelReel,
 }: {
   disabled: boolean;
-  entranceLabel: string;
   busyKind: "png" | "svg" | "reel" | null;
   reelProgress: number;
   canRecordReel: boolean;
@@ -381,12 +279,12 @@ function ExportMenu({
       <button
         type="button"
         className="bv-btn bv-mult-reel-busy"
-        aria-label="Cancel reel recording"
-        title="Click to cancel reel recording"
+        aria-label="Cancel flipbook export"
+        title="Click to cancel flipbook export"
         onClick={onCancelReel}
       >
         <span className="bv-mult-reel-dot" aria-hidden />
-        <span>Reel {pct}%</span>
+        <span>Flipbook {pct}%</span>
       </button>
     );
   }
@@ -399,7 +297,7 @@ function ExportMenu({
         aria-expanded={open}
         aria-haspopup="menu"
         aria-label="Export"
-        title="Export Poster (PNG / SVG) or Record 16:9 Reel"
+        title="Export Poster (PNG / SVG) or 1:1 Flipbook Reel"
         disabled={disabled || busyKind != null}
         onClick={() => setOpen((v) => !v)}
       >
@@ -449,14 +347,18 @@ function ExportMenu({
             role="menuitem"
             className="bv-mult-range-opt"
             disabled={!canRecordReel}
-            title={canRecordReel ? `Record 16:9 HD video (${entranceLabel})` : "Video recording unsupported"}
+            title={
+              canRecordReel
+                ? "Export 960×960 1:1 square flipbook MP4 with slow→fast→slow split-flap pacing & sound"
+                : "Video recording unsupported"
+            }
             onClick={() => {
               setOpen(false);
               onRecordReel();
             }}
           >
-            <span className="bv-mult-range-opt-lbl">Record Reel (MP4)</span>
-            <span className="bv-mult-range-opt-meta">16:9 · {entranceLabel}</span>
+            <span className="bv-mult-range-opt-lbl">Flipbook Reel (MP4)</span>
+            <span className="bv-mult-range-opt-meta">1:1 · Split-flap</span>
           </button>
         </div>
       )}
@@ -482,11 +384,7 @@ export function SmallMultiplesVignette({ observer, compact = false, onControls }
   const [customRange, setCustomRange] = React.useState<CustomRange | null>(null);
   const [selectedKey, setSelectedKey] = React.useState<string | null>(null);
 
-  // Signature entrance animation state
-  const [entranceRun, setEntranceRun] = React.useState<{ id: number; manual: boolean }>({ id: 0, manual: false });
-  const [isSweeping, setIsSweeping] = React.useState(false);
-
-  // Poster / Reel export state
+  // Poster / Flipbook export state
   const [exportBusy, setExportBusy] = React.useState<"png" | "svg" | "reel" | null>(null);
   const [reelProgress, setReelProgress] = React.useState(0);
   const [exportNotice, setExportNotice] = React.useState<ExportNotice | null>(null);
@@ -494,7 +392,7 @@ export function SmallMultiplesVignette({ observer, compact = false, onControls }
 
   const renderer = React.useMemo(() => getMultiplesRenderer(rendererId), [rendererId]);
 
-  // Cancel any in-flight reel recording on unmount.
+  // Cancel any in-flight reel export on unmount.
   React.useEffect(() => {
     return () => {
       reelAbortRef.current?.abort();
@@ -537,17 +435,6 @@ export function SmallMultiplesVignette({ observer, compact = false, onControls }
   );
 
   const hasDays = dataset.days.length > 0;
-
-  // Trigger each renderer's signature entrance once data arrives or when switching renderers.
-  React.useEffect(() => {
-    if (!hasDays) return;
-    setEntranceRun((cur) => ({ id: cur.id + 1, manual: false }));
-  }, [hasDays, rendererId]);
-
-  const triggerReplay = React.useCallback(() => {
-    if (!hasDays) return;
-    setEntranceRun((cur) => ({ id: cur.id + 1, manual: true }));
-  }, [hasDays]);
 
   const calendarMonths = React.useMemo(
     () => (layout === "calendar" ? buildMinimalCalendarMonths(dataset.days) : []),
@@ -724,7 +611,7 @@ export function SmallMultiplesVignette({ observer, compact = false, onControls }
     setReelProgress(0);
     setExportNotice(null);
     try {
-      const reel = await recordMultiplesReel({
+      const reel = await recordMultiplesFlipbookReel({
         dataset,
         renderer,
         layout,
@@ -737,16 +624,21 @@ export function SmallMultiplesVignette({ observer, compact = false, onControls }
       const saved = await saveMultiplesExport({
         blob: reel.blob,
         filename: reel.filename,
-        prompt: `Save ${reel.formatLabel} Reel`,
+        prompt: `Save ${reel.formatLabel} Flipbook`,
         mimeType: reel.ext === "mp4" ? "video/mp4" : "video/webm",
         ext: reel.ext,
       });
       if (saved.status === "saved") {
-        setExportNotice({ kind: "saved", label: `${reel.formatLabel} Reel`, name: saved.name, path: saved.path });
+        setExportNotice({
+          kind: "saved",
+          label: `${reel.formatLabel} Flipbook`,
+          name: saved.name,
+          path: saved.path,
+        });
       }
     } catch (err) {
       if (!controller.signal.aborted) {
-        setExportNotice({ kind: "error", message: err instanceof Error ? err.message : "Reel recording failed" });
+        setExportNotice({ kind: "error", message: err instanceof Error ? err.message : "Flipbook export failed" });
       }
     } finally {
       if (reelAbortRef.current === controller) reelAbortRef.current = null;
@@ -760,7 +652,7 @@ export function SmallMultiplesVignette({ observer, compact = false, onControls }
     reelAbortRef.current = null;
   }, []);
 
-  // Scoped keyboard navigation for Day Inspector, zoom, and entrance replay.
+  // Scoped keyboard navigation for Day Inspector and zoom.
   React.useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (isEditableTarget(e.target)) return;
@@ -788,11 +680,6 @@ export function SmallMultiplesVignette({ observer, compact = false, onControls }
           handleResetZoom();
           return;
         }
-        if (e.key === "r" || e.key === "R") {
-          e.preventDefault();
-          triggerReplay();
-          return;
-        }
       }
 
       if (selectedIdx != null && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
@@ -813,7 +700,6 @@ export function SmallMultiplesVignette({ observer, compact = false, onControls }
     handleZoomOut,
     handleZoomIn,
     handleResetZoom,
-    triggerReplay,
   ]);
 
   const dateSpanLabel = React.useMemo(() => {
@@ -826,7 +712,7 @@ export function SmallMultiplesVignette({ observer, compact = false, onControls }
   const minKey = fullDataset.days[0]?.dayKey ?? "";
   const maxKey = fullDataset.days[fullDataset.days.length - 1]?.dayKey ?? "";
 
-  // Register minimal toolbar controls: renderer picker, layout + zoom, date range popover, replay, and export.
+  // Register minimal toolbar controls: renderer picker, layout + zoom, date range popover, and export.
   React.useEffect(() => {
     onControls(
       <div className="bv-mult-ctls">
@@ -911,20 +797,8 @@ export function SmallMultiplesVignette({ observer, compact = false, onControls }
           onSelectCustom={setCustomRange}
         />
 
-        <button
-          type="button"
-          className={`bv-btn bv-mult-replay-btn${isSweeping ? " on" : ""}`}
-          aria-label="Replay entrance animation"
-          title={`Replay ${renderer.entrance.label} (R)`}
-          disabled={!hasDays}
-          onClick={triggerReplay}
-        >
-          ↻
-        </button>
-
         <ExportMenu
           disabled={!hasDays}
-          entranceLabel={renderer.entrance.label}
           busyKind={exportBusy}
           reelProgress={reelProgress}
           canRecordReel={canRecordReel}
@@ -939,7 +813,6 @@ export function SmallMultiplesVignette({ observer, compact = false, onControls }
   }, [
     onControls,
     renderer.id,
-    renderer.entrance.label,
     layout,
     calCols,
     canZoomOut,
@@ -956,8 +829,6 @@ export function SmallMultiplesVignette({ observer, compact = false, onControls }
     updateLayout,
     updateDateRange,
     hasDays,
-    isSweeping,
-    triggerReplay,
     exportBusy,
     reelProgress,
     canRecordReel,
@@ -970,22 +841,13 @@ export function SmallMultiplesVignette({ observer, compact = false, onControls }
   const isLoading = progress.phase === "loading" || progress.probing;
 
   return (
-    <div
-      ref={rootRef}
-      className={`bv-mult-root${compact ? " compact" : ""}`}
-      data-sweeping={isSweeping ? "true" : "false"}
-      tabIndex={-1}
-    >
-      {/* Shared SVG defs & isolated 60fps entrance sweep driver */}
-      <MultiplesSweepDriver
-        defsId={defsId}
-        renderer={renderer}
-        rootRef={rootRef}
-        runId={entranceRun.id}
-        manualReplay={entranceRun.manual}
-        hasDays={hasDays}
-        onSweepStateChange={setIsSweeping}
-      />
+    <div ref={rootRef} className={`bv-mult-root${compact ? " compact" : ""}`} tabIndex={-1}>
+      {/* Shared SVG defs (hatch patterns, etc.) rendered once for the active cell renderer */}
+      {renderer.renderDefs && (
+        <svg className="bv-mult-defs" width={0} height={0} aria-hidden>
+          <defs>{renderer.renderDefs(defsId)}</defs>
+        </svg>
+      )}
 
       {dataset.days.length === 0 ? (
         <div className="bv-mult-empty">
@@ -1018,7 +880,7 @@ export function SmallMultiplesVignette({ observer, compact = false, onControls }
                       onClick={() => setSelectedKey((cur) => (cur === d.dayKey ? null : d.dayKey))}
                       title={`${formatWeekdayShortDate(d.start)}${d.isToday ? " (Today)" : ""} · ${d.totalCount.toLocaleString()} messages`}
                     >
-                      {renderer.renderCell({ day: d, dataset, scaleMode: "shared", defsId, isSweeping })}
+                      {renderer.renderCell({ day: d, dataset, scaleMode: "shared", defsId })}
                     </button>
                   );
                 })}
@@ -1062,7 +924,7 @@ export function SmallMultiplesVignette({ observer, compact = false, onControls }
                             onClick={() => setSelectedKey((cur) => (cur === d.dayKey ? null : d.dayKey))}
                             title={`${formatWeekdayShortDate(d.start)}${d.isToday ? " (Today)" : ""} · ${d.totalCount.toLocaleString()} messages`}
                           >
-                            {renderer.renderCell({ day: d, dataset, scaleMode: "shared", defsId, isSweeping })}
+                            {renderer.renderCell({ day: d, dataset, scaleMode: "shared", defsId })}
                             <span className="bv-mult-cal-day">{cell.dayNum}</span>
                           </button>
                         );
