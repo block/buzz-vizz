@@ -34299,8 +34299,9 @@ function formatFlipbookDate(startSec) {
 }
 /**
 * Compute a slow -> fast -> slow split-flap timing schedule across `count` days.
-* Starts deliberate so the viewer reads the glyph, accelerates into a tactile middle
-* riffle, then decelerates smoothly onto the final card with a crisp closing hold.
+* Starts deliberate so the viewer reads the glyph, accelerates into a steady throttled
+* middle cruise (>= FLIPBOOK_MIN_CARD_MS so every card and its rounded thump land cleanly),
+* then decelerates smoothly onto the final card with a crisp closing hold.
 */
 function computeFlipSchedule(count) {
 	if (count <= 0) return {
@@ -34313,18 +34314,15 @@ function computeFlipSchedule(count) {
 		durationsMs: [1800],
 		totalDurationMs: 1800
 	};
-	const slowMs = 360;
-	const fastMs = Math.max(40, Math.min(96, Math.round(2200 / Math.max(12, count))));
-	const raw = [];
+	const slowMs = 380;
+	const fastMs = Math.max(95, Math.min(135, Math.round(3600 / Math.max(12, count))));
+	const edgePower = count > 45 ? 3.2 : 2.4;
+	const durationsMs = [];
 	for (let i = 0; i < count; i++) {
 		const u = i / (count - 1);
-		const edge = Math.pow(Math.abs(2 * u - 1), 2.35);
-		raw.push(fastMs + (slowMs - fastMs) * edge);
+		const edge = Math.pow(Math.abs(2 * u - 1), edgePower);
+		durationsMs.push(Math.max(95, Math.round(fastMs + (slowMs - fastMs) * edge)));
 	}
-	const rawSum = raw.reduce((a, b) => a + b, 0);
-	const maxActiveMs = 8400;
-	const scale = rawSum > maxActiveMs ? maxActiveMs / rawSum : 1;
-	const durationsMs = raw.map((d) => Math.max(26, Math.round(d * scale)));
 	durationsMs[0] += 160;
 	durationsMs[count - 1] += 1050;
 	const startTimesMs = [];
@@ -34861,38 +34859,38 @@ async function renderPosterPngBlob(opts) {
 	});
 }
 /**
-* Pure Web Audio synthesizer producing a crisp, tactile split-flap / heavyweight card-stock
-* click for each day flip. Supports `"stream"` (MP4 audio muxing) and `"speakers"` (live Flipbook).
+* Pure Web Audio synthesizer producing a quiet, warm, rounded heavy damped thump
+* (like a solid car door shutting softly into a seal) routed into a MediaStream for MP4 muxing.
+* Uses generous monotonic lookahead scheduling so H.264 encoding load never drops audio transients.
 */
-function createSplitFlapAudioEngine(output = "stream") {
+function createSplitFlapAudioEngine() {
 	if (typeof window === "undefined") return null;
 	const AudioCtx = window.AudioContext || window.webkitAudioContext;
 	if (typeof AudioCtx !== "function") return null;
 	try {
 		const ctx = new AudioCtx();
-		if (ctx.state === "suspended") ctx.resume().catch(() => {});
-		let stream = null;
+		if (typeof ctx.createMediaStreamDestination !== "function") {
+			ctx.close().catch(() => {});
+			return null;
+		}
+		const dest = ctx.createMediaStreamDestination();
+		const masterFilter = ctx.createBiquadFilter();
+		masterFilter.type = "lowpass";
+		masterFilter.frequency.value = 1050;
+		masterFilter.Q.value = .65;
 		const master = ctx.createGain();
-		master.gain.value = output === "speakers" ? .42 : .62;
-		let keepOsc = null;
-		if (output === "stream") {
-			if (typeof ctx.createMediaStreamDestination !== "function") {
-				ctx.close().catch(() => {});
-				return null;
-			}
-			const dest = ctx.createMediaStreamDestination();
-			master.connect(dest);
-			stream = dest.stream;
-			keepOsc = ctx.createOscillator();
-			const keepGain = ctx.createGain();
-			keepOsc.frequency.value = 40;
-			keepGain.gain.value = 1e-5;
-			keepOsc.connect(keepGain);
-			keepGain.connect(master);
-			keepOsc.start();
-		} else master.connect(ctx.destination);
+		master.gain.value = .34;
+		master.connect(masterFilter);
+		masterFilter.connect(dest);
+		const keepOsc = ctx.createOscillator();
+		const keepGain = ctx.createGain();
+		keepOsc.frequency.value = 40;
+		keepGain.gain.value = 1e-5;
+		keepOsc.connect(keepGain);
+		keepGain.connect(master);
+		keepOsc.start();
 		const sampleRate = ctx.sampleRate || 48e3;
-		const noiseLen = Math.max(512, Math.round(sampleRate * .045));
+		const noiseLen = Math.max(512, Math.round(sampleRate * .065));
 		const noiseBuf = ctx.createBuffer(1, noiseLen, sampleRate);
 		const data = noiseBuf.getChannelData(0);
 		let seed = 0x51a7f1a9;
@@ -34900,53 +34898,60 @@ function createSplitFlapAudioEngine(output = "stream") {
 			seed = seed * 1664525 + 0x3c6ef35f >>> 0;
 			data[i] = seed / 0xffffffff * 2 - 1;
 		}
+		let lastScheduledAt = 0;
+		const ready = async () => {
+			if (ctx.state === "suspended") await Promise.race([ctx.resume().catch(() => {}), new Promise((resolve) => setTimeout(resolve, 80))]);
+		};
 		const triggerFlap = ({ index, intensity, durationMs }) => {
 			if (ctx.state === "suspended") ctx.resume().catch(() => {});
-			const now = ctx.currentTime + .004;
-			const jitter = (index * 7919 % 100 / 100 - .5) * .14;
-			const fastFactor = Math.max(0, Math.min(1, (160 - durationMs) / 120));
-			const snapDecay = .017 - fastFactor * .008;
-			const bodyDecay = .022 - fastFactor * .009;
+			const when = Math.max(ctx.currentTime + .02, lastScheduledAt + .068);
+			lastScheduledAt = when;
+			const jitter = (index * 7919 % 100 / 100 - .5) * .08;
+			const fastFactor = Math.max(0, Math.min(1, (180 - durationMs) / 90));
+			const bodyDecay = .062 - fastFactor * .01;
+			const sealDecay = .036 - fastFactor * .006;
 			const clampedIntensity = Math.max(.15, Math.min(1, intensity));
-			const noiseSrc = ctx.createBufferSource();
-			noiseSrc.buffer = noiseBuf;
-			const bp = ctx.createBiquadFilter();
-			bp.type = "bandpass";
-			bp.frequency.setValueAtTime((2250 + clampedIntensity * 380) * (1 + jitter), now);
-			bp.Q.setValueAtTime(1.9, now);
-			const snapGain = ctx.createGain();
-			const snapPeak = (.34 + clampedIntensity * .14) * (1 - fastFactor * .15);
-			snapGain.gain.setValueAtTime(1e-4, now);
-			snapGain.gain.linearRampToValueAtTime(snapPeak, now + .0012);
-			snapGain.gain.exponentialRampToValueAtTime(1e-4, now + snapDecay);
-			noiseSrc.connect(bp);
-			bp.connect(snapGain);
-			snapGain.connect(master);
-			noiseSrc.start(now);
-			noiseSrc.stop(now + snapDecay + .005);
 			const osc = ctx.createOscillator();
-			osc.type = "triangle";
-			const fStart = (195 + clampedIntensity * 45) * (1 + jitter * .5);
-			osc.frequency.setValueAtTime(fStart, now);
-			osc.frequency.exponentialRampToValueAtTime(72, now + bodyDecay);
+			osc.type = "sine";
+			const fStart = (116 + clampedIntensity * 18) * (1 + jitter);
+			const fEnd = 42 * (1 + jitter * .4);
+			osc.frequency.setValueAtTime(fStart, when);
+			osc.frequency.exponentialRampToValueAtTime(fEnd, when + bodyDecay * .85);
 			const bodyGain = ctx.createGain();
-			const bodyPeak = (.22 + clampedIntensity * .12) * (1 - fastFactor * .22);
-			bodyGain.gain.setValueAtTime(1e-4, now);
-			bodyGain.gain.linearRampToValueAtTime(bodyPeak, now + .0015);
-			bodyGain.gain.exponentialRampToValueAtTime(1e-4, now + bodyDecay);
+			const bodyPeak = (.38 + clampedIntensity * .1) * (1 - fastFactor * .1);
+			bodyGain.gain.setValueAtTime(1e-4, when);
+			bodyGain.gain.linearRampToValueAtTime(bodyPeak, when + .0038);
+			bodyGain.gain.exponentialRampToValueAtTime(1e-4, when + bodyDecay);
 			osc.connect(bodyGain);
 			bodyGain.connect(master);
-			osc.start(now);
-			osc.stop(now + bodyDecay + .005);
+			osc.start(when);
+			osc.stop(when + bodyDecay + .008);
+			const noiseSrc = ctx.createBufferSource();
+			noiseSrc.buffer = noiseBuf;
+			const lp = ctx.createBiquadFilter();
+			lp.type = "lowpass";
+			lp.frequency.setValueAtTime((620 + clampedIntensity * 140) * (1 + jitter), when);
+			lp.Q.setValueAtTime(.85, when);
+			const sealGain = ctx.createGain();
+			const sealPeak = (.14 + clampedIntensity * .05) * (1 - fastFactor * .12);
+			sealGain.gain.setValueAtTime(1e-4, when);
+			sealGain.gain.linearRampToValueAtTime(sealPeak, when + .0032);
+			sealGain.gain.exponentialRampToValueAtTime(1e-4, when + sealDecay);
+			noiseSrc.connect(lp);
+			lp.connect(sealGain);
+			sealGain.connect(master);
+			noiseSrc.start(when);
+			noiseSrc.stop(when + sealDecay + .008);
 		};
 		const close = () => {
 			try {
-				keepOsc?.stop();
+				keepOsc.stop();
 			} catch {}
 			ctx.close().catch(() => {});
 		};
 		return {
-			stream,
+			stream: dest.stream,
+			ready,
 			triggerFlap,
 			close
 		};
@@ -35223,8 +35228,9 @@ async function recordMultiplesFlipbookReel(opts) {
 	if (!isRecordingSupported()) throw new Error("Video recording is not supported in this runtime");
 	const days = opts.dataset.days;
 	if (days.length === 0) throw new Error("No days available to record");
-	const audioEngine = createSplitFlapAudioEngine("stream");
-	const hasAudio = audioEngine?.stream != null && audioEngine.stream.getAudioTracks().length > 0;
+	const audioEngine = createSplitFlapAudioEngine();
+	if (audioEngine) await audioEngine.ready();
+	const hasAudio = audioEngine != null && audioEngine.stream.getAudioTracks().length > 0;
 	const mime = pickTwitterMimeType(hasAudio) ?? pickTwitterMimeType(false);
 	if (!mime) {
 		audioEngine?.close();
@@ -35251,7 +35257,7 @@ async function recordMultiplesFlipbookReel(opts) {
 	});
 	const videoStream = canvas.captureStream(60);
 	const tracks = [...videoStream.getVideoTracks()];
-	if (hasAudio && audioEngine?.stream) tracks.push(...audioEngine.stream.getAudioTracks());
+	if (hasAudio && audioEngine) tracks.push(...audioEngine.stream.getAudioTracks());
 	const combinedStream = new MediaStream(tracks);
 	const recOpts = { videoBitsPerSecond: FLIPBOOK_VIDEO_BPS };
 	if (hasAudio) recOpts.audioBitsPerSecond = EXPORT_AUDIO_BPS;

@@ -30,6 +30,8 @@ const DOW_LABELS = ["M", "T", "W", "T", "F", "S", "S"] as const;
 /** Twitter/X-optimal 1:1 square resolution (divisible by 16 for H.264, sharp yet lightweight). */
 export const FLIPBOOK_SIZE = 960;
 export const FLIPBOOK_VIDEO_BPS = 4_500_000;
+/** Minimum per-card duration (ms) so every rounded thump plays cleanly without dropping frames. */
+export const FLIPBOOK_MIN_CARD_MS = 95;
 
 /** Brutalist typographic intro sequence timing (ms): 4 hard-stamped beats + hold + shutter cut. */
 export const FLIPBOOK_INTRO_BEATS_MS = [0, 310, 620, 930] as const;
@@ -136,8 +138,9 @@ function formatFlipbookDate(startSec: number): string {
 
 /**
  * Compute a slow -> fast -> slow split-flap timing schedule across `count` days.
- * Starts deliberate so the viewer reads the glyph, accelerates into a tactile middle
- * riffle, then decelerates smoothly onto the final card with a crisp closing hold.
+ * Starts deliberate so the viewer reads the glyph, accelerates into a steady throttled
+ * middle cruise (>= FLIPBOOK_MIN_CARD_MS so every card and its rounded thump land cleanly),
+ * then decelerates smoothly onto the final card with a crisp closing hold.
  */
 export function computeFlipSchedule(count: number): FlipSchedule {
   if (count <= 0) {
@@ -147,23 +150,18 @@ export function computeFlipSchedule(count: number): FlipSchedule {
     return { startTimesMs: [0], durationsMs: [1800], totalDurationMs: 1800 };
   }
 
-  const slowMs = 360;
-  const fastMs = Math.max(40, Math.min(96, Math.round(2200 / Math.max(12, count))));
-  const raw: number[] = [];
+  const slowMs = 380;
+  const fastMs = Math.max(FLIPBOOK_MIN_CARD_MS, Math.min(135, Math.round(3600 / Math.max(12, count))));
+  const edgePower = count > 45 ? 3.2 : 2.4;
+  const durationsMs: number[] = [];
 
   for (let i = 0; i < count; i++) {
     const u = i / (count - 1);
     // U-shaped edge weight: 1.0 at first & last cards, 0.0 at midpoint
-    const edge = Math.pow(Math.abs(2 * u - 1), 2.35);
-    raw.push(fastMs + (slowMs - fastMs) * edge);
+    const edge = Math.pow(Math.abs(2 * u - 1), edgePower);
+    durationsMs.push(Math.max(FLIPBOOK_MIN_CARD_MS, Math.round(fastMs + (slowMs - fastMs) * edge)));
   }
 
-  // Keep very long ranges (e.g. 120-365d) punchy for Twitter/X (~9.5s max active run)
-  const rawSum = raw.reduce((a, b) => a + b, 0);
-  const maxActiveMs = 8400;
-  const scale = rawSum > maxActiveMs ? maxActiveMs / rawSum : 1;
-
-  const durationsMs = raw.map((d) => Math.max(26, Math.round(d * scale)));
   // Give the opening card a touch of poise and the closing card a clean final hold
   durationsMs[0] += 160;
   durationsMs[count - 1] += 1050;
@@ -876,19 +874,19 @@ export async function renderPosterPngBlob(opts: {
 // 1:1 Square Flipbook / Split-Flap Reel (960x960 @ 60fps + synthesized audio)
 // ---------------------------------------------------------------------------
 
-export type SplitFlapAudioEngine = {
-  stream: MediaStream | null;
+type SplitFlapAudioEngine = {
+  stream: MediaStream;
+  ready: () => Promise<void>;
   triggerFlap: (opts: { index: number; intensity: number; durationMs: number }) => void;
   close: () => void;
 };
 
 /**
- * Pure Web Audio synthesizer producing a crisp, tactile split-flap / heavyweight card-stock
- * click for each day flip. Supports `"stream"` (MP4 audio muxing) and `"speakers"` (live Flipbook).
+ * Pure Web Audio synthesizer producing a quiet, warm, rounded heavy damped thump
+ * (like a solid car door shutting softly into a seal) routed into a MediaStream for MP4 muxing.
+ * Uses generous monotonic lookahead scheduling so H.264 encoding load never drops audio transients.
  */
-export function createSplitFlapAudioEngine(
-  output: "stream" | "speakers" = "stream",
-): SplitFlapAudioEngine | null {
+function createSplitFlapAudioEngine(): SplitFlapAudioEngine | null {
   if (typeof window === "undefined") return null;
   const AudioCtx =
     window.AudioContext ||
@@ -897,39 +895,36 @@ export function createSplitFlapAudioEngine(
 
   try {
     const ctx = new AudioCtx();
-    if (ctx.state === "suspended") {
-      void ctx.resume().catch(() => {});
+    if (typeof ctx.createMediaStreamDestination !== "function") {
+      void ctx.close().catch(() => {});
+      return null;
     }
 
-    let stream: MediaStream | null = null;
+    const dest = ctx.createMediaStreamDestination();
+
+    // Warm master low-pass shelf + quieter output level so no harsh clicks ever escape
+    const masterFilter = ctx.createBiquadFilter();
+    masterFilter.type = "lowpass";
+    masterFilter.frequency.value = 1050;
+    masterFilter.Q.value = 0.65;
+
     const master = ctx.createGain();
-    master.gain.value = output === "speakers" ? 0.42 : 0.62;
+    master.gain.value = 0.34;
+    master.connect(masterFilter);
+    masterFilter.connect(dest);
 
-    let keepOsc: OscillatorNode | null = null;
-    if (output === "stream") {
-      if (typeof ctx.createMediaStreamDestination !== "function") {
-        void ctx.close().catch(() => {});
-        return null;
-      }
-      const dest = ctx.createMediaStreamDestination();
-      master.connect(dest);
-      stream = dest.stream;
+    // Subtle silent keepalive so WKWebView/Safari AAC encoders always receive steady audio frames
+    const keepOsc = ctx.createOscillator();
+    const keepGain = ctx.createGain();
+    keepOsc.frequency.value = 40;
+    keepGain.gain.value = 0.00001;
+    keepOsc.connect(keepGain);
+    keepGain.connect(master);
+    keepOsc.start();
 
-      // Subtle silent keepalive so WKWebView/Safari AAC encoders always receive steady audio frames
-      keepOsc = ctx.createOscillator();
-      const keepGain = ctx.createGain();
-      keepOsc.frequency.value = 40;
-      keepGain.gain.value = 0.00001;
-      keepOsc.connect(keepGain);
-      keepGain.connect(master);
-      keepOsc.start();
-    } else {
-      master.connect(ctx.destination);
-    }
-
-    // Pre-generate 45ms crisp white noise buffer once for mechanical card-flap snaps
+    // Pre-generate 65ms noise buffer once for the soft muffled seal / cushion contact layer
     const sampleRate = ctx.sampleRate || 48000;
-    const noiseLen = Math.max(512, Math.round(sampleRate * 0.045));
+    const noiseLen = Math.max(512, Math.round(sampleRate * 0.065));
     const noiseBuf = ctx.createBuffer(1, noiseLen, sampleRate);
     const data = noiseBuf.getChannelData(0);
     let seed = 0x51a7f1a9;
@@ -938,67 +933,82 @@ export function createSplitFlapAudioEngine(
       data[i] = (seed / 0xffffffff) * 2 - 1;
     }
 
+    let lastScheduledAt = 0;
+
+    const ready = async () => {
+      if (ctx.state === "suspended") {
+        await Promise.race([
+          ctx.resume().catch(() => {}),
+          new Promise<void>((resolve) => setTimeout(resolve, 80)),
+        ]);
+      }
+    };
+
     const triggerFlap = ({ index, intensity, durationMs }: { index: number; intensity: number; durationMs: number }) => {
       if (ctx.state === "suspended") {
         void ctx.resume().catch(() => {});
       }
-      const now = ctx.currentTime + 0.004;
-      // Deterministic gentle pitch/timbre jitter so successive flaps sound physically organic
-      const jitter = (((index * 7919) % 100) / 100 - 0.5) * 0.14;
-      const fastFactor = Math.max(0, Math.min(1, (160 - durationMs) / 120));
-      const snapDecay = 0.017 - fastFactor * 0.008; // tighter crisp tick during rapid middle riffle
-      const bodyDecay = 0.022 - fastFactor * 0.009;
+      // 20ms scheduling lookahead + 68ms monotonic floor prevents dropped or colliding transients
+      const when = Math.max(ctx.currentTime + 0.02, lastScheduledAt + 0.068);
+      lastScheduledAt = when;
+
+      // Subtle deterministic pitch/timbre drift so successive thuds feel physically organic
+      const jitter = (((index * 7919) % 100) / 100 - 0.5) * 0.08;
+      const fastFactor = Math.max(0, Math.min(1, (180 - durationMs) / 90));
+      const bodyDecay = 0.062 - fastFactor * 0.01; // 52..62ms rounded heavy decay
+      const sealDecay = 0.036 - fastFactor * 0.006; // 30..36ms muted cushion contact
       const clampedIntensity = Math.max(0.15, Math.min(1, intensity));
 
-      // Layer 1: Stiff flap / card-stock snap (bandpass noise burst)
-      const noiseSrc = ctx.createBufferSource();
-      noiseSrc.buffer = noiseBuf;
-      const bp = ctx.createBiquadFilter();
-      bp.type = "bandpass";
-      bp.frequency.setValueAtTime((2250 + clampedIntensity * 380) * (1 + jitter), now);
-      bp.Q.setValueAtTime(1.9, now);
-
-      const snapGain = ctx.createGain();
-      const snapPeak = (0.34 + clampedIntensity * 0.14) * (1 - fastFactor * 0.15);
-      snapGain.gain.setValueAtTime(0.0001, now);
-      snapGain.gain.linearRampToValueAtTime(snapPeak, now + 0.0012);
-      snapGain.gain.exponentialRampToValueAtTime(0.0001, now + snapDecay);
-
-      noiseSrc.connect(bp);
-      bp.connect(snapGain);
-      snapGain.connect(master);
-      noiseSrc.start(now);
-      noiseSrc.stop(now + snapDecay + 0.005);
-
-      // Layer 2: Warm mechanical housing knock (damped low-mid transient)
+      // Layer 1: Deep rounded damped thump (pure sine pitch drop — heavy car-door body)
       const osc = ctx.createOscillator();
-      osc.type = "triangle";
-      const fStart = (195 + clampedIntensity * 45) * (1 + jitter * 0.5);
-      osc.frequency.setValueAtTime(fStart, now);
-      osc.frequency.exponentialRampToValueAtTime(72, now + bodyDecay);
+      osc.type = "sine";
+      const fStart = (116 + clampedIntensity * 18) * (1 + jitter);
+      const fEnd = 42 * (1 + jitter * 0.4);
+      osc.frequency.setValueAtTime(fStart, when);
+      osc.frequency.exponentialRampToValueAtTime(fEnd, when + bodyDecay * 0.85);
 
       const bodyGain = ctx.createGain();
-      const bodyPeak = (0.22 + clampedIntensity * 0.12) * (1 - fastFactor * 0.22);
-      bodyGain.gain.setValueAtTime(0.0001, now);
-      bodyGain.gain.linearRampToValueAtTime(bodyPeak, now + 0.0015);
-      bodyGain.gain.exponentialRampToValueAtTime(0.0001, now + bodyDecay);
+      const bodyPeak = (0.38 + clampedIntensity * 0.1) * (1 - fastFactor * 0.1);
+      bodyGain.gain.setValueAtTime(0.0001, when);
+      bodyGain.gain.linearRampToValueAtTime(bodyPeak, when + 0.0038);
+      bodyGain.gain.exponentialRampToValueAtTime(0.0001, when + bodyDecay);
 
       osc.connect(bodyGain);
       bodyGain.connect(master);
-      osc.start(now);
-      osc.stop(now + bodyDecay + 0.005);
+      osc.start(when);
+      osc.stop(when + bodyDecay + 0.008);
+
+      // Layer 2: Soft muffled seal / felt contact (low-passed warm air puff, zero harsh click)
+      const noiseSrc = ctx.createBufferSource();
+      noiseSrc.buffer = noiseBuf;
+      const lp = ctx.createBiquadFilter();
+      lp.type = "lowpass";
+      lp.frequency.setValueAtTime((620 + clampedIntensity * 140) * (1 + jitter), when);
+      lp.Q.setValueAtTime(0.85, when);
+
+      const sealGain = ctx.createGain();
+      const sealPeak = (0.14 + clampedIntensity * 0.05) * (1 - fastFactor * 0.12);
+      sealGain.gain.setValueAtTime(0.0001, when);
+      sealGain.gain.linearRampToValueAtTime(sealPeak, when + 0.0032);
+      sealGain.gain.exponentialRampToValueAtTime(0.0001, when + sealDecay);
+
+      noiseSrc.connect(lp);
+      lp.connect(sealGain);
+      sealGain.connect(master);
+      noiseSrc.start(when);
+      noiseSrc.stop(when + sealDecay + 0.008);
     };
 
     const close = () => {
       try {
-        keepOsc?.stop();
+        keepOsc.stop();
       } catch {
         // ignore
       }
       void ctx.close().catch(() => {});
     };
 
-    return { stream, triggerFlap, close };
+    return { stream: dest.stream, ready, triggerFlap, close };
   } catch {
     return null;
   }
@@ -1373,8 +1383,11 @@ export async function recordMultiplesFlipbookReel(opts: {
     throw new Error("No days available to record");
   }
 
-  const audioEngine = createSplitFlapAudioEngine("stream");
-  const hasAudio = audioEngine?.stream != null && audioEngine.stream.getAudioTracks().length > 0;
+  const audioEngine = createSplitFlapAudioEngine();
+  if (audioEngine) {
+    await audioEngine.ready();
+  }
+  const hasAudio = audioEngine != null && audioEngine.stream.getAudioTracks().length > 0;
   const mime = pickTwitterMimeType(hasAudio) ?? pickTwitterMimeType(false);
   if (!mime) {
     audioEngine?.close();
@@ -1408,7 +1421,7 @@ export async function recordMultiplesFlipbookReel(opts: {
 
   const videoStream = canvas.captureStream(EXPORT_FPS);
   const tracks: MediaStreamTrack[] = [...videoStream.getVideoTracks()];
-  if (hasAudio && audioEngine?.stream) {
+  if (hasAudio && audioEngine) {
     tracks.push(...audioEngine.stream.getAudioTracks());
   }
   const combinedStream = new MediaStream(tracks);

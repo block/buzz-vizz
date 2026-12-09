@@ -6857,6 +6857,7 @@ describe("xyz.block.buzz-vizz", () => {
         FLIPBOOK_INTRO_BEATS_MS,
         FLIPBOOK_INTRO_MS,
         FLIPBOOK_INTRO_SHUTTER_MS,
+        FLIPBOOK_MIN_CARD_MS,
         FLIPBOOK_SIZE,
         buildMultiplesExportFilename,
         buildPosterSvgString,
@@ -6977,13 +6978,18 @@ describe("xyz.block.buzz-vizz", () => {
         }),
       ).toBe("buzz-small-multiples-coronagraph-light-flipbook-960-2026-03-07-to-2026-03-20.mp4");
 
-      // Slow -> fast -> slow split-flap pacing curve
+      // Slow -> fast -> slow split-flap pacing curve with throttled minimum card floor
       const sched30 = computeFlipSchedule(30);
       expect(sched30.durationsMs).toHaveLength(30);
       expect(sched30.durationsMs[0]).toBeGreaterThan(sched30.durationsMs[14] * 3);
       expect(sched30.durationsMs[29]).toBeGreaterThan(sched30.durationsMs[14] * 3);
+      expect(Math.min(...sched30.durationsMs)).toBeGreaterThanOrEqual(FLIPBOOK_MIN_CARD_MS);
       expect(sched30.totalDurationMs).toBeGreaterThan(3500);
       expect(sched30.totalDurationMs).toBeLessThan(11000);
+
+      // Even very long ranges stay throttled >= FLIPBOOK_MIN_CARD_MS so rounded thumps never drop
+      const sched120 = computeFlipSchedule(120);
+      expect(Math.min(...sched120.durationsMs)).toBeGreaterThanOrEqual(FLIPBOOK_MIN_CARD_MS);
 
       const posterSvg = buildPosterSvgString({
         dataset: sliced14,
