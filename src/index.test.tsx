@@ -6625,12 +6625,19 @@ describe("xyz.block.buzz-vizz", () => {
     const nowSec = Math.floor(new Date(2026, 2, 22, 14, 0, 0).getTime() / 1000);
     const todayRow = makeRow(2026, 2, 22, 5, 3);
 
-    const ds = buildMultiplesDataset(rows, todayRow, { nowSec });
-    expect(ds.days).toHaveLength(21);
-    expect(ds.days[ds.days.length - 1].isToday).toBe(true);
+    // By default, incomplete current day (todayRow or any history row >= todayStart) is excluded
+    const ds = buildMultiplesDataset([...rows, todayRow], todayRow, { nowSec });
+    expect(ds.days).toHaveLength(20);
+    expect(ds.days.every((d) => !d.isToday)).toBe(true);
+    expect(ds.days[ds.days.length - 1].dayKey).toBe("2026-03-20");
     expect(ds.globalScale).toBe(35);
     expect(ds.days[7].prevWeekIdx).toBe(0);
     expect(ds.notesByIndex.get(17)?.some((n) => n.tag === "busiest so far")).toBe(true);
+
+    // Explicit opt-in still supports including today when needed
+    const dsWithToday = buildMultiplesDataset(rows, todayRow, { nowSec, includeToday: true });
+    expect(dsWithToday.days).toHaveLength(21);
+    expect(dsWithToday.days[dsWithToday.days.length - 1].isToday).toBe(true);
 
     // Circular smoothing & reach
     const impulse = new Uint16Array(SLOTS);
@@ -6648,7 +6655,7 @@ describe("xyz.block.buzz-vizz", () => {
     expect(monthsOldest).toHaveLength(1);
     expect(monthsOldest[0].lead).toBe(6);
     expect(monthsOldest[0].days).toHaveLength(31);
-    expect(monthsOldest[0].activeDays).toBe(21);
+    expect(monthsOldest[0].activeDays).toBe(20);
 
     // Range summary & continuous outline edges
     const summary = summarizeRange(ds.days, 1, 3);

@@ -237,18 +237,20 @@ export function detectNotableDays(
 }
 
 /**
- * Assemble the complete Small Multiples dataset from completed `dayHistory` rows
- * plus optional live `todayRow`. Leading empty days are trimmed.
+ * Assemble the Small Multiples dataset from completed `dayHistory` rows.
+ * By default, excludes the incomplete current day (`start >= todayStart`) so every cell,
+ * poster, and flipbook card shows a complete 24-hour rendering. Leading empty days are trimmed.
  */
 export function buildMultiplesDataset(
   historyDays: DayRow[],
-  todayRow: DayRow | null,
-  options?: { firstSec?: number | null; nowSec?: number },
+  todayRow: DayRow | null = null,
+  options?: { firstSec?: number | null; nowSec?: number; includeToday?: boolean },
 ): MultiplesDataset {
   const nowSec = options?.nowSec ?? Math.floor(Date.now() / 1000);
   const todayStart = midnight(nowSec);
   const todayKey = localDayKey(todayStart);
   const firstSec = options?.firstSec ?? null;
+  const includeToday = options?.includeToday ?? false;
 
   const byKey = new Map<string, DayRow>();
   for (const row of historyDays) {
@@ -256,7 +258,7 @@ export function buildMultiplesDataset(
     if (row.start >= todayStart) continue;
     byKey.set(localDayKey(row.start), row);
   }
-  if (todayRow && todayRow.total > 0) {
+  if (includeToday && todayRow && todayRow.total > 0) {
     byKey.set(localDayKey(todayRow.start), todayRow);
   }
 

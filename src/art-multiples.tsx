@@ -31,7 +31,6 @@ import { getMultiplesRenderer, MULTIPLES_RENDERERS } from "./art-multiples-rende
 import { isRecordingSupported } from "./art-recorder";
 import type { VizComponentProps } from "./gallery";
 import { isEditableTarget, isEventInPluginScope } from "./keyboard-scope";
-import { getTodayStore } from "./observer";
 
 const DOW_LABELS = ["M", "T", "W", "T", "F", "S", "S"] as const;
 
@@ -370,15 +369,13 @@ function ExportMenu({
   );
 }
 
-export function SmallMultiplesVignette({ observer, compact = false, onControls }: VizComponentProps) {
-  const todayStore = React.useMemo(() => getTodayStore(observer), [observer]);
+export function SmallMultiplesVignette({ compact = false, onControls }: VizComponentProps) {
   const rootRef = React.useRef<HTMLDivElement>(null);
   const reelAbortRef = React.useRef<AbortController | null>(null);
   const defsId = React.useId().replace(/:/g, "");
 
   const [historyDays, setHistoryDays] = React.useState<DayRow[]>(() => dayHistory.list());
   const [progress, setProgress] = React.useState<HistoryProgress>(() => ({ ...dayHistory.progress }));
-  const [todayRow, setTodayRow] = React.useState<DayRow | null>(() => todayStore.getSnapshot().dayRow);
 
   const [rendererId, setRendererId] = React.useState<string>(() => MULTIPLES_RENDERERS[0].id);
   const [layout, setLayout] = React.useState<MultiplesLayout>(readPrefLayout);
@@ -414,20 +411,10 @@ export function SmallMultiplesVignette({ observer, compact = false, onControls }
     return dayHistory.subscribe(sync);
   }, []);
 
-  // Subscribe to live Today store so today's cell stays current.
-  React.useEffect(() => {
-    const sync = () => {
-      setTodayRow(todayStore.getSnapshot().dayRow);
-    };
-    sync();
-    const off = todayStore.subscribe(sync);
-    void todayStore.ensure();
-    return off;
-  }, [todayStore]);
-
+  // Only render completed 24-hour days (exclude the incomplete current day).
   const fullDataset = React.useMemo(
-    () => buildMultiplesDataset(historyDays, todayRow, { firstSec: progress.first }),
-    [historyDays, todayRow, progress.first],
+    () => buildMultiplesDataset(historyDays, null, { firstSec: progress.first }),
+    [historyDays, progress.first],
   );
 
   const dataset = React.useMemo(

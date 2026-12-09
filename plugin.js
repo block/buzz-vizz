@@ -33623,20 +33623,22 @@ function detectNotableDays(rows, sums, options) {
 	return out;
 }
 /**
-* Assemble the complete Small Multiples dataset from completed `dayHistory` rows
-* plus optional live `todayRow`. Leading empty days are trimmed.
+* Assemble the Small Multiples dataset from completed `dayHistory` rows.
+* By default, excludes the incomplete current day (`start >= todayStart`) so every cell,
+* poster, and flipbook card shows a complete 24-hour rendering. Leading empty days are trimmed.
 */
-function buildMultiplesDataset(historyDays, todayRow, options) {
+function buildMultiplesDataset(historyDays, todayRow = null, options) {
 	const todayStart = midnight(options?.nowSec ?? Math.floor(Date.now() / 1e3));
 	const todayKey = localDayKey(todayStart);
 	const firstSec = options?.firstSec ?? null;
+	const includeToday = options?.includeToday ?? false;
 	const byKey = /* @__PURE__ */ new Map();
 	for (const row of historyDays) {
 		if (firstSec != null && row.start < firstSec) continue;
 		if (row.start >= todayStart) continue;
 		byKey.set(localDayKey(row.start), row);
 	}
-	if (todayRow && todayRow.total > 0) byKey.set(localDayKey(todayRow.start), todayRow);
+	if (includeToday && todayRow && todayRow.total > 0) byKey.set(localDayKey(todayRow.start), todayRow);
 	const orderedRows = [...byKey.values()].sort((a, b) => a.start - b.start);
 	while (orderedRows.length > 0 && orderedRows[0].total === 0) orderedRows.shift();
 	if (orderedRows.length === 0) return {
@@ -36375,14 +36377,12 @@ function ExportMenu({ disabled, busyKind, reelProgress, canRecordReel, onExportP
 		}
 	}, /* @__PURE__ */ React.createElement("span", { className: "bv-mult-range-opt-lbl" }, "Flipbook Reel (MP4)"), /* @__PURE__ */ React.createElement("span", { className: "bv-mult-range-opt-meta" }, "1:1 · Split-flap"))));
 }
-function SmallMultiplesVignette({ observer, compact = false, onControls }) {
-	const todayStore = React.useMemo(() => getTodayStore(observer), [observer]);
+function SmallMultiplesVignette({ compact = false, onControls }) {
 	const rootRef = React.useRef(null);
 	const reelAbortRef = React.useRef(null);
 	const defsId = React.useId().replace(/:/g, "");
 	const [historyDays, setHistoryDays] = React.useState(() => dayHistory.list());
 	const [progress, setProgress] = React.useState(() => ({ ...dayHistory.progress }));
-	const [todayRow, setTodayRow] = React.useState(() => todayStore.getSnapshot().dayRow);
 	const [rendererId, setRendererId] = React.useState(() => MULTIPLES_RENDERERS[0].id);
 	const [layout, setLayout] = React.useState(readPrefLayout);
 	const [calCols, setCalCols] = React.useState(readPrefCalCols);
@@ -36409,20 +36409,7 @@ function SmallMultiplesVignette({ observer, compact = false, onControls }) {
 		sync();
 		return dayHistory.subscribe(sync);
 	}, []);
-	React.useEffect(() => {
-		const sync = () => {
-			setTodayRow(todayStore.getSnapshot().dayRow);
-		};
-		sync();
-		const off = todayStore.subscribe(sync);
-		todayStore.ensure();
-		return off;
-	}, [todayStore]);
-	const fullDataset = React.useMemo(() => buildMultiplesDataset(historyDays, todayRow, { firstSec: progress.first }), [
-		historyDays,
-		todayRow,
-		progress.first
-	]);
+	const fullDataset = React.useMemo(() => buildMultiplesDataset(historyDays, null, { firstSec: progress.first }), [historyDays, progress.first]);
 	const dataset = React.useMemo(() => customRange ? sliceDatasetToCustomRange(fullDataset, customRange.from, customRange.to) : sliceDatasetToRange(fullDataset, dateRange), [
 		fullDataset,
 		dateRange,
