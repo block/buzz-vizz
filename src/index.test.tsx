@@ -6817,15 +6817,67 @@ describe("xyz.block.buzz-vizz", () => {
       expect(screen.getByRole("menuitem", { name: /Poster \(SVG\)/i })).toBeTruthy();
       expect(screen.getByRole("menuitem", { name: /Flipbook Reel \(MP4\)/i })).toBeTruthy();
 
-      // Pure vector Poster SVG + slow->fast->slow Flipbook schedule + distinct config-encoded filenames
-      const { coronagraphCellRenderer } = await import("./art-multiples-renderers");
+      // Pure vector Poster SVG + slow->fast->slow Flipbook schedule + brutalist intro beats + distinct filenames
+      const { coronagraphCellRenderer, getMultiplesExportPalette } = await import("./art-multiples-renderers");
       const {
+        FLIPBOOK_INTRO_BEATS_MS,
+        FLIPBOOK_INTRO_MS,
+        FLIPBOOK_INTRO_SHUTTER_MS,
         FLIPBOOK_SIZE,
         buildMultiplesExportFilename,
         buildPosterSvgString,
         computeFlipSchedule,
+        drawFlipbookIntroFrame,
       } = await import("./art-multiples-export");
       expect(FLIPBOOK_SIZE).toBe(960);
+      expect(FLIPBOOK_INTRO_BEATS_MS).toHaveLength(4);
+      expect(FLIPBOOK_INTRO_MS).toBeGreaterThan(FLIPBOOK_INTRO_SHUTTER_MS);
+
+      // Verify all 4 brutalist typographic intro beats stamp BUZZ VIZZ, SMALL MULTIPLES, CORONAGRAPH, and date range
+      const introTexts: string[] = [];
+      const mockCtx = {
+        save() {},
+        restore() {},
+        fillRect() {},
+        beginPath() {},
+        moveTo() {},
+        lineTo() {},
+        stroke() {},
+        measureText: (t: string) => ({ width: t.length * 40 }),
+        fillText: (t: string) => {
+          introTexts.push(t);
+        },
+        font: "",
+        fillStyle: "",
+        strokeStyle: "",
+        globalAlpha: 1,
+        lineWidth: 1,
+        textAlign: "left",
+        textBaseline: "alphabetic",
+      } as unknown as CanvasRenderingContext2D;
+      drawFlipbookIntroFrame(mockCtx, {
+        size: FLIPBOOK_SIZE,
+        elapsedMs: FLIPBOOK_INTRO_BEATS_MS[3] + 50,
+        dataset: sliced14,
+        renderer: coronagraphCellRenderer,
+        palette: getMultiplesExportPalette(false),
+      });
+      expect(introTexts).toContain("BUZZ VIZZ");
+      expect(introTexts).toContain("SMALL MULTIPLES");
+      expect(introTexts).toContain("CORONAGRAPH");
+      expect(introTexts.some((t) => t.includes("MAR 7") && t.includes("MAR 20"))).toBe(true);
+      expect(introTexts).toContain("14 DAYS");
+
+      // Shutter beat draws bare ruled paper with zero text
+      introTexts.length = 0;
+      drawFlipbookIntroFrame(mockCtx, {
+        size: FLIPBOOK_SIZE,
+        elapsedMs: FLIPBOOK_INTRO_SHUTTER_MS + 10,
+        dataset: sliced14,
+        renderer: coronagraphCellRenderer,
+        palette: getMultiplesExportPalette(false),
+      });
+      expect(introTexts).toHaveLength(0);
       expect(
         buildMultiplesExportFilename({
           rendererId: "coronagraph",

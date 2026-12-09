@@ -30,6 +30,11 @@ const DOW_LABELS = ["M", "T", "W", "T", "F", "S", "S"] as const;
 export const FLIPBOOK_SIZE = 960;
 export const FLIPBOOK_VIDEO_BPS = 4_500_000;
 
+/** Brutalist typographic intro sequence timing (ms): 4 hard-stamped beats + hold + shutter cut. */
+export const FLIPBOOK_INTRO_BEATS_MS = [0, 310, 620, 930] as const;
+export const FLIPBOOK_INTRO_SHUTTER_MS = 1860;
+export const FLIPBOOK_INTRO_MS = 1950;
+
 export type ExportCalendarCols = 1 | 2 | 3 | 4;
 export type ExportGridZoom = 0 | 1 | 2 | 3;
 
@@ -792,6 +797,196 @@ function createSplitFlapAudioEngine(): SplitFlapAudioEngine | null {
   }
 }
 
+/** Fit a single line of text within `maxWidth` by stepping font size down cleanly if needed. */
+function fitCanvasFontSize(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  weight: string,
+  family: string,
+  targetPx: number,
+  maxWidth: number,
+): number {
+  let px = targetPx;
+  ctx.font = `${weight} ${px}px ${family}`;
+  const measured = ctx.measureText(text).width;
+  if (measured > maxWidth && measured > 0) {
+    px = Math.max(14, Math.floor((px * maxWidth) / measured));
+  }
+  return px;
+}
+
+/**
+ * Paint one frame of the brutalist Swiss typographic intro (960x960) before Day 1 of the Flipbook.
+ * Four hard-stamped monochrome bands divided by 1px architectural rules:
+ *   Beat 1 (0ms):   BUZZ VIZZ
+ *   Beat 2 (310ms): SMALL MULTIPLES
+ *   Beat 3 (620ms): STYLE · <RENDERER> (e.g. CORONAGRAPH)
+ *   Beat 4 (930ms): RANGE · <DATE SPAN> + <N DAYS> + bottom colophon
+ *   Shutter (1860-1950ms): bare ruled paper cut straight into Card 01.
+ */
+export function drawFlipbookIntroFrame(
+  ctx: CanvasRenderingContext2D,
+  opts: {
+    size: number;
+    elapsedMs: number;
+    dataset: MultiplesDataset;
+    renderer: DayCellRenderer;
+    palette: MultiplesExportPalette;
+  },
+): void {
+  const { size, elapsedMs, dataset, renderer, palette } = opts;
+  const pad = Math.round(size * 0.056); // ~54px at 960
+  const contentW = size - pad * 2;
+  const grotesk = '"Helvetica Neue", -apple-system, BlinkMacSystemFont, "Inter", "Arial", sans-serif';
+  const mono = "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace";
+
+  ctx.save();
+  ctx.fillStyle = palette.paper;
+  ctx.fillRect(0, 0, size, size);
+
+  const topY = pad;
+  const bottomY = size - pad;
+  const drawRule = (y: number, alpha = 1) => {
+    const ry = Math.round(y) + 0.5;
+    ctx.save();
+    ctx.strokeStyle = palette.ink;
+    ctx.globalAlpha = 0.22 * alpha;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(pad, ry);
+    ctx.lineTo(size - pad, ry);
+    ctx.stroke();
+    ctx.restore();
+  };
+
+  // Outer structural frame rules (always present, including during the 90ms shutter beat)
+  drawRule(topY);
+  drawRule(bottomY);
+
+  // Brief bare-paper mechanical shutter cut right before Card 01
+  if (elapsedMs >= FLIPBOOK_INTRO_SHUTTER_MS) {
+    ctx.restore();
+    return;
+  }
+
+  // Band boundaries inside [pad .. size - pad]
+  const r1 = Math.round(topY + (bottomY - topY) * 0.255); // ~271
+  const r2 = Math.round(topY + (bottomY - topY) * 0.51); // ~488
+  const r3 = Math.round(topY + (bottomY - topY) * 0.75); // ~693
+  const r4 = Math.round(bottomY - Math.round(size * 0.055)); // ~853
+
+  const microPx = Math.round(size * 0.0125); // 12px
+
+  // Beat 1: BUZZ VIZZ
+  if (elapsedMs >= FLIPBOOK_INTRO_BEATS_MS[0]) {
+    drawRule(r1);
+    ctx.save();
+    ctx.fillStyle = palette.soft;
+    ctx.globalAlpha = 0.65;
+    ctx.font = `500 ${microPx}px ${mono}`;
+    ctx.textBaseline = "top";
+    ctx.textAlign = "left";
+    ctx.fillText("01", pad, topY + 12);
+    ctx.textAlign = "right";
+    ctx.fillText("ARCHIVE", size - pad, topY + 12);
+
+    const text = "BUZZ VIZZ";
+    const px = fitCanvasFontSize(ctx, text, "700", grotesk, Math.round(size * 0.128), contentW);
+    ctx.fillStyle = palette.ink;
+    ctx.globalAlpha = 1;
+    ctx.font = `700 ${px}px ${grotesk}`;
+    ctx.textAlign = "left";
+    ctx.textBaseline = "alphabetic";
+    ctx.fillText(text, pad - 4, r1 - 22);
+    ctx.restore();
+  }
+
+  // Beat 2: SMALL MULTIPLES
+  if (elapsedMs >= FLIPBOOK_INTRO_BEATS_MS[1]) {
+    drawRule(r2);
+    ctx.save();
+    ctx.fillStyle = palette.soft;
+    ctx.globalAlpha = 0.65;
+    ctx.font = `500 ${microPx}px ${mono}`;
+    ctx.textBaseline = "top";
+    ctx.textAlign = "left";
+    ctx.fillText("02", pad, r1 + 12);
+    ctx.textAlign = "right";
+    ctx.fillText("SERIES", size - pad, r1 + 12);
+
+    const text = "SMALL MULTIPLES";
+    const px = fitCanvasFontSize(ctx, text, "700", grotesk, Math.round(size * 0.094), contentW);
+    ctx.fillStyle = palette.ink;
+    ctx.globalAlpha = 1;
+    ctx.font = `700 ${px}px ${grotesk}`;
+    ctx.textAlign = "left";
+    ctx.textBaseline = "alphabetic";
+    ctx.fillText(text, pad - 3, r2 - 24);
+    ctx.restore();
+  }
+
+  // Beat 3: STYLE (e.g. CORONAGRAPH)
+  if (elapsedMs >= FLIPBOOK_INTRO_BEATS_MS[2]) {
+    drawRule(r3);
+    ctx.save();
+    ctx.fillStyle = palette.soft;
+    ctx.globalAlpha = 0.65;
+    ctx.font = `500 ${microPx}px ${mono}`;
+    ctx.textBaseline = "top";
+    ctx.textAlign = "left";
+    ctx.fillText("03  /  STYLE", pad, r2 + 12);
+    ctx.textAlign = "right";
+    const spec = renderer.id === "coronagraph" ? "24H POLAR" : renderer.subtitle.toUpperCase().slice(0, 22);
+    ctx.fillText(spec, size - pad, r2 + 12);
+
+    const styleTitle = renderer.title.toUpperCase();
+    const px = fitCanvasFontSize(ctx, styleTitle, "700", grotesk, Math.round(size * 0.094), contentW);
+    ctx.fillStyle = palette.ink;
+    ctx.globalAlpha = 1;
+    ctx.font = `700 ${px}px ${grotesk}`;
+    ctx.textAlign = "left";
+    ctx.textBaseline = "alphabetic";
+    ctx.fillText(styleTitle, pad - 3, r3 - 24);
+    ctx.restore();
+  }
+
+  // Beat 4: DATE RANGE + DAY COUNT + COLOPHON
+  if (elapsedMs >= FLIPBOOK_INTRO_BEATS_MS[3]) {
+    drawRule(r4);
+    ctx.save();
+    ctx.fillStyle = palette.soft;
+    ctx.globalAlpha = 0.65;
+    ctx.font = `500 ${microPx}px ${mono}`;
+    ctx.textBaseline = "top";
+    ctx.textAlign = "left";
+    ctx.fillText("04  /  RANGE", pad, r3 + 12);
+    ctx.textAlign = "right";
+    ctx.fillText(`${dataset.days.length} ${dataset.days.length === 1 ? "DAY" : "DAYS"}`, size - pad, r3 + 12);
+
+    const spanRaw = buildDateSpanLabel(dataset).toUpperCase().replace(" – ", " — ");
+    const spanPx = fitCanvasFontSize(ctx, spanRaw, "600", mono, Math.round(size * 0.044), contentW);
+    ctx.fillStyle = palette.ink;
+    ctx.globalAlpha = 0.96;
+    ctx.font = `600 ${spanPx}px ${mono}`;
+    ctx.textAlign = "left";
+    ctx.textBaseline = "alphabetic";
+    ctx.fillText(spanRaw, pad, r4 - 26);
+
+    // Bottom brutalist colophon strip
+    const footY = Math.round((r4 + bottomY) * 0.5) + Math.round(microPx * 0.35);
+    ctx.fillStyle = palette.soft;
+    ctx.globalAlpha = 0.72;
+    ctx.font = `500 ${microPx}px ${mono}`;
+    ctx.textAlign = "left";
+    ctx.fillText("SHARED SCALE  ·  DAILY", pad, footY);
+    ctx.textAlign = "right";
+    ctx.fillText(`${dataset.totalMessages.toLocaleString()} MESSAGES`, size - pad, footY);
+    ctx.restore();
+  }
+
+  ctx.restore();
+}
+
 /** Paint one crisp 960x960 1:1 Flipbook card frame onto Canvas 2D. */
 export function drawFlipbookFrame(
   ctx: CanvasRenderingContext2D,
@@ -990,15 +1185,13 @@ export async function recordMultiplesFlipbookReel(opts: {
   const heroSize = Math.round(FLIPBOOK_SIZE * 0.69);
   const hatch = createDiagonalHatchPattern(ctx, palette, heroSize, true);
 
-  // Paint initial Day 1 frame before starting MediaRecorder
-  drawFlipbookFrame(ctx, {
+  // Paint Beat 1 of the brutalist typographic intro before starting MediaRecorder
+  drawFlipbookIntroFrame(ctx, {
     size: FLIPBOOK_SIZE,
-    dayIndex: 0,
+    elapsedMs: 0,
     dataset: opts.dataset,
     renderer: opts.renderer,
     palette,
-    hatchPattern: hatch,
-    sinceFlipMs: 100,
   });
 
   const videoStream = canvas.captureStream(EXPORT_FPS);
@@ -1089,17 +1282,44 @@ export async function recordMultiplesFlipbookReel(opts: {
 
     recorder.start(250);
     const startTs = performance.now();
+    const totalReelMs = FLIPBOOK_INTRO_MS + schedule.totalDurationMs;
+    let lastIntroBeat = -1;
 
     const step = (now: number) => {
       if (settled) return;
       const elapsed = now - startTs;
-      const frac = Math.min(1, elapsed / Math.max(1, schedule.totalDurationMs));
+      const frac = Math.min(1, elapsed / Math.max(1, totalReelMs));
       opts.onProgress?.(frac);
 
-      // Find active day index for current elapsed time
+      if (elapsed < FLIPBOOK_INTRO_MS) {
+        // Trigger one crisp mechanical stamp click per brutalist intro band
+        for (let b = lastIntroBeat + 1; b < FLIPBOOK_INTRO_BEATS_MS.length; b++) {
+          if (elapsed >= FLIPBOOK_INTRO_BEATS_MS[b]) {
+            audioEngine?.triggerFlap({
+              index: b,
+              intensity: 0.45 + b * 0.12,
+              durationMs: 310,
+            });
+            lastIntroBeat = b;
+          }
+        }
+        drawFlipbookIntroFrame(ctx, {
+          size: FLIPBOOK_SIZE,
+          elapsedMs: elapsed,
+          dataset: opts.dataset,
+          renderer: opts.renderer,
+          palette,
+        });
+        rafId = requestAnimationFrame(step);
+        return;
+      }
+
+      const flipElapsed = elapsed - FLIPBOOK_INTRO_MS;
+
+      // Find active day index for current flipbook elapsed time
       let idx = days.length - 1;
       for (let i = 0; i < schedule.startTimesMs.length; i++) {
-        if (elapsed < schedule.startTimesMs[i] + schedule.durationsMs[i]) {
+        if (flipElapsed < schedule.startTimesMs[i] + schedule.durationsMs[i]) {
           idx = i;
           break;
         }
@@ -1109,14 +1329,14 @@ export async function recordMultiplesFlipbookReel(opts: {
       if (idx > lastTriggeredIdx) {
         const day = days[idx];
         audioEngine?.triggerFlap({
-          index: idx,
+          index: idx + FLIPBOOK_INTRO_BEATS_MS.length,
           intensity: day.totalCount / peakDayTotal,
           durationMs: schedule.durationsMs[idx],
         });
         lastTriggeredIdx = idx;
       }
 
-      const sinceFlipMs = elapsed - schedule.startTimesMs[idx];
+      const sinceFlipMs = flipElapsed - schedule.startTimesMs[idx];
       drawFlipbookFrame(ctx, {
         size: FLIPBOOK_SIZE,
         dayIndex: idx,
@@ -1127,7 +1347,7 @@ export async function recordMultiplesFlipbookReel(opts: {
         sinceFlipMs,
       });
 
-      if (elapsed >= schedule.totalDurationMs) {
+      if (elapsed >= totalReelMs) {
         if (recorder.state !== "inactive") {
           recorder.stop();
         }

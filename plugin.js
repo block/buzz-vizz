@@ -33974,6 +33974,14 @@ var DOW_LABELS$1 = [
 	"S"
 ];
 var FLIPBOOK_VIDEO_BPS = 45e5;
+/** Brutalist typographic intro sequence timing (ms): 4 hard-stamped beats + hold + shutter cut. */
+var FLIPBOOK_INTRO_BEATS_MS = [
+	0,
+	310,
+	620,
+	930
+];
+var FLIPBOOK_INTRO_MS = 1950;
 function escapeXml(text) {
 	return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
@@ -34514,6 +34522,152 @@ function createSplitFlapAudioEngine() {
 		return null;
 	}
 }
+/** Fit a single line of text within `maxWidth` by stepping font size down cleanly if needed. */
+function fitCanvasFontSize(ctx, text, weight, family, targetPx, maxWidth) {
+	let px = targetPx;
+	ctx.font = `${weight} ${px}px ${family}`;
+	const measured = ctx.measureText(text).width;
+	if (measured > maxWidth && measured > 0) px = Math.max(14, Math.floor(px * maxWidth / measured));
+	return px;
+}
+/**
+* Paint one frame of the brutalist Swiss typographic intro (960x960) before Day 1 of the Flipbook.
+* Four hard-stamped monochrome bands divided by 1px architectural rules:
+*   Beat 1 (0ms):   BUZZ VIZZ
+*   Beat 2 (310ms): SMALL MULTIPLES
+*   Beat 3 (620ms): STYLE · <RENDERER> (e.g. CORONAGRAPH)
+*   Beat 4 (930ms): RANGE · <DATE SPAN> + <N DAYS> + bottom colophon
+*   Shutter (1860-1950ms): bare ruled paper cut straight into Card 01.
+*/
+function drawFlipbookIntroFrame(ctx, opts) {
+	const { size, elapsedMs, dataset, renderer, palette } = opts;
+	const pad = Math.round(size * .056);
+	const contentW = size - pad * 2;
+	const grotesk = "\"Helvetica Neue\", -apple-system, BlinkMacSystemFont, \"Inter\", \"Arial\", sans-serif";
+	const mono = "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace";
+	ctx.save();
+	ctx.fillStyle = palette.paper;
+	ctx.fillRect(0, 0, size, size);
+	const topY = pad;
+	const bottomY = size - pad;
+	const drawRule = (y, alpha = 1) => {
+		const ry = Math.round(y) + .5;
+		ctx.save();
+		ctx.strokeStyle = palette.ink;
+		ctx.globalAlpha = .22 * alpha;
+		ctx.lineWidth = 1;
+		ctx.beginPath();
+		ctx.moveTo(pad, ry);
+		ctx.lineTo(size - pad, ry);
+		ctx.stroke();
+		ctx.restore();
+	};
+	drawRule(topY);
+	drawRule(bottomY);
+	if (elapsedMs >= 1860) {
+		ctx.restore();
+		return;
+	}
+	const r1 = Math.round(topY + (bottomY - topY) * .255);
+	const r2 = Math.round(topY + (bottomY - topY) * .51);
+	const r3 = Math.round(topY + (bottomY - topY) * .75);
+	const r4 = Math.round(bottomY - Math.round(size * .055));
+	const microPx = Math.round(size * .0125);
+	if (elapsedMs >= FLIPBOOK_INTRO_BEATS_MS[0]) {
+		drawRule(r1);
+		ctx.save();
+		ctx.fillStyle = palette.soft;
+		ctx.globalAlpha = .65;
+		ctx.font = `500 ${microPx}px ${mono}`;
+		ctx.textBaseline = "top";
+		ctx.textAlign = "left";
+		ctx.fillText("01", pad, topY + 12);
+		ctx.textAlign = "right";
+		ctx.fillText("ARCHIVE", size - pad, topY + 12);
+		const text = "BUZZ VIZZ";
+		const px = fitCanvasFontSize(ctx, text, "700", grotesk, Math.round(size * .128), contentW);
+		ctx.fillStyle = palette.ink;
+		ctx.globalAlpha = 1;
+		ctx.font = `700 ${px}px ${grotesk}`;
+		ctx.textAlign = "left";
+		ctx.textBaseline = "alphabetic";
+		ctx.fillText(text, pad - 4, r1 - 22);
+		ctx.restore();
+	}
+	if (elapsedMs >= FLIPBOOK_INTRO_BEATS_MS[1]) {
+		drawRule(r2);
+		ctx.save();
+		ctx.fillStyle = palette.soft;
+		ctx.globalAlpha = .65;
+		ctx.font = `500 ${microPx}px ${mono}`;
+		ctx.textBaseline = "top";
+		ctx.textAlign = "left";
+		ctx.fillText("02", pad, r1 + 12);
+		ctx.textAlign = "right";
+		ctx.fillText("SERIES", size - pad, r1 + 12);
+		const text = "SMALL MULTIPLES";
+		const px = fitCanvasFontSize(ctx, text, "700", grotesk, Math.round(size * .094), contentW);
+		ctx.fillStyle = palette.ink;
+		ctx.globalAlpha = 1;
+		ctx.font = `700 ${px}px ${grotesk}`;
+		ctx.textAlign = "left";
+		ctx.textBaseline = "alphabetic";
+		ctx.fillText(text, pad - 3, r2 - 24);
+		ctx.restore();
+	}
+	if (elapsedMs >= FLIPBOOK_INTRO_BEATS_MS[2]) {
+		drawRule(r3);
+		ctx.save();
+		ctx.fillStyle = palette.soft;
+		ctx.globalAlpha = .65;
+		ctx.font = `500 ${microPx}px ${mono}`;
+		ctx.textBaseline = "top";
+		ctx.textAlign = "left";
+		ctx.fillText("03  /  STYLE", pad, r2 + 12);
+		ctx.textAlign = "right";
+		const spec = renderer.id === "coronagraph" ? "24H POLAR" : renderer.subtitle.toUpperCase().slice(0, 22);
+		ctx.fillText(spec, size - pad, r2 + 12);
+		const styleTitle = renderer.title.toUpperCase();
+		const px = fitCanvasFontSize(ctx, styleTitle, "700", grotesk, Math.round(size * .094), contentW);
+		ctx.fillStyle = palette.ink;
+		ctx.globalAlpha = 1;
+		ctx.font = `700 ${px}px ${grotesk}`;
+		ctx.textAlign = "left";
+		ctx.textBaseline = "alphabetic";
+		ctx.fillText(styleTitle, pad - 3, r3 - 24);
+		ctx.restore();
+	}
+	if (elapsedMs >= FLIPBOOK_INTRO_BEATS_MS[3]) {
+		drawRule(r4);
+		ctx.save();
+		ctx.fillStyle = palette.soft;
+		ctx.globalAlpha = .65;
+		ctx.font = `500 ${microPx}px ${mono}`;
+		ctx.textBaseline = "top";
+		ctx.textAlign = "left";
+		ctx.fillText("04  /  RANGE", pad, r3 + 12);
+		ctx.textAlign = "right";
+		ctx.fillText(`${dataset.days.length} ${dataset.days.length === 1 ? "DAY" : "DAYS"}`, size - pad, r3 + 12);
+		const spanRaw = buildDateSpanLabel(dataset).toUpperCase().replace(" – ", " — ");
+		const spanPx = fitCanvasFontSize(ctx, spanRaw, "600", mono, Math.round(size * .044), contentW);
+		ctx.fillStyle = palette.ink;
+		ctx.globalAlpha = .96;
+		ctx.font = `600 ${spanPx}px ${mono}`;
+		ctx.textAlign = "left";
+		ctx.textBaseline = "alphabetic";
+		ctx.fillText(spanRaw, pad, r4 - 26);
+		const footY = Math.round((r4 + bottomY) * .5) + Math.round(microPx * .35);
+		ctx.fillStyle = palette.soft;
+		ctx.globalAlpha = .72;
+		ctx.font = `500 ${microPx}px ${mono}`;
+		ctx.textAlign = "left";
+		ctx.fillText("SHARED SCALE  ·  DAILY", pad, footY);
+		ctx.textAlign = "right";
+		ctx.fillText(`${dataset.totalMessages.toLocaleString()} MESSAGES`, size - pad, footY);
+		ctx.restore();
+	}
+	ctx.restore();
+}
 /** Paint one crisp 960x960 1:1 Flipbook card frame onto Canvas 2D. */
 function drawFlipbookFrame(ctx, opts) {
 	const { size, dayIndex, dataset, renderer, palette, hatchPattern, sinceFlipMs } = opts;
@@ -34654,14 +34808,12 @@ async function recordMultiplesFlipbookReel(opts) {
 		throw new Error("Canvas 2D context unavailable for flipbook export");
 	}
 	const hatch = createDiagonalHatchPattern(ctx, palette, Math.round(662.4), true);
-	drawFlipbookFrame(ctx, {
+	drawFlipbookIntroFrame(ctx, {
 		size: 960,
-		dayIndex: 0,
+		elapsedMs: 0,
 		dataset: opts.dataset,
 		renderer: opts.renderer,
-		palette,
-		hatchPattern: hatch,
-		sinceFlipMs: 100
+		palette
 	});
 	const videoStream = canvas.captureStream(60);
 	const tracks = [...videoStream.getVideoTracks()];
@@ -34731,26 +34883,48 @@ async function recordMultiplesFlipbookReel(opts) {
 		};
 		recorder.start(250);
 		const startTs = performance.now();
+		const totalReelMs = FLIPBOOK_INTRO_MS + schedule.totalDurationMs;
+		let lastIntroBeat = -1;
 		const step = (now) => {
 			if (settled) return;
 			const elapsed = now - startTs;
-			const frac = Math.min(1, elapsed / Math.max(1, schedule.totalDurationMs));
+			const frac = Math.min(1, elapsed / Math.max(1, totalReelMs));
 			opts.onProgress?.(frac);
+			if (elapsed < 1950) {
+				for (let b = lastIntroBeat + 1; b < FLIPBOOK_INTRO_BEATS_MS.length; b++) if (elapsed >= FLIPBOOK_INTRO_BEATS_MS[b]) {
+					audioEngine?.triggerFlap({
+						index: b,
+						intensity: .45 + b * .12,
+						durationMs: 310
+					});
+					lastIntroBeat = b;
+				}
+				drawFlipbookIntroFrame(ctx, {
+					size: 960,
+					elapsedMs: elapsed,
+					dataset: opts.dataset,
+					renderer: opts.renderer,
+					palette
+				});
+				rafId = requestAnimationFrame(step);
+				return;
+			}
+			const flipElapsed = elapsed - FLIPBOOK_INTRO_MS;
 			let idx = days.length - 1;
-			for (let i = 0; i < schedule.startTimesMs.length; i++) if (elapsed < schedule.startTimesMs[i] + schedule.durationsMs[i]) {
+			for (let i = 0; i < schedule.startTimesMs.length; i++) if (flipElapsed < schedule.startTimesMs[i] + schedule.durationsMs[i]) {
 				idx = i;
 				break;
 			}
 			if (idx > lastTriggeredIdx) {
 				const day = days[idx];
 				audioEngine?.triggerFlap({
-					index: idx,
+					index: idx + FLIPBOOK_INTRO_BEATS_MS.length,
 					intensity: day.totalCount / peakDayTotal,
 					durationMs: schedule.durationsMs[idx]
 				});
 				lastTriggeredIdx = idx;
 			}
-			const sinceFlipMs = elapsed - schedule.startTimesMs[idx];
+			const sinceFlipMs = flipElapsed - schedule.startTimesMs[idx];
 			drawFlipbookFrame(ctx, {
 				size: 960,
 				dayIndex: idx,
@@ -34760,7 +34934,7 @@ async function recordMultiplesFlipbookReel(opts) {
 				hatchPattern: hatch,
 				sinceFlipMs
 			});
-			if (elapsed >= schedule.totalDurationMs) {
+			if (elapsed >= totalReelMs) {
 				if (recorder.state !== "inactive") recorder.stop();
 				return;
 			}
