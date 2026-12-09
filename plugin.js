@@ -11227,21 +11227,56 @@ var MULTIPLES_CSS = `
 /* Mode 1: Full-bleed responsive wall of touching day squares */
 .buzz-vizz .bv-mult-wall {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(118px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(var(--mult-wall-min, 118px), 100%), 1fr));
   gap: 0;
   width: 100%;
   box-sizing: border-box;
   border-top: 1px solid var(--mult-grid-line);
   border-left: 1px solid var(--mult-grid-line);
 }
+.buzz-vizz .bv-mult-wall.zoom-0 .bv-mult-cell-svg {
+  inset: 2%;
+  width: 96%;
+  height: 96%;
+}
 
-/* Mode 2: Ultra-minimal 7-column Mon..Sun calendar */
+/* Minimal +/- zoom button pair */
+.buzz-vizz .bv-mult-zoom-btn {
+  min-width: 24px;
+  padding-left: 6px;
+  padding-right: 6px;
+  font-family: var(--mono);
+  font-size: 13px;
+  line-height: 1;
+}
+.buzz-vizz .bv-mult-zoom-btn:disabled {
+  opacity: 0.32;
+  cursor: default;
+}
+
+/* Mode 2: Ultra-minimal 7-column Mon..Sun calendar — zoomable into a multi-month grid */
 .buzz-vizz .bv-mult-cal {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: repeat(1, minmax(0, 1fr));
   gap: 28px;
   max-width: 1280px;
   margin: 0 auto;
+  align-items: start;
+}
+.buzz-vizz .bv-mult-cal.cols-2 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 28px 26px;
+  max-width: 1560px;
+}
+.buzz-vizz .bv-mult-cal.cols-3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 24px 20px;
+  max-width: 1760px;
+}
+.buzz-vizz .bv-mult-cal.cols-4 {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 20px 16px;
+  max-width: none;
 }
 .buzz-vizz .bv-mult-cal-month {
   min-width: 0;
@@ -11279,6 +11314,7 @@ var MULTIPLES_CSS = `
   color: var(--ink);
   opacity: 0.34;
   pointer-events: none;
+  transition: opacity 0.12s ease;
 }
 .buzz-vizz .bv-mult-cell.cal.none .bv-mult-cal-day {
   opacity: 0.16;
@@ -11286,6 +11322,60 @@ var MULTIPLES_CSS = `
 .buzz-vizz .bv-mult-cell.cal:not(.none):hover .bv-mult-cal-day,
 .buzz-vizz .bv-mult-cell.cal.selected .bv-mult-cal-day {
   opacity: 0.85;
+}
+.buzz-vizz .bv-mult-cal.cols-2 .bv-mult-cal-grid {
+  gap: 3px;
+}
+.buzz-vizz .bv-mult-cal.cols-2 .bv-mult-cal-dow {
+  font-size: 7.5px;
+  padding-bottom: 2px;
+}
+.buzz-vizz .bv-mult-cal.cols-2 .bv-mult-cal-day {
+  font-size: 7px;
+  top: 2px;
+  left: 3px;
+  opacity: 0.28;
+}
+.buzz-vizz .bv-mult-cal.cols-3 .bv-mult-cal-grid {
+  gap: 2px;
+}
+.buzz-vizz .bv-mult-cal.cols-3 .bv-mult-cal-month-lbl {
+  font-size: 9px;
+  margin: 0 0 4px 1px;
+}
+.buzz-vizz .bv-mult-cal.cols-3 .bv-mult-cal-dow {
+  font-size: 7px;
+  opacity: 0.32;
+  padding-bottom: 2px;
+}
+.buzz-vizz .bv-mult-cal.cols-3 .bv-mult-cal-day,
+.buzz-vizz .bv-mult-cal.cols-4 .bv-mult-cal-day {
+  opacity: 0;
+  font-size: 7px;
+  top: 1px;
+  left: 2px;
+}
+.buzz-vizz .bv-mult-cal.cols-3 .bv-mult-cell.cal:not(.none):hover .bv-mult-cal-day,
+.buzz-vizz .bv-mult-cal.cols-3 .bv-mult-cell.cal.selected .bv-mult-cal-day,
+.buzz-vizz .bv-mult-cal.cols-4 .bv-mult-cell.cal:not(.none):hover .bv-mult-cal-day,
+.buzz-vizz .bv-mult-cal.cols-4 .bv-mult-cell.cal.selected .bv-mult-cal-day {
+  opacity: 0.85;
+}
+.buzz-vizz .bv-mult-cal.cols-4 .bv-mult-cal-grid {
+  gap: 1px;
+}
+.buzz-vizz .bv-mult-cal.cols-4 .bv-mult-cal-month-lbl {
+  font-size: 8.5px;
+  margin: 0 0 4px 1px;
+}
+.buzz-vizz .bv-mult-cal.cols-4 .bv-mult-cal-dow {
+  display: none;
+}
+.buzz-vizz .bv-mult-cal.cols-3 .bv-mult-cell-svg,
+.buzz-vizz .bv-mult-cal.cols-4 .bv-mult-cell-svg {
+  inset: 2%;
+  width: 96%;
+  height: 96%;
 }
 
 /* Individual day cell */
@@ -11585,6 +11675,12 @@ var MULTIPLES_CSS = `
 }
 
 /* Responsive layout for narrow side panels */
+@container bv-shell (max-width: 820px) {
+  .buzz-vizz .bv-mult-cal.cols-3,
+  .buzz-vizz .bv-mult-cal.cols-4 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
 @container bv-shell (max-width: 720px) {
   .buzz-vizz .bv-mult-workspace {
     flex-direction: column;
@@ -11603,8 +11699,10 @@ var MULTIPLES_CSS = `
   }
 }
 @container bv-shell (max-width: 520px) {
-  .buzz-vizz .bv-mult-wall {
-    grid-template-columns: repeat(auto-fill, minmax(86px, 1fr));
+  .buzz-vizz .bv-mult-cal.cols-2,
+  .buzz-vizz .bv-mult-cal.cols-3,
+  .buzz-vizz .bv-mult-cal.cols-4 {
+    grid-template-columns: repeat(1, minmax(0, 1fr));
   }
 }
 `;
@@ -33719,6 +33817,12 @@ var DATE_RANGE_PRESETS = [
 		label: "All history"
 	}
 ];
+var GRID_MIN_CELL_PX = {
+	0: 54,
+	1: 82,
+	2: 118,
+	3: 172
+};
 function readPrefLayout() {
 	return artPref.get("multiples-layout", "grid") === "calendar" ? "calendar" : "grid";
 }
@@ -33726,6 +33830,16 @@ function readPrefDateRange() {
 	const raw = artPref.get("multiples-range", "30d");
 	if (raw === "14d" || raw === "30d" || raw === "60d" || raw === "90d" || raw === "all") return raw;
 	return "30d";
+}
+function readPrefCalCols() {
+	const raw = Number(artPref.get("multiples-cal-cols", "1"));
+	if (raw === 1 || raw === 2 || raw === 3 || raw === 4) return raw;
+	return 1;
+}
+function readPrefGridZoom() {
+	const raw = Number(artPref.get("multiples-grid-zoom", "2"));
+	if (raw === 0 || raw === 1 || raw === 2 || raw === 3) return raw;
+	return 2;
 }
 function DateRangeMenu({ preset, customRange, spanLabel, dayCount, totalAvailableDays, minKey, maxKey, onSelectPreset, onSelectCustom }) {
 	const [open, setOpen] = React.useState(false);
@@ -33830,6 +33944,8 @@ function SmallMultiplesVignette({ observer, compact = false, onControls }) {
 	const [todayRow, setTodayRow] = React.useState(() => todayStore.getSnapshot().dayRow);
 	const [rendererId, setRendererId] = React.useState(() => MULTIPLES_RENDERERS[0].id);
 	const [layout, setLayout] = React.useState(readPrefLayout);
+	const [calCols, setCalCols] = React.useState(readPrefCalCols);
+	const [gridZoom, setGridZoom] = React.useState(readPrefGridZoom);
 	const [dateRange, setDateRange] = React.useState(readPrefDateRange);
 	const [customRange, setCustomRange] = React.useState(null);
 	const [selectedKey, setSelectedKey] = React.useState(null);
@@ -33873,6 +33989,41 @@ function SmallMultiplesVignette({ observer, compact = false, onControls }) {
 		setLayout(next);
 		artPref.set("multiples-layout", next);
 	}, []);
+	const canZoomOut = layout === "calendar" ? calCols < 4 : gridZoom > 0;
+	const canZoomIn = layout === "calendar" ? calCols > 1 : gridZoom < 3;
+	const handleZoomOut = React.useCallback(() => {
+		if (layout === "calendar") setCalCols((c) => {
+			const next = Math.min(4, c + 1);
+			artPref.set("multiples-cal-cols", String(next));
+			return next;
+		});
+		else setGridZoom((z) => {
+			const next = Math.max(0, z - 1);
+			artPref.set("multiples-grid-zoom", String(next));
+			return next;
+		});
+	}, [layout]);
+	const handleZoomIn = React.useCallback(() => {
+		if (layout === "calendar") setCalCols((c) => {
+			const next = Math.max(1, c - 1);
+			artPref.set("multiples-cal-cols", String(next));
+			return next;
+		});
+		else setGridZoom((z) => {
+			const next = Math.min(3, z + 1);
+			artPref.set("multiples-grid-zoom", String(next));
+			return next;
+		});
+	}, [layout]);
+	const handleResetZoom = React.useCallback(() => {
+		if (layout === "calendar") {
+			setCalCols(1);
+			artPref.set("multiples-cal-cols", "1");
+		} else {
+			setGridZoom(2);
+			artPref.set("multiples-grid-zoom", "2");
+		}
+	}, [layout]);
 	const updateDateRange = React.useCallback((next) => {
 		setCustomRange(null);
 		setDateRange(next);
@@ -33892,6 +34043,23 @@ function SmallMultiplesVignette({ observer, compact = false, onControls }) {
 				setSelectedKey(null);
 				return;
 			}
+			if (!e.metaKey && !e.ctrlKey && !e.altKey) {
+				if (e.key === "-" || e.key === "_") {
+					e.preventDefault();
+					handleZoomOut();
+					return;
+				}
+				if (e.key === "+" || e.key === "=") {
+					e.preventDefault();
+					handleZoomIn();
+					return;
+				}
+				if (e.key === "0") {
+					e.preventDefault();
+					handleResetZoom();
+					return;
+				}
+			}
 			if (selectedIdx != null && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
 				e.preventDefault();
 				const step = e.shiftKey ? 7 : 1;
@@ -33906,7 +34074,10 @@ function SmallMultiplesVignette({ observer, compact = false, onControls }) {
 		selectedKey,
 		selectedIdx,
 		dataset.days.length,
-		selectIndex
+		selectIndex,
+		handleZoomOut,
+		handleZoomIn,
+		handleResetZoom
 	]);
 	const dateSpanLabel = React.useMemo(() => {
 		if (dataset.days.length === 0) return "";
@@ -33942,7 +34113,25 @@ function SmallMultiplesVignette({ observer, compact = false, onControls }) {
 			"aria-pressed": layout === opt.id,
 			title: opt.title,
 			onClick: () => updateLayout(opt.id)
-		}, opt.label))), /* @__PURE__ */ React.createElement("span", {
+		}, opt.label))), /* @__PURE__ */ React.createElement("div", {
+			className: "bv-str-seg bv-mult-zoom",
+			role: "group",
+			"aria-label": "Zoom"
+		}, /* @__PURE__ */ React.createElement("button", {
+			type: "button",
+			className: "bv-btn bv-mult-zoom-btn",
+			"aria-label": "Zoom out",
+			title: layout === "calendar" ? calCols < 4 ? `Zoom out (${calCols + 1} months across)` : "Widest calendar overview (4 months across)" : "Zoom out (denser grid)",
+			disabled: !canZoomOut,
+			onClick: handleZoomOut
+		}, "−"), /* @__PURE__ */ React.createElement("button", {
+			type: "button",
+			className: "bv-btn bv-mult-zoom-btn",
+			"aria-label": "Zoom in",
+			title: layout === "calendar" ? calCols > 1 ? `Zoom in (${calCols - 1} ${calCols - 1 === 1 ? "month" : "months"} across)` : "Closest calendar view (1 month across)" : "Zoom in (larger tiles)",
+			disabled: !canZoomIn,
+			onClick: handleZoomIn
+		}, "+")), /* @__PURE__ */ React.createElement("span", {
 			className: "bv-sub-sep",
 			"aria-hidden": true
 		}), /* @__PURE__ */ React.createElement(DateRangeMenu, {
@@ -33961,6 +34150,11 @@ function SmallMultiplesVignette({ observer, compact = false, onControls }) {
 		onControls,
 		renderer.id,
 		layout,
+		calCols,
+		canZoomOut,
+		canZoomIn,
+		handleZoomOut,
+		handleZoomIn,
 		dateRange,
 		customRange,
 		dateSpanLabel,
@@ -33985,7 +34179,9 @@ function SmallMultiplesVignette({ observer, compact = false, onControls }) {
 		className: "bv-mult-empty-line",
 		"aria-hidden": true
 	}), /* @__PURE__ */ React.createElement("div", { className: "bv-mult-empty-title" }, isLoading ? "Loading relay history…" : "No day history yet")) : /* @__PURE__ */ React.createElement("div", { className: "bv-mult-workspace" }, /* @__PURE__ */ React.createElement("div", { className: `bv-mult-scroll mode-${layout}` }, layout === "grid" ? /* @__PURE__ */ React.createElement("div", {
-		className: "bv-mult-wall",
+		className: `bv-mult-wall zoom-${gridZoom}`,
+		style: { "--mult-wall-min": `${GRID_MIN_CELL_PX[gridZoom]}px` },
+		"data-zoom": gridZoom,
 		role: "grid",
 		"aria-label": `${renderer.title} small multiples grid`
 	}, dataset.days.map((d) => {
@@ -34006,7 +34202,8 @@ function SmallMultiplesVignette({ observer, compact = false, onControls }) {
 			defsId
 		}));
 	})) : /* @__PURE__ */ React.createElement("div", {
-		className: "bv-mult-cal",
+		className: `bv-mult-cal cols-${calCols}`,
+		"data-cols": calCols,
 		"aria-label": `${renderer.title} minimal calendar`
 	}, calendarMonths.map((m) => /* @__PURE__ */ React.createElement("section", {
 		key: m.key,

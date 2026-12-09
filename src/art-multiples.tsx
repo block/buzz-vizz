@@ -39,6 +39,15 @@ const DATE_RANGE_PRESETS: readonly { id: MultiplesDateRange; label: string }[] =
 ];
 
 type CustomRange = { from: string; to: string };
+type CalendarCols = 1 | 2 | 3 | 4;
+type GridZoomLevel = 0 | 1 | 2 | 3;
+
+const GRID_MIN_CELL_PX: Record<GridZoomLevel, number> = {
+  0: 54,
+  1: 82,
+  2: 118,
+  3: 172,
+};
 
 function readPrefLayout(): MultiplesLayout {
   return artPref.get("multiples-layout", "grid") === "calendar" ? "calendar" : "grid";
@@ -48,6 +57,18 @@ function readPrefDateRange(): MultiplesDateRange {
   const raw = artPref.get("multiples-range", "30d");
   if (raw === "14d" || raw === "30d" || raw === "60d" || raw === "90d" || raw === "all") return raw;
   return "30d";
+}
+
+function readPrefCalCols(): CalendarCols {
+  const raw = Number(artPref.get("multiples-cal-cols", "1"));
+  if (raw === 1 || raw === 2 || raw === 3 || raw === 4) return raw;
+  return 1;
+}
+
+function readPrefGridZoom(): GridZoomLevel {
+  const raw = Number(artPref.get("multiples-grid-zoom", "2"));
+  if (raw === 0 || raw === 1 || raw === 2 || raw === 3) return raw;
+  return 2;
 }
 
 function DateRangeMenu({
@@ -207,6 +228,8 @@ export function SmallMultiplesVignette({ observer, compact = false, onControls }
 
   const [rendererId, setRendererId] = React.useState<string>(() => MULTIPLES_RENDERERS[0].id);
   const [layout, setLayout] = React.useState<MultiplesLayout>(readPrefLayout);
+  const [calCols, setCalCols] = React.useState<CalendarCols>(readPrefCalCols);
+  const [gridZoom, setGridZoom] = React.useState<GridZoomLevel>(readPrefGridZoom);
   const [dateRange, setDateRange] = React.useState<MultiplesDateRange>(readPrefDateRange);
   const [customRange, setCustomRange] = React.useState<CustomRange | null>(null);
   const [selectedKey, setSelectedKey] = React.useState<string | null>(null);
@@ -266,6 +289,51 @@ export function SmallMultiplesVignette({ observer, compact = false, onControls }
     artPref.set("multiples-layout", next);
   }, []);
 
+  const canZoomOut = layout === "calendar" ? calCols < 4 : gridZoom > 0;
+  const canZoomIn = layout === "calendar" ? calCols > 1 : gridZoom < 3;
+
+  const handleZoomOut = React.useCallback(() => {
+    if (layout === "calendar") {
+      setCalCols((c) => {
+        const next = Math.min(4, c + 1) as CalendarCols;
+        artPref.set("multiples-cal-cols", String(next));
+        return next;
+      });
+    } else {
+      setGridZoom((z) => {
+        const next = Math.max(0, z - 1) as GridZoomLevel;
+        artPref.set("multiples-grid-zoom", String(next));
+        return next;
+      });
+    }
+  }, [layout]);
+
+  const handleZoomIn = React.useCallback(() => {
+    if (layout === "calendar") {
+      setCalCols((c) => {
+        const next = Math.max(1, c - 1) as CalendarCols;
+        artPref.set("multiples-cal-cols", String(next));
+        return next;
+      });
+    } else {
+      setGridZoom((z) => {
+        const next = Math.min(3, z + 1) as GridZoomLevel;
+        artPref.set("multiples-grid-zoom", String(next));
+        return next;
+      });
+    }
+  }, [layout]);
+
+  const handleResetZoom = React.useCallback(() => {
+    if (layout === "calendar") {
+      setCalCols(1);
+      artPref.set("multiples-cal-cols", "1");
+    } else {
+      setGridZoom(2);
+      artPref.set("multiples-grid-zoom", "2");
+    }
+  }, [layout]);
+
   const updateDateRange = React.useCallback((next: MultiplesDateRange) => {
     setCustomRange(null);
     setDateRange(next);
@@ -281,7 +349,7 @@ export function SmallMultiplesVignette({ observer, compact = false, onControls }
     [dataset.days],
   );
 
-  // Scoped keyboard navigation for the Day Inspector (never captures typing in Buzz's composer).
+  // Scoped keyboard navigation for Day Inspector and zoom (never captures typing in Buzz's composer).
   React.useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (isEditableTarget(e.target)) return;
@@ -291,6 +359,24 @@ export function SmallMultiplesVignette({ observer, compact = false, onControls }
         e.preventDefault();
         setSelectedKey(null);
         return;
+      }
+
+      if (!e.metaKey && !e.ctrlKey && !e.altKey) {
+        if (e.key === "-" || e.key === "_") {
+          e.preventDefault();
+          handleZoomOut();
+          return;
+        }
+        if (e.key === "+" || e.key === "=") {
+          e.preventDefault();
+          handleZoomIn();
+          return;
+        }
+        if (e.key === "0") {
+          e.preventDefault();
+          handleResetZoom();
+          return;
+        }
       }
 
       if (selectedIdx != null && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
@@ -303,7 +389,7 @@ export function SmallMultiplesVignette({ observer, compact = false, onControls }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [selectedKey, selectedIdx, dataset.days.length, selectIndex]);
+  }, [selectedKey, selectedIdx, dataset.days.length, selectIndex, handleZoomOut, handleZoomIn, handleResetZoom]);
 
   const dateSpanLabel = React.useMemo(() => {
     if (dataset.days.length === 0) return "";
@@ -351,6 +437,41 @@ export function SmallMultiplesVignette({ observer, compact = false, onControls }
           ))}
         </div>
 
+        <div className="bv-str-seg bv-mult-zoom" role="group" aria-label="Zoom">
+          <button
+            type="button"
+            className="bv-btn bv-mult-zoom-btn"
+            aria-label="Zoom out"
+            title={
+              layout === "calendar"
+                ? calCols < 4
+                  ? `Zoom out (${calCols + 1} months across)`
+                  : "Widest calendar overview (4 months across)"
+                : "Zoom out (denser grid)"
+            }
+            disabled={!canZoomOut}
+            onClick={handleZoomOut}
+          >
+            −
+          </button>
+          <button
+            type="button"
+            className="bv-btn bv-mult-zoom-btn"
+            aria-label="Zoom in"
+            title={
+              layout === "calendar"
+                ? calCols > 1
+                  ? `Zoom in (${calCols - 1} ${calCols - 1 === 1 ? "month" : "months"} across)`
+                  : "Closest calendar view (1 month across)"
+                : "Zoom in (larger tiles)"
+            }
+            disabled={!canZoomIn}
+            onClick={handleZoomIn}
+          >
+            +
+          </button>
+        </div>
+
         <span className="bv-sub-sep" aria-hidden />
 
         <DateRangeMenu
@@ -371,6 +492,11 @@ export function SmallMultiplesVignette({ observer, compact = false, onControls }
     onControls,
     renderer.id,
     layout,
+    calCols,
+    canZoomOut,
+    canZoomIn,
+    handleZoomOut,
+    handleZoomIn,
     dateRange,
     customRange,
     dateSpanLabel,
@@ -404,7 +530,13 @@ export function SmallMultiplesVignette({ observer, compact = false, onControls }
         <div className="bv-mult-workspace">
           <div className={`bv-mult-scroll mode-${layout}`}>
             {layout === "grid" ? (
-              <div className="bv-mult-wall" role="grid" aria-label={`${renderer.title} small multiples grid`}>
+              <div
+                className={`bv-mult-wall zoom-${gridZoom}`}
+                style={{ "--mult-wall-min": `${GRID_MIN_CELL_PX[gridZoom]}px` } as React.CSSProperties}
+                data-zoom={gridZoom}
+                role="grid"
+                aria-label={`${renderer.title} small multiples grid`}
+              >
                 {dataset.days.map((d) => {
                   const isSelected = selectedIdx === d.index;
                   return (
@@ -424,7 +556,11 @@ export function SmallMultiplesVignette({ observer, compact = false, onControls }
                 })}
               </div>
             ) : (
-              <div className="bv-mult-cal" aria-label={`${renderer.title} minimal calendar`}>
+              <div
+                className={`bv-mult-cal cols-${calCols}`}
+                data-cols={calCols}
+                aria-label={`${renderer.title} minimal calendar`}
+              >
                 {calendarMonths.map((m) => (
                   <section key={m.key} className="bv-mult-cal-month" aria-label={m.label}>
                     <div className="bv-mult-cal-month-lbl">{m.label}</div>

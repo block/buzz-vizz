@@ -6922,21 +6922,56 @@ const MULTIPLES_CSS = `
 /* Mode 1: Full-bleed responsive wall of touching day squares */
 .buzz-vizz .bv-mult-wall {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(118px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(var(--mult-wall-min, 118px), 100%), 1fr));
   gap: 0;
   width: 100%;
   box-sizing: border-box;
   border-top: 1px solid var(--mult-grid-line);
   border-left: 1px solid var(--mult-grid-line);
 }
+.buzz-vizz .bv-mult-wall.zoom-0 .bv-mult-cell-svg {
+  inset: 2%;
+  width: 96%;
+  height: 96%;
+}
 
-/* Mode 2: Ultra-minimal 7-column Mon..Sun calendar */
+/* Minimal +/- zoom button pair */
+.buzz-vizz .bv-mult-zoom-btn {
+  min-width: 24px;
+  padding-left: 6px;
+  padding-right: 6px;
+  font-family: var(--mono);
+  font-size: 13px;
+  line-height: 1;
+}
+.buzz-vizz .bv-mult-zoom-btn:disabled {
+  opacity: 0.32;
+  cursor: default;
+}
+
+/* Mode 2: Ultra-minimal 7-column Mon..Sun calendar — zoomable into a multi-month grid */
 .buzz-vizz .bv-mult-cal {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: repeat(1, minmax(0, 1fr));
   gap: 28px;
   max-width: 1280px;
   margin: 0 auto;
+  align-items: start;
+}
+.buzz-vizz .bv-mult-cal.cols-2 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 28px 26px;
+  max-width: 1560px;
+}
+.buzz-vizz .bv-mult-cal.cols-3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 24px 20px;
+  max-width: 1760px;
+}
+.buzz-vizz .bv-mult-cal.cols-4 {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 20px 16px;
+  max-width: none;
 }
 .buzz-vizz .bv-mult-cal-month {
   min-width: 0;
@@ -6974,6 +7009,7 @@ const MULTIPLES_CSS = `
   color: var(--ink);
   opacity: 0.34;
   pointer-events: none;
+  transition: opacity 0.12s ease;
 }
 .buzz-vizz .bv-mult-cell.cal.none .bv-mult-cal-day {
   opacity: 0.16;
@@ -6981,6 +7017,60 @@ const MULTIPLES_CSS = `
 .buzz-vizz .bv-mult-cell.cal:not(.none):hover .bv-mult-cal-day,
 .buzz-vizz .bv-mult-cell.cal.selected .bv-mult-cal-day {
   opacity: 0.85;
+}
+.buzz-vizz .bv-mult-cal.cols-2 .bv-mult-cal-grid {
+  gap: 3px;
+}
+.buzz-vizz .bv-mult-cal.cols-2 .bv-mult-cal-dow {
+  font-size: 7.5px;
+  padding-bottom: 2px;
+}
+.buzz-vizz .bv-mult-cal.cols-2 .bv-mult-cal-day {
+  font-size: 7px;
+  top: 2px;
+  left: 3px;
+  opacity: 0.28;
+}
+.buzz-vizz .bv-mult-cal.cols-3 .bv-mult-cal-grid {
+  gap: 2px;
+}
+.buzz-vizz .bv-mult-cal.cols-3 .bv-mult-cal-month-lbl {
+  font-size: 9px;
+  margin: 0 0 4px 1px;
+}
+.buzz-vizz .bv-mult-cal.cols-3 .bv-mult-cal-dow {
+  font-size: 7px;
+  opacity: 0.32;
+  padding-bottom: 2px;
+}
+.buzz-vizz .bv-mult-cal.cols-3 .bv-mult-cal-day,
+.buzz-vizz .bv-mult-cal.cols-4 .bv-mult-cal-day {
+  opacity: 0;
+  font-size: 7px;
+  top: 1px;
+  left: 2px;
+}
+.buzz-vizz .bv-mult-cal.cols-3 .bv-mult-cell.cal:not(.none):hover .bv-mult-cal-day,
+.buzz-vizz .bv-mult-cal.cols-3 .bv-mult-cell.cal.selected .bv-mult-cal-day,
+.buzz-vizz .bv-mult-cal.cols-4 .bv-mult-cell.cal:not(.none):hover .bv-mult-cal-day,
+.buzz-vizz .bv-mult-cal.cols-4 .bv-mult-cell.cal.selected .bv-mult-cal-day {
+  opacity: 0.85;
+}
+.buzz-vizz .bv-mult-cal.cols-4 .bv-mult-cal-grid {
+  gap: 1px;
+}
+.buzz-vizz .bv-mult-cal.cols-4 .bv-mult-cal-month-lbl {
+  font-size: 8.5px;
+  margin: 0 0 4px 1px;
+}
+.buzz-vizz .bv-mult-cal.cols-4 .bv-mult-cal-dow {
+  display: none;
+}
+.buzz-vizz .bv-mult-cal.cols-3 .bv-mult-cell-svg,
+.buzz-vizz .bv-mult-cal.cols-4 .bv-mult-cell-svg {
+  inset: 2%;
+  width: 96%;
+  height: 96%;
 }
 
 /* Individual day cell */
@@ -7280,6 +7370,12 @@ const MULTIPLES_CSS = `
 }
 
 /* Responsive layout for narrow side panels */
+@container bv-shell (max-width: 820px) {
+  .buzz-vizz .bv-mult-cal.cols-3,
+  .buzz-vizz .bv-mult-cal.cols-4 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
 @container bv-shell (max-width: 720px) {
   .buzz-vizz .bv-mult-workspace {
     flex-direction: column;
@@ -7298,8 +7394,10 @@ const MULTIPLES_CSS = `
   }
 }
 @container bv-shell (max-width: 520px) {
-  .buzz-vizz .bv-mult-wall {
-    grid-template-columns: repeat(auto-fill, minmax(86px, 1fr));
+  .buzz-vizz .bv-mult-cal.cols-2,
+  .buzz-vizz .bv-mult-cal.cols-3,
+  .buzz-vizz .bv-mult-cal.cols-4 {
+    grid-template-columns: repeat(1, minmax(0, 1fr));
   }
 }
 `;

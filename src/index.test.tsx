@@ -6738,14 +6738,24 @@ describe("xyz.block.buzz-vizz", () => {
     try {
       window.localStorage?.removeItem("buzz-vizz:pref:multiples-range");
       window.localStorage?.removeItem("buzz-vizz:pref:multiples-layout");
+      window.localStorage?.removeItem("buzz-vizz:pref:multiples-cal-cols");
+      window.localStorage?.removeItem("buzz-vizz:pref:multiples-grid-zoom");
       const view = render(React.createElement(Host));
 
       // Default Grid mode: full-bleed touching squares, no month/weekday/day labels, no Nostr footer
       expect(view.container.querySelector(".art-nostr")).toBeNull();
       expect(view.container.querySelector(".bv-mult-wall")).toBeTruthy();
+      expect(view.container.querySelector(".bv-mult-wall")?.getAttribute("data-zoom")).toBe("2");
       expect(view.container.querySelector(".bv-mult-cal")).toBeNull();
       expect(view.container.querySelectorAll("button.bv-mult-cell.wall")).toHaveLength(20);
       expect(view.container.querySelector("button.bv-mult-cell svg.bv-mult-cell-svg")).toBeTruthy();
+
+      // Grid zoom controls step tile density out and in
+      fireEvent.click(screen.getByRole("button", { name: "Zoom out" }));
+      expect(view.container.querySelector(".bv-mult-wall")?.getAttribute("data-zoom")).toBe("1");
+      fireEvent.click(screen.getByRole("button", { name: "Zoom in" }));
+      fireEvent.click(screen.getByRole("button", { name: "Zoom in" }));
+      expect(view.container.querySelector(".bv-mult-wall")?.getAttribute("data-zoom")).toBe("3");
 
       // Finer Coronagraph diagonal hatch pattern (width=7 instead of chunky 22)
       const cellHatch = view.container.querySelector('pattern[id$="-cor-cell-hatch"]');
@@ -6775,10 +6785,21 @@ describe("xyz.block.buzz-vizz", () => {
       // Switching layout to Calendar shows minimal month label, weekday initials, and tiny day numbers
       fireEvent.click(screen.getByRole("button", { name: "Calendar" }));
       expect(view.container.querySelector(".bv-mult-cal")).toBeTruthy();
+      expect(view.container.querySelector(".bv-mult-cal")?.getAttribute("data-cols")).toBe("1");
       expect(view.container.querySelector(".bv-mult-wall")).toBeNull();
       expect(view.container.querySelector(".bv-mult-cal-month-lbl")?.textContent).toBe("MAR");
       expect(view.container.querySelectorAll(".bv-mult-cal-dow")).toHaveLength(7);
       expect(view.container.querySelectorAll(".bv-mult-cal-day")).toHaveLength(14);
+
+      // Calendar zoom steps from 1 month across out to 2, 3, 4 months across and back in
+      fireEvent.click(screen.getByRole("button", { name: "Zoom out" }));
+      expect(view.container.querySelector(".bv-mult-cal")?.getAttribute("data-cols")).toBe("2");
+      fireEvent.click(screen.getByRole("button", { name: "Zoom out" }));
+      fireEvent.click(screen.getByRole("button", { name: "Zoom out" }));
+      expect(view.container.querySelector(".bv-mult-cal")?.getAttribute("data-cols")).toBe("4");
+      expect((screen.getByRole("button", { name: "Zoom out" }) as HTMLButtonElement).disabled).toBe(true);
+      fireEvent.click(screen.getByRole("button", { name: "Zoom in" }));
+      expect(view.container.querySelector(".bv-mult-cal")?.getAttribute("data-cols")).toBe("3");
 
       // Clicking a cell opens the Day Inspector with enlarged 24h Coronagraph disc
       const cells = view.container.querySelectorAll("button.bv-mult-cell.cal");
@@ -6791,6 +6812,8 @@ describe("xyz.block.buzz-vizz", () => {
     } finally {
       window.localStorage?.removeItem("buzz-vizz:pref:multiples-range");
       window.localStorage?.removeItem("buzz-vizz:pref:multiples-layout");
+      window.localStorage?.removeItem("buzz-vizz:pref:multiples-cal-cols");
+      window.localStorage?.removeItem("buzz-vizz:pref:multiples-grid-zoom");
       listSpy.mockRestore();
       subSpy.mockRestore();
       todayEnsureSpy.mockRestore();
