@@ -6820,9 +6820,33 @@ describe("xyz.block.buzz-vizz", () => {
       expect(screen.getByRole("menuitem", { name: /Poster \(SVG\)/i })).toBeTruthy();
       expect(screen.getByRole("menuitem", { name: /Record Reel \(MP4\)/i })).toBeTruthy();
 
-      // Pure vector Poster SVG + 16:9 Reel scene geometry + 24h clock sweep helpers
+      // Pure vector Poster SVG + 16:9 Reel scene geometry + 24h clock sweep helpers + distinct export filenames
       const { coronagraphCellRenderer, formatClock24h, sweepWedgePath } = await import("./art-multiples-renderers");
-      const { buildPosterSvgString, computeExportScene } = await import("./art-multiples-export");
+      const { buildMultiplesExportFilename, buildPosterSvgString, computeExportScene } = await import("./art-multiples-export");
+      expect(
+        buildMultiplesExportFilename({
+          rendererId: "coronagraph",
+          dataset: sliced14,
+          layout: "grid",
+          calCols: 1,
+          gridZoom: 2,
+          isLight: false,
+          kind: "poster",
+          ext: "png",
+        }),
+      ).toBe("buzz-small-multiples-coronagraph-grid-z2-dark-poster-2026-03-07-to-2026-03-20.png");
+      expect(
+        buildMultiplesExportFilename({
+          rendererId: "coronagraph",
+          dataset: sliced14,
+          layout: "calendar",
+          calCols: 3,
+          gridZoom: 2,
+          isLight: true,
+          kind: "reel",
+          ext: "mp4",
+        }),
+      ).toBe("buzz-small-multiples-coronagraph-calendar-3col-light-reel-2026-03-07-to-2026-03-20.mp4");
       expect(coronagraphCellRenderer.entrance.label).toBe("24h clock sweep");
       expect(formatClock24h(0)).toBe("00:00");
       expect(formatClock24h(0.5)).toBe("12:00");

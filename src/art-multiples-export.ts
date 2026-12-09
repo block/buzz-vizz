@@ -27,6 +27,18 @@ import {
 const DOW_LABELS = ["M", "T", "W", "T", "F", "S", "S"] as const;
 
 export type ExportCalendarCols = 1 | 2 | 3 | 4;
+export type ExportGridZoom = 0 | 1 | 2 | 3;
+
+export type MultiplesExportFilenameConfig = {
+  rendererId: string;
+  dataset: MultiplesDataset;
+  layout: MultiplesLayout;
+  calCols: ExportCalendarCols;
+  gridZoom: ExportGridZoom;
+  isLight: boolean;
+  kind: "poster" | "reel";
+  ext: "png" | "svg" | "mp4" | "webm";
+};
 
 export type ExportSceneCell = {
   day: MultiplesDay;
@@ -76,16 +88,14 @@ function escapeXml(text: string): string {
     .replace(/"/g, "&quot;");
 }
 
-export function buildMultiplesExportFilename(
-  rendererId: string,
-  dataset: MultiplesDataset,
-  ext: "png" | "svg" | "mp4" | "webm",
-): string {
-  const slug = rendererId.toLowerCase().replace(/[^a-z0-9-]+/g, "-") || "multiples";
-  const first = dataset.days[0]?.dayKey;
-  const last = dataset.days[dataset.days.length - 1]?.dayKey;
+export function buildMultiplesExportFilename(cfg: MultiplesExportFilenameConfig): string {
+  const slug = cfg.rendererId.toLowerCase().replace(/[^a-z0-9-]+/g, "-") || "multiples";
+  const density = cfg.layout === "calendar" ? `${cfg.calCols}col` : `z${cfg.gridZoom}`;
+  const theme = cfg.isLight ? "light" : "dark";
+  const first = cfg.dataset.days[0]?.dayKey;
+  const last = cfg.dataset.days[cfg.dataset.days.length - 1]?.dayKey;
   const span = first && last ? (first === last ? first : `${first}-to-${last}`) : "export";
-  return `buzz-small-multiples-${slug}-${span}.${ext}`;
+  return `buzz-small-multiples-${slug}-${cfg.layout}-${density}-${theme}-${cfg.kind}-${span}.${cfg.ext}`;
 }
 
 function buildDateSpanLabel(dataset: MultiplesDataset): string {
@@ -103,6 +113,7 @@ function chooseGridColumns(
   count: number,
   innerW: number,
   innerH: number | null,
+  gridZoom: ExportGridZoom = 2,
 ): number {
   if (count <= 1) return 1;
   if (innerH != null) {
@@ -118,6 +129,9 @@ function chooseGridColumns(
     }
     return bestCols;
   }
+  if (gridZoom === 0) return Math.min(count, 14);
+  if (gridZoom === 1) return Math.min(count, 10);
+  if (gridZoom === 3) return Math.min(count, 5);
   if (count <= 7) return count;
   if (count <= 14) return 7;
   if (count <= 24) return 6;
@@ -136,11 +150,12 @@ export function computeExportScene(opts: {
   renderer: DayCellRenderer;
   layout: MultiplesLayout;
   calCols: ExportCalendarCols;
+  gridZoom?: ExportGridZoom;
   mode: "poster" | "reel";
   width: number;
   height?: number;
 }): ExportScene {
-  const { dataset, renderer, layout, calCols, mode, width } = opts;
+  const { dataset, renderer, layout, calCols, gridZoom = 2, mode, width } = opts;
   const scale = width / 1280;
   const marginX = Math.round((mode === "reel" ? 44 : 76) * scale);
   const marginTop = Math.round((mode === "reel" ? 34 : 68) * scale);
@@ -165,7 +180,7 @@ export function computeExportScene(opts: {
 
   if (layout === "grid") {
     const n = dataset.days.length;
-    const cols = chooseGridColumns(n, innerW, availH);
+    const cols = chooseGridColumns(n, innerW, availH, gridZoom);
     const rows = Math.max(1, Math.ceil(n / cols));
     const cellSize = availH != null ? Math.min(innerW / cols, availH / rows) : innerW / cols;
     const gridW = cols * cellSize;
@@ -523,6 +538,7 @@ export function buildPosterSvgString(opts: {
   renderer: DayCellRenderer;
   layout: MultiplesLayout;
   calCols: ExportCalendarCols;
+  gridZoom?: ExportGridZoom;
   isLight: boolean;
   width?: number;
 }): string {
@@ -533,6 +549,7 @@ export function buildPosterSvgString(opts: {
     renderer: opts.renderer,
     layout: opts.layout,
     calCols: opts.calCols,
+    gridZoom: opts.gridZoom,
     mode: "poster",
     width,
   });
@@ -635,6 +652,7 @@ export async function renderPosterPngBlob(opts: {
   renderer: DayCellRenderer;
   layout: MultiplesLayout;
   calCols: ExportCalendarCols;
+  gridZoom?: ExportGridZoom;
   isLight: boolean;
   width?: number;
 }): Promise<Blob> {
@@ -644,6 +662,7 @@ export async function renderPosterPngBlob(opts: {
     renderer: opts.renderer,
     layout: opts.layout,
     calCols: opts.calCols,
+    gridZoom: opts.gridZoom,
     mode: "poster",
     width: opts.width ?? 2400,
   });
@@ -686,6 +705,7 @@ export async function recordMultiplesReel(opts: {
   renderer: DayCellRenderer;
   layout: MultiplesLayout;
   calCols: ExportCalendarCols;
+  gridZoom?: ExportGridZoom;
   isLight: boolean;
   signal?: AbortSignal;
   onProgress?: (fraction: number) => void;
@@ -697,11 +717,13 @@ export async function recordMultiplesReel(opts: {
   if (!mime) throw new Error("No supported video encoder found");
 
   const palette = getMultiplesExportPalette(opts.isLight);
+  const gridZoom = opts.gridZoom ?? 2;
   const scene = computeExportScene({
     dataset: opts.dataset,
     renderer: opts.renderer,
     layout: opts.layout,
     calCols: opts.calCols,
+    gridZoom,
     mode: "reel",
     width: EXPORT_WIDTH,
     height: EXPORT_HEIGHT,
@@ -792,7 +814,16 @@ export async function recordMultiplesReel(opts: {
         blob,
         ext: mime.ext,
         formatLabel: mime.formatLabel,
-        filename: buildMultiplesExportFilename(opts.renderer.id, opts.dataset, mime.ext),
+        filename: buildMultiplesExportFilename({
+          rendererId: opts.renderer.id,
+          dataset: opts.dataset,
+          layout: opts.layout,
+          calCols: opts.calCols,
+          gridZoom,
+          isLight: opts.isLight,
+          kind: "reel",
+          ext: mime.ext,
+        }),
       });
     };
 

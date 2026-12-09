@@ -636,15 +636,26 @@ export function SmallMultiplesVignette({ observer, compact = false, onControls }
     if (!dataset.days.length) return;
     setExportBusy("png");
     setExportNotice(null);
+    const isLight = isCurrentThemeLight();
     try {
       const blob = await renderPosterPngBlob({
         dataset,
         renderer,
         layout,
         calCols,
-        isLight: isCurrentThemeLight(),
+        gridZoom,
+        isLight,
       });
-      const filename = buildMultiplesExportFilename(renderer.id, dataset, "png");
+      const filename = buildMultiplesExportFilename({
+        rendererId: renderer.id,
+        dataset,
+        layout,
+        calCols,
+        gridZoom,
+        isLight,
+        kind: "poster",
+        ext: "png",
+      });
       const saved = await saveMultiplesExport({
         blob,
         filename,
@@ -660,22 +671,33 @@ export function SmallMultiplesVignette({ observer, compact = false, onControls }
     } finally {
       setExportBusy(null);
     }
-  }, [dataset, renderer, layout, calCols, isCurrentThemeLight]);
+  }, [dataset, renderer, layout, calCols, gridZoom, isCurrentThemeLight]);
 
   const handleExportSvg = React.useCallback(async () => {
     if (!dataset.days.length) return;
     setExportBusy("svg");
     setExportNotice(null);
+    const isLight = isCurrentThemeLight();
     try {
       const svg = buildPosterSvgString({
         dataset,
         renderer,
         layout,
         calCols,
-        isLight: isCurrentThemeLight(),
+        gridZoom,
+        isLight,
       });
       const blob = new Blob([svg], { type: "image/svg+xml;charset=utf-8" });
-      const filename = buildMultiplesExportFilename(renderer.id, dataset, "svg");
+      const filename = buildMultiplesExportFilename({
+        rendererId: renderer.id,
+        dataset,
+        layout,
+        calCols,
+        gridZoom,
+        isLight,
+        kind: "poster",
+        ext: "svg",
+      });
       const saved = await saveMultiplesExport({
         blob,
         filename,
@@ -691,7 +713,7 @@ export function SmallMultiplesVignette({ observer, compact = false, onControls }
     } finally {
       setExportBusy(null);
     }
-  }, [dataset, renderer, layout, calCols, isCurrentThemeLight]);
+  }, [dataset, renderer, layout, calCols, gridZoom, isCurrentThemeLight]);
 
   const handleRecordReel = React.useCallback(async () => {
     if (!dataset.days.length) return;
@@ -707,6 +729,7 @@ export function SmallMultiplesVignette({ observer, compact = false, onControls }
         renderer,
         layout,
         calCols,
+        gridZoom,
         isLight: isCurrentThemeLight(),
         signal: controller.signal,
         onProgress: setReelProgress,
@@ -730,7 +753,7 @@ export function SmallMultiplesVignette({ observer, compact = false, onControls }
       setExportBusy(null);
       setReelProgress(0);
     }
-  }, [dataset, renderer, layout, calCols, isCurrentThemeLight]);
+  }, [dataset, renderer, layout, calCols, gridZoom, isCurrentThemeLight]);
 
   const handleCancelReel = React.useCallback(() => {
     reelAbortRef.current?.abort();

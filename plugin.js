@@ -34051,11 +34051,14 @@ var DOW_LABELS$1 = [
 function escapeXml(text) {
 	return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
-function buildMultiplesExportFilename(rendererId, dataset, ext) {
-	const slug = rendererId.toLowerCase().replace(/[^a-z0-9-]+/g, "-") || "multiples";
-	const first = dataset.days[0]?.dayKey;
-	const last = dataset.days[dataset.days.length - 1]?.dayKey;
-	return `buzz-small-multiples-${slug}-${first && last ? first === last ? first : `${first}-to-${last}` : "export"}.${ext}`;
+function buildMultiplesExportFilename(cfg) {
+	const slug = cfg.rendererId.toLowerCase().replace(/[^a-z0-9-]+/g, "-") || "multiples";
+	const density = cfg.layout === "calendar" ? `${cfg.calCols}col` : `z${cfg.gridZoom}`;
+	const theme = cfg.isLight ? "light" : "dark";
+	const first = cfg.dataset.days[0]?.dayKey;
+	const last = cfg.dataset.days[cfg.dataset.days.length - 1]?.dayKey;
+	const span = first && last ? first === last ? first : `${first}-to-${last}` : "export";
+	return `buzz-small-multiples-${slug}-${cfg.layout}-${density}-${theme}-${cfg.kind}-${span}.${cfg.ext}`;
 }
 function buildDateSpanLabel(dataset) {
 	if (dataset.days.length === 0) return "";
@@ -34067,7 +34070,7 @@ function buildDateSpanLabel(dataset) {
 	return a === b ? `${a}, ${yr}` : `${a} – ${b}, ${yr}`;
 }
 /** Pick visually balanced columns for a Grid poster (auto height) or 16:9 Reel (fixed height). */
-function chooseGridColumns(count, innerW, innerH) {
+function chooseGridColumns(count, innerW, innerH, gridZoom = 2) {
 	if (count <= 1) return 1;
 	if (innerH != null) {
 		let bestCols = 1;
@@ -34082,6 +34085,9 @@ function chooseGridColumns(count, innerW, innerH) {
 		}
 		return bestCols;
 	}
+	if (gridZoom === 0) return Math.min(count, 14);
+	if (gridZoom === 1) return Math.min(count, 10);
+	if (gridZoom === 3) return Math.min(count, 5);
 	if (count <= 7) return count;
 	if (count <= 14) return 7;
 	if (count <= 24) return 6;
@@ -34095,7 +34101,7 @@ function chooseGridColumns(count, innerW, innerH) {
 * and colophon footer in either Grid or Calendar mode.
 */
 function computeExportScene(opts) {
-	const { dataset, renderer, layout, calCols, mode, width } = opts;
+	const { dataset, renderer, layout, calCols, gridZoom = 2, mode, width } = opts;
 	const scale = width / 1280;
 	const marginX = Math.round((mode === "reel" ? 44 : 76) * scale);
 	const marginTop = Math.round((mode === "reel" ? 34 : 68) * scale);
@@ -34115,7 +34121,7 @@ function computeExportScene(opts) {
 	const monthHeaders = [];
 	if (layout === "grid") {
 		const n = dataset.days.length;
-		const cols = chooseGridColumns(n, innerW, availH);
+		const cols = chooseGridColumns(n, innerW, availH, gridZoom);
 		const rows = Math.max(1, Math.ceil(n / cols));
 		const cellSize = availH != null ? Math.min(innerW / cols, availH / rows) : innerW / cols;
 		const gridW = cols * cellSize;
@@ -34428,6 +34434,7 @@ function buildPosterSvgString(opts) {
 		renderer: opts.renderer,
 		layout: opts.layout,
 		calCols: opts.calCols,
+		gridZoom: opts.gridZoom,
 		mode: "poster",
 		width
 	});
@@ -34501,6 +34508,7 @@ async function renderPosterPngBlob(opts) {
 		renderer: opts.renderer,
 		layout: opts.layout,
 		calCols: opts.calCols,
+		gridZoom: opts.gridZoom,
 		mode: "poster",
 		width: opts.width ?? 2400
 	});
@@ -34538,11 +34546,13 @@ async function recordMultiplesReel(opts) {
 	const mime = pickTwitterMimeType(false);
 	if (!mime) throw new Error("No supported video encoder found");
 	const palette = getMultiplesExportPalette(opts.isLight);
+	const gridZoom = opts.gridZoom ?? 2;
 	const scene = computeExportScene({
 		dataset: opts.dataset,
 		renderer: opts.renderer,
 		layout: opts.layout,
 		calCols: opts.calCols,
+		gridZoom,
 		mode: "reel",
 		width: EXPORT_WIDTH,
 		height: 720
@@ -34614,7 +34624,16 @@ async function recordMultiplesReel(opts) {
 				blob: new Blob(chunks, { type: mime.mimeType || (mime.ext === "mp4" ? "video/mp4" : "video/webm") }),
 				ext: mime.ext,
 				formatLabel: mime.formatLabel,
-				filename: buildMultiplesExportFilename(opts.renderer.id, opts.dataset, mime.ext)
+				filename: buildMultiplesExportFilename({
+					rendererId: opts.renderer.id,
+					dataset: opts.dataset,
+					layout: opts.layout,
+					calCols: opts.calCols,
+					gridZoom,
+					isLight: opts.isLight,
+					kind: "reel",
+					ext: mime.ext
+				})
 			});
 		};
 		recorder.start(250);
@@ -35203,6 +35222,7 @@ function SmallMultiplesVignette({ observer, compact = false, onControls }) {
 		if (!dataset.days.length) return;
 		setExportBusy("png");
 		setExportNotice(null);
+		const isLight = isCurrentThemeLight();
 		try {
 			const saved = await saveMultiplesExport({
 				blob: await renderPosterPngBlob({
@@ -35210,9 +35230,19 @@ function SmallMultiplesVignette({ observer, compact = false, onControls }) {
 					renderer,
 					layout,
 					calCols,
-					isLight: isCurrentThemeLight()
+					gridZoom,
+					isLight
 				}),
-				filename: buildMultiplesExportFilename(renderer.id, dataset, "png"),
+				filename: buildMultiplesExportFilename({
+					rendererId: renderer.id,
+					dataset,
+					layout,
+					calCols,
+					gridZoom,
+					isLight,
+					kind: "poster",
+					ext: "png"
+				}),
 				prompt: "Save Poster PNG",
 				mimeType: "image/png",
 				ext: "png"
@@ -35236,23 +35266,35 @@ function SmallMultiplesVignette({ observer, compact = false, onControls }) {
 		renderer,
 		layout,
 		calCols,
+		gridZoom,
 		isCurrentThemeLight
 	]);
 	const handleExportSvg = React.useCallback(async () => {
 		if (!dataset.days.length) return;
 		setExportBusy("svg");
 		setExportNotice(null);
+		const isLight = isCurrentThemeLight();
 		try {
 			const svg = buildPosterSvgString({
 				dataset,
 				renderer,
 				layout,
 				calCols,
-				isLight: isCurrentThemeLight()
+				gridZoom,
+				isLight
 			});
 			const saved = await saveMultiplesExport({
 				blob: new Blob([svg], { type: "image/svg+xml;charset=utf-8" }),
-				filename: buildMultiplesExportFilename(renderer.id, dataset, "svg"),
+				filename: buildMultiplesExportFilename({
+					rendererId: renderer.id,
+					dataset,
+					layout,
+					calCols,
+					gridZoom,
+					isLight,
+					kind: "poster",
+					ext: "svg"
+				}),
 				prompt: "Save Poster SVG",
 				mimeType: "image/svg+xml",
 				ext: "svg"
@@ -35276,6 +35318,7 @@ function SmallMultiplesVignette({ observer, compact = false, onControls }) {
 		renderer,
 		layout,
 		calCols,
+		gridZoom,
 		isCurrentThemeLight
 	]);
 	const handleRecordReel = React.useCallback(async () => {
@@ -35292,6 +35335,7 @@ function SmallMultiplesVignette({ observer, compact = false, onControls }) {
 				renderer,
 				layout,
 				calCols,
+				gridZoom,
 				isLight: isCurrentThemeLight(),
 				signal: controller.signal,
 				onProgress: setReelProgress
@@ -35324,6 +35368,7 @@ function SmallMultiplesVignette({ observer, compact = false, onControls }) {
 		renderer,
 		layout,
 		calCols,
+		gridZoom,
 		isCurrentThemeLight
 	]);
 	const handleCancelReel = React.useCallback(() => {
