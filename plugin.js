@@ -11822,6 +11822,211 @@ var MULTIPLES_CSS = `
   }
 }
 
+/* Interactive Onion-Skin Flipbook view */
+.buzz-vizz .bv-mult-flip {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  padding: 16px 28px 22px;
+  gap: 8px;
+  overflow: hidden;
+  user-select: none;
+}
+.buzz-vizz .bv-mult-flip-stage {
+  flex: 1 1 auto;
+  width: 100%;
+  min-height: 180px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+.buzz-vizz .bv-mult-flip-card-btn {
+  all: unset;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 4px;
+}
+.buzz-vizz .bv-mult-flip-card-btn:focus-visible {
+  outline: 1.5px solid var(--ink);
+  outline-offset: 4px;
+}
+.buzz-vizz .bv-mult-flip-canvas {
+  display: block;
+}
+.buzz-vizz .bv-mult-flip-dock {
+  flex: none;
+  width: 100%;
+  max-width: 680px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 6px;
+}
+.buzz-vizz .bv-mult-flip-meta {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+.buzz-vizz .bv-mult-flip-date-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.buzz-vizz .bv-mult-flip-date {
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  color: var(--ink);
+}
+.buzz-vizz .bv-mult-flip-msgs {
+  font-size: 11px;
+  color: var(--soft);
+  opacity: 0.85;
+}
+.buzz-vizz .bv-mult-flip-counter {
+  font-size: 11.5px;
+  letter-spacing: 0.06em;
+  color: var(--soft);
+  flex: none;
+}
+.buzz-vizz .bv-mult-flip-track {
+  position: relative;
+  width: 100%;
+  height: 30px;
+  cursor: ew-resize;
+  touch-action: none;
+  display: flex;
+  align-items: center;
+}
+.buzz-vizz .bv-mult-flip-track:focus-visible {
+  outline: 1.5px solid var(--ink);
+  outline-offset: 2px;
+  border-radius: 3px;
+}
+.buzz-vizz .bv-mult-flip-rail {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 1px;
+  background: var(--mult-grid-line);
+  transform: translateY(-0.5px);
+  pointer-events: none;
+}
+.buzz-vizz .bv-mult-flip-fill {
+  position: absolute;
+  left: 0;
+  top: 50%;
+  height: 1.5px;
+  background: var(--ink);
+  opacity: 0.72;
+  transform: translateY(-0.75px);
+  pointer-events: none;
+}
+.buzz-vizz .bv-mult-flip-ticks {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.buzz-vizz .bv-mult-flip-tick {
+  position: absolute;
+  top: 50%;
+  width: 1px;
+  height: 6px;
+  background: var(--ink);
+  opacity: 0.2;
+  transform: translate(-0.5px, -50%);
+}
+.buzz-vizz .bv-mult-flip-tick.on {
+  height: 12px;
+  opacity: 0.65;
+}
+.buzz-vizz .bv-mult-flip-target {
+  position: absolute;
+  top: 50%;
+  width: 1px;
+  height: 18px;
+  background: var(--ink);
+  opacity: 0;
+  transform: translate(-0.5px, -50%);
+  pointer-events: none;
+  transition: opacity 0.12s ease;
+}
+.buzz-vizz .bv-mult-flip-thumb {
+  position: absolute;
+  top: 50%;
+  width: 3px;
+  height: 18px;
+  border-radius: 1px;
+  background: var(--ink);
+  transform: translate(-1.5px, -50%);
+  pointer-events: none;
+}
+.buzz-vizz .bv-mult-flip-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.buzz-vizz .bv-mult-flip-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.buzz-vizz .bv-mult-flip-btn {
+  all: unset;
+  cursor: pointer;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 4px;
+  border: 1px solid var(--mult-grid-line);
+  font-family: var(--mono);
+  font-size: 10.5px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--soft);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: border-color 0.12s ease, color 0.12s ease, background-color 0.12s ease;
+}
+.buzz-vizz .bv-mult-flip-btn:hover:not(:disabled),
+.buzz-vizz .bv-mult-flip-btn:focus-visible:not(:disabled) {
+  color: var(--ink);
+  border-color: color-mix(in srgb, var(--ink) 35%, transparent);
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+}
+.buzz-vizz .bv-mult-flip-btn.on {
+  color: var(--ink);
+  border-color: color-mix(in srgb, var(--ink) 45%, transparent);
+  background: color-mix(in srgb, var(--ink) 10%, transparent);
+}
+.buzz-vizz .bv-mult-flip-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.buzz-vizz .bv-mult-flip-hint {
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  color: var(--soft);
+  opacity: 0.55;
+  margin-right: 4px;
+}
+
 /* Responsive layout for narrow side panels */
 @container bv-shell (max-width: 820px) {
   .buzz-vizz .bv-mult-cal.cols-3,
@@ -11844,6 +12049,12 @@ var MULTIPLES_CSS = `
   }
   .buzz-vizz .bv-mult-cal-grid {
     gap: 4px;
+  }
+  .buzz-vizz .bv-mult-flip {
+    padding: 12px 14px 16px;
+  }
+  .buzz-vizz .bv-mult-flip-hint {
+    display: none;
   }
 }
 @container bv-shell (max-width: 520px) {
@@ -34030,6 +34241,37 @@ var MULTIPLES_RENDERERS = [{
 		ctx.stroke();
 		ctx.restore();
 	},
+	drawCanvasGhost({ ctx, x, y, size, day, dataset, scaleMode, palette, opacity, forward = false, adjacent = false }) {
+		if (opacity <= .005) return;
+		const cx = x + size * .5;
+		const cy = y + size * .5;
+		const unit = size * .84 / (2 * CELL_VIEW);
+		const ceiling = scaleMode === "per-day" ? day.peakSlotCount : dataset.globalScale;
+		const wallR = (c) => (CELL_BORE + reach(c, ceiling) * CELL_WALL) * unit;
+		const strokeScale = Math.max(1, Math.min(2, size / 320));
+		ctx.save();
+		ctx.strokeStyle = palette.ink;
+		ctx.lineJoin = "round";
+		if (adjacent && !forward) {
+			ctx.beginPath();
+			tracePolarRing(ctx, cx, cy, (q) => wallR(day.smoothedTotal[q]));
+			ctx.fillStyle = palette.ink;
+			ctx.globalAlpha = opacity * .12;
+			ctx.fill();
+			ctx.beginPath();
+			tracePolarRing(ctx, cx, cy, (q) => wallR(day.smoothedAgent[q]));
+			ctx.globalAlpha = opacity * .48;
+			ctx.lineWidth = .7 * strokeScale;
+			ctx.stroke();
+		}
+		ctx.beginPath();
+		tracePolarRing(ctx, cx, cy, (q) => wallR(day.smoothedTotal[q]));
+		ctx.globalAlpha = opacity;
+		ctx.lineWidth = (forward ? .9 : 1.05) * strokeScale;
+		if (forward) ctx.setLineDash([4, 5]);
+		ctx.stroke();
+		ctx.restore();
+	},
 	renderSvgExportDefs(defsId, palette) {
 		return `<pattern id="${defsId}-cor-hatch" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(-45)"><line x1="0" y1="0" x2="0" y2="7" stroke="${palette.hatchStroke}" stroke-opacity="${palette.hatchOpacity}" stroke-width="1.25" /></pattern>`;
 	},
@@ -34080,8 +34322,8 @@ function buildMultiplesExportFilename(cfg) {
 	const last = cfg.dataset.days[cfg.dataset.days.length - 1]?.dayKey;
 	const span = first && last ? first === last ? first : `${first}-to-${last}` : "export";
 	if (cfg.kind === "flipbook") return `buzz-small-multiples-${slug}-${theme}-flipbook-960-${span}.${cfg.ext}`;
-	const density = cfg.layout === "calendar" ? `${cfg.calCols}col` : `z${cfg.gridZoom}`;
-	return `buzz-small-multiples-${slug}-${cfg.layout}-${density}-${theme}-poster-${span}.${cfg.ext}`;
+	const posterLayout = cfg.layout === "calendar" ? "calendar" : "grid";
+	return `buzz-small-multiples-${slug}-${posterLayout}-${posterLayout === "calendar" ? `${cfg.calCols}col` : `z${cfg.gridZoom}`}-${theme}-poster-${span}.${cfg.ext}`;
 }
 function buildDateSpanLabel(dataset) {
 	if (dataset.days.length === 0) return "";
@@ -34173,7 +34415,8 @@ function computeExportScene(opts) {
 	].filter(Boolean).join("  ·  ");
 	const cells = [];
 	const monthHeaders = [];
-	if (layout === "grid") {
+	const effectiveLayout = layout === "calendar" ? "calendar" : "grid";
+	if (effectiveLayout === "grid") {
 		const n = dataset.days.length;
 		const cols = chooseGridColumns(n, gridZoom);
 		const rows = Math.max(1, Math.ceil(n / cols));
@@ -34197,7 +34440,7 @@ function computeExportScene(opts) {
 		return {
 			width,
 			height: totalH,
-			layout,
+			layout: effectiveLayout,
 			effectiveCols: cols,
 			cellSize,
 			gridBounds: {
@@ -34660,30 +34903,35 @@ async function renderPosterPngBlob(opts) {
 }
 /**
 * Pure Web Audio synthesizer producing a crisp, tactile split-flap / heavyweight card-stock
-* click for each day flip, routed directly into a MediaStream for MP4 audio muxing.
+* click for each day flip. Supports `"stream"` (MP4 audio muxing) and `"speakers"` (live Flipbook).
 */
-function createSplitFlapAudioEngine() {
+function createSplitFlapAudioEngine(output = "stream") {
 	if (typeof window === "undefined") return null;
 	const AudioCtx = window.AudioContext || window.webkitAudioContext;
 	if (typeof AudioCtx !== "function") return null;
 	try {
 		const ctx = new AudioCtx();
 		if (ctx.state === "suspended") ctx.resume().catch(() => {});
-		if (typeof ctx.createMediaStreamDestination !== "function") {
-			ctx.close().catch(() => {});
-			return null;
-		}
-		const dest = ctx.createMediaStreamDestination();
+		let stream = null;
 		const master = ctx.createGain();
-		master.gain.value = .62;
-		master.connect(dest);
-		const keepOsc = ctx.createOscillator();
-		const keepGain = ctx.createGain();
-		keepOsc.frequency.value = 40;
-		keepGain.gain.value = 1e-5;
-		keepOsc.connect(keepGain);
-		keepGain.connect(master);
-		keepOsc.start();
+		master.gain.value = output === "speakers" ? .42 : .62;
+		let keepOsc = null;
+		if (output === "stream") {
+			if (typeof ctx.createMediaStreamDestination !== "function") {
+				ctx.close().catch(() => {});
+				return null;
+			}
+			const dest = ctx.createMediaStreamDestination();
+			master.connect(dest);
+			stream = dest.stream;
+			keepOsc = ctx.createOscillator();
+			const keepGain = ctx.createGain();
+			keepOsc.frequency.value = 40;
+			keepGain.gain.value = 1e-5;
+			keepOsc.connect(keepGain);
+			keepGain.connect(master);
+			keepOsc.start();
+		} else master.connect(ctx.destination);
 		const sampleRate = ctx.sampleRate || 48e3;
 		const noiseLen = Math.max(512, Math.round(sampleRate * .045));
 		const noiseBuf = ctx.createBuffer(1, noiseLen, sampleRate);
@@ -34694,6 +34942,7 @@ function createSplitFlapAudioEngine() {
 			data[i] = seed / 0xffffffff * 2 - 1;
 		}
 		const triggerFlap = ({ index, intensity, durationMs }) => {
+			if (ctx.state === "suspended") ctx.resume().catch(() => {});
 			const now = ctx.currentTime + .004;
 			const jitter = (index * 7919 % 100 / 100 - .5) * .14;
 			const fastFactor = Math.max(0, Math.min(1, (160 - durationMs) / 120));
@@ -34733,12 +34982,12 @@ function createSplitFlapAudioEngine() {
 		};
 		const close = () => {
 			try {
-				keepOsc.stop();
+				keepOsc?.stop();
 			} catch {}
 			ctx.close().catch(() => {});
 		};
 		return {
-			stream: dest.stream,
+			stream,
 			triggerFlap,
 			close
 		};
@@ -35015,8 +35264,8 @@ async function recordMultiplesFlipbookReel(opts) {
 	if (!isRecordingSupported()) throw new Error("Video recording is not supported in this runtime");
 	const days = opts.dataset.days;
 	if (days.length === 0) throw new Error("No days available to record");
-	const audioEngine = createSplitFlapAudioEngine();
-	const hasAudio = audioEngine != null && audioEngine.stream.getAudioTracks().length > 0;
+	const audioEngine = createSplitFlapAudioEngine("stream");
+	const hasAudio = audioEngine?.stream != null && audioEngine.stream.getAudioTracks().length > 0;
 	const mime = pickTwitterMimeType(hasAudio) ?? pickTwitterMimeType(false);
 	if (!mime) {
 		audioEngine?.close();
@@ -35043,7 +35292,7 @@ async function recordMultiplesFlipbookReel(opts) {
 	});
 	const videoStream = canvas.captureStream(60);
 	const tracks = [...videoStream.getVideoTracks()];
-	if (hasAudio && audioEngine) tracks.push(...audioEngine.stream.getAudioTracks());
+	if (hasAudio && audioEngine?.stream) tracks.push(...audioEngine.stream.getAudioTracks());
 	const combinedStream = new MediaStream(tracks);
 	const recOpts = { videoBitsPerSecond: FLIPBOOK_VIDEO_BPS };
 	if (hasAudio) recOpts.audioBitsPerSecond = EXPORT_AUDIO_BPS;
@@ -35201,6 +35450,624 @@ async function saveMultiplesExport(opts) {
 		name: opts.filename
 	};
 }
+// src/art-multiples-flipbook.tsx
+/**
+* Analytical critically-damped 2nd-order spring step (zero overshoot, unconditionally stable).
+* Accelerates smoothly out of rest into a fast middle riffle, then decelerates cleanly onto `target`.
+*/
+function stepFlipbookSpring(state, target, dtSec, omega = 12.5) {
+	const dt = Math.max(0, Math.min(.05, dtSec));
+	if (dt === 0) return state;
+	const x0 = state.pos - target;
+	const v0 = state.vel;
+	const exp = Math.exp(-omega * dt);
+	const c2 = v0 + omega * x0;
+	const nextX = (x0 + c2 * dt) * exp;
+	const nextV = (v0 - c2 * omega * dt) * exp;
+	if (Math.abs(nextX) < .002 && Math.abs(nextV) < .01) return {
+		pos: target,
+		vel: 0
+	};
+	return {
+		pos: target + nextX,
+		vel: nextV
+	};
+}
+function readPrefOnion() {
+	return artPref.get("multiples-flipbook-onion", "1") !== "0";
+}
+function formatFlipDate(startSec) {
+	const d = /* @__PURE__ */ new Date(startSec * 1e3);
+	return `${formatWeekdayShortDate(startSec).toUpperCase()}, ${d.getFullYear()}`;
+}
+var ONION_PAST_ALPHAS = [
+	.28,
+	.16,
+	.09,
+	.045
+];
+function MultiplesFlipbook({ dataset, renderer, selectedKey, inspectorOpen, onActiveDayChange, onToggleInspector }) {
+	const days = dataset.days;
+	const count = days.length;
+	const maxIdx = Math.max(0, count - 1);
+	const rootRef = React.useRef(null);
+	const stageRef = React.useRef(null);
+	const canvasRef = React.useRef(null);
+	const trackRef = React.useRef(null);
+	const fillRef = React.useRef(null);
+	const thumbRef = React.useRef(null);
+	const targetMarkerRef = React.useRef(null);
+	const initialIndex = React.useMemo(() => {
+		if (count === 0) return 0;
+		if (selectedKey) {
+			const idx = days.findIndex((d) => d.dayKey === selectedKey);
+			if (idx >= 0) return idx;
+		}
+		return count - 1;
+	}, []);
+	const [activeIdx, setActiveIdx] = React.useState(initialIndex);
+	const [onionSkin, setOnionSkin] = React.useState(readPrefOnion);
+	const [playing, setPlaying] = React.useState(false);
+	const [muted, setMuted] = React.useState(isAudioMutedPref);
+	const [isLight, setIsLight] = React.useState(false);
+	const [stagePx, setStagePx] = React.useState(480);
+	const springRef = React.useRef({
+		pos: initialIndex,
+		vel: 0
+	});
+	const targetRef = React.useRef(initialIndex);
+	const lastCardIdxRef = React.useRef(initialIndex);
+	const lastFlipTsRef = React.useRef(0);
+	const draggingRef = React.useRef(false);
+	const playingRef = React.useRef(false);
+	const playStartTsRef = React.useRef(0);
+	const rafIdRef = React.useRef(0);
+	const wheelSnapTimerRef = React.useRef(0);
+	const lastFrameTsRef = React.useRef(0);
+	const audioRef = React.useRef(null);
+	const mutedRef = React.useRef(muted);
+	const onionRef = React.useRef(onionSkin);
+	const isLightRef = React.useRef(isLight);
+	const hatchCacheRef = React.useRef({
+		key: "",
+		pattern: null
+	});
+	mutedRef.current = muted;
+	onionRef.current = onionSkin;
+	isLightRef.current = isLight;
+	playingRef.current = playing;
+	const schedule = React.useMemo(() => computeFlipSchedule(count), [count]);
+	const peakDayTotal = React.useMemo(() => Math.max(1, ...days.map((d) => d.totalCount)), [days]);
+	const ensureAudio = React.useCallback(() => {
+		if (mutedRef.current) return null;
+		if (!audioRef.current) audioRef.current = createSplitFlapAudioEngine("speakers");
+		return audioRef.current;
+	}, []);
+	React.useEffect(() => {
+		return () => {
+			if (rafIdRef.current) cancelAnimationFrame(rafIdRef.current);
+			if (wheelSnapTimerRef.current) window.clearTimeout(wheelSnapTimerRef.current);
+			audioRef.current?.close();
+			audioRef.current = null;
+		};
+	}, []);
+	React.useEffect(() => {
+		const host = rootRef.current?.closest("[data-bv-theme]");
+		if (!host) return;
+		const syncTheme = () => {
+			setIsLight(host.getAttribute("data-bv-theme") === "light");
+		};
+		syncTheme();
+		const mo = new MutationObserver(syncTheme);
+		mo.observe(host, {
+			attributes: true,
+			attributeFilter: ["data-bv-theme"]
+		});
+		return () => mo.disconnect();
+	}, []);
+	React.useEffect(() => {
+		const el = stageRef.current;
+		if (!el) return;
+		const measure = () => {
+			const rect = el.getBoundingClientRect();
+			const side = Math.floor(Math.min(rect.width, rect.height));
+			if (side >= 160) setStagePx(Math.min(680, side));
+		};
+		measure();
+		if (typeof ResizeObserver === "function") {
+			const ro = new ResizeObserver(measure);
+			ro.observe(el);
+			return () => ro.disconnect();
+		}
+		window.addEventListener("resize", measure);
+		return () => window.removeEventListener("resize", measure);
+	}, []);
+	const syncScrubberDom = React.useCallback((pos, target) => {
+		const denom = Math.max(1, maxIdx);
+		const frac = maxIdx === 0 ? 1 : Math.max(0, Math.min(1, pos / denom));
+		const targetFrac = maxIdx === 0 ? 1 : Math.max(0, Math.min(1, target / denom));
+		if (fillRef.current) fillRef.current.style.width = `${(frac * 100).toFixed(3)}%`;
+		if (thumbRef.current) thumbRef.current.style.left = `${(frac * 100).toFixed(3)}%`;
+		if (targetMarkerRef.current) {
+			const showTarget = !playingRef.current && Math.abs(target - pos) > .25;
+			targetMarkerRef.current.style.opacity = showTarget ? "1" : "0";
+			targetMarkerRef.current.style.left = `${(targetFrac * 100).toFixed(3)}%`;
+		}
+	}, [maxIdx]);
+	const drawFrame = React.useCallback((displayPos, velocity) => {
+		const canvas = canvasRef.current;
+		if (!canvas || count === 0) return;
+		const ctx = canvas.getContext("2d");
+		if (!ctx) return;
+		const dpr = Math.max(1, Math.min(3, window.devicePixelRatio || 1));
+		const cssSize = stagePx;
+		const pxSize = Math.round(cssSize * dpr);
+		if (canvas.width !== pxSize || canvas.height !== pxSize) {
+			canvas.width = pxSize;
+			canvas.height = pxSize;
+		}
+		const palette = getMultiplesExportPalette(isLightRef.current);
+		const heroSize = Math.round(cssSize * .94);
+		const heroX = Math.round((cssSize - heroSize) * .5);
+		const heroY = Math.round((cssSize - heroSize) * .5);
+		const hatchKey = `${palette.isLight ? "L" : "D"}:${heroSize}`;
+		let hatch = hatchCacheRef.current.pattern;
+		if (hatchCacheRef.current.key !== hatchKey) {
+			hatch = createDiagonalHatchPattern(ctx, palette, heroSize, true);
+			hatchCacheRef.current = {
+				key: hatchKey,
+				pattern: hatch
+			};
+		}
+		ctx.save();
+		ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+		ctx.fillStyle = palette.paper;
+		ctx.fillRect(0, 0, cssSize, cssSize);
+		const active = Math.max(0, Math.min(maxIdx, Math.round(displayPos)));
+		if (onionRef.current && count > 1) {
+			const velBoost = Math.min(1.45, 1 + Math.abs(velocity) * .035);
+			for (let k = ONION_PAST_ALPHAS.length; k >= 1; k--) {
+				const gi = active - k;
+				if (gi < 0) continue;
+				const dist = Math.max(.4, Math.abs(displayPos - gi));
+				const fade = Math.min(1.25, k / dist);
+				const alpha = Math.min(.42, ONION_PAST_ALPHAS[k - 1] * fade * velBoost);
+				if (renderer.drawCanvasGhost) renderer.drawCanvasGhost({
+					ctx,
+					x: heroX,
+					y: heroY,
+					size: heroSize,
+					day: days[gi],
+					dataset,
+					scaleMode: "shared",
+					palette,
+					opacity: alpha,
+					adjacent: k === 1
+				});
+				else {
+					ctx.save();
+					ctx.globalAlpha = alpha;
+					renderer.drawCanvasCell({
+						ctx,
+						x: heroX,
+						y: heroY,
+						size: heroSize,
+						day: days[gi],
+						dataset,
+						scaleMode: "shared",
+						palette,
+						hatchPattern: null
+					});
+					ctx.restore();
+				}
+			}
+			const nextIdx = active + 1;
+			if (nextIdx < count && renderer.drawCanvasGhost) renderer.drawCanvasGhost({
+				ctx,
+				x: heroX,
+				y: heroY,
+				size: heroSize,
+				day: days[nextIdx],
+				dataset,
+				scaleMode: "shared",
+				palette,
+				opacity: .14,
+				forward: true
+			});
+		}
+		renderer.drawCanvasCell({
+			ctx,
+			x: heroX,
+			y: heroY,
+			size: heroSize,
+			day: days[active],
+			dataset,
+			scaleMode: "shared",
+			palette,
+			hatchPattern: hatch,
+			detail: true
+		});
+		ctx.restore();
+	}, [
+		count,
+		maxIdx,
+		stagePx,
+		renderer,
+		days,
+		dataset
+	]);
+	const handleCardCrossed = React.useCallback((nextIdx, now, emitSound) => {
+		if (nextIdx === lastCardIdxRef.current) return;
+		const dtMs = lastFlipTsRef.current > 0 ? now - lastFlipTsRef.current : 180;
+		lastCardIdxRef.current = nextIdx;
+		lastFlipTsRef.current = now;
+		setActiveIdx(nextIdx);
+		const day = days[nextIdx];
+		if (day) {
+			onActiveDayChange(day.dayKey);
+			if (emitSound && !mutedRef.current && dtMs >= 22) ensureAudio()?.triggerFlap({
+				index: nextIdx,
+				intensity: day.totalCount / peakDayTotal,
+				durationMs: Math.max(30, Math.min(360, dtMs))
+			});
+		}
+	}, [
+		days,
+		onActiveDayChange,
+		peakDayTotal,
+		ensureAudio
+	]);
+	const kickLoop = React.useCallback(() => {
+		if (rafIdRef.current) return;
+		lastFrameTsRef.current = performance.now();
+		const tick = (now) => {
+			rafIdRef.current = 0;
+			const dtSec = Math.max(.001, (now - lastFrameTsRef.current) / 1e3);
+			lastFrameTsRef.current = now;
+			if (playingRef.current) {
+				const elapsed = now - playStartTsRef.current;
+				if (elapsed >= schedule.totalDurationMs) {
+					springRef.current = {
+						pos: maxIdx,
+						vel: 0
+					};
+					targetRef.current = maxIdx;
+					handleCardCrossed(maxIdx, now, true);
+					syncScrubberDom(maxIdx, maxIdx);
+					drawFrame(maxIdx, 0);
+					playingRef.current = false;
+					setPlaying(false);
+					return;
+				}
+				let idx = maxIdx;
+				for (let i = 0; i < schedule.startTimesMs.length; i++) if (elapsed < schedule.startTimesMs[i] + schedule.durationsMs[i]) {
+					idx = i;
+					break;
+				}
+				const dur = Math.max(1, schedule.durationsMs[idx] || 100);
+				const sub = Math.max(0, Math.min(1, (elapsed - schedule.startTimesMs[idx]) / dur));
+				const continuous = Math.min(maxIdx, idx + sub * .999);
+				const approxVel = 1e3 / dur;
+				springRef.current = {
+					pos: continuous,
+					vel: approxVel
+				};
+				targetRef.current = continuous;
+				handleCardCrossed(idx, now, true);
+				syncScrubberDom(continuous, continuous);
+				drawFrame(continuous, approxVel);
+				rafIdRef.current = requestAnimationFrame(tick);
+				return;
+			}
+			const next = stepFlipbookSpring(springRef.current, targetRef.current, dtSec, 12.5);
+			springRef.current = next;
+			const clampedPos = Math.max(0, Math.min(maxIdx, next.pos));
+			handleCardCrossed(Math.max(0, Math.min(maxIdx, Math.round(clampedPos))), now, true);
+			syncScrubberDom(clampedPos, targetRef.current);
+			drawFrame(clampedPos, next.vel);
+			if (!(!draggingRef.current && Math.abs(next.pos - targetRef.current) < .002 && Math.abs(next.vel) < .01)) rafIdRef.current = requestAnimationFrame(tick);
+		};
+		rafIdRef.current = requestAnimationFrame(tick);
+	}, [
+		schedule,
+		maxIdx,
+		handleCardCrossed,
+		syncScrubberDom,
+		drawFrame
+	]);
+	React.useEffect(() => {
+		const clampedTarget = Math.max(0, Math.min(maxIdx, targetRef.current));
+		const clampedPos = Math.max(0, Math.min(maxIdx, springRef.current.pos));
+		targetRef.current = clampedTarget;
+		springRef.current = {
+			pos: clampedPos,
+			vel: 0
+		};
+		const idx = Math.round(clampedPos);
+		lastCardIdxRef.current = idx;
+		setActiveIdx(idx);
+		syncScrubberDom(clampedPos, clampedTarget);
+		drawFrame(clampedPos, 0);
+	}, [
+		count,
+		maxIdx,
+		drawFrame,
+		syncScrubberDom
+	]);
+	React.useEffect(() => {
+		if (!selectedKey || count === 0) return;
+		const idx = days.findIndex((d) => d.dayKey === selectedKey);
+		if (idx < 0 || idx === Math.round(targetRef.current)) return;
+		playingRef.current = false;
+		setPlaying(false);
+		targetRef.current = idx;
+		kickLoop();
+	}, [
+		selectedKey,
+		count,
+		days,
+		kickLoop
+	]);
+	React.useEffect(() => {
+		drawFrame(springRef.current.pos, springRef.current.vel);
+		syncScrubberDom(springRef.current.pos, targetRef.current);
+	}, [
+		onionSkin,
+		isLight,
+		renderer,
+		stagePx,
+		drawFrame,
+		syncScrubberDom
+	]);
+	const setScrubTarget = React.useCallback((nextTarget, snap = false) => {
+		if (count <= 1) return;
+		playingRef.current = false;
+		setPlaying(false);
+		const clamped = Math.max(0, Math.min(maxIdx, snap ? Math.round(nextTarget) : nextTarget));
+		targetRef.current = clamped;
+		syncScrubberDom(springRef.current.pos, clamped);
+		kickLoop();
+	}, [
+		count,
+		maxIdx,
+		syncScrubberDom,
+		kickLoop
+	]);
+	const stepBy = React.useCallback((delta) => {
+		const base = Math.round(targetRef.current);
+		setScrubTarget(base + delta, true);
+	}, [setScrubTarget]);
+	const togglePlay = React.useCallback(() => {
+		if (count <= 1) return;
+		if (playingRef.current) {
+			playingRef.current = false;
+			setPlaying(false);
+			const snap = Math.max(0, Math.min(maxIdx, Math.round(springRef.current.pos)));
+			targetRef.current = snap;
+			kickLoop();
+			return;
+		}
+		const curIdx = Math.round(springRef.current.pos);
+		const startIdx = curIdx >= maxIdx ? 0 : curIdx;
+		const offsetMs = schedule.startTimesMs[startIdx] ?? 0;
+		playStartTsRef.current = performance.now() - offsetMs;
+		if (startIdx === 0) {
+			springRef.current = {
+				pos: 0,
+				vel: 0
+			};
+			targetRef.current = 0;
+			lastCardIdxRef.current = -1;
+		}
+		ensureAudio();
+		playingRef.current = true;
+		setPlaying(true);
+		kickLoop();
+	}, [
+		count,
+		maxIdx,
+		schedule,
+		ensureAudio,
+		kickLoop
+	]);
+	const toggleOnion = React.useCallback(() => {
+		setOnionSkin((prev) => {
+			const next = !prev;
+			artPref.set("multiples-flipbook-onion", next ? "1" : "0");
+			return next;
+		});
+	}, []);
+	const toggleSound = React.useCallback(() => {
+		setMuted((prev) => {
+			const next = !prev;
+			setAudioMutedPref(next);
+			if (next) {
+				audioRef.current?.close();
+				audioRef.current = null;
+			} else ensureAudio();
+			return next;
+		});
+	}, [ensureAudio]);
+	const posFromClientX = React.useCallback((clientX) => {
+		const el = trackRef.current;
+		if (!el || maxIdx === 0) return 0;
+		const rect = el.getBoundingClientRect();
+		if (rect.width <= 0) return 0;
+		return Math.max(0, Math.min(1, (clientX - rect.left) / rect.width)) * maxIdx;
+	}, [maxIdx]);
+	const onTrackPointerDown = React.useCallback((e) => {
+		if (e.button !== 0 || count <= 1) return;
+		e.preventDefault();
+		draggingRef.current = true;
+		try {
+			e.currentTarget.setPointerCapture(e.pointerId);
+		} catch {}
+		ensureAudio();
+		setScrubTarget(posFromClientX(e.clientX), false);
+	}, [
+		count,
+		ensureAudio,
+		posFromClientX,
+		setScrubTarget
+	]);
+	const onTrackPointerMove = React.useCallback((e) => {
+		if (!draggingRef.current) return;
+		setScrubTarget(posFromClientX(e.clientX), false);
+	}, [posFromClientX, setScrubTarget]);
+	const onTrackPointerUp = React.useCallback((e) => {
+		if (!draggingRef.current) return;
+		draggingRef.current = false;
+		try {
+			if (e.currentTarget.hasPointerCapture?.(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
+		} catch {}
+		setScrubTarget(Math.round(targetRef.current), true);
+	}, [setScrubTarget]);
+	const onStageWheel = React.useCallback((e) => {
+		if (count <= 1) return;
+		const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+		if (Math.abs(delta) < 1) return;
+		e.preventDefault();
+		ensureAudio();
+		const step = Math.max(-4, Math.min(4, delta / 55));
+		setScrubTarget(targetRef.current + step, false);
+		if (wheelSnapTimerRef.current) window.clearTimeout(wheelSnapTimerRef.current);
+		wheelSnapTimerRef.current = window.setTimeout(() => {
+			wheelSnapTimerRef.current = 0;
+			if (!draggingRef.current && !playingRef.current) setScrubTarget(Math.round(targetRef.current), true);
+		}, 150);
+	}, [
+		count,
+		ensureAudio,
+		setScrubTarget
+	]);
+	React.useEffect(() => {
+		const onKeyDown = (e) => {
+			if (isEditableTarget(e.target)) return;
+			if (!isEventInPluginScope(e, rootRef.current)) return;
+			if (e.key === " " && !e.metaKey && !e.ctrlKey && !e.altKey) {
+				e.preventDefault();
+				togglePlay();
+				return;
+			}
+			if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+				e.preventDefault();
+				const delta = (e.key === "ArrowLeft" ? -1 : 1) * (e.shiftKey ? 7 : 1);
+				stepBy(delta);
+				return;
+			}
+			if (e.key === "Home") {
+				e.preventDefault();
+				setScrubTarget(0, true);
+				return;
+			}
+			if (e.key === "End") {
+				e.preventDefault();
+				setScrubTarget(maxIdx, true);
+			}
+		};
+		window.addEventListener("keydown", onKeyDown);
+		return () => window.removeEventListener("keydown", onKeyDown);
+	}, [
+		togglePlay,
+		stepBy,
+		setScrubTarget,
+		maxIdx
+	]);
+	const activeDay = days[Math.max(0, Math.min(maxIdx, activeIdx))];
+	if (!activeDay) return null;
+	const countWidth = String(count).length;
+	const counterText = `${String(activeIdx + 1).padStart(countWidth, "0")} / ${count}`;
+	const showTicks = count > 1 && count <= 110;
+	return /* @__PURE__ */ React.createElement("div", {
+		ref: rootRef,
+		className: "bv-mult-flip",
+		onWheel: onStageWheel
+	}, /* @__PURE__ */ React.createElement("div", {
+		className: "bv-mult-flip-stage",
+		ref: stageRef
+	}, /* @__PURE__ */ React.createElement("button", {
+		type: "button",
+		className: "bv-mult-flip-card-btn",
+		style: {
+			width: `${stagePx}px`,
+			height: `${stagePx}px`
+		},
+		onClick: () => onToggleInspector(activeDay.dayKey),
+		title: "Click to inspect day details",
+		"aria-label": `${formatFlipDate(activeDay.start)}, ${activeDay.totalCount.toLocaleString()} messages. Click to inspect day details.`
+	}, /* @__PURE__ */ React.createElement("canvas", {
+		ref: canvasRef,
+		className: "bv-mult-flip-canvas",
+		style: {
+			width: `${stagePx}px`,
+			height: `${stagePx}px`
+		}
+	}))), /* @__PURE__ */ React.createElement("div", { className: "bv-mult-flip-dock" }, /* @__PURE__ */ React.createElement("div", { className: "bv-mult-flip-meta" }, /* @__PURE__ */ React.createElement("div", { className: "bv-mult-flip-date-group" }, /* @__PURE__ */ React.createElement("span", { className: "bv-mult-flip-date" }, formatFlipDate(activeDay.start)), activeDay.isToday && /* @__PURE__ */ React.createElement("span", { className: "bv-mult-live-pill" }, "Today"), /* @__PURE__ */ React.createElement("span", { className: "bv-mult-flip-msgs" }, activeDay.totalCount.toLocaleString(), " messages")), /* @__PURE__ */ React.createElement("span", {
+		className: "bv-mult-flip-counter",
+		"aria-live": "polite"
+	}, counterText)), /* @__PURE__ */ React.createElement("div", {
+		ref: trackRef,
+		className: "bv-mult-flip-track",
+		role: "slider",
+		tabIndex: 0,
+		"aria-label": "Flipbook day scrubber",
+		"aria-valuemin": 1,
+		"aria-valuemax": count,
+		"aria-valuenow": activeIdx + 1,
+		"aria-valuetext": `${formatFlipDate(activeDay.start)} (${counterText})`,
+		onPointerDown: onTrackPointerDown,
+		onPointerMove: onTrackPointerMove,
+		onPointerUp: onTrackPointerUp,
+		onPointerCancel: onTrackPointerUp
+	}, /* @__PURE__ */ React.createElement("div", {
+		className: "bv-mult-flip-rail",
+		"aria-hidden": true
+	}), /* @__PURE__ */ React.createElement("div", {
+		ref: fillRef,
+		className: "bv-mult-flip-fill",
+		"aria-hidden": true
+	}), showTicks && /* @__PURE__ */ React.createElement("div", {
+		className: "bv-mult-flip-ticks",
+		"aria-hidden": true
+	}, days.map((d, i) => /* @__PURE__ */ React.createElement("span", {
+		key: d.dayKey,
+		className: `bv-mult-flip-tick${i === activeIdx ? " on" : ""}`,
+		style: { left: `${i / Math.max(1, maxIdx) * 100}%` }
+	}))), /* @__PURE__ */ React.createElement("div", {
+		ref: targetMarkerRef,
+		className: "bv-mult-flip-target",
+		"aria-hidden": true
+	}), /* @__PURE__ */ React.createElement("div", {
+		ref: thumbRef,
+		className: "bv-mult-flip-thumb",
+		"aria-hidden": true
+	})), /* @__PURE__ */ React.createElement("div", { className: "bv-mult-flip-bar" }, /* @__PURE__ */ React.createElement("div", { className: "bv-mult-flip-actions" }, /* @__PURE__ */ React.createElement("button", {
+		type: "button",
+		className: `bv-mult-flip-btn${playing ? " on" : ""}`,
+		"aria-pressed": playing,
+		onClick: togglePlay,
+		disabled: count <= 1,
+		title: playing ? "Pause flipbook (Space)" : "Play slow→fast→slow flipbook (Space)"
+	}, playing ? "Pause" : "Play"), /* @__PURE__ */ React.createElement("button", {
+		type: "button",
+		className: `bv-mult-flip-btn${onionSkin ? " on" : ""}`,
+		"aria-pressed": onionSkin,
+		onClick: toggleOnion,
+		title: "Toggle onion-skin trails of neighboring days"
+	}, "Onion skin"), /* @__PURE__ */ React.createElement("button", {
+		type: "button",
+		className: `bv-mult-flip-btn${!muted ? " on" : ""}`,
+		"aria-pressed": !muted,
+		onClick: toggleSound,
+		title: muted ? "Unmute split-flap click sound" : "Mute split-flap click sound"
+	}, muted ? "Muted" : "Sound")), /* @__PURE__ */ React.createElement("div", { className: "bv-mult-flip-actions" }, /* @__PURE__ */ React.createElement("span", { className: "bv-mult-flip-hint" }, "Drag · Scroll · ←/→ · Space"), /* @__PURE__ */ React.createElement("button", {
+		type: "button",
+		className: `bv-mult-flip-btn${inspectorOpen ? " on" : ""}`,
+		"aria-pressed": inspectorOpen,
+		onClick: () => onToggleInspector(activeDay.dayKey),
+		title: "Inspect active day details"
+	}, "Details")))));
+}
 // src/art-multiples-inspector.tsx
 function fmtSignedPct(delta, baseline) {
 	if (baseline <= 0) return "—";
@@ -35255,15 +36122,23 @@ var DOW_LABELS = [
 	"S",
 	"S"
 ];
-var LAYOUT_OPTIONS = [{
-	id: "grid",
-	label: "Grid",
-	title: "Full-width responsive grid of touching day squares"
-}, {
-	id: "calendar",
-	label: "Calendar",
-	title: "Minimal Mon–Sun calendar grouped by month"
-}];
+var LAYOUT_OPTIONS = [
+	{
+		id: "grid",
+		label: "Grid",
+		title: "Full-width responsive grid of touching day squares"
+	},
+	{
+		id: "calendar",
+		label: "Calendar",
+		title: "Minimal Mon–Sun calendar grouped by month"
+	},
+	{
+		id: "flipbook",
+		label: "Flipbook",
+		title: "Interactive onion-skin flipbook with eased scrubbing"
+	}
+];
 var DATE_RANGE_PRESETS = [
 	{
 		id: "14d",
@@ -35293,7 +36168,9 @@ var GRID_MIN_CELL_PX = {
 	3: 172
 };
 function readPrefLayout() {
-	return artPref.get("multiples-layout", "grid") === "calendar" ? "calendar" : "grid";
+	const raw = artPref.get("multiples-layout", "grid");
+	if (raw === "calendar" || raw === "flipbook") return raw;
+	return "grid";
 }
 function readPrefDateRange() {
 	const raw = artPref.get("multiples-range", "30d");
@@ -35778,7 +36655,7 @@ function SmallMultiplesVignette({ observer, compact = false, onControls }) {
 				setSelectedKey(null);
 				return;
 			}
-			if (!e.metaKey && !e.ctrlKey && !e.altKey) {
+			if (layout !== "flipbook" && !e.metaKey && !e.ctrlKey && !e.altKey) {
 				if (e.key === "-" || e.key === "_") {
 					e.preventDefault();
 					handleZoomOut();
@@ -35795,7 +36672,7 @@ function SmallMultiplesVignette({ observer, compact = false, onControls }) {
 					return;
 				}
 			}
-			if (selectedIdx != null && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
+			if (layout !== "flipbook" && selectedIdx != null && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
 				e.preventDefault();
 				const step = e.shiftKey ? 7 : 1;
 				const delta = e.key === "ArrowLeft" ? -step : step;
@@ -35806,6 +36683,7 @@ function SmallMultiplesVignette({ observer, compact = false, onControls }) {
 		window.addEventListener("keydown", onKeyDown);
 		return () => window.removeEventListener("keydown", onKeyDown);
 	}, [
+		layout,
 		selectedKey,
 		selectedIdx,
 		dataset.days.length,
@@ -35848,7 +36726,7 @@ function SmallMultiplesVignette({ observer, compact = false, onControls }) {
 			"aria-pressed": layout === opt.id,
 			title: opt.title,
 			onClick: () => updateLayout(opt.id)
-		}, opt.label))), /* @__PURE__ */ React.createElement("div", {
+		}, opt.label))), layout !== "flipbook" && /* @__PURE__ */ React.createElement("div", {
 			className: "bv-str-seg bv-mult-zoom",
 			role: "group",
 			"aria-label": "Zoom"
@@ -35931,7 +36809,18 @@ function SmallMultiplesVignette({ observer, compact = false, onControls }) {
 	}, /* @__PURE__ */ React.createElement("defs", null, renderer.renderDefs(defsId))), dataset.days.length === 0 ? /* @__PURE__ */ React.createElement("div", { className: "bv-mult-empty" }, /* @__PURE__ */ React.createElement("div", {
 		className: "bv-mult-empty-line",
 		"aria-hidden": true
-	}), /* @__PURE__ */ React.createElement("div", { className: "bv-mult-empty-title" }, isLoading ? "Loading relay history…" : "No day history yet")) : /* @__PURE__ */ React.createElement("div", { className: "bv-mult-workspace" }, /* @__PURE__ */ React.createElement("div", { className: `bv-mult-scroll mode-${layout}` }, layout === "grid" ? /* @__PURE__ */ React.createElement("div", {
+	}), /* @__PURE__ */ React.createElement("div", { className: "bv-mult-empty-title" }, isLoading ? "Loading relay history…" : "No day history yet")) : /* @__PURE__ */ React.createElement("div", { className: "bv-mult-workspace" }, layout === "flipbook" ? /* @__PURE__ */ React.createElement(MultiplesFlipbook, {
+		dataset,
+		renderer,
+		selectedKey,
+		inspectorOpen: selectedDay != null,
+		onActiveDayChange: (dayKey) => {
+			setSelectedKey((cur) => cur != null ? dayKey : cur);
+		},
+		onToggleInspector: (dayKey) => {
+			setSelectedKey((cur) => cur != null ? null : dayKey);
+		}
+	}) : /* @__PURE__ */ React.createElement("div", { className: `bv-mult-scroll mode-${layout}` }, layout === "grid" ? /* @__PURE__ */ React.createElement("div", {
 		className: `bv-mult-wall zoom-${gridZoom}`,
 		style: { "--mult-wall-min": `${GRID_MIN_CELL_PX[gridZoom]}px` },
 		"data-zoom": gridZoom,

@@ -113,8 +113,9 @@ export function buildMultiplesExportFilename(cfg: MultiplesExportFilenameConfig)
   if (cfg.kind === "flipbook") {
     return `buzz-small-multiples-${slug}-${theme}-flipbook-${FLIPBOOK_SIZE}-${span}.${cfg.ext}`;
   }
-  const density = cfg.layout === "calendar" ? `${cfg.calCols}col` : `z${cfg.gridZoom}`;
-  return `buzz-small-multiples-${slug}-${cfg.layout}-${density}-${theme}-poster-${span}.${cfg.ext}`;
+  const posterLayout = cfg.layout === "calendar" ? "calendar" : "grid";
+  const density = posterLayout === "calendar" ? `${cfg.calCols}col` : `z${cfg.gridZoom}`;
+  return `buzz-small-multiples-${slug}-${posterLayout}-${density}-${theme}-poster-${span}.${cfg.ext}`;
 }
 
 function buildDateSpanLabel(dataset: MultiplesDataset): string {
@@ -224,8 +225,9 @@ export function computeExportScene(opts: {
 
   const cells: ExportSceneCell[] = [];
   const monthHeaders: ExportSceneMonthHeader[] = [];
+  const effectiveLayout: "grid" | "calendar" = layout === "calendar" ? "calendar" : "grid";
 
-  if (layout === "grid") {
+  if (effectiveLayout === "grid") {
     const n = dataset.days.length;
     const cols = chooseGridColumns(n, gridZoom);
     const rows = Math.max(1, Math.ceil(n / cols));
@@ -252,7 +254,7 @@ export function computeExportScene(opts: {
     return {
       width,
       height: totalH,
-      layout,
+      layout: effectiveLayout,
       effectiveCols: cols,
       cellSize,
       gridBounds: { x: originX, y: originY, width: gridW, height: gridH, cols, rows },
@@ -365,7 +367,7 @@ export function computeExportScene(opts: {
 }
 
 /** Build a fine 45° diagonal hatch CanvasPattern scaled cleanly to the exported cell size. */
-function createDiagonalHatchPattern(
+export function createDiagonalHatchPattern(
   ctx: CanvasRenderingContext2D,
   palette: MultiplesExportPalette,
   cellSize: number,
@@ -874,17 +876,19 @@ export async function renderPosterPngBlob(opts: {
 // 1:1 Square Flipbook / Split-Flap Reel (960x960 @ 60fps + synthesized audio)
 // ---------------------------------------------------------------------------
 
-type SplitFlapAudioEngine = {
-  stream: MediaStream;
+export type SplitFlapAudioEngine = {
+  stream: MediaStream | null;
   triggerFlap: (opts: { index: number; intensity: number; durationMs: number }) => void;
   close: () => void;
 };
 
 /**
  * Pure Web Audio synthesizer producing a crisp, tactile split-flap / heavyweight card-stock
- * click for each day flip, routed directly into a MediaStream for MP4 audio muxing.
+ * click for each day flip. Supports `"stream"` (MP4 audio muxing) and `"speakers"` (live Flipbook).
  */
-function createSplitFlapAudioEngine(): SplitFlapAudioEngine | null {
+export function createSplitFlapAudioEngine(
+  output: "stream" | "speakers" = "stream",
+): SplitFlapAudioEngine | null {
   if (typeof window === "undefined") return null;
   const AudioCtx =
     window.AudioContext ||
@@ -896,24 +900,32 @@ function createSplitFlapAudioEngine(): SplitFlapAudioEngine | null {
     if (ctx.state === "suspended") {
       void ctx.resume().catch(() => {});
     }
-    if (typeof ctx.createMediaStreamDestination !== "function") {
-      void ctx.close().catch(() => {});
-      return null;
-    }
 
-    const dest = ctx.createMediaStreamDestination();
+    let stream: MediaStream | null = null;
     const master = ctx.createGain();
-    master.gain.value = 0.62;
-    master.connect(dest);
+    master.gain.value = output === "speakers" ? 0.42 : 0.62;
 
-    // Subtle silent keepalive so WKWebView/Safari AAC encoders always receive steady audio frames
-    const keepOsc = ctx.createOscillator();
-    const keepGain = ctx.createGain();
-    keepOsc.frequency.value = 40;
-    keepGain.gain.value = 0.00001;
-    keepOsc.connect(keepGain);
-    keepGain.connect(master);
-    keepOsc.start();
+    let keepOsc: OscillatorNode | null = null;
+    if (output === "stream") {
+      if (typeof ctx.createMediaStreamDestination !== "function") {
+        void ctx.close().catch(() => {});
+        return null;
+      }
+      const dest = ctx.createMediaStreamDestination();
+      master.connect(dest);
+      stream = dest.stream;
+
+      // Subtle silent keepalive so WKWebView/Safari AAC encoders always receive steady audio frames
+      keepOsc = ctx.createOscillator();
+      const keepGain = ctx.createGain();
+      keepOsc.frequency.value = 40;
+      keepGain.gain.value = 0.00001;
+      keepOsc.connect(keepGain);
+      keepGain.connect(master);
+      keepOsc.start();
+    } else {
+      master.connect(ctx.destination);
+    }
 
     // Pre-generate 45ms crisp white noise buffer once for mechanical card-flap snaps
     const sampleRate = ctx.sampleRate || 48000;
@@ -927,6 +939,9 @@ function createSplitFlapAudioEngine(): SplitFlapAudioEngine | null {
     }
 
     const triggerFlap = ({ index, intensity, durationMs }: { index: number; intensity: number; durationMs: number }) => {
+      if (ctx.state === "suspended") {
+        void ctx.resume().catch(() => {});
+      }
       const now = ctx.currentTime + 0.004;
       // Deterministic gentle pitch/timbre jitter so successive flaps sound physically organic
       const jitter = (((index * 7919) % 100) / 100 - 0.5) * 0.14;
@@ -976,14 +991,14 @@ function createSplitFlapAudioEngine(): SplitFlapAudioEngine | null {
 
     const close = () => {
       try {
-        keepOsc.stop();
+        keepOsc?.stop();
       } catch {
         // ignore
       }
       void ctx.close().catch(() => {});
     };
 
-    return { stream: dest.stream, triggerFlap, close };
+    return { stream, triggerFlap, close };
   } catch {
     return null;
   }
@@ -1358,8 +1373,8 @@ export async function recordMultiplesFlipbookReel(opts: {
     throw new Error("No days available to record");
   }
 
-  const audioEngine = createSplitFlapAudioEngine();
-  const hasAudio = audioEngine != null && audioEngine.stream.getAudioTracks().length > 0;
+  const audioEngine = createSplitFlapAudioEngine("stream");
+  const hasAudio = audioEngine?.stream != null && audioEngine.stream.getAudioTracks().length > 0;
   const mime = pickTwitterMimeType(hasAudio) ?? pickTwitterMimeType(false);
   if (!mime) {
     audioEngine?.close();
@@ -1393,7 +1408,7 @@ export async function recordMultiplesFlipbookReel(opts: {
 
   const videoStream = canvas.captureStream(EXPORT_FPS);
   const tracks: MediaStreamTrack[] = [...videoStream.getVideoTracks()];
-  if (hasAudio && audioEngine) {
+  if (hasAudio && audioEngine?.stream) {
     tracks.push(...audioEngine.stream.getAudioTracks());
   }
   const combinedStream = new MediaStream(tracks);

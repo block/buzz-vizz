@@ -6740,6 +6740,7 @@ describe("xyz.block.buzz-vizz", () => {
       window.localStorage?.removeItem("buzz-vizz:pref:multiples-layout");
       window.localStorage?.removeItem("buzz-vizz:pref:multiples-cal-cols");
       window.localStorage?.removeItem("buzz-vizz:pref:multiples-grid-zoom");
+      window.localStorage?.removeItem("buzz-vizz:pref:multiples-flipbook-onion");
       const view = render(React.createElement(Host));
 
       // Default Grid mode: full-bleed touching squares, no month/weekday/day labels, no Nostr footer
@@ -6810,6 +6811,40 @@ describe("xyz.block.buzz-vizz", () => {
 
       // No live entrance animation clutter (no Replay button)
       expect(screen.queryByRole("button", { name: "Replay entrance animation" })).toBeNull();
+
+      // Switch to interactive Onion-Skin Flipbook layout mode (starts synced to the selected day 06 / 14)
+      fireEvent.click(screen.getByRole("button", { name: /^Flipbook$/i }));
+      const slider = screen.getByRole("slider", { name: /Flipbook day scrubber/i });
+      expect(slider.getAttribute("aria-valuenow")).toBe("6");
+      expect(screen.queryByRole("button", { name: /Zoom out/i })).toBeNull();
+      const onionBtn = screen.getByRole("button", { name: /Onion skin/i });
+      expect(onionBtn.getAttribute("aria-pressed")).toBe("true");
+      fireEvent.click(onionBtn);
+      expect(onionBtn.getAttribute("aria-pressed")).toBe("false");
+      expect(screen.getByRole("button", { name: /^Play$/i })).toBeTruthy();
+
+      // Toggling Details closes and re-opens the Day Inspector synced to the active flipbook day
+      const detailsBtn = screen.getByRole("button", { name: /^Details$/i });
+      expect(detailsBtn.getAttribute("aria-pressed")).toBe("true");
+      fireEvent.click(detailsBtn);
+      expect(screen.queryByRole("complementary", { name: /Day details/i })).toBeNull();
+      fireEvent.click(detailsBtn);
+      expect(screen.getByRole("complementary", { name: /Day details/i })).toBeTruthy();
+
+      // Verify critically-damped spring scrubber easing (zero overshoot, smooth S-curve velocity)
+      const { stepFlipbookSpring } = await import("./art-multiples-flipbook");
+      let sp = { pos: 0, vel: 0 };
+      const velocities: number[] = [];
+      let maxPos = 0;
+      for (let i = 0; i < 60; i++) {
+        sp = stepFlipbookSpring(sp, 30, 1 / 60, 12.5);
+        velocities.push(sp.vel);
+        if (sp.pos > maxPos) maxPos = sp.pos;
+      }
+      expect(maxPos).toBeLessThanOrEqual(30.001);
+      expect(velocities[4]).toBeGreaterThan(velocities[0]);
+      expect(velocities[4]).toBeGreaterThan(velocities[35]);
+      expect(sp.pos).toBeGreaterThan(29.8);
 
       // Export popover exposes Poster (PNG), Poster (SVG), and 1:1 Flipbook Reel (MP4)
       fireEvent.click(screen.getByRole("button", { name: "Export" }));
@@ -6970,6 +7005,7 @@ describe("xyz.block.buzz-vizz", () => {
       window.localStorage?.removeItem("buzz-vizz:pref:multiples-layout");
       window.localStorage?.removeItem("buzz-vizz:pref:multiples-cal-cols");
       window.localStorage?.removeItem("buzz-vizz:pref:multiples-grid-zoom");
+      window.localStorage?.removeItem("buzz-vizz:pref:multiples-flipbook-onion");
       listSpy.mockRestore();
       subSpy.mockRestore();
       todayEnsureSpy.mockRestore();

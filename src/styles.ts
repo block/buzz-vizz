@@ -7517,6 +7517,211 @@ const MULTIPLES_CSS = `
   }
 }
 
+/* Interactive Onion-Skin Flipbook view */
+.buzz-vizz .bv-mult-flip {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  padding: 16px 28px 22px;
+  gap: 8px;
+  overflow: hidden;
+  user-select: none;
+}
+.buzz-vizz .bv-mult-flip-stage {
+  flex: 1 1 auto;
+  width: 100%;
+  min-height: 180px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+.buzz-vizz .bv-mult-flip-card-btn {
+  all: unset;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 4px;
+}
+.buzz-vizz .bv-mult-flip-card-btn:focus-visible {
+  outline: 1.5px solid var(--ink);
+  outline-offset: 4px;
+}
+.buzz-vizz .bv-mult-flip-canvas {
+  display: block;
+}
+.buzz-vizz .bv-mult-flip-dock {
+  flex: none;
+  width: 100%;
+  max-width: 680px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 6px;
+}
+.buzz-vizz .bv-mult-flip-meta {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+.buzz-vizz .bv-mult-flip-date-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.buzz-vizz .bv-mult-flip-date {
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  color: var(--ink);
+}
+.buzz-vizz .bv-mult-flip-msgs {
+  font-size: 11px;
+  color: var(--soft);
+  opacity: 0.85;
+}
+.buzz-vizz .bv-mult-flip-counter {
+  font-size: 11.5px;
+  letter-spacing: 0.06em;
+  color: var(--soft);
+  flex: none;
+}
+.buzz-vizz .bv-mult-flip-track {
+  position: relative;
+  width: 100%;
+  height: 30px;
+  cursor: ew-resize;
+  touch-action: none;
+  display: flex;
+  align-items: center;
+}
+.buzz-vizz .bv-mult-flip-track:focus-visible {
+  outline: 1.5px solid var(--ink);
+  outline-offset: 2px;
+  border-radius: 3px;
+}
+.buzz-vizz .bv-mult-flip-rail {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 1px;
+  background: var(--mult-grid-line);
+  transform: translateY(-0.5px);
+  pointer-events: none;
+}
+.buzz-vizz .bv-mult-flip-fill {
+  position: absolute;
+  left: 0;
+  top: 50%;
+  height: 1.5px;
+  background: var(--ink);
+  opacity: 0.72;
+  transform: translateY(-0.75px);
+  pointer-events: none;
+}
+.buzz-vizz .bv-mult-flip-ticks {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.buzz-vizz .bv-mult-flip-tick {
+  position: absolute;
+  top: 50%;
+  width: 1px;
+  height: 6px;
+  background: var(--ink);
+  opacity: 0.2;
+  transform: translate(-0.5px, -50%);
+}
+.buzz-vizz .bv-mult-flip-tick.on {
+  height: 12px;
+  opacity: 0.65;
+}
+.buzz-vizz .bv-mult-flip-target {
+  position: absolute;
+  top: 50%;
+  width: 1px;
+  height: 18px;
+  background: var(--ink);
+  opacity: 0;
+  transform: translate(-0.5px, -50%);
+  pointer-events: none;
+  transition: opacity 0.12s ease;
+}
+.buzz-vizz .bv-mult-flip-thumb {
+  position: absolute;
+  top: 50%;
+  width: 3px;
+  height: 18px;
+  border-radius: 1px;
+  background: var(--ink);
+  transform: translate(-1.5px, -50%);
+  pointer-events: none;
+}
+.buzz-vizz .bv-mult-flip-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.buzz-vizz .bv-mult-flip-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.buzz-vizz .bv-mult-flip-btn {
+  all: unset;
+  cursor: pointer;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 4px;
+  border: 1px solid var(--mult-grid-line);
+  font-family: var(--mono);
+  font-size: 10.5px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--soft);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: border-color 0.12s ease, color 0.12s ease, background-color 0.12s ease;
+}
+.buzz-vizz .bv-mult-flip-btn:hover:not(:disabled),
+.buzz-vizz .bv-mult-flip-btn:focus-visible:not(:disabled) {
+  color: var(--ink);
+  border-color: color-mix(in srgb, var(--ink) 35%, transparent);
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+}
+.buzz-vizz .bv-mult-flip-btn.on {
+  color: var(--ink);
+  border-color: color-mix(in srgb, var(--ink) 45%, transparent);
+  background: color-mix(in srgb, var(--ink) 10%, transparent);
+}
+.buzz-vizz .bv-mult-flip-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.buzz-vizz .bv-mult-flip-hint {
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  color: var(--soft);
+  opacity: 0.55;
+  margin-right: 4px;
+}
+
 /* Responsive layout for narrow side panels */
 @container bv-shell (max-width: 820px) {
   .buzz-vizz .bv-mult-cal.cols-3,
@@ -7539,6 +7744,12 @@ const MULTIPLES_CSS = `
   }
   .buzz-vizz .bv-mult-cal-grid {
     gap: 4px;
+  }
+  .buzz-vizz .bv-mult-flip {
+    padding: 12px 14px 16px;
+  }
+  .buzz-vizz .bv-mult-flip-hint {
+    display: none;
   }
 }
 @container bv-shell (max-width: 520px) {

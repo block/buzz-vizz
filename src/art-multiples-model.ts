@@ -6,7 +6,7 @@ import { midnight, sum } from "./art-drafting-lib";
 export type MultiplesScaleMode = "shared" | "per-day";
 export type MultiplesOrder = "newest" | "oldest";
 export type MultiplesColumns = "auto" | 1 | 2 | 3;
-export type MultiplesLayout = "grid" | "calendar";
+export type MultiplesLayout = "grid" | "calendar" | "flipbook";
 export type MultiplesDateRange = "14d" | "30d" | "60d" | "90d" | "all";
 
 export const MULTIPLES_DATE_RANGE_DAYS: Record<MultiplesDateRange, number | null> = {

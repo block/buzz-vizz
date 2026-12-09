@@ -25,6 +25,7 @@ import {
   type MultiplesDateRange,
   type MultiplesLayout,
 } from "./art-multiples-model";
+import { MultiplesFlipbook } from "./art-multiples-flipbook";
 import { MultiplesInspector } from "./art-multiples-inspector";
 import { getMultiplesRenderer, MULTIPLES_RENDERERS } from "./art-multiples-renderers";
 import { isRecordingSupported } from "./art-recorder";
@@ -37,6 +38,7 @@ const DOW_LABELS = ["M", "T", "W", "T", "F", "S", "S"] as const;
 const LAYOUT_OPTIONS: readonly { id: MultiplesLayout; label: string; title: string }[] = [
   { id: "grid", label: "Grid", title: "Full-width responsive grid of touching day squares" },
   { id: "calendar", label: "Calendar", title: "Minimal Mon–Sun calendar grouped by month" },
+  { id: "flipbook", label: "Flipbook", title: "Interactive onion-skin flipbook with eased scrubbing" },
 ];
 
 const DATE_RANGE_PRESETS: readonly { id: MultiplesDateRange; label: string }[] = [
@@ -63,7 +65,9 @@ const GRID_MIN_CELL_PX: Record<GridZoomLevel, number> = {
 };
 
 function readPrefLayout(): MultiplesLayout {
-  return artPref.get("multiples-layout", "grid") === "calendar" ? "calendar" : "grid";
+  const raw = artPref.get("multiples-layout", "grid");
+  if (raw === "calendar" || raw === "flipbook") return raw;
+  return "grid";
 }
 
 function readPrefDateRange(): MultiplesDateRange {
@@ -664,7 +668,7 @@ export function SmallMultiplesVignette({ observer, compact = false, onControls }
         return;
       }
 
-      if (!e.metaKey && !e.ctrlKey && !e.altKey) {
+      if (layout !== "flipbook" && !e.metaKey && !e.ctrlKey && !e.altKey) {
         if (e.key === "-" || e.key === "_") {
           e.preventDefault();
           handleZoomOut();
@@ -682,7 +686,7 @@ export function SmallMultiplesVignette({ observer, compact = false, onControls }
         }
       }
 
-      if (selectedIdx != null && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
+      if (layout !== "flipbook" && selectedIdx != null && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
         e.preventDefault();
         const step = e.shiftKey ? 7 : 1;
         const delta = e.key === "ArrowLeft" ? -step : step;
@@ -693,6 +697,7 @@ export function SmallMultiplesVignette({ observer, compact = false, onControls }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [
+    layout,
     selectedKey,
     selectedIdx,
     dataset.days.length,
@@ -748,40 +753,42 @@ export function SmallMultiplesVignette({ observer, compact = false, onControls }
           ))}
         </div>
 
-        <div className="bv-str-seg bv-mult-zoom" role="group" aria-label="Zoom">
-          <button
-            type="button"
-            className="bv-btn bv-mult-zoom-btn"
-            aria-label="Zoom out"
-            title={
-              layout === "calendar"
-                ? calCols < 4
-                  ? `Zoom out (${calCols + 1} months across)`
-                  : "Widest calendar overview (4 months across)"
-                : "Zoom out (denser grid)"
-            }
-            disabled={!canZoomOut}
-            onClick={handleZoomOut}
-          >
-            −
-          </button>
-          <button
-            type="button"
-            className="bv-btn bv-mult-zoom-btn"
-            aria-label="Zoom in"
-            title={
-              layout === "calendar"
-                ? calCols > 1
-                  ? `Zoom in (${calCols - 1} ${calCols - 1 === 1 ? "month" : "months"} across)`
-                  : "Closest calendar view (1 month across)"
-                : "Zoom in (larger tiles)"
-            }
-            disabled={!canZoomIn}
-            onClick={handleZoomIn}
-          >
-            +
-          </button>
-        </div>
+        {layout !== "flipbook" && (
+          <div className="bv-str-seg bv-mult-zoom" role="group" aria-label="Zoom">
+            <button
+              type="button"
+              className="bv-btn bv-mult-zoom-btn"
+              aria-label="Zoom out"
+              title={
+                layout === "calendar"
+                  ? calCols < 4
+                    ? `Zoom out (${calCols + 1} months across)`
+                    : "Widest calendar overview (4 months across)"
+                  : "Zoom out (denser grid)"
+              }
+              disabled={!canZoomOut}
+              onClick={handleZoomOut}
+            >
+              −
+            </button>
+            <button
+              type="button"
+              className="bv-btn bv-mult-zoom-btn"
+              aria-label="Zoom in"
+              title={
+                layout === "calendar"
+                  ? calCols > 1
+                    ? `Zoom in (${calCols - 1} ${calCols - 1 === 1 ? "month" : "months"} across)`
+                    : "Closest calendar view (1 month across)"
+                  : "Zoom in (larger tiles)"
+              }
+              disabled={!canZoomIn}
+              onClick={handleZoomIn}
+            >
+              +
+            </button>
+          </div>
+        )}
 
         <span className="bv-sub-sep" aria-hidden />
 
@@ -863,83 +870,98 @@ export function SmallMultiplesVignette({ observer, compact = false, onControls }
         </div>
       ) : (
         <div className="bv-mult-workspace">
-          <div className={`bv-mult-scroll mode-${layout}`}>
-            {layout === "grid" ? (
-              <div
-                className={`bv-mult-wall zoom-${gridZoom}`}
-                style={{ "--mult-wall-min": `${GRID_MIN_CELL_PX[gridZoom]}px` } as React.CSSProperties}
-                data-zoom={gridZoom}
-                role="grid"
-                aria-label={`${renderer.title} small multiples grid`}
-              >
-                {dataset.days.map((d) => {
-                  const isSelected = selectedIdx === d.index;
-                  return (
-                    <button
-                      key={d.dayKey}
-                      type="button"
-                      className={`bv-mult-cell wall${isSelected ? " selected" : ""}`}
-                      aria-label={`${formatWeekdayShortDate(d.start)}, ${d.totalCount.toLocaleString()} messages`}
-                      aria-pressed={isSelected}
-                      data-day-key={d.dayKey}
-                      onClick={() => setSelectedKey((cur) => (cur === d.dayKey ? null : d.dayKey))}
-                      title={`${formatWeekdayShortDate(d.start)}${d.isToday ? " (Today)" : ""} · ${d.totalCount.toLocaleString()} messages`}
-                    >
-                      {renderer.renderCell({ day: d, dataset, scaleMode: "shared", defsId })}
-                    </button>
-                  );
-                })}
-              </div>
-            ) : (
-              <div
-                className={`bv-mult-cal cols-${calCols}`}
-                data-cols={calCols}
-                aria-label={`${renderer.title} minimal calendar`}
-              >
-                {calendarMonths.map((m) => (
-                  <section key={m.key} className="bv-mult-cal-month" aria-label={m.label}>
-                    <div className="bv-mult-cal-month-lbl">{m.label}</div>
-                    <div className="bv-mult-cal-grid">
-                      {DOW_LABELS.map((dow, k) => (
-                        <span key={k} className="bv-mult-cal-dow" aria-hidden>
-                          {dow}
-                        </span>
-                      ))}
-                      {m.cells.map((cell) => {
-                        if (cell.kind === "lead") {
-                          return <span key={cell.key} className="bv-mult-cell cal none" aria-hidden />;
-                        }
-                        if (cell.kind === "empty") {
+          {layout === "flipbook" ? (
+            <MultiplesFlipbook
+              dataset={dataset}
+              renderer={renderer}
+              selectedKey={selectedKey}
+              inspectorOpen={selectedDay != null}
+              onActiveDayChange={(dayKey) => {
+                setSelectedKey((cur) => (cur != null ? dayKey : cur));
+              }}
+              onToggleInspector={(dayKey) => {
+                setSelectedKey((cur) => (cur != null ? null : dayKey));
+              }}
+            />
+          ) : (
+            <div className={`bv-mult-scroll mode-${layout}`}>
+              {layout === "grid" ? (
+                <div
+                  className={`bv-mult-wall zoom-${gridZoom}`}
+                  style={{ "--mult-wall-min": `${GRID_MIN_CELL_PX[gridZoom]}px` } as React.CSSProperties}
+                  data-zoom={gridZoom}
+                  role="grid"
+                  aria-label={`${renderer.title} small multiples grid`}
+                >
+                  {dataset.days.map((d) => {
+                    const isSelected = selectedIdx === d.index;
+                    return (
+                      <button
+                        key={d.dayKey}
+                        type="button"
+                        className={`bv-mult-cell wall${isSelected ? " selected" : ""}`}
+                        aria-label={`${formatWeekdayShortDate(d.start)}, ${d.totalCount.toLocaleString()} messages`}
+                        aria-pressed={isSelected}
+                        data-day-key={d.dayKey}
+                        onClick={() => setSelectedKey((cur) => (cur === d.dayKey ? null : d.dayKey))}
+                        title={`${formatWeekdayShortDate(d.start)}${d.isToday ? " (Today)" : ""} · ${d.totalCount.toLocaleString()} messages`}
+                      >
+                        {renderer.renderCell({ day: d, dataset, scaleMode: "shared", defsId })}
+                      </button>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div
+                  className={`bv-mult-cal cols-${calCols}`}
+                  data-cols={calCols}
+                  aria-label={`${renderer.title} minimal calendar`}
+                >
+                  {calendarMonths.map((m) => (
+                    <section key={m.key} className="bv-mult-cal-month" aria-label={m.label}>
+                      <div className="bv-mult-cal-month-lbl">{m.label}</div>
+                      <div className="bv-mult-cal-grid">
+                        {DOW_LABELS.map((dow, k) => (
+                          <span key={k} className="bv-mult-cal-dow" aria-hidden>
+                            {dow}
+                          </span>
+                        ))}
+                        {m.cells.map((cell) => {
+                          if (cell.kind === "lead") {
+                            return <span key={cell.key} className="bv-mult-cell cal none" aria-hidden />;
+                          }
+                          if (cell.kind === "empty") {
+                            return (
+                              <span key={cell.key} className="bv-mult-cell cal none" aria-hidden>
+                                <span className="bv-mult-cal-day">{cell.dayNum}</span>
+                              </span>
+                            );
+                          }
+                          const d = cell.day;
+                          const isSelected = selectedIdx === d.index;
                           return (
-                            <span key={cell.key} className="bv-mult-cell cal none" aria-hidden>
+                            <button
+                              key={cell.key}
+                              type="button"
+                              className={`bv-mult-cell cal${isSelected ? " selected" : ""}`}
+                              aria-label={`${formatWeekdayShortDate(d.start)}, ${d.totalCount.toLocaleString()} messages`}
+                              aria-pressed={isSelected}
+                              data-day-key={d.dayKey}
+                              onClick={() => setSelectedKey((cur) => (cur === d.dayKey ? null : d.dayKey))}
+                              title={`${formatWeekdayShortDate(d.start)}${d.isToday ? " (Today)" : ""} · ${d.totalCount.toLocaleString()} messages`}
+                            >
+                              {renderer.renderCell({ day: d, dataset, scaleMode: "shared", defsId })}
                               <span className="bv-mult-cal-day">{cell.dayNum}</span>
-                            </span>
+                            </button>
                           );
-                        }
-                        const d = cell.day;
-                        const isSelected = selectedIdx === d.index;
-                        return (
-                          <button
-                            key={cell.key}
-                            type="button"
-                            className={`bv-mult-cell cal${isSelected ? " selected" : ""}`}
-                            aria-label={`${formatWeekdayShortDate(d.start)}, ${d.totalCount.toLocaleString()} messages`}
-                            aria-pressed={isSelected}
-                            data-day-key={d.dayKey}
-                            onClick={() => setSelectedKey((cur) => (cur === d.dayKey ? null : d.dayKey))}
-                            title={`${formatWeekdayShortDate(d.start)}${d.isToday ? " (Today)" : ""} · ${d.totalCount.toLocaleString()} messages`}
-                          >
-                            {renderer.renderCell({ day: d, dataset, scaleMode: "shared", defsId })}
-                            <span className="bv-mult-cal-day">{cell.dayNum}</span>
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </section>
-                ))}
-              </div>
-            )}
-          </div>
+                        })}
+                      </div>
+                    </section>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
 
           {selectedDay && (
             <MultiplesInspector
