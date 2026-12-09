@@ -73,21 +73,21 @@ export const coronagraphCellRenderer: DayCellRenderer = {
       <>
         <pattern
           id={`${defsId}-cor-cell-hatch`}
-          width={22}
-          height={22}
+          width={7}
+          height={7}
           patternUnits="userSpaceOnUse"
           patternTransform="rotate(-45)"
         >
-          <line className="s-hatch s-hatch-strong" x1={0} y1={0} x2={0} y2={22} style={{ strokeWidth: 3 }} />
+          <line className="s-hatch s-hatch-strong" x1={0} y1={0} x2={0} y2={7} style={{ strokeWidth: 1.25 }} />
         </pattern>
         <pattern
           id={`${defsId}-cor-detail-hatch`}
-          width={8}
-          height={8}
+          width={5.5}
+          height={5.5}
           patternUnits="userSpaceOnUse"
           patternTransform="rotate(-45)"
         >
-          <line className="s-hatch s-hatch-strong" x1={0} y1={0} x2={0} y2={8} style={{ strokeWidth: 1.25 }} />
+          <line className="s-hatch s-hatch-strong" x1={0} y1={0} x2={0} y2={5.5} style={{ strokeWidth: 0.9 }} />
         </pattern>
       </>
     );

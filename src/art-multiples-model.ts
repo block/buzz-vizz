@@ -511,23 +511,7 @@ export function formatSlotClock(slot: number): string {
   return `${h12}:${String(m).padStart(2, "0")} ${suffix}`;
 }
 
-/**
- * Slice a `MultiplesDataset` to the trailing `range` window (by calendar date from the latest day)
- * and recompute `globalScale` strictly across the visible slice so cells fill their frames honestly.
- */
-export function sliceDatasetToRange(dataset: MultiplesDataset, range: MultiplesDateRange): MultiplesDataset {
-  const maxDays = MULTIPLES_DATE_RANGE_DAYS[range];
-  if (maxDays == null || dataset.days.length <= 1) return dataset;
-
-  const latest = dataset.days[dataset.days.length - 1];
-  const cutoffDate = new Date(latest.start * 1000);
-  cutoffDate.setHours(0, 0, 0, 0);
-  cutoffDate.setDate(cutoffDate.getDate() - (maxDays - 1));
-  const cutoffSec = Math.floor(cutoffDate.getTime() / 1000);
-
-  const kept = dataset.days.filter((d) => d.start >= cutoffSec);
-  if (kept.length === dataset.days.length) return dataset;
-
+function reindexDatasetDays(kept: MultiplesDay[]): MultiplesDataset {
   const indexByKey = new Map<string, number>();
   kept.forEach((d, idx) => indexByKey.set(d.dayKey, idx));
 
@@ -562,6 +546,42 @@ export function sliceDatasetToRange(dataset: MultiplesDataset, range: MultiplesD
     totalAgentMessages,
     totalHumanMessages,
   };
+}
+
+/**
+ * Slice a `MultiplesDataset` to the trailing `range` window (by calendar date from the latest day)
+ * and recompute `globalScale` strictly across the visible slice so cells fill their frames honestly.
+ */
+export function sliceDatasetToRange(dataset: MultiplesDataset, range: MultiplesDateRange): MultiplesDataset {
+  const maxDays = MULTIPLES_DATE_RANGE_DAYS[range];
+  if (maxDays == null || dataset.days.length <= 1) return dataset;
+
+  const latest = dataset.days[dataset.days.length - 1];
+  const cutoffDate = new Date(latest.start * 1000);
+  cutoffDate.setHours(0, 0, 0, 0);
+  cutoffDate.setDate(cutoffDate.getDate() - (maxDays - 1));
+  const cutoffSec = Math.floor(cutoffDate.getTime() / 1000);
+
+  const kept = dataset.days.filter((d) => d.start >= cutoffSec);
+  if (kept.length === dataset.days.length) return dataset;
+  return reindexDatasetDays(kept);
+}
+
+/**
+ * Slice a `MultiplesDataset` to an inclusive `[fromKey, toKey]` (YYYY-MM-DD) custom window
+ * and recompute `globalScale` strictly across the visible slice.
+ */
+export function sliceDatasetToCustomRange(
+  dataset: MultiplesDataset,
+  fromKey: string,
+  toKey: string,
+): MultiplesDataset {
+  if (dataset.days.length === 0) return dataset;
+  const lo = fromKey <= toKey ? fromKey : toKey;
+  const hi = fromKey <= toKey ? toKey : fromKey;
+  const kept = dataset.days.filter((d) => d.dayKey >= lo && d.dayKey <= hi);
+  if (kept.length === dataset.days.length) return dataset;
+  return reindexDatasetDays(kept);
 }
 
 export type TimeGridSlot =

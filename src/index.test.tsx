@@ -6747,19 +6747,30 @@ describe("xyz.block.buzz-vizz", () => {
       expect(view.container.querySelectorAll("button.bv-mult-cell.wall")).toHaveLength(20);
       expect(view.container.querySelector("button.bv-mult-cell svg.bv-mult-cell-svg")).toBeTruthy();
 
-      // Toolbar has small multiple picker + Grid/Calendar layout toggle + date range controls
+      // Finer Coronagraph diagonal hatch pattern (width=7 instead of chunky 22)
+      const cellHatch = view.container.querySelector('pattern[id$="-cor-cell-hatch"]');
+      expect(cellHatch?.getAttribute("width")).toBe("7");
+
+      // Toolbar has small multiple picker + Grid/Calendar toggle + collapsed Date Range popover trigger
       const toolbarText = view.container.querySelector(".test-toolbar")!.textContent ?? "";
       expect(toolbarText).toContain("Coronagraph");
       expect(toolbarText).toContain("Grid");
       expect(toolbarText).toContain("Calendar");
-      expect(toolbarText).toContain("14d");
-      expect(toolbarText).toContain("30d");
+      expect(toolbarText).toContain("Last 30 days");
       expect(toolbarText).not.toContain("Shared");
       expect(toolbarText).not.toContain("Per-day");
 
-      // Switching date range to 14d narrows the wall cleanly to 14 touching cells
-      fireEvent.click(screen.getByRole("button", { name: "14d" }));
+      // Opening the Date Range popover reveals prefixed rolling options and narrows grid to 14 cells
+      fireEvent.click(screen.getByRole("button", { name: "Date range" }));
+      expect(screen.getByRole("menuitemradio", { name: /Last 14 days/i })).toBeTruthy();
+      expect(screen.getByRole("menuitemradio", { name: /All history/i })).toBeTruthy();
+      fireEvent.click(screen.getByRole("menuitemradio", { name: /Last 14 days/i }));
       expect(view.container.querySelectorAll("button.bv-mult-cell.wall")).toHaveLength(14);
+      expect(view.container.querySelector(".test-toolbar")!.textContent).toContain("Last 14 days");
+
+      // Custom range slicing helper
+      const { sliceDatasetToCustomRange } = await import("./art-multiples-model");
+      expect(sliceDatasetToCustomRange(fullDs, "2026-03-05", "2026-03-09").days).toHaveLength(5);
 
       // Switching layout to Calendar shows minimal month label, weekday initials, and tiny day numbers
       fireEvent.click(screen.getByRole("button", { name: "Calendar" }));

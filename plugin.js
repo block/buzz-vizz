@@ -10989,13 +10989,135 @@ var MULTIPLES_CSS = `
   gap: 8px;
   flex-wrap: wrap;
 }
-.buzz-vizz .bv-mult-span-lbl {
+.buzz-vizz .bv-mult-range-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+.buzz-vizz .bv-mult-range-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border-standard, var(--border));
+  background: var(--surface-panel, var(--bg));
+  color: var(--text-standard, var(--text));
+  letter-spacing: 0.02em;
+}
+.buzz-vizz .bv-mult-range-trigger:hover,
+.buzz-vizz .bv-mult-range-trigger.on {
+  background: var(--surface-elevated, var(--bg-active));
+}
+.buzz-vizz .bv-mult-range-prefix {
+  font-weight: 500;
+  color: var(--text-standard, var(--text));
+}
+.buzz-vizz .bv-mult-range-dates {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 10.5px;
+  color: var(--text-metadata, var(--muted));
+}
+.buzz-vizz .bv-mult-range-caret {
+  opacity: 0.65;
+  flex: none;
+}
+.buzz-vizz .bv-mult-range-menu {
+  --bv-pop-radius: var(--radius-row, 12px);
+  --bv-pop-inset: 6px;
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  min-width: 236px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: var(--bv-pop-inset);
+  background: var(--surface-popover, var(--surface-elevated, var(--bg-raised)));
+  border: 1px solid var(--border-standard, var(--border));
+  border-radius: var(--bv-pop-radius);
+  z-index: 40;
+  font-family: var(--font-sans, var(--sans));
+  font-size: var(--text-body-sm, 12.5px);
+  box-shadow: var(--shadow-panel, var(--elevation-popover, 0 12px 32px rgba(0, 0, 0, 0.28)));
+}
+.buzz-vizz .bv-mult-range-opt {
+  appearance: none;
+  background: transparent;
+  border: 0;
+  border-radius: max(0px, calc(var(--bv-pop-radius) - var(--bv-pop-inset) - 1px));
+  min-height: 30px;
+  padding: 5px 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  text-align: left;
+  font-family: var(--font-sans, var(--sans));
+  font-size: var(--text-body-sm, 12.5px);
+  color: var(--text-standard, var(--text));
+  cursor: pointer;
+}
+.buzz-vizz .bv-mult-range-opt:hover,
+.buzz-vizz .bv-mult-range-opt:focus-visible {
+  background: var(--affordance-row-hover, var(--bg-hover));
+  outline: none;
+}
+.buzz-vizz .bv-mult-range-opt.on {
+  font-weight: 600;
+}
+.buzz-vizz .bv-mult-range-opt-meta {
   font-family: var(--mono);
   font-variant-numeric: tabular-nums;
   font-size: 11px;
-  color: var(--muted);
-  margin-left: 4px;
-  white-space: nowrap;
+  color: var(--text-metadata, var(--muted));
+}
+.buzz-vizz .bv-mult-range-sep {
+  height: 1px;
+  background: var(--border-standard, var(--border));
+  margin: 4px 6px;
+  opacity: 0.7;
+}
+.buzz-vizz .bv-mult-range-custom {
+  padding: 6px 8px 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.buzz-vizz .bv-mult-range-custom-lbl {
+  font-size: 10.5px;
+  color: var(--text-metadata, var(--muted));
+  letter-spacing: 0.03em;
+}
+.buzz-vizz .bv-mult-range-inputs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+.buzz-vizz .bv-mult-range-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 10px;
+  color: var(--text-metadata, var(--muted));
+}
+.buzz-vizz .bv-mult-range-field input[type="date"] {
+  width: 100%;
+  box-sizing: border-box;
+  height: 26px;
+  padding: 0 6px;
+  border-radius: 5px;
+  border: 1px solid var(--border-standard, var(--border));
+  background: var(--surface-panel, var(--bg));
+  color: var(--text-standard, var(--text));
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color-scheme: dark;
+}
+.buzz-vizz[data-bv-theme="light"] .bv-mult-range-field input[type="date"] {
+  color-scheme: light;
 }
 
 .buzz-vizz .bv-mult-root {
@@ -33177,20 +33299,7 @@ function formatSlotClock(slot) {
 	const suffix = h24 < 12 ? "am" : "pm";
 	return `${h24 % 12 === 0 ? 12 : h24 % 12}:${String(m).padStart(2, "0")} ${suffix}`;
 }
-/**
-* Slice a `MultiplesDataset` to the trailing `range` window (by calendar date from the latest day)
-* and recompute `globalScale` strictly across the visible slice so cells fill their frames honestly.
-*/
-function sliceDatasetToRange(dataset, range) {
-	const maxDays = MULTIPLES_DATE_RANGE_DAYS[range];
-	if (maxDays == null || dataset.days.length <= 1) return dataset;
-	const latest = dataset.days[dataset.days.length - 1];
-	const cutoffDate = /* @__PURE__ */ new Date(latest.start * 1e3);
-	cutoffDate.setHours(0, 0, 0, 0);
-	cutoffDate.setDate(cutoffDate.getDate() - (maxDays - 1));
-	const cutoffSec = Math.floor(cutoffDate.getTime() / 1e3);
-	const kept = dataset.days.filter((d) => d.start >= cutoffSec);
-	if (kept.length === dataset.days.length) return dataset;
+function reindexDatasetDays(kept) {
 	const indexByKey = /* @__PURE__ */ new Map();
 	kept.forEach((d, idx) => indexByKey.set(d.dayKey, idx));
 	let globalScale = 1;
@@ -33220,6 +33329,34 @@ function sliceDatasetToRange(dataset, range) {
 		totalAgentMessages,
 		totalHumanMessages
 	};
+}
+/**
+* Slice a `MultiplesDataset` to the trailing `range` window (by calendar date from the latest day)
+* and recompute `globalScale` strictly across the visible slice so cells fill their frames honestly.
+*/
+function sliceDatasetToRange(dataset, range) {
+	const maxDays = MULTIPLES_DATE_RANGE_DAYS[range];
+	if (maxDays == null || dataset.days.length <= 1) return dataset;
+	const latest = dataset.days[dataset.days.length - 1];
+	const cutoffDate = /* @__PURE__ */ new Date(latest.start * 1e3);
+	cutoffDate.setHours(0, 0, 0, 0);
+	cutoffDate.setDate(cutoffDate.getDate() - (maxDays - 1));
+	const cutoffSec = Math.floor(cutoffDate.getTime() / 1e3);
+	const kept = dataset.days.filter((d) => d.start >= cutoffSec);
+	if (kept.length === dataset.days.length) return dataset;
+	return reindexDatasetDays(kept);
+}
+/**
+* Slice a `MultiplesDataset` to an inclusive `[fromKey, toKey]` (YYYY-MM-DD) custom window
+* and recompute `globalScale` strictly across the visible slice.
+*/
+function sliceDatasetToCustomRange(dataset, fromKey, toKey) {
+	if (dataset.days.length === 0) return dataset;
+	const lo = fromKey <= toKey ? fromKey : toKey;
+	const hi = fromKey <= toKey ? toKey : fromKey;
+	const kept = dataset.days.filter((d) => d.dayKey >= lo && d.dayKey <= hi);
+	if (kept.length === dataset.days.length) return dataset;
+	return reindexDatasetDays(kept);
 }
 /**
 * Group `days` into minimal Monday-first calendar months, trimming empty weeks
@@ -33361,8 +33498,8 @@ var MULTIPLES_RENDERERS = [{
 	renderDefs(defsId) {
 		return /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("pattern", {
 			id: `${defsId}-cor-cell-hatch`,
-			width: 22,
-			height: 22,
+			width: 7,
+			height: 7,
 			patternUnits: "userSpaceOnUse",
 			patternTransform: "rotate(-45)"
 		}, /* @__PURE__ */ React.createElement("line", {
@@ -33370,12 +33507,12 @@ var MULTIPLES_RENDERERS = [{
 			x1: 0,
 			y1: 0,
 			x2: 0,
-			y2: 22,
-			style: { strokeWidth: 3 }
+			y2: 7,
+			style: { strokeWidth: 1.25 }
 		})), /* @__PURE__ */ React.createElement("pattern", {
 			id: `${defsId}-cor-detail-hatch`,
-			width: 8,
-			height: 8,
+			width: 5.5,
+			height: 5.5,
 			patternUnits: "userSpaceOnUse",
 			patternTransform: "rotate(-45)"
 		}, /* @__PURE__ */ React.createElement("line", {
@@ -33383,8 +33520,8 @@ var MULTIPLES_RENDERERS = [{
 			x1: 0,
 			y1: 0,
 			x2: 0,
-			y2: 8,
-			style: { strokeWidth: 1.25 }
+			y2: 5.5,
+			style: { strokeWidth: .9 }
 		})));
 	},
 	renderKey(defsId) {
@@ -33560,31 +33697,26 @@ var LAYOUT_OPTIONS = [{
 	label: "Calendar",
 	title: "Minimal Mon–Sun calendar grouped by month"
 }];
-var DATE_RANGE_OPTIONS = [
+var DATE_RANGE_PRESETS = [
 	{
 		id: "14d",
-		label: "14d",
-		title: "Last 14 days"
+		label: "Last 14 days"
 	},
 	{
 		id: "30d",
-		label: "30d",
-		title: "Last 30 days"
+		label: "Last 30 days"
 	},
 	{
 		id: "60d",
-		label: "60d",
-		title: "Last 60 days"
+		label: "Last 60 days"
 	},
 	{
 		id: "90d",
-		label: "90d",
-		title: "Last 90 days"
+		label: "Last 90 days"
 	},
 	{
 		id: "all",
-		label: "All",
-		title: "All available relay history"
+		label: "All history"
 	}
 ];
 function readPrefLayout() {
@@ -33594,6 +33726,100 @@ function readPrefDateRange() {
 	const raw = artPref.get("multiples-range", "30d");
 	if (raw === "14d" || raw === "30d" || raw === "60d" || raw === "90d" || raw === "all") return raw;
 	return "30d";
+}
+function DateRangeMenu({ preset, customRange, spanLabel, dayCount, totalAvailableDays, minKey, maxKey, onSelectPreset, onSelectCustom }) {
+	const [open, setOpen] = React.useState(false);
+	const wrapRef = React.useRef(null);
+	React.useEffect(() => {
+		if (!open) return;
+		const onPointerDown = (e) => {
+			if (wrapRef.current && !wrapRef.current.contains(e.target)) setOpen(false);
+		};
+		const onKeyDown = (e) => {
+			if (e.key === "Escape") {
+				e.stopPropagation();
+				setOpen(false);
+			}
+		};
+		window.addEventListener("pointerdown", onPointerDown);
+		window.addEventListener("keydown", onKeyDown);
+		return () => {
+			window.removeEventListener("pointerdown", onPointerDown);
+			window.removeEventListener("keydown", onKeyDown);
+		};
+	}, [open]);
+	const activePresetLabel = DATE_RANGE_PRESETS.find((p) => p.id === preset)?.label ?? "Last 30 days";
+	const fromVal = customRange?.from ?? minKey;
+	const toVal = customRange?.to ?? maxKey;
+	return /* @__PURE__ */ React.createElement("div", {
+		className: "bv-mult-range-wrap",
+		ref: wrapRef
+	}, /* @__PURE__ */ React.createElement("button", {
+		type: "button",
+		className: `bv-btn bv-mult-range-trigger${open ? " on" : ""}`,
+		"aria-expanded": open,
+		"aria-haspopup": "menu",
+		"aria-label": "Date range",
+		title: "Choose date range",
+		onClick: () => setOpen((v) => !v)
+	}, /* @__PURE__ */ React.createElement("span", { className: "bv-mult-range-prefix" }, customRange ? spanLabel || "Custom" : activePresetLabel), customRange ? dayCount > 0 && /* @__PURE__ */ React.createElement("span", { className: "bv-mult-range-dates" }, dayCount, "d") : spanLabel && /* @__PURE__ */ React.createElement("span", { className: "bv-mult-range-dates" }, spanLabel), /* @__PURE__ */ React.createElement("svg", {
+		className: "bv-mult-range-caret",
+		width: "10",
+		height: "10",
+		viewBox: "0 0 10 10",
+		fill: "none",
+		"aria-hidden": true
+	}, /* @__PURE__ */ React.createElement("path", {
+		d: "M2.25 3.75L5 6.5L7.75 3.75",
+		stroke: "currentColor",
+		strokeWidth: "1.4",
+		strokeLinecap: "round",
+		strokeLinejoin: "round"
+	}))), open && /* @__PURE__ */ React.createElement("div", {
+		className: "bv-mult-range-menu",
+		role: "menu",
+		"aria-label": "Date range options"
+	}, DATE_RANGE_PRESETS.map((opt) => {
+		const isActive = customRange == null && preset === opt.id;
+		return /* @__PURE__ */ React.createElement("button", {
+			key: opt.id,
+			type: "button",
+			role: "menuitemradio",
+			"aria-checked": isActive,
+			className: `bv-mult-range-opt${isActive ? " on" : ""}`,
+			onClick: () => {
+				onSelectPreset(opt.id);
+				setOpen(false);
+			}
+		}, /* @__PURE__ */ React.createElement("span", { className: "bv-mult-range-opt-lbl" }, opt.label), /* @__PURE__ */ React.createElement("span", { className: "bv-mult-range-opt-meta" }, opt.id === "all" && totalAvailableDays > 0 ? `${totalAvailableDays}d` : "", isActive ? " ✓" : ""));
+	}), minKey && maxKey && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", {
+		className: "bv-mult-range-sep",
+		role: "separator"
+	}), /* @__PURE__ */ React.createElement("div", { className: "bv-mult-range-custom" }, /* @__PURE__ */ React.createElement("div", { className: "bv-mult-range-custom-lbl" }, "Custom range"), /* @__PURE__ */ React.createElement("div", { className: "bv-mult-range-inputs" }, /* @__PURE__ */ React.createElement("label", { className: "bv-mult-range-field" }, /* @__PURE__ */ React.createElement("span", null, "From"), /* @__PURE__ */ React.createElement("input", {
+		type: "date",
+		value: fromVal,
+		min: minKey,
+		max: maxKey,
+		onChange: (e) => {
+			if (!e.target.value) return;
+			onSelectCustom({
+				from: e.target.value,
+				to: toVal
+			});
+		}
+	})), /* @__PURE__ */ React.createElement("label", { className: "bv-mult-range-field" }, /* @__PURE__ */ React.createElement("span", null, "To"), /* @__PURE__ */ React.createElement("input", {
+		type: "date",
+		value: toVal,
+		min: minKey,
+		max: maxKey,
+		onChange: (e) => {
+			if (!e.target.value) return;
+			onSelectCustom({
+				from: fromVal,
+				to: e.target.value
+			});
+		}
+	})))))));
 }
 function SmallMultiplesVignette({ observer, compact = false, onControls }) {
 	const todayStore = React.useMemo(() => getTodayStore(observer), [observer]);
@@ -33605,6 +33831,7 @@ function SmallMultiplesVignette({ observer, compact = false, onControls }) {
 	const [rendererId, setRendererId] = React.useState(() => MULTIPLES_RENDERERS[0].id);
 	const [layout, setLayout] = React.useState(readPrefLayout);
 	const [dateRange, setDateRange] = React.useState(readPrefDateRange);
+	const [customRange, setCustomRange] = React.useState(null);
 	const [selectedKey, setSelectedKey] = React.useState(null);
 	const renderer = React.useMemo(() => getMultiplesRenderer(rendererId), [rendererId]);
 	React.useEffect(() => {
@@ -33629,7 +33856,11 @@ function SmallMultiplesVignette({ observer, compact = false, onControls }) {
 		todayRow,
 		progress.first
 	]);
-	const dataset = React.useMemo(() => sliceDatasetToRange(fullDataset, dateRange), [fullDataset, dateRange]);
+	const dataset = React.useMemo(() => customRange ? sliceDatasetToCustomRange(fullDataset, customRange.from, customRange.to) : sliceDatasetToRange(fullDataset, dateRange), [
+		fullDataset,
+		dateRange,
+		customRange
+	]);
 	const calendarMonths = React.useMemo(() => layout === "calendar" ? buildMinimalCalendarMonths(dataset.days) : [], [dataset.days, layout]);
 	const indexByKey = React.useMemo(() => {
 		const map = /* @__PURE__ */ new Map();
@@ -33643,6 +33874,7 @@ function SmallMultiplesVignette({ observer, compact = false, onControls }) {
 		artPref.set("multiples-layout", next);
 	}, []);
 	const updateDateRange = React.useCallback((next) => {
+		setCustomRange(null);
 		setDateRange(next);
 		artPref.set("multiples-range", next);
 	}, []);
@@ -33682,6 +33914,8 @@ function SmallMultiplesVignette({ observer, compact = false, onControls }) {
 		const last = formatShortDate(dataset.days[dataset.days.length - 1].start);
 		return first === last ? first : `${first} – ${last}`;
 	}, [dataset.days]);
+	const minKey = fullDataset.days[0]?.dayKey ?? "";
+	const maxKey = fullDataset.days[fullDataset.days.length - 1]?.dayKey ?? "";
 	React.useEffect(() => {
 		onControls(/* @__PURE__ */ React.createElement("div", { className: "bv-mult-ctls" }, /* @__PURE__ */ React.createElement("div", {
 			className: "bv-str-seg",
@@ -33711,25 +33945,29 @@ function SmallMultiplesVignette({ observer, compact = false, onControls }) {
 		}, opt.label))), /* @__PURE__ */ React.createElement("span", {
 			className: "bv-sub-sep",
 			"aria-hidden": true
-		}), /* @__PURE__ */ React.createElement("div", {
-			className: "bv-str-seg",
-			role: "group",
-			"aria-label": "Date range"
-		}, DATE_RANGE_OPTIONS.map((opt) => /* @__PURE__ */ React.createElement("button", {
-			key: opt.id,
-			type: "button",
-			className: `bv-btn${dateRange === opt.id ? " on" : ""}`,
-			"aria-pressed": dateRange === opt.id,
-			title: opt.title,
-			onClick: () => updateDateRange(opt.id)
-		}, opt.label))), dateSpanLabel && /* @__PURE__ */ React.createElement("span", { className: "bv-mult-span-lbl" }, dateSpanLabel)));
+		}), /* @__PURE__ */ React.createElement(DateRangeMenu, {
+			preset: dateRange,
+			customRange,
+			spanLabel: dateSpanLabel,
+			dayCount: dataset.days.length,
+			totalAvailableDays: fullDataset.days.length,
+			minKey,
+			maxKey,
+			onSelectPreset: updateDateRange,
+			onSelectCustom: setCustomRange
+		})));
 		return () => onControls(null);
 	}, [
 		onControls,
 		renderer.id,
 		layout,
 		dateRange,
+		customRange,
 		dateSpanLabel,
+		dataset.days.length,
+		fullDataset.days.length,
+		minKey,
+		maxKey,
 		updateLayout,
 		updateDateRange
 	]);

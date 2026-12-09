@@ -12,6 +12,7 @@ import {
   buildMultiplesDataset,
   formatShortDate,
   formatWeekdayShortDate,
+  sliceDatasetToCustomRange,
   sliceDatasetToRange,
   type MultiplesDateRange,
   type MultiplesLayout,
@@ -29,13 +30,15 @@ const LAYOUT_OPTIONS: readonly { id: MultiplesLayout; label: string; title: stri
   { id: "calendar", label: "Calendar", title: "Minimal Mon–Sun calendar grouped by month" },
 ];
 
-const DATE_RANGE_OPTIONS: readonly { id: MultiplesDateRange; label: string; title: string }[] = [
-  { id: "14d", label: "14d", title: "Last 14 days" },
-  { id: "30d", label: "30d", title: "Last 30 days" },
-  { id: "60d", label: "60d", title: "Last 60 days" },
-  { id: "90d", label: "90d", title: "Last 90 days" },
-  { id: "all", label: "All", title: "All available relay history" },
+const DATE_RANGE_PRESETS: readonly { id: MultiplesDateRange; label: string }[] = [
+  { id: "14d", label: "Last 14 days" },
+  { id: "30d", label: "Last 30 days" },
+  { id: "60d", label: "Last 60 days" },
+  { id: "90d", label: "Last 90 days" },
+  { id: "all", label: "All history" },
 ];
+
+type CustomRange = { from: string; to: string };
 
 function readPrefLayout(): MultiplesLayout {
   return artPref.get("multiples-layout", "grid") === "calendar" ? "calendar" : "grid";
@@ -45,6 +48,152 @@ function readPrefDateRange(): MultiplesDateRange {
   const raw = artPref.get("multiples-range", "30d");
   if (raw === "14d" || raw === "30d" || raw === "60d" || raw === "90d" || raw === "all") return raw;
   return "30d";
+}
+
+function DateRangeMenu({
+  preset,
+  customRange,
+  spanLabel,
+  dayCount,
+  totalAvailableDays,
+  minKey,
+  maxKey,
+  onSelectPreset,
+  onSelectCustom,
+}: {
+  preset: MultiplesDateRange;
+  customRange: CustomRange | null;
+  spanLabel: string;
+  dayCount: number;
+  totalAvailableDays: number;
+  minKey: string;
+  maxKey: string;
+  onSelectPreset: (next: MultiplesDateRange) => void;
+  onSelectCustom: (next: CustomRange) => void;
+}) {
+  const [open, setOpen] = React.useState(false);
+  const wrapRef = React.useRef<HTMLDivElement>(null);
+
+  React.useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        setOpen(false);
+      }
+    };
+    window.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [open]);
+
+  const activePresetLabel = DATE_RANGE_PRESETS.find((p) => p.id === preset)?.label ?? "Last 30 days";
+  const fromVal = customRange?.from ?? minKey;
+  const toVal = customRange?.to ?? maxKey;
+
+  return (
+    <div className="bv-mult-range-wrap" ref={wrapRef}>
+      <button
+        type="button"
+        className={`bv-btn bv-mult-range-trigger${open ? " on" : ""}`}
+        aria-expanded={open}
+        aria-haspopup="menu"
+        aria-label="Date range"
+        title="Choose date range"
+        onClick={() => setOpen((v) => !v)}
+      >
+        <span className="bv-mult-range-prefix">
+          {customRange ? spanLabel || "Custom" : activePresetLabel}
+        </span>
+        {customRange ? (
+          dayCount > 0 && <span className="bv-mult-range-dates">{dayCount}d</span>
+        ) : (
+          spanLabel && <span className="bv-mult-range-dates">{spanLabel}</span>
+        )}
+        <svg className="bv-mult-range-caret" width="10" height="10" viewBox="0 0 10 10" fill="none" aria-hidden>
+          <path
+            d="M2.25 3.75L5 6.5L7.75 3.75"
+            stroke="currentColor"
+            strokeWidth="1.4"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+      </button>
+
+      {open && (
+        <div className="bv-mult-range-menu" role="menu" aria-label="Date range options">
+          {DATE_RANGE_PRESETS.map((opt) => {
+            const isActive = customRange == null && preset === opt.id;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                role="menuitemradio"
+                aria-checked={isActive}
+                className={`bv-mult-range-opt${isActive ? " on" : ""}`}
+                onClick={() => {
+                  onSelectPreset(opt.id);
+                  setOpen(false);
+                }}
+              >
+                <span className="bv-mult-range-opt-lbl">{opt.label}</span>
+                <span className="bv-mult-range-opt-meta">
+                  {opt.id === "all" && totalAvailableDays > 0 ? `${totalAvailableDays}d` : ""}
+                  {isActive ? " ✓" : ""}
+                </span>
+              </button>
+            );
+          })}
+
+          {minKey && maxKey && (
+            <>
+              <div className="bv-mult-range-sep" role="separator" />
+              <div className="bv-mult-range-custom">
+                <div className="bv-mult-range-custom-lbl">Custom range</div>
+                <div className="bv-mult-range-inputs">
+                  <label className="bv-mult-range-field">
+                    <span>From</span>
+                    <input
+                      type="date"
+                      value={fromVal}
+                      min={minKey}
+                      max={maxKey}
+                      onChange={(e) => {
+                        if (!e.target.value) return;
+                        onSelectCustom({ from: e.target.value, to: toVal });
+                      }}
+                    />
+                  </label>
+                  <label className="bv-mult-range-field">
+                    <span>To</span>
+                    <input
+                      type="date"
+                      value={toVal}
+                      min={minKey}
+                      max={maxKey}
+                      onChange={(e) => {
+                        if (!e.target.value) return;
+                        onSelectCustom({ from: fromVal, to: e.target.value });
+                      }}
+                    />
+                  </label>
+                </div>
+              </div>
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  );
 }
 
 export function SmallMultiplesVignette({ observer, compact = false, onControls }: VizComponentProps) {
@@ -59,6 +208,7 @@ export function SmallMultiplesVignette({ observer, compact = false, onControls }
   const [rendererId, setRendererId] = React.useState<string>(() => MULTIPLES_RENDERERS[0].id);
   const [layout, setLayout] = React.useState<MultiplesLayout>(readPrefLayout);
   const [dateRange, setDateRange] = React.useState<MultiplesDateRange>(readPrefDateRange);
+  const [customRange, setCustomRange] = React.useState<CustomRange | null>(null);
   const [selectedKey, setSelectedKey] = React.useState<string | null>(null);
 
   const renderer = React.useMemo(() => getMultiplesRenderer(rendererId), [rendererId]);
@@ -90,8 +240,11 @@ export function SmallMultiplesVignette({ observer, compact = false, onControls }
   );
 
   const dataset = React.useMemo(
-    () => sliceDatasetToRange(fullDataset, dateRange),
-    [fullDataset, dateRange],
+    () =>
+      customRange
+        ? sliceDatasetToCustomRange(fullDataset, customRange.from, customRange.to)
+        : sliceDatasetToRange(fullDataset, dateRange),
+    [fullDataset, dateRange, customRange],
   );
 
   const calendarMonths = React.useMemo(
@@ -114,6 +267,7 @@ export function SmallMultiplesVignette({ observer, compact = false, onControls }
   }, []);
 
   const updateDateRange = React.useCallback((next: MultiplesDateRange) => {
+    setCustomRange(null);
     setDateRange(next);
     artPref.set("multiples-range", next);
   }, []);
@@ -158,7 +312,10 @@ export function SmallMultiplesVignette({ observer, compact = false, onControls }
     return first === last ? first : `${first} – ${last}`;
   }, [dataset.days]);
 
-  // Register minimal toolbar controls: small multiple picker, layout toggle, and date range.
+  const minKey = fullDataset.days[0]?.dayKey ?? "";
+  const maxKey = fullDataset.days[fullDataset.days.length - 1]?.dayKey ?? "";
+
+  // Register minimal toolbar controls: small multiple picker, layout toggle, and date range popover.
   React.useEffect(() => {
     onControls(
       <div className="bv-mult-ctls">
@@ -196,26 +353,34 @@ export function SmallMultiplesVignette({ observer, compact = false, onControls }
 
         <span className="bv-sub-sep" aria-hidden />
 
-        <div className="bv-str-seg" role="group" aria-label="Date range">
-          {DATE_RANGE_OPTIONS.map((opt) => (
-            <button
-              key={opt.id}
-              type="button"
-              className={`bv-btn${dateRange === opt.id ? " on" : ""}`}
-              aria-pressed={dateRange === opt.id}
-              title={opt.title}
-              onClick={() => updateDateRange(opt.id)}
-            >
-              {opt.label}
-            </button>
-          ))}
-        </div>
-
-        {dateSpanLabel && <span className="bv-mult-span-lbl">{dateSpanLabel}</span>}
+        <DateRangeMenu
+          preset={dateRange}
+          customRange={customRange}
+          spanLabel={dateSpanLabel}
+          dayCount={dataset.days.length}
+          totalAvailableDays={fullDataset.days.length}
+          minKey={minKey}
+          maxKey={maxKey}
+          onSelectPreset={updateDateRange}
+          onSelectCustom={setCustomRange}
+        />
       </div>,
     );
     return () => onControls(null);
-  }, [onControls, renderer.id, layout, dateRange, dateSpanLabel, updateLayout, updateDateRange]);
+  }, [
+    onControls,
+    renderer.id,
+    layout,
+    dateRange,
+    customRange,
+    dateSpanLabel,
+    dataset.days.length,
+    fullDataset.days.length,
+    minKey,
+    maxKey,
+    updateLayout,
+    updateDateRange,
+  ]);
 
   const isLoading = progress.phase === "loading" || progress.probing;
 
