@@ -285,8 +285,8 @@ export function CoronagraphThumbnail({ active, motion }: VizThumbnailProps) {
   };
 
   // 16 samples around 24h clock (00h at top, busy midday on right/bottom)
-  const humanWall = polarPath([21, 20, 22, 27, 37, 45, 43, 47, 41, 35, 39, 32, 26, 23, 22, 21]);
-  const agentWall = polarPath([18, 17, 19, 23, 29, 34, 33, 36, 31, 26, 28, 24, 20, 18, 18, 18]);
+  const totalWall = polarPath([21, 20, 22, 27, 37, 45, 43, 47, 41, 35, 39, 32, 26, 23, 22, 21]);
+  const humanCore = polarPath([17, 16, 18, 20, 25, 29, 28, 30, 26, 23, 24, 21, 18, 17, 17, 17]);
   const priorWeek = polarPath([20, 21, 24, 31, 41, 40, 46, 43, 37, 38, 34, 29, 25, 22, 21, 20]);
 
   return (
@@ -323,23 +323,30 @@ export function CoronagraphThumbnail({ active, motion }: VizThumbnailProps) {
         strokeDasharray="2.2 2.2"
       />
 
-      {/* Outer human cut wall */}
+      {/* Outer diagonally hatched agent corona */}
       <path
-        d={humanWall}
-        fill="var(--gal-ink)"
-        fillOpacity="0.11"
+        d={`${totalWall} ${humanCore}`}
+        fill="url(#bv-gal-corona-hatch)"
+        fillRule="evenodd"
+        stroke="none"
+        className={outerBreath}
+      />
+      <path
+        d={totalWall}
+        fill="none"
         stroke="var(--gal-ink)"
         strokeOpacity="0.72"
         strokeWidth="1.05"
         className={outerBreath}
       />
 
-      {/* Inner diagonally hatched agent cut wall */}
+      {/* Inner shaded human core */}
       <path
-        d={agentWall}
-        fill="url(#bv-gal-corona-hatch)"
+        d={humanCore}
+        fill="var(--gal-ink)"
+        fillOpacity="0.14"
         stroke="var(--gal-ink)"
-        strokeOpacity="0.52"
+        strokeOpacity="0.48"
         strokeWidth="0.85"
         className={innerBreath}
       />

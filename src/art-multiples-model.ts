@@ -112,6 +112,17 @@ export function reach(count: number, ceiling: number): number {
   return Math.sqrt(Math.max(0, Math.min(1, count / ceiling)));
 }
 
+/**
+ * Exact area-proportional split radius inside an annulus `[bore, rOuter]` so an inner group
+ * with share `innerShare ∈ [0, 1]` occupies literally `innerShare` of the painted ring area
+ * (`(rSplit² - bore²) / (rOuter² - bore²) === innerShare`) instead of getting inflated by `sqrt()`.
+ */
+export function areaSplitRadius(bore: number, rOuter: number, innerShare: number): number {
+  if (rOuter <= bore) return bore;
+  const f = Math.max(0, Math.min(1, innerShare));
+  return Math.sqrt(bore * bore + f * (rOuter * rOuter - bore * bore));
+}
+
 /** Angle in radians for a 15-minute slot (0..95): midnight at 12 o'clock, clockwise. */
 export function slotAngle(q: number): number {
   return (q / SLOTS) * Math.PI * 2 - Math.PI / 2;

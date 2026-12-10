@@ -6588,6 +6588,7 @@ describe("xyz.block.buzz-vizz", () => {
 
   it("builds Small Multiples calendar datasets, notable findings, and hotel-stay range edges", async () => {
     const {
+      areaSplitRadius,
       buildCalendarMonths,
       buildMultiplesDataset,
       computeRangeEdges,
@@ -6647,6 +6648,12 @@ describe("xyz.block.buzz-vizz", () => {
     expect(sm[1]).toBe(1);
     expect(sm[SLOTS - 1]).toBe(1);
     expect(reach(25, 100)).toBeCloseTo(0.5);
+    // Exact annulus area split: inner share f occupies literally f of (rOuter² - bore²)
+    for (const f of [0, 0.2, 0.5, 0.8, 1]) {
+      const rSplit = areaSplitRadius(52, 202, f);
+      const areaFrac = (rSplit * rSplit - 52 * 52) / (202 * 202 - 52 * 52);
+      expect(areaFrac).toBeCloseTo(f, 6);
+    }
     expect(formatSlotClock(0)).toBe("12:00 am");
     expect(formatSlotClock(48)).toBe("12:00 pm");
 

@@ -16594,6 +16594,392 @@ function TypingVignette({ onControls }) {
 		}]
 	}, "Ephemeral (20000–29999): the relay forwards it to whoever is subscribed right now and never stores it. Each is signed by the typer; Buzz sends one every ~3 s while someone types or an agent works."));
 }
+// src/art-multiples-model.ts
+var MULTIPLES_DATE_RANGE_DAYS = {
+	"14d": 14,
+	"30d": 30,
+	"60d": 60,
+	"90d": 90,
+	all: null
+};
+var WEEKDAY_SHORT$2 = [
+	"Sun",
+	"Mon",
+	"Tue",
+	"Wed",
+	"Thu",
+	"Fri",
+	"Sat"
+];
+function localDayKey$1(startSec) {
+	const d = /* @__PURE__ */ new Date(startSec * 1e3);
+	return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+/** Circular 3-tap binomial smoothing (1-2-1 / 4) across 96 quarter-hour slots (wraps at midnight). */
+function smoothSlots(a) {
+	const out = new Array(96);
+	for (let q = 0; q < 96; q++) out[q] = (a[(q + 96 - 1) % 96] + 2 * a[q] + a[(q + 1) % 96]) / 4;
+	return out;
+}
+/**
+* Square-root radial reach in [0, 1] matching Coronagraph: quiet days remain legible
+* (a quarter of peak reaches halfway) while the busiest slot touches the rim without clipping.
+*/
+function reach$1(count, ceiling) {
+	if (ceiling <= 0) return 0;
+	return Math.sqrt(Math.max(0, Math.min(1, count / ceiling)));
+}
+/**
+* Exact area-proportional split radius inside an annulus `[bore, rOuter]` so an inner group
+* with share `innerShare ∈ [0, 1]` occupies literally `innerShare` of the painted ring area
+* (`(rSplit² - bore²) / (rOuter² - bore²) === innerShare`) instead of getting inflated by `sqrt()`.
+*/
+function areaSplitRadius(bore, rOuter, innerShare) {
+	if (rOuter <= bore) return bore;
+	const f = Math.max(0, Math.min(1, innerShare));
+	return Math.sqrt(bore * bore + f * (rOuter * rOuter - bore * bore));
+}
+/** Angle in radians for a 15-minute slot (0..95): midnight at 12 o'clock, clockwise. */
+function slotAngle(q) {
+	return q / 96 * Math.PI * 2 - Math.PI / 2;
+}
+/** Closed polar SVG path through one radius per quarter-hour slot. */
+function ringPath(cx, cy, radiusAt) {
+	let d = "";
+	for (let q = 0; q < 96; q++) {
+		const a = slotAngle(q + .5);
+		const r = radiusAt(q);
+		d += `${q ? "L" : "M"}${(cx + Math.cos(a) * r).toFixed(1)},${(cy + Math.sin(a) * r).toFixed(1)}`;
+	}
+	return d + "Z";
+}
+/** Full circle SVG path centered at (cx, cy) with radius r. */
+function circlePath(cx, cy, r) {
+	return `M${cx - r},${cy}a${r},${r} 0 1,0 ${2 * r},0a${r},${r} 0 1,0 ${-2 * r},0Z`;
+}
+function median$1(values) {
+	if (!values.length) return 0;
+	const sorted = [...values].sort((a, b) => a - b);
+	return sorted[Math.floor(sorted.length / 2)];
+}
+function isWeekday$1(startSec) {
+	const dow = (/* @__PURE__ */ new Date(startSec * 1e3)).getDay();
+	return dow > 0 && dow < 6;
+}
+function fmtN$1(x) {
+	return Math.round(x).toLocaleString();
+}
+/**
+* Automatically detect notable days directly from counts (ported from Coronagraph's `notables()`):
+* - New record ("busiest so far") after the first 2 weeks (+20% over prior peak)
+* - Human spike (>= 2.5× local 14-day median) while agents stay flat (< 1.3× median)
+* - Quiet weekday (< 45% of nearby weekday median)
+* - First night agents sent > 1,000 messages before 6 am
+* - Full-week weekday step-up (>= 1.6× the busier of the two prior full weeks)
+*/
+function detectNotableDays(rows, sums, options) {
+	const out = /* @__PURE__ */ new Map();
+	const ignoreIdx = options?.ignoreTodayIndex ?? null;
+	const add = (i, text, tag) => {
+		out.set(i, [...out.get(i) ?? [], {
+			text,
+			tag
+		}]);
+	};
+	let best = 0;
+	let night = false;
+	rows.forEach((d, i) => {
+		const all = sums.all[i];
+		if (i >= 14 && all > best * 1.2) add(i, `busiest day so far: ${fmtN$1(all)} messages`, "busiest so far");
+		best = Math.max(best, all);
+		if (i < 7) return;
+		const near = (arr, k) => arr.slice(Math.max(0, i - k), i + k + 1).filter((_, j) => j !== Math.min(i, k));
+		const h = median$1(near(sums.human, 7));
+		const a = median$1(near(sums.agent, 7));
+		if (h > 0 && sums.human[i] > h * 2.5 && sums.agent[i] < a * 1.3) add(i, `humans posted ${(sums.human[i] / h).toFixed(1)}× their usual; agents didn't`, "human spike");
+		if (i !== ignoreIdx && isWeekday$1(d.start)) {
+			const wk = [];
+			for (let j = Math.max(0, i - 14); j <= Math.min(rows.length - 1, i + 14); j++) if (j !== i && j !== ignoreIdx && isWeekday$1(rows[j].start)) wk.push(sums.all[j]);
+			const m = median$1(wk);
+			if (m > 0 && all < m * .45) add(i, `quiet weekday: ${Math.round(all / m * 100)}% of a normal one`, "quiet");
+		}
+		if (!night) {
+			let early = 0;
+			for (let q = 0; q < 24; q++) early += d.agent[q];
+			if (early > 1e3) {
+				night = true;
+				add(i, "first night agents sent 1,000 messages before 6 am", "agents busy overnight");
+			}
+		}
+	});
+	const weeks = /* @__PURE__ */ new Map();
+	rows.forEach((d, i) => {
+		if (i === ignoreIdx || !isWeekday$1(d.start)) return;
+		const dt = /* @__PURE__ */ new Date(d.start * 1e3);
+		dt.setDate(dt.getDate() - (dt.getDay() + 6) % 7);
+		const k = midnight(dt.getTime() / 1e3);
+		weeks.set(k, [...weeks.get(k) ?? [], i]);
+	});
+	const full = [];
+	for (const dayIndices of weeks.values()) {
+		if (dayIndices.length < 5) continue;
+		const mean = dayIndices.reduce((t, i) => t + sums.all[i], 0) / dayIndices.length;
+		const was = full.length ? Math.max(...full.slice(-2)) : 0;
+		if (was && mean >= was * 1.6) add(dayIndices[0], `weekday traffic jumped ${(mean / was).toFixed(1)}× over the two weeks before`, `busier week, ${(mean / was).toFixed(1)}×`);
+		full.push(mean);
+	}
+	return out;
+}
+/**
+* Assemble the Small Multiples dataset from completed `dayHistory` rows.
+* By default, excludes the incomplete current day (`start >= todayStart`) so every cell,
+* poster, and flipbook card shows a complete 24-hour rendering. Leading empty days are trimmed.
+*/
+function buildMultiplesDataset(historyDays, todayRow = null, options) {
+	const todayStart = midnight(options?.nowSec ?? Math.floor(Date.now() / 1e3));
+	const todayKey = localDayKey$1(todayStart);
+	const firstSec = options?.firstSec ?? null;
+	const includeToday = options?.includeToday ?? false;
+	const byKey = /* @__PURE__ */ new Map();
+	for (const row of historyDays) {
+		if (firstSec != null && row.start < firstSec) continue;
+		if (row.start >= todayStart) continue;
+		byKey.set(localDayKey$1(row.start), row);
+	}
+	if (includeToday && todayRow && todayRow.total > 0) byKey.set(localDayKey$1(todayRow.start), todayRow);
+	const orderedRows = [...byKey.values()].sort((a, b) => a.start - b.start);
+	while (orderedRows.length > 0 && orderedRows[0].total === 0) orderedRows.shift();
+	if (orderedRows.length === 0) return {
+		days: [],
+		globalScale: 1,
+		notesByIndex: /* @__PURE__ */ new Map(),
+		totalMessages: 0,
+		totalAgentMessages: 0,
+		totalHumanMessages: 0
+	};
+	const allSums = [];
+	const agentSums = [];
+	const humanSums = [];
+	let ignoreTodayIdx = null;
+	const indexByKey = /* @__PURE__ */ new Map();
+	orderedRows.forEach((row, idx) => {
+		const key = localDayKey$1(row.start);
+		indexByKey.set(key, idx);
+		if (key === todayKey) ignoreTodayIdx = idx;
+		const ag = sum(row.agent);
+		const hu = sum(row.human);
+		const tot = row.total || ag + hu;
+		allSums.push(tot);
+		agentSums.push(ag);
+		humanSums.push(hu);
+	});
+	const notesByIndex = detectNotableDays(orderedRows, {
+		all: allSums,
+		agent: agentSums,
+		human: humanSums
+	}, { ignoreTodayIndex: ignoreTodayIdx });
+	let globalScale = 1;
+	let totalMessages = 0;
+	let totalAgentMessages = 0;
+	let totalHumanMessages = 0;
+	return {
+		days: orderedRows.map((row, index) => {
+			const rawTotal = new Array(96);
+			let busiestSlot = 0;
+			let busiestSlotRaw = 0;
+			for (let q = 0; q < 96; q++) {
+				const v = (row.human[q] ?? 0) + (row.agent[q] ?? 0);
+				rawTotal[q] = v;
+				if (v > busiestSlotRaw) {
+					busiestSlotRaw = v;
+					busiestSlot = q;
+				}
+			}
+			const smoothedTotal = smoothSlots(rawTotal);
+			const smoothedAgent = smoothSlots(row.agent);
+			let peakSlotCount = 1;
+			for (let q = 0; q < 96; q++) if (smoothedTotal[q] > peakSlotCount) peakSlotCount = smoothedTotal[q];
+			if (peakSlotCount > globalScale) globalScale = peakSlotCount;
+			const dt = /* @__PURE__ */ new Date(row.start * 1e3);
+			dt.setDate(dt.getDate() - 7);
+			const prevWeekKey = localDayKey$1(Math.floor(dt.getTime() / 1e3));
+			const prevWeekIdx = indexByKey.get(prevWeekKey) ?? null;
+			const totalCount = allSums[index];
+			const agentCount = agentSums[index];
+			const humanCount = humanSums[index];
+			totalMessages += totalCount;
+			totalAgentMessages += agentCount;
+			totalHumanMessages += humanCount;
+			const key = localDayKey$1(row.start);
+			return {
+				index,
+				start: row.start,
+				dayKey: key,
+				isToday: key === todayKey,
+				row,
+				smoothedTotal,
+				smoothedAgent,
+				totalCount,
+				agentCount,
+				humanCount,
+				distinctHumans: row.humans.length,
+				distinctAgents: row.agents.length,
+				peakSlotCount,
+				busiestSlot,
+				busiestSlotRaw,
+				prevWeekIdx,
+				notables: notesByIndex.get(index) ?? []
+			};
+		}),
+		globalScale,
+		notesByIndex,
+		totalMessages,
+		totalAgentMessages,
+		totalHumanMessages
+	};
+}
+function formatShortDate$1(startSec) {
+	return (/* @__PURE__ */ new Date(startSec * 1e3)).toLocaleDateString([], {
+		month: "short",
+		day: "numeric"
+	});
+}
+function formatFullDay(startSec) {
+	const d = /* @__PURE__ */ new Date(startSec * 1e3);
+	return `${WEEKDAY_SHORT$2[d.getDay()]} ${d.toLocaleDateString([], {
+		month: "short",
+		day: "numeric",
+		year: "numeric"
+	})}`;
+}
+function formatWeekdayShortDate(startSec) {
+	const d = /* @__PURE__ */ new Date(startSec * 1e3);
+	return `${WEEKDAY_SHORT$2[d.getDay()]} ${d.toLocaleDateString([], {
+		month: "short",
+		day: "numeric"
+	})}`;
+}
+function formatSlotClock(slot) {
+	const totalMin = (slot % 96 + 96) % 96 * 15;
+	const h24 = Math.floor(totalMin / 60);
+	const m = totalMin % 60;
+	const suffix = h24 < 12 ? "am" : "pm";
+	return `${h24 % 12 === 0 ? 12 : h24 % 12}:${String(m).padStart(2, "0")} ${suffix}`;
+}
+function reindexDatasetDays(kept) {
+	const indexByKey = /* @__PURE__ */ new Map();
+	kept.forEach((d, idx) => indexByKey.set(d.dayKey, idx));
+	let globalScale = 1;
+	let totalMessages = 0;
+	let totalAgentMessages = 0;
+	let totalHumanMessages = 0;
+	const notesByIndex = /* @__PURE__ */ new Map();
+	return {
+		days: kept.map((d, idx) => {
+			if (d.peakSlotCount > globalScale) globalScale = d.peakSlotCount;
+			totalMessages += d.totalCount;
+			totalAgentMessages += d.agentCount;
+			totalHumanMessages += d.humanCount;
+			if (d.notables.length > 0) notesByIndex.set(idx, d.notables);
+			const dt = /* @__PURE__ */ new Date(d.start * 1e3);
+			dt.setDate(dt.getDate() - 7);
+			const prevKey = localDayKey$1(Math.floor(dt.getTime() / 1e3));
+			return {
+				...d,
+				index: idx,
+				prevWeekIdx: indexByKey.get(prevKey) ?? null
+			};
+		}),
+		globalScale,
+		notesByIndex,
+		totalMessages,
+		totalAgentMessages,
+		totalHumanMessages
+	};
+}
+/**
+* Slice a `MultiplesDataset` to the trailing `range` window (by calendar date from the latest day)
+* and recompute `globalScale` strictly across the visible slice so cells fill their frames honestly.
+*/
+function sliceDatasetToRange(dataset, range) {
+	const maxDays = MULTIPLES_DATE_RANGE_DAYS[range];
+	if (maxDays == null || dataset.days.length <= 1) return dataset;
+	const latest = dataset.days[dataset.days.length - 1];
+	const cutoffDate = /* @__PURE__ */ new Date(latest.start * 1e3);
+	cutoffDate.setHours(0, 0, 0, 0);
+	cutoffDate.setDate(cutoffDate.getDate() - (maxDays - 1));
+	const cutoffSec = Math.floor(cutoffDate.getTime() / 1e3);
+	const kept = dataset.days.filter((d) => d.start >= cutoffSec);
+	if (kept.length === dataset.days.length) return dataset;
+	return reindexDatasetDays(kept);
+}
+/**
+* Slice a `MultiplesDataset` to an inclusive `[fromKey, toKey]` (YYYY-MM-DD) custom window
+* and recompute `globalScale` strictly across the visible slice.
+*/
+function sliceDatasetToCustomRange(dataset, fromKey, toKey) {
+	if (dataset.days.length === 0) return dataset;
+	const lo = fromKey <= toKey ? fromKey : toKey;
+	const hi = fromKey <= toKey ? toKey : fromKey;
+	const kept = dataset.days.filter((d) => d.dayKey >= lo && d.dayKey <= hi);
+	if (kept.length === dataset.days.length) return dataset;
+	return reindexDatasetDays(kept);
+}
+/**
+* Group `days` into minimal Monday-first calendar months, trimming empty weeks
+* before the range starts and after the range ends so there is never dead space.
+*/
+function buildMinimalCalendarMonths(days) {
+	if (days.length === 0) return [];
+	const byKey = /* @__PURE__ */ new Map();
+	for (const d of days) byKey.set(d.dayKey, d);
+	const firstDate = /* @__PURE__ */ new Date(days[0].start * 1e3);
+	firstDate.setHours(0, 0, 0, 0);
+	const lastDate = /* @__PURE__ */ new Date(days[days.length - 1].start * 1e3);
+	lastDate.setHours(0, 0, 0, 0);
+	const multiYear = firstDate.getFullYear() !== lastDate.getFullYear();
+	const out = [];
+	for (let m = new Date(firstDate.getFullYear(), firstDate.getMonth(), 1); m <= lastDate; m = new Date(m.getFullYear(), m.getMonth() + 1, 1)) {
+		const year = m.getFullYear();
+		const month = m.getMonth();
+		const daysInMonth = new Date(year, month + 1, 0).getDate();
+		const isFirstMonth = year === firstDate.getFullYear() && month === firstDate.getMonth();
+		const isLastMonth = year === lastDate.getFullYear() && month === lastDate.getMonth();
+		const startDay = isFirstMonth ? firstDate.getDate() : 1;
+		const endDay = isLastMonth ? lastDate.getDate() : daysInMonth;
+		const lead = (new Date(year, month, startDay).getDay() + 6) % 7;
+		const cells = [];
+		for (let i = 0; i < lead; i++) cells.push({
+			kind: "lead",
+			key: `${year}-${month}-lead-${i}`
+		});
+		for (let dayNum = startDay; dayNum <= endDay; dayNum++) {
+			const k = `${year}-${String(month + 1).padStart(2, "0")}-${String(dayNum).padStart(2, "0")}`;
+			const day = byKey.get(k);
+			if (day) cells.push({
+				kind: "day",
+				key: k,
+				dayNum,
+				day
+			});
+			else cells.push({
+				kind: "empty",
+				key: `${k}-empty`,
+				dayNum
+			});
+		}
+		const label = m.toLocaleDateString([], multiYear ? {
+			month: "short",
+			year: "numeric"
+		} : { month: "short" }).toUpperCase();
+		out.push({
+			key: `${year}-${String(month + 1).padStart(2, "0")}`,
+			label,
+			cells
+		});
+	}
+	return out;
+}
 // src/art-coronagraph.tsx
 var SW = 1140;
 var BORE = 52;
@@ -16661,7 +17047,7 @@ function smooth$2(a) {
 }
 /** How far out a count reaches, 0 to 1: the busiest quarter hour of all touches the rim, and the square root
 *  keeps quiet days legible (a quarter of the peak still reaches halfway) without clipping the loudest ones. */
-var reach$1 = (c, top) => Math.sqrt(Math.max(0, Math.min(1, c / top)));
+var reach = (c, top) => Math.sqrt(Math.max(0, Math.min(1, c / top)));
 var peak = (vals) => Math.max(1, ...vals);
 /** The shape at fractional day `p`: the two days either side, mixed by how far between them it is. */
 function blend(days, p) {
@@ -16692,12 +17078,6 @@ function normalizedRing(cx, cy, span, r) {
 		d += `${q ? "L" : "M"}${(cx + Math.cos(a) * rr).toFixed(4)},${(cy + Math.sin(a) * rr).toFixed(4)}`;
 	}
 	return d + "Z";
-}
-function normalizedCircle(cx, cy, radius) {
-	const r = Number(radius.toFixed(4));
-	const rStr = r.toFixed(4);
-	const dStr = (2 * r).toFixed(4);
-	return `M${(cx - r).toFixed(4)},${cy.toFixed(4)}a${rStr},${rStr} 0 1,0 ${dStr},0a${rStr},${rStr} 0 1,0 -${dStr},0Z`;
 }
 /** A small corona for the view icons: a ring of radius ~10 with flares, squeezed sideways by
 *  `sx` (to tilt it into depth), scaled by `k`, its flares turned by `turn`. */
@@ -16763,12 +17143,12 @@ var fmtDay = (sec) => {
 		day: "numeric"
 	})}`;
 };
-var median$1 = (a) => {
+var median = (a) => {
 	const s = [...a].sort((x, y) => x - y);
 	return s.length ? s[Math.floor(s.length / 2)] : 0;
 };
-var isWeekday$1 = (sec) => ((d) => d > 0 && d < 6)((/* @__PURE__ */ new Date(sec * 1e3)).getDay());
-var fmtN$1 = (x) => Math.round(x).toLocaleString();
+var isWeekday = (sec) => ((d) => d > 0 && d < 6)((/* @__PURE__ */ new Date(sec * 1e3)).getDay());
+var fmtN = (x) => Math.round(x).toLocaleString();
 function notables(rows, sums) {
 	const out = /* @__PURE__ */ new Map();
 	const add = (i, text, tag) => out.set(i, [...out.get(i) ?? [], {
@@ -16779,17 +17159,17 @@ function notables(rows, sums) {
 	let night = false;
 	rows.forEach((d, i) => {
 		const all = sums.all[i];
-		if (i >= 14 && all > best * 1.2) add(i, `busiest day so far: ${fmtN$1(all)} messages`, "busiest so far");
+		if (i >= 14 && all > best * 1.2) add(i, `busiest day so far: ${fmtN(all)} messages`, "busiest so far");
 		best = Math.max(best, all);
 		if (i < 7) return;
 		const near = (a, k) => a.slice(Math.max(0, i - k), i + k + 1).filter((_, j) => j !== Math.min(i, k));
-		const h = median$1(near(sums.human, 7));
-		const a = median$1(near(sums.agent, 7));
+		const h = median(near(sums.human, 7));
+		const a = median(near(sums.agent, 7));
 		if (h > 0 && sums.human[i] > h * 2.5 && sums.agent[i] < a * 1.3) add(i, `humans posted ${(sums.human[i] / h).toFixed(1)}× their usual; agents didn't`, "human spike");
-		if (isWeekday$1(d.start)) {
+		if (isWeekday(d.start)) {
 			const wk = [];
-			for (let j = Math.max(0, i - 14); j <= Math.min(rows.length - 1, i + 14); j++) if (j !== i && isWeekday$1(rows[j].start)) wk.push(sums.all[j]);
-			const m = median$1(wk);
+			for (let j = Math.max(0, i - 14); j <= Math.min(rows.length - 1, i + 14); j++) if (j !== i && isWeekday(rows[j].start)) wk.push(sums.all[j]);
+			const m = median(wk);
 			if (m > 0 && all < m * .45) add(i, `quiet weekday: ${Math.round(all / m * 100)}% of a normal one`, "quiet");
 		}
 		if (!night) {
@@ -16803,7 +17183,7 @@ function notables(rows, sums) {
 	});
 	const weeks = /* @__PURE__ */ new Map();
 	rows.forEach((d, i) => {
-		if (!isWeekday$1(d.start)) return;
+		if (!isWeekday(d.start)) return;
 		const dt = /* @__PURE__ */ new Date(d.start * 1e3);
 		dt.setDate(dt.getDate() - (dt.getDay() + 6) % 7);
 		const k = midnight(dt.getTime() / 1e3);
@@ -17144,9 +17524,11 @@ function SectionPlate({ stage = false }) {
 	const tot = blend(v.total, p);
 	const ag = blend(v.agent, p);
 	const prev = p >= WEEK ? blend(v.total, p - WEEK) : null;
-	const wall = (c) => BORE + reach$1(c, v.scale) * WALL;
-	const outer = ring(L.cx, L.cy, (q) => wall(tot[q]));
-	const inner = ring(L.cx, L.cy, (q) => wall(ag[q]));
+	const wall = (c) => BORE + reach(c, v.scale) * WALL;
+	const outerR = (q) => wall(tot[q]);
+	const splitR = (q) => areaSplitRadius(BORE, outerR(q), tot[q] > 0 ? (tot[q] - ag[q]) / tot[q] : 0);
+	const outer = ring(L.cx, L.cy, outerR);
+	const split = ring(L.cx, L.cy, splitR);
 	const bore = circle(L.cx, L.cy, BORE);
 	const num = (a, at) => {
 		if (at < 0) return null;
@@ -17335,7 +17717,7 @@ function SectionPlate({ stage = false }) {
 		style: { strokeWidth: hatchStroke }
 	})), /* @__PURE__ */ React.createElement("clipPath", { id: `${ids}a` }, /* @__PURE__ */ React.createElement("path", {
 		clipRule: "evenodd",
-		d: inner + bore
+		d: outer + split
 	}))), !stage && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("rect", {
 		className: "d-frame",
 		x: 12,
@@ -17381,7 +17763,7 @@ function SectionPlate({ stage = false }) {
 	}), mix === 0 && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("path", {
 		className: "s-mark",
 		fillRule: "evenodd",
-		d: outer + inner
+		d: split + bore
 	}), /* @__PURE__ */ React.createElement("rect", {
 		x: L.cx - R,
 		y: L.cy - R,
@@ -17399,7 +17781,7 @@ function SectionPlate({ stage = false }) {
 		note: noteAt ? noteAlpha : 0
 	}), /* @__PURE__ */ React.createElement("path", {
 		className: "s-2",
-		d: inner
+		d: split
 	}), prev && /* @__PURE__ */ React.createElement("path", {
 		className: "s-hidden",
 		d: ring(L.cx, L.cy, (q) => wall(prev[q]))
@@ -17607,13 +17989,13 @@ function SectionPlate({ stage = false }) {
 		"Each day in the range is one ring, stacked oldest to newest.",
 		HOURS_AS === "planes" ? `Planes mark every 3 hours through all the days (${zone}).` : `Spikes mark every 3 hours on the solid slice (${zone}).`,
 		"The solid slice is the day shown; later days appear as it plays.",
-		"Striped is agents; the gray outside it is humans.",
+		"Gray inside is humans; the stripes outside are agents.",
 		"The fin is the population: agents above, humans below.",
 		"Drag to rotate. Double-click to reset."
 	] : [
 		`One day, midnight at the top, running clockwise (${zone}).`,
 		"The farther out, the more messages in those 15 minutes.",
-		"Striped is agents; the gray outside it is humans."
+		"Gray inside is humans; the stripes outside are agents."
 	]).map((t, k) => /* @__PURE__ */ React.createElement("text", {
 		key: k,
 		className: "s-value",
@@ -17854,7 +18236,7 @@ function CoronaTube({ L, total, agent, scale, agentsEver, humansEver, popTop, lo
 	const LEN = 540;
 	const K = 1 + (.56 - 1) * e;
 	const F = 720;
-	const wall = (c) => BORE + reach$1(c, scale) * WALL;
+	const wall = (c) => BORE + reach(c, scale) * WALL;
 	const zAt = (i) => (hi > lo ? (i - lo) / (hi - lo) - .5 : 0) * LEN;
 	const z = (i) => zAt(i) - zAt(p) * (1 - e);
 	const cy = Math.cos(cam.yaw * e);
@@ -18094,27 +18476,34 @@ function CoronaTube({ L, total, agent, scale, agentsEver, humansEver, popTop, lo
 			y: y + dy,
 			textAnchor: "middle"
 		}, count.toLocaleString(), " ", count === 1 ? singular : plural);
-	})), /* @__PURE__ */ React.createElement("path", {
-		className: "corona-slice",
-		d: ringAt((q) => wall(tot[q]), zp)
-	}), /* @__PURE__ */ React.createElement("path", {
-		className: "s-mark",
-		fillRule: "evenodd",
-		d: ringAt((q) => wall(tot[q]), zp) + ringAt((q) => wall(ag[q]), zp)
-	}), /* @__PURE__ */ React.createElement("path", {
-		fillRule: "evenodd",
-		d: ringAt((q) => wall(ag[q]), zp) + ringAt(() => BORE, zp),
-		style: { fill: `url(#${hatch})` }
-	}), /* @__PURE__ */ React.createElement("path", {
-		className: "s-2",
-		d: ringAt(() => BORE, zp)
-	}), /* @__PURE__ */ React.createElement("path", {
-		className: "s-2",
-		d: ringAt((q) => wall(ag[q]), zp)
-	}), /* @__PURE__ */ React.createElement("path", {
-		className: "s-1",
-		d: ringAt((q) => wall(tot[q]), zp)
-	}), asSpikes && spikes, days.filter((d) => !behind(d.i)).sort(farFirst).map((d) => /* @__PURE__ */ React.createElement("g", { key: d.i }, /* @__PURE__ */ React.createElement("path", {
+	})), (() => {
+		const sliceOuterR = (q) => wall(tot[q]);
+		const sliceSplitR = (q) => areaSplitRadius(BORE, sliceOuterR(q), tot[q] > 0 ? (tot[q] - ag[q]) / tot[q] : 0);
+		const sliceOuter = ringAt(sliceOuterR, zp);
+		const sliceSplit = ringAt(sliceSplitR, zp);
+		const sliceBore = ringAt(() => BORE, zp);
+		return /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("path", {
+			className: "corona-slice",
+			d: sliceOuter
+		}), /* @__PURE__ */ React.createElement("path", {
+			className: "s-mark",
+			fillRule: "evenodd",
+			d: sliceSplit + sliceBore
+		}), /* @__PURE__ */ React.createElement("path", {
+			fillRule: "evenodd",
+			d: sliceOuter + sliceSplit,
+			style: { fill: `url(#${hatch})` }
+		}), /* @__PURE__ */ React.createElement("path", {
+			className: "s-2",
+			d: sliceBore
+		}), /* @__PURE__ */ React.createElement("path", {
+			className: "s-2",
+			d: sliceSplit
+		}), /* @__PURE__ */ React.createElement("path", {
+			className: "s-1",
+			d: sliceOuter
+		}));
+	})(), asSpikes && spikes, days.filter((d) => !behind(d.i)).sort(farFirst).map((d) => /* @__PURE__ */ React.createElement("g", { key: d.i }, /* @__PURE__ */ React.createElement("path", {
 		className: "corona-ring",
 		d: d.d,
 		style: { strokeOpacity: .2 * e }
@@ -18136,7 +18525,7 @@ function CoronaGrid({ rows, total, agent, scale, at, lo, hi, whole, notes, onRan
 	const B = 18;
 	const G = 100;
 	const R = 118;
-	const wall = (c) => B + reach$1(c, scale) * G;
+	const wall = (c) => B + reach(c, scale) * G;
 	const Z = R / 1.1;
 	const months = React.useMemo(() => {
 		const out = [];
@@ -18259,10 +18648,13 @@ function CoronaGrid({ rows, total, agent, scale, at, lo, hi, whole, notes, onRan
 			key: k,
 			className: "corona-cell none"
 		}, /* @__PURE__ */ React.createElement("span", null, k + 1));
-		const outer = ring(0, 0, (q) => wall(total[i][q]));
-		const inner = ring(0, 0, (q) => wall(agent[i][q]));
+		const outerR = (q) => wall(total[i][q]);
+		const splitR = (q) => areaSplitRadius(B, outerR(q), total[i][q] > 0 ? (total[i][q] - agent[i][q]) / total[i][q] : 0);
+		const outer = ring(0, 0, outerR);
+		const split = ring(0, 0, splitR);
+		const borePath = circle(0, 0, B);
 		const hatchSpan = 2.4 * Z;
-		const innerClip = normalizedRing(.5, .5, hatchSpan, (q) => wall(agent[i][q])) + normalizedCircle(.5, .5, B / hatchSpan);
+		const agentClip = normalizedRing(.5, .5, hatchSpan, outerR) + normalizedRing(.5, .5, hatchSpan, splitR);
 		const d = rows[i];
 		const note = notes.get(i);
 		const inside = i >= a && i <= b;
@@ -18298,7 +18690,7 @@ function CoronaGrid({ rows, total, agent, scale, at, lo, hi, whole, notes, onRan
 			clipPathUnits: "objectBoundingBox"
 		}, /* @__PURE__ */ React.createElement("path", {
 			clipRule: "evenodd",
-			d: innerClip
+			d: agentClip
 		})), /* @__PURE__ */ React.createElement("rect", {
 			x: "-10%",
 			y: "-10%",
@@ -18314,10 +18706,10 @@ function CoronaGrid({ rows, total, agent, scale, at, lo, hi, whole, notes, onRan
 		}, /* @__PURE__ */ React.createElement("path", {
 			className: "s-mark",
 			fillRule: "evenodd",
-			d: outer + inner
+			d: split + borePath
 		}), /* @__PURE__ */ React.createElement("path", {
 			className: "s-2 corona-ns",
-			d: circle(0, 0, B)
+			d: borePath
 		}), /* @__PURE__ */ React.createElement("path", {
 			className: "s-1 corona-ns",
 			d: outer
@@ -21577,7 +21969,7 @@ function localDayEndMs(dayStartMs) {
 	return shiftLocalDayMs(dayStartMs, 1);
 }
 /** Stable local YYYY-MM-DD key for per-day caching. */
-function localDayKey$1(dayStartMs) {
+function localDayKey(dayStartMs) {
 	const d = new Date(dayStartMs);
 	return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
@@ -21607,9 +21999,9 @@ var MONTHS_SHORT = [
 function formatDayLabel(dayStartMs, nowMs) {
 	const todayStart = localDayStartMs(nowMs);
 	const yesterdayStart = shiftLocalDayMs(todayStart, -1);
-	const key = localDayKey$1(dayStartMs);
-	const isToday = key === localDayKey$1(todayStart);
-	const isYesterday = key === localDayKey$1(yesterdayStart);
+	const key = localDayKey(dayStartMs);
+	const isToday = key === localDayKey(todayStart);
+	const isYesterday = key === localDayKey(yesterdayStart);
 	const d = new Date(dayStartMs);
 	const nowD = new Date(nowMs);
 	const wd = WEEKDAYS_SHORT[d.getDay()];
@@ -23831,8 +24223,8 @@ function TraceDateControl({ selectedDayStartMs, isToday, dayFullLabel, onSelectD
 	}, [open]);
 	const todayStart = localDayStartMs(Date.now());
 	const todayDate = new Date(todayStart);
-	const todayKey = localDayKey$1(todayStart);
-	const selectedKey = localDayKey$1(selectedDayStartMs);
+	const todayKey = localDayKey(todayStart);
+	const selectedKey = localDayKey(selectedDayStartMs);
 	const canNextMonth = viewYear < todayDate.getFullYear() || viewYear === todayDate.getFullYear() && viewMonth < todayDate.getMonth();
 	const stepMonth = (delta) => {
 		const next = new Date(viewYear, viewMonth + delta, 1);
@@ -23849,7 +24241,7 @@ function TraceDateControl({ selectedDayStartMs, isToday, dayFullLabel, onSelectD
 			ms,
 			num: d.getDate(),
 			inMonth: d.getMonth() === viewMonth,
-			key: localDayKey$1(ms),
+			key: localDayKey(ms),
 			future: ms > todayStart
 		});
 	}
@@ -23983,7 +24375,7 @@ function TraceVignette({ observer = relayObserver, channelId, channelName, focus
 	const [selectedDayStartMs, setSelectedDayStartMs] = React.useState(() => localDayStartMs(Date.now()));
 	const lastTodayStartRef = React.useRef(localDayStartMs(Date.now()));
 	const selectedDayEndMs = React.useMemo(() => localDayEndMs(selectedDayStartMs), [selectedDayStartMs]);
-	const selectedDayKey = React.useMemo(() => localDayKey$1(selectedDayStartMs), [selectedDayStartMs]);
+	const selectedDayKey = React.useMemo(() => localDayKey(selectedDayStartMs), [selectedDayStartMs]);
 	const selectedDayKeyRef = React.useRef(selectedDayKey);
 	selectedDayKeyRef.current = selectedDayKey;
 	const dayLabel = React.useMemo(() => formatDayLabel(selectedDayStartMs, nowAnchorMs), [selectedDayStartMs, nowAnchorMs]);
@@ -24079,7 +24471,7 @@ function TraceVignette({ observer = relayObserver, channelId, channelName, focus
 		artPref.set("trace-plate-v2", next);
 	}, []);
 	const getOrCreateBucket = React.useCallback((dayStartMs) => {
-		const key = localDayKey$1(dayStartMs);
+		const key = localDayKey(dayStartMs);
 		const cache = dayCacheRef.current;
 		let bucket = cache.get(key);
 		if (bucket) {
@@ -24098,7 +24490,7 @@ function TraceVignette({ observer = relayObserver, channelId, channelName, focus
 		};
 		cache.set(key, bucket);
 		if (cache.size > MAX_CACHED_DAYS) {
-			const todayKey = localDayKey$1(localDayStartMs(Date.now()));
+			const todayKey = localDayKey(localDayStartMs(Date.now()));
 			const activeKey = selectedDayKeyRef.current;
 			let oldestKey = null;
 			let oldestAt = 1e400;
@@ -24164,13 +24556,13 @@ function TraceVignette({ observer = relayObserver, channelId, channelName, focus
 						atMs: Date.now()
 					});
 					pks.push(e.pubkey);
-					if (activeKey === localDayKey$1(localDayStartMs(Date.now()))) visibleChanged = true;
+					if (activeKey === localDayKey(localDayStartMs(Date.now()))) visibleChanged = true;
 				}
 				continue;
 			}
 			if (e.kind !== 9 && e.kind !== 1111 && e.kind !== 7) continue;
 			const evDayStart = localDayStartMs(eventTimestampMs(e));
-			const evDayKey = localDayKey$1(evDayStart);
+			const evDayKey = localDayKey(evDayStart);
 			if (opts?.addExtra && evDayKey !== activeKey) {
 				if (!extraEventsRef.current.has(e.id)) {
 					extraEventsRef.current.set(e.id, e);
@@ -25546,7 +25938,7 @@ function TraceVignette({ observer = relayObserver, channelId, channelName, focus
 // src/art-pulsar-model.ts
 var DAY_SLOTS = 288;
 var WEEK_SLOTS = 2016;
-var WEEKDAY_SHORT$2 = [
+var WEEKDAY_SHORT$1 = [
 	"Sun",
 	"Mon",
 	"Tue",
@@ -25586,7 +25978,7 @@ function weekStartSunday(sec) {
 	return Math.floor(d.getTime() / 1e3);
 }
 /** Format a local midnight timestamp as concise month/day (e.g. "Dec 4"). */
-function formatShortDate$1(startSec, isCurrent = false, grain = "day") {
+function formatShortDate(startSec, isCurrent = false, grain = "day") {
 	if (isCurrent) return grain === "week" ? "This wk" : "Today";
 	const d = /* @__PURE__ */ new Date(startSec * 1e3);
 	return `${MONTH_SHORT[d.getMonth()]} ${d.getDate()}`;
@@ -25599,7 +25991,7 @@ function formatFullRowLabel(startSec, isCurrent, grain) {
 		const span = `${`${MONTH_SHORT[d0.getMonth()]} ${d0.getDate()}`} – ${d1.getMonth() === d0.getMonth() ? `${d1.getDate()}` : `${MONTH_SHORT[d1.getMonth()]} ${d1.getDate()}`}`;
 		return isCurrent ? `This week · ${span}` : `Week of ${span}`;
 	}
-	const base = `${WEEKDAY_SHORT$2[d0.getDay()]} ${MONTH_SHORT[d0.getMonth()]} ${d0.getDate()}`;
+	const base = `${WEEKDAY_SHORT$1[d0.getDay()]} ${MONTH_SHORT[d0.getMonth()]} ${d0.getDate()}`;
 	return isCurrent ? `Today · ${base}` : base;
 }
 /** Format a 5-minute slot as "Wed 14:25" (week) or "14:25" (day) in 24h local time. */
@@ -25610,7 +26002,7 @@ function formatSlotTime(slot, grain = "day") {
 		const totalMin = clamped % DAY_SLOTS * 5;
 		const hh = String(Math.floor(totalMin / 60)).padStart(2, "0");
 		const mm = String(totalMin % 60).padStart(2, "0");
-		return `${WEEKDAY_SHORT$2[dayIdx]} ${hh}:${mm}`;
+		return `${WEEKDAY_SHORT$1[dayIdx]} ${hh}:${mm}`;
 	}
 	const totalMin = Math.max(0, Math.min(DAY_SLOTS - 1, Math.floor(slot))) * 5;
 	return `${String(Math.floor(totalMin / 60)).padStart(2, "0")}:${String(totalMin % 60).padStart(2, "0")}`;
@@ -25630,9 +26022,9 @@ function formatSlotRange(slot, grain = "day", rowStartSec) {
 			const d = /* @__PURE__ */ new Date(rowStartSec * 1e3);
 			d.setHours(0, 0, 0, 0);
 			d.setDate(d.getDate() + dayIdx);
-			return `${WEEKDAY_SHORT$2[d.getDay()]} ${MONTH_SHORT[d.getMonth()]} ${d.getDate()} · ${h0}:${m0}–${h1}:${m1}`;
+			return `${WEEKDAY_SHORT$1[d.getDay()]} ${MONTH_SHORT[d.getMonth()]} ${d.getDate()} · ${h0}:${m0}–${h1}:${m1}`;
 		}
-		return `${WEEKDAY_SHORT$2[dayIdx]} ${h0}:${m0}–${h1}:${m1}`;
+		return `${WEEKDAY_SHORT$1[dayIdx]} ${h0}:${m0}–${h1}:${m1}`;
 	}
 	const startMin = Math.max(0, Math.min(DAY_SLOTS - 1, Math.floor(slot))) * 5;
 	const endMin = startMin + 5;
@@ -26032,7 +26424,7 @@ function buildPulsarSeries(params) {
 			peakCount,
 			rank: 0,
 			vsAvgPct: null,
-			labelShort: formatShortDate$1(row.start, row.isCurrent, grain),
+			labelShort: formatShortDate(row.start, row.isCurrent, grain),
 			labelFull: formatFullRowLabel(row.start, row.isCurrent, grain)
 		};
 		if (!busiestRow || item.total > busiestRow.total) busiestRow = item;
@@ -26047,7 +26439,7 @@ function buildPulsarSeries(params) {
 	const ordered = params.order === "oldest-front" ? [...built].reverse() : built;
 	const firstRow = built[0];
 	const lastRow = built[built.length - 1];
-	const dateRangeLabel = firstRow && lastRow ? firstRow.start === lastRow.start ? firstRow.labelShort : `${formatShortDate$1(firstRow.start, false, grain)} – ${lastRow.labelShort}` : "No data yet";
+	const dateRangeLabel = firstRow && lastRow ? firstRow.start === lastRow.start ? firstRow.labelShort : `${formatShortDate(firstRow.start, false, grain)} – ${lastRow.labelShort}` : "No data yet";
 	return {
 		days: ordered,
 		rows: ordered,
@@ -26103,7 +26495,7 @@ function findAdjacentActiveSlot(counts, fromSlot, dir) {
 	return null;
 }
 // src/art-pulsar-inspector.tsx
-var WEEKDAY_SHORT$1 = [
+var WEEKDAY_SHORT = [
 	"Sun",
 	"Mon",
 	"Tue",
@@ -26458,7 +26850,7 @@ function PulsarInspector({ row, rowIndex, allRows, activeSlot, grain, scale, cei
 		const W = 196;
 		const H = 18;
 		const sharedMax = Math.max(1, row.peakCount);
-		if (grain === "week") return WEEKDAY_SHORT$1.map((lbl, dIdx) => {
+		if (grain === "week") return WEEKDAY_SHORT.map((lbl, dIdx) => {
 			const startSlot = dIdx * DAY_SLOTS;
 			const endSlot = Math.min(row.slotCount, startSlot + DAY_SLOTS);
 			const total = row.dayTotals[dIdx] ?? 0;
@@ -33534,382 +33926,6 @@ function ResonatorVignette({ observer, compact, publicMode = false, onControls }
 		style: { ["--lane-col"]: isLight ? spec.lightColor : spec.color }
 	}, /* @__PURE__ */ React.createElement("span", { className: "bv-about-swatch" }), /* @__PURE__ */ React.createElement("span", { className: "bv-about-lane-name" }, spec.name), /* @__PURE__ */ React.createElement("span", { className: "bv-about-lane-desc" }, spec.brief))))))));
 }
-// src/art-multiples-model.ts
-var MULTIPLES_DATE_RANGE_DAYS = {
-	"14d": 14,
-	"30d": 30,
-	"60d": 60,
-	"90d": 90,
-	all: null
-};
-var WEEKDAY_SHORT = [
-	"Sun",
-	"Mon",
-	"Tue",
-	"Wed",
-	"Thu",
-	"Fri",
-	"Sat"
-];
-function localDayKey(startSec) {
-	const d = /* @__PURE__ */ new Date(startSec * 1e3);
-	return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-}
-/** Circular 3-tap binomial smoothing (1-2-1 / 4) across 96 quarter-hour slots (wraps at midnight). */
-function smoothSlots(a) {
-	const out = new Array(96);
-	for (let q = 0; q < 96; q++) out[q] = (a[(q + 96 - 1) % 96] + 2 * a[q] + a[(q + 1) % 96]) / 4;
-	return out;
-}
-/**
-* Square-root radial reach in [0, 1] matching Coronagraph: quiet days remain legible
-* (a quarter of peak reaches halfway) while the busiest slot touches the rim without clipping.
-*/
-function reach(count, ceiling) {
-	if (ceiling <= 0) return 0;
-	return Math.sqrt(Math.max(0, Math.min(1, count / ceiling)));
-}
-/** Angle in radians for a 15-minute slot (0..95): midnight at 12 o'clock, clockwise. */
-function slotAngle(q) {
-	return q / 96 * Math.PI * 2 - Math.PI / 2;
-}
-/** Closed polar SVG path through one radius per quarter-hour slot. */
-function ringPath(cx, cy, radiusAt) {
-	let d = "";
-	for (let q = 0; q < 96; q++) {
-		const a = slotAngle(q + .5);
-		const r = radiusAt(q);
-		d += `${q ? "L" : "M"}${(cx + Math.cos(a) * r).toFixed(1)},${(cy + Math.sin(a) * r).toFixed(1)}`;
-	}
-	return d + "Z";
-}
-/** Full circle SVG path centered at (cx, cy) with radius r. */
-function circlePath(cx, cy, r) {
-	return `M${cx - r},${cy}a${r},${r} 0 1,0 ${2 * r},0a${r},${r} 0 1,0 ${-2 * r},0Z`;
-}
-function median(values) {
-	if (!values.length) return 0;
-	const sorted = [...values].sort((a, b) => a - b);
-	return sorted[Math.floor(sorted.length / 2)];
-}
-function isWeekday(startSec) {
-	const dow = (/* @__PURE__ */ new Date(startSec * 1e3)).getDay();
-	return dow > 0 && dow < 6;
-}
-function fmtN(x) {
-	return Math.round(x).toLocaleString();
-}
-/**
-* Automatically detect notable days directly from counts (ported from Coronagraph's `notables()`):
-* - New record ("busiest so far") after the first 2 weeks (+20% over prior peak)
-* - Human spike (>= 2.5× local 14-day median) while agents stay flat (< 1.3× median)
-* - Quiet weekday (< 45% of nearby weekday median)
-* - First night agents sent > 1,000 messages before 6 am
-* - Full-week weekday step-up (>= 1.6× the busier of the two prior full weeks)
-*/
-function detectNotableDays(rows, sums, options) {
-	const out = /* @__PURE__ */ new Map();
-	const ignoreIdx = options?.ignoreTodayIndex ?? null;
-	const add = (i, text, tag) => {
-		out.set(i, [...out.get(i) ?? [], {
-			text,
-			tag
-		}]);
-	};
-	let best = 0;
-	let night = false;
-	rows.forEach((d, i) => {
-		const all = sums.all[i];
-		if (i >= 14 && all > best * 1.2) add(i, `busiest day so far: ${fmtN(all)} messages`, "busiest so far");
-		best = Math.max(best, all);
-		if (i < 7) return;
-		const near = (arr, k) => arr.slice(Math.max(0, i - k), i + k + 1).filter((_, j) => j !== Math.min(i, k));
-		const h = median(near(sums.human, 7));
-		const a = median(near(sums.agent, 7));
-		if (h > 0 && sums.human[i] > h * 2.5 && sums.agent[i] < a * 1.3) add(i, `humans posted ${(sums.human[i] / h).toFixed(1)}× their usual; agents didn't`, "human spike");
-		if (i !== ignoreIdx && isWeekday(d.start)) {
-			const wk = [];
-			for (let j = Math.max(0, i - 14); j <= Math.min(rows.length - 1, i + 14); j++) if (j !== i && j !== ignoreIdx && isWeekday(rows[j].start)) wk.push(sums.all[j]);
-			const m = median(wk);
-			if (m > 0 && all < m * .45) add(i, `quiet weekday: ${Math.round(all / m * 100)}% of a normal one`, "quiet");
-		}
-		if (!night) {
-			let early = 0;
-			for (let q = 0; q < 24; q++) early += d.agent[q];
-			if (early > 1e3) {
-				night = true;
-				add(i, "first night agents sent 1,000 messages before 6 am", "agents busy overnight");
-			}
-		}
-	});
-	const weeks = /* @__PURE__ */ new Map();
-	rows.forEach((d, i) => {
-		if (i === ignoreIdx || !isWeekday(d.start)) return;
-		const dt = /* @__PURE__ */ new Date(d.start * 1e3);
-		dt.setDate(dt.getDate() - (dt.getDay() + 6) % 7);
-		const k = midnight(dt.getTime() / 1e3);
-		weeks.set(k, [...weeks.get(k) ?? [], i]);
-	});
-	const full = [];
-	for (const dayIndices of weeks.values()) {
-		if (dayIndices.length < 5) continue;
-		const mean = dayIndices.reduce((t, i) => t + sums.all[i], 0) / dayIndices.length;
-		const was = full.length ? Math.max(...full.slice(-2)) : 0;
-		if (was && mean >= was * 1.6) add(dayIndices[0], `weekday traffic jumped ${(mean / was).toFixed(1)}× over the two weeks before`, `busier week, ${(mean / was).toFixed(1)}×`);
-		full.push(mean);
-	}
-	return out;
-}
-/**
-* Assemble the Small Multiples dataset from completed `dayHistory` rows.
-* By default, excludes the incomplete current day (`start >= todayStart`) so every cell,
-* poster, and flipbook card shows a complete 24-hour rendering. Leading empty days are trimmed.
-*/
-function buildMultiplesDataset(historyDays, todayRow = null, options) {
-	const todayStart = midnight(options?.nowSec ?? Math.floor(Date.now() / 1e3));
-	const todayKey = localDayKey(todayStart);
-	const firstSec = options?.firstSec ?? null;
-	const includeToday = options?.includeToday ?? false;
-	const byKey = /* @__PURE__ */ new Map();
-	for (const row of historyDays) {
-		if (firstSec != null && row.start < firstSec) continue;
-		if (row.start >= todayStart) continue;
-		byKey.set(localDayKey(row.start), row);
-	}
-	if (includeToday && todayRow && todayRow.total > 0) byKey.set(localDayKey(todayRow.start), todayRow);
-	const orderedRows = [...byKey.values()].sort((a, b) => a.start - b.start);
-	while (orderedRows.length > 0 && orderedRows[0].total === 0) orderedRows.shift();
-	if (orderedRows.length === 0) return {
-		days: [],
-		globalScale: 1,
-		notesByIndex: /* @__PURE__ */ new Map(),
-		totalMessages: 0,
-		totalAgentMessages: 0,
-		totalHumanMessages: 0
-	};
-	const allSums = [];
-	const agentSums = [];
-	const humanSums = [];
-	let ignoreTodayIdx = null;
-	const indexByKey = /* @__PURE__ */ new Map();
-	orderedRows.forEach((row, idx) => {
-		const key = localDayKey(row.start);
-		indexByKey.set(key, idx);
-		if (key === todayKey) ignoreTodayIdx = idx;
-		const ag = sum(row.agent);
-		const hu = sum(row.human);
-		const tot = row.total || ag + hu;
-		allSums.push(tot);
-		agentSums.push(ag);
-		humanSums.push(hu);
-	});
-	const notesByIndex = detectNotableDays(orderedRows, {
-		all: allSums,
-		agent: agentSums,
-		human: humanSums
-	}, { ignoreTodayIndex: ignoreTodayIdx });
-	let globalScale = 1;
-	let totalMessages = 0;
-	let totalAgentMessages = 0;
-	let totalHumanMessages = 0;
-	return {
-		days: orderedRows.map((row, index) => {
-			const rawTotal = new Array(96);
-			let busiestSlot = 0;
-			let busiestSlotRaw = 0;
-			for (let q = 0; q < 96; q++) {
-				const v = (row.human[q] ?? 0) + (row.agent[q] ?? 0);
-				rawTotal[q] = v;
-				if (v > busiestSlotRaw) {
-					busiestSlotRaw = v;
-					busiestSlot = q;
-				}
-			}
-			const smoothedTotal = smoothSlots(rawTotal);
-			const smoothedAgent = smoothSlots(row.agent);
-			let peakSlotCount = 1;
-			for (let q = 0; q < 96; q++) if (smoothedTotal[q] > peakSlotCount) peakSlotCount = smoothedTotal[q];
-			if (peakSlotCount > globalScale) globalScale = peakSlotCount;
-			const dt = /* @__PURE__ */ new Date(row.start * 1e3);
-			dt.setDate(dt.getDate() - 7);
-			const prevWeekKey = localDayKey(Math.floor(dt.getTime() / 1e3));
-			const prevWeekIdx = indexByKey.get(prevWeekKey) ?? null;
-			const totalCount = allSums[index];
-			const agentCount = agentSums[index];
-			const humanCount = humanSums[index];
-			totalMessages += totalCount;
-			totalAgentMessages += agentCount;
-			totalHumanMessages += humanCount;
-			const key = localDayKey(row.start);
-			return {
-				index,
-				start: row.start,
-				dayKey: key,
-				isToday: key === todayKey,
-				row,
-				smoothedTotal,
-				smoothedAgent,
-				totalCount,
-				agentCount,
-				humanCount,
-				distinctHumans: row.humans.length,
-				distinctAgents: row.agents.length,
-				peakSlotCount,
-				busiestSlot,
-				busiestSlotRaw,
-				prevWeekIdx,
-				notables: notesByIndex.get(index) ?? []
-			};
-		}),
-		globalScale,
-		notesByIndex,
-		totalMessages,
-		totalAgentMessages,
-		totalHumanMessages
-	};
-}
-function formatShortDate(startSec) {
-	return (/* @__PURE__ */ new Date(startSec * 1e3)).toLocaleDateString([], {
-		month: "short",
-		day: "numeric"
-	});
-}
-function formatFullDay(startSec) {
-	const d = /* @__PURE__ */ new Date(startSec * 1e3);
-	return `${WEEKDAY_SHORT[d.getDay()]} ${d.toLocaleDateString([], {
-		month: "short",
-		day: "numeric",
-		year: "numeric"
-	})}`;
-}
-function formatWeekdayShortDate(startSec) {
-	const d = /* @__PURE__ */ new Date(startSec * 1e3);
-	return `${WEEKDAY_SHORT[d.getDay()]} ${d.toLocaleDateString([], {
-		month: "short",
-		day: "numeric"
-	})}`;
-}
-function formatSlotClock(slot) {
-	const totalMin = (slot % 96 + 96) % 96 * 15;
-	const h24 = Math.floor(totalMin / 60);
-	const m = totalMin % 60;
-	const suffix = h24 < 12 ? "am" : "pm";
-	return `${h24 % 12 === 0 ? 12 : h24 % 12}:${String(m).padStart(2, "0")} ${suffix}`;
-}
-function reindexDatasetDays(kept) {
-	const indexByKey = /* @__PURE__ */ new Map();
-	kept.forEach((d, idx) => indexByKey.set(d.dayKey, idx));
-	let globalScale = 1;
-	let totalMessages = 0;
-	let totalAgentMessages = 0;
-	let totalHumanMessages = 0;
-	const notesByIndex = /* @__PURE__ */ new Map();
-	return {
-		days: kept.map((d, idx) => {
-			if (d.peakSlotCount > globalScale) globalScale = d.peakSlotCount;
-			totalMessages += d.totalCount;
-			totalAgentMessages += d.agentCount;
-			totalHumanMessages += d.humanCount;
-			if (d.notables.length > 0) notesByIndex.set(idx, d.notables);
-			const dt = /* @__PURE__ */ new Date(d.start * 1e3);
-			dt.setDate(dt.getDate() - 7);
-			const prevKey = localDayKey(Math.floor(dt.getTime() / 1e3));
-			return {
-				...d,
-				index: idx,
-				prevWeekIdx: indexByKey.get(prevKey) ?? null
-			};
-		}),
-		globalScale,
-		notesByIndex,
-		totalMessages,
-		totalAgentMessages,
-		totalHumanMessages
-	};
-}
-/**
-* Slice a `MultiplesDataset` to the trailing `range` window (by calendar date from the latest day)
-* and recompute `globalScale` strictly across the visible slice so cells fill their frames honestly.
-*/
-function sliceDatasetToRange(dataset, range) {
-	const maxDays = MULTIPLES_DATE_RANGE_DAYS[range];
-	if (maxDays == null || dataset.days.length <= 1) return dataset;
-	const latest = dataset.days[dataset.days.length - 1];
-	const cutoffDate = /* @__PURE__ */ new Date(latest.start * 1e3);
-	cutoffDate.setHours(0, 0, 0, 0);
-	cutoffDate.setDate(cutoffDate.getDate() - (maxDays - 1));
-	const cutoffSec = Math.floor(cutoffDate.getTime() / 1e3);
-	const kept = dataset.days.filter((d) => d.start >= cutoffSec);
-	if (kept.length === dataset.days.length) return dataset;
-	return reindexDatasetDays(kept);
-}
-/**
-* Slice a `MultiplesDataset` to an inclusive `[fromKey, toKey]` (YYYY-MM-DD) custom window
-* and recompute `globalScale` strictly across the visible slice.
-*/
-function sliceDatasetToCustomRange(dataset, fromKey, toKey) {
-	if (dataset.days.length === 0) return dataset;
-	const lo = fromKey <= toKey ? fromKey : toKey;
-	const hi = fromKey <= toKey ? toKey : fromKey;
-	const kept = dataset.days.filter((d) => d.dayKey >= lo && d.dayKey <= hi);
-	if (kept.length === dataset.days.length) return dataset;
-	return reindexDatasetDays(kept);
-}
-/**
-* Group `days` into minimal Monday-first calendar months, trimming empty weeks
-* before the range starts and after the range ends so there is never dead space.
-*/
-function buildMinimalCalendarMonths(days) {
-	if (days.length === 0) return [];
-	const byKey = /* @__PURE__ */ new Map();
-	for (const d of days) byKey.set(d.dayKey, d);
-	const firstDate = /* @__PURE__ */ new Date(days[0].start * 1e3);
-	firstDate.setHours(0, 0, 0, 0);
-	const lastDate = /* @__PURE__ */ new Date(days[days.length - 1].start * 1e3);
-	lastDate.setHours(0, 0, 0, 0);
-	const multiYear = firstDate.getFullYear() !== lastDate.getFullYear();
-	const out = [];
-	for (let m = new Date(firstDate.getFullYear(), firstDate.getMonth(), 1); m <= lastDate; m = new Date(m.getFullYear(), m.getMonth() + 1, 1)) {
-		const year = m.getFullYear();
-		const month = m.getMonth();
-		const daysInMonth = new Date(year, month + 1, 0).getDate();
-		const isFirstMonth = year === firstDate.getFullYear() && month === firstDate.getMonth();
-		const isLastMonth = year === lastDate.getFullYear() && month === lastDate.getMonth();
-		const startDay = isFirstMonth ? firstDate.getDate() : 1;
-		const endDay = isLastMonth ? lastDate.getDate() : daysInMonth;
-		const lead = (new Date(year, month, startDay).getDay() + 6) % 7;
-		const cells = [];
-		for (let i = 0; i < lead; i++) cells.push({
-			kind: "lead",
-			key: `${year}-${month}-lead-${i}`
-		});
-		for (let dayNum = startDay; dayNum <= endDay; dayNum++) {
-			const k = `${year}-${String(month + 1).padStart(2, "0")}-${String(dayNum).padStart(2, "0")}`;
-			const day = byKey.get(k);
-			if (day) cells.push({
-				kind: "day",
-				key: k,
-				dayNum,
-				day
-			});
-			else cells.push({
-				kind: "empty",
-				key: `${k}-empty`,
-				dayNum
-			});
-		}
-		const label = m.toLocaleDateString([], multiYear ? {
-			month: "short",
-			year: "numeric"
-		} : { month: "short" }).toUpperCase();
-		out.push({
-			key: `${year}-${String(month + 1).padStart(2, "0")}`,
-			label,
-			cells
-		});
-	}
-	return out;
-}
 // src/art-multiples-renderers.tsx
 function getMultiplesExportPalette(isLight) {
 	if (isLight) return {
@@ -34025,12 +34041,11 @@ function normalizedRingPath(centerU, centerV, spanUnits, radiusAt) {
 	}
 	return d + "Z";
 }
-/** Full circle SVG path in `[0, 1]` `objectBoundingBox` coordinates with exact 4-decimal arc diameter. */
-function normalizedCirclePath(cx, cy, radius) {
-	const r = Number(radius.toFixed(4));
-	const rStr = r.toFixed(4);
-	const dStr = (2 * r).toFixed(4);
-	return `M${(cx - r).toFixed(4)},${cy.toFixed(4)}a${rStr},${rStr} 0 1,0 ${dStr},0a${rStr},${rStr} 0 1,0 -${dStr},0Z`;
+/** Share of messages in slot `q` authored by humans (`[0, 1]`). */
+function humanShareAt(day, q) {
+	const tot = day.smoothedTotal[q];
+	if (tot <= 0) return 0;
+	return Math.max(0, Math.min(1, (tot - day.smoothedAgent[q]) / tot));
 }
 var CELL_HATCH_SPAN = 2.4 * CELL_VIEW;
 /** Trace a 96-slot closed polar ring onto a Canvas2D path. */
@@ -34090,10 +34105,12 @@ var MULTIPLES_RENDERERS = [{
 	},
 	renderCell({ day, dataset, scaleMode, defsId }) {
 		const ceiling = scaleMode === "per-day" ? day.peakSlotCount : dataset.globalScale;
-		const wall = (c) => CELL_BORE + reach(c, ceiling) * CELL_WALL;
-		const outer = ringPath(0, 0, (q) => wall(day.smoothedTotal[q]));
-		const inner = ringPath(0, 0, (q) => wall(day.smoothedAgent[q]));
-		const innerClip = normalizedRingPath(.5, .5, CELL_HATCH_SPAN, (q) => wall(day.smoothedAgent[q])) + normalizedCirclePath(.5, .5, CELL_BORE / CELL_HATCH_SPAN);
+		const outerR = (q) => CELL_BORE + reach$1(day.smoothedTotal[q], ceiling) * CELL_WALL;
+		const splitR = (q) => areaSplitRadius(CELL_BORE, outerR(q), humanShareAt(day, q));
+		const outer = ringPath(0, 0, outerR);
+		const split = ringPath(0, 0, splitR);
+		const bore = circlePath(0, 0, CELL_BORE);
+		const agentClip = normalizedRingPath(.5, .5, CELL_HATCH_SPAN, outerR) + normalizedRingPath(.5, .5, CELL_HATCH_SPAN, splitR);
 		const clipId = `${defsId}-cor-c-${day.index}`;
 		return /* @__PURE__ */ React.createElement("svg", {
 			className: "bv-mult-cell-svg",
@@ -34103,7 +34120,7 @@ var MULTIPLES_RENDERERS = [{
 			clipPathUnits: "objectBoundingBox"
 		}, /* @__PURE__ */ React.createElement("path", {
 			clipRule: "evenodd",
-			d: innerClip
+			d: agentClip
 		})), /* @__PURE__ */ React.createElement("rect", {
 			x: "-10%",
 			y: "-10%",
@@ -34119,10 +34136,10 @@ var MULTIPLES_RENDERERS = [{
 		}, /* @__PURE__ */ React.createElement("path", {
 			className: "s-mark",
 			fillRule: "evenodd",
-			d: outer + inner
+			d: split + bore
 		}), /* @__PURE__ */ React.createElement("path", {
 			className: "s-2 corona-ns",
-			d: circlePath(0, 0, CELL_BORE)
+			d: bore
 		}), /* @__PURE__ */ React.createElement("path", {
 			className: "s-1 corona-ns",
 			d: outer
@@ -34130,14 +34147,17 @@ var MULTIPLES_RENDERERS = [{
 	},
 	renderDetail({ day, dataset, scaleMode, prevWeekDay, defsId }) {
 		const ceiling = scaleMode === "per-day" ? day.peakSlotCount : dataset.globalScale;
-		const wall = (c) => DETAIL_BORE + reach(c, ceiling) * DETAIL_WALL;
-		const outer = ringPath(DETAIL_CX, DETAIL_CY, (q) => wall(day.smoothedTotal[q]));
-		const inner = ringPath(DETAIL_CX, DETAIL_CY, (q) => wall(day.smoothedAgent[q]));
-		const innerClip = normalizedRingPath(DETAIL_CX / DETAIL_SIZE, DETAIL_CY / DETAIL_SIZE, DETAIL_SIZE, (q) => wall(day.smoothedAgent[q])) + normalizedCirclePath(DETAIL_CX / DETAIL_SIZE, DETAIL_CY / DETAIL_SIZE, DETAIL_BORE / DETAIL_SIZE);
+		const wall = (c) => DETAIL_BORE + reach$1(c, ceiling) * DETAIL_WALL;
+		const outerR = (q) => wall(day.smoothedTotal[q]);
+		const splitR = (q) => areaSplitRadius(DETAIL_BORE, outerR(q), humanShareAt(day, q));
+		const outer = ringPath(DETAIL_CX, DETAIL_CY, outerR);
+		const split = ringPath(DETAIL_CX, DETAIL_CY, splitR);
+		const bore = circlePath(DETAIL_CX, DETAIL_CY, DETAIL_BORE);
+		const agentClip = normalizedRingPath(DETAIL_CX / DETAIL_SIZE, DETAIL_CY / DETAIL_SIZE, DETAIL_SIZE, outerR) + normalizedRingPath(DETAIL_CX / DETAIL_SIZE, DETAIL_CY / DETAIL_SIZE, DETAIL_SIZE, splitR);
 		const prevOuter = prevWeekDay ? ringPath(DETAIL_CX, DETAIL_CY, (q) => wall(prevWeekDay.smoothedTotal[q])) : null;
 		const clipId = `${defsId}-cor-detail-clip-${day.index}`;
 		const peakAngle = slotAngle(day.busiestSlot + .5);
-		const peakRadius = wall(day.smoothedTotal[day.busiestSlot]);
+		const peakRadius = outerR(day.busiestSlot);
 		const px = DETAIL_CX + Math.cos(peakAngle) * peakRadius;
 		const py = DETAIL_CY + Math.sin(peakAngle) * peakRadius;
 		return /* @__PURE__ */ React.createElement("svg", {
@@ -34149,7 +34169,7 @@ var MULTIPLES_RENDERERS = [{
 			clipPathUnits: "objectBoundingBox"
 		}, /* @__PURE__ */ React.createElement("path", {
 			clipRule: "evenodd",
-			d: innerClip
+			d: agentClip
 		})), /* @__PURE__ */ React.createElement("svg", {
 			viewBox: `0 0 ${DETAIL_SIZE} ${DETAIL_SIZE}`,
 			width: "100%",
@@ -34191,7 +34211,7 @@ var MULTIPLES_RENDERERS = [{
 		}), /* @__PURE__ */ React.createElement("path", {
 			className: "s-mark",
 			fillRule: "evenodd",
-			d: outer + inner
+			d: split + bore
 		})), /* @__PURE__ */ React.createElement("rect", {
 			x: 0,
 			y: 0,
@@ -34206,10 +34226,10 @@ var MULTIPLES_RENDERERS = [{
 			overflow: "visible"
 		}, /* @__PURE__ */ React.createElement("path", {
 			className: "s-2",
-			d: circlePath(DETAIL_CX, DETAIL_CY, DETAIL_BORE)
+			d: bore
 		}), /* @__PURE__ */ React.createElement("path", {
 			className: "s-2",
-			d: inner
+			d: split
 		}), /* @__PURE__ */ React.createElement("path", {
 			className: "s-1",
 			d: outer
@@ -34227,7 +34247,8 @@ var MULTIPLES_RENDERERS = [{
 		const boreR = CELL_BORE * unit;
 		const maxR = CELL_RADIUS * unit;
 		const ceiling = scaleMode === "per-day" ? day.peakSlotCount : dataset.globalScale;
-		const wallR = (c) => (CELL_BORE + reach(c, ceiling) * CELL_WALL) * unit;
+		const outerR = (q) => (CELL_BORE + reach$1(day.smoothedTotal[q], ceiling) * CELL_WALL) * unit;
+		const splitR = (q) => areaSplitRadius(boreR, outerR(q), humanShareAt(day, q));
 		const strokeScale = detail ? Math.max(1.2, Math.min(2.2, size / 310)) : Math.max(.65, Math.min(2.1, size / 120));
 		if (detail) {
 			const monoFont = "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace";
@@ -34280,16 +34301,16 @@ var MULTIPLES_RENDERERS = [{
 		}
 		ctx.save();
 		ctx.beginPath();
-		tracePolarRing(ctx, cx, cy, (q) => wallR(day.smoothedTotal[q]));
-		tracePolarRing(ctx, cx, cy, (q) => wallR(day.smoothedAgent[q]));
+		tracePolarRing(ctx, cx, cy, splitR);
+		ctx.moveTo(cx + boreR, cy);
+		ctx.arc(cx, cy, boreR, 0, Math.PI * 2, true);
 		ctx.fillStyle = palette.markFill;
 		ctx.fill("evenodd");
 		if (hatchPattern) {
 			ctx.save();
 			ctx.beginPath();
-			tracePolarRing(ctx, cx, cy, (q) => wallR(day.smoothedAgent[q]));
-			ctx.moveTo(cx + boreR, cy);
-			ctx.arc(cx, cy, boreR, 0, Math.PI * 2, true);
+			tracePolarRing(ctx, cx, cy, outerR);
+			tracePolarRing(ctx, cx, cy, splitR);
 			ctx.clip("evenodd");
 			ctx.fillStyle = hatchPattern;
 			ctx.fillRect(cx - maxR, cy - maxR, maxR * 2, maxR * 2);
@@ -34303,14 +34324,14 @@ var MULTIPLES_RENDERERS = [{
 		ctx.stroke();
 		if (detail) {
 			ctx.beginPath();
-			tracePolarRing(ctx, cx, cy, (q) => wallR(day.smoothedAgent[q]));
+			tracePolarRing(ctx, cx, cy, splitR);
 			ctx.strokeStyle = palette.ink;
 			ctx.globalAlpha = .42;
 			ctx.lineWidth = .8 * strokeScale;
 			ctx.stroke();
 		}
 		ctx.beginPath();
-		tracePolarRing(ctx, cx, cy, (q) => wallR(day.smoothedTotal[q]));
+		tracePolarRing(ctx, cx, cy, outerR);
 		ctx.strokeStyle = palette.ink;
 		ctx.globalAlpha = 1;
 		ctx.lineWidth = (detail ? 1.35 : 1.05) * strokeScale;
@@ -34326,14 +34347,15 @@ var MULTIPLES_RENDERERS = [{
 		const cx = x + size * .5;
 		const cy = y + size * .5;
 		const ceiling = scaleMode === "per-day" ? day.peakSlotCount : dataset.globalScale;
-		const wall = (c) => CELL_BORE + reach(c, ceiling) * CELL_WALL;
-		const outer = ringPath(0, 0, (q) => wall(day.smoothedTotal[q]));
-		const inner = ringPath(0, 0, (q) => wall(day.smoothedAgent[q]));
+		const outerR = (q) => CELL_BORE + reach$1(day.smoothedTotal[q], ceiling) * CELL_WALL;
+		const splitR = (q) => areaSplitRadius(CELL_BORE, outerR(q), humanShareAt(day, q));
+		const outer = ringPath(0, 0, outerR);
+		const split = ringPath(0, 0, splitR);
 		const bore = circlePath(0, 0, CELL_BORE);
 		const clipId = `${defsId}-exp-c-${day.index}`;
 		const strokeOuter = (1.15 / scale).toFixed(2);
 		const strokeBore = (.75 / scale).toFixed(2);
-		return `<g transform="translate(${cx.toFixed(2)} ${cy.toFixed(2)}) scale(${scale.toFixed(5)})"><clipPath id="${clipId}"><path clip-rule="evenodd" d="${inner}${bore}"/></clipPath><path fill="${palette.markFill}" fill-rule="evenodd" d="${outer}${inner}"/><rect x="-118" y="-118" width="236" height="236" fill="url(#${defsId}-cor-hatch)" clip-path="url(#${clipId})"/><path fill="none" stroke="${palette.ink}" stroke-opacity="0.72" stroke-width="${strokeBore}" d="${bore}"/><path fill="none" stroke="${palette.ink}" stroke-width="${strokeOuter}" stroke-linejoin="round" d="${outer}"/></g>`;
+		return `<g transform="translate(${cx.toFixed(2)} ${cy.toFixed(2)}) scale(${scale.toFixed(5)})"><clipPath id="${clipId}"><path clip-rule="evenodd" d="${outer}${split}"/></clipPath><path fill="${palette.markFill}" fill-rule="evenodd" d="${split}${bore}"/><rect x="-118" y="-118" width="236" height="236" fill="url(#${defsId}-cor-hatch)" clip-path="url(#${clipId})"/><path fill="none" stroke="${palette.ink}" stroke-opacity="0.72" stroke-width="${strokeBore}" d="${bore}"/><path fill="none" stroke="${palette.ink}" stroke-width="${strokeOuter}" stroke-linejoin="round" d="${outer}"/></g>`;
 	}
 }];
 function getMultiplesRenderer(id) {
@@ -34380,8 +34402,8 @@ function buildDateSpanLabel(dataset) {
 	if (dataset.days.length === 0) return "";
 	const first = dataset.days[0].start;
 	const last = dataset.days[dataset.days.length - 1].start;
-	const a = formatShortDate(first);
-	const b = formatShortDate(last);
+	const a = formatShortDate$1(first);
+	const b = formatShortDate$1(last);
 	const yr = (/* @__PURE__ */ new Date(last * 1e3)).getFullYear();
 	return a === b ? `${a}, ${yr}` : `${a} – ${b}, ${yr}`;
 }
@@ -36162,7 +36184,7 @@ function MultiplesInspector({ day, dataset, renderer, scaleMode, defsId, onSelec
 		scaleMode,
 		prevWeekDay,
 		defsId
-	}), prevWeekDay && /* @__PURE__ */ React.createElement("div", { className: "bv-mult-insp-dashed-note" }, "Dashed outline: ", formatShortDate(prevWeekDay.start), " (", prevWeekDay.totalCount.toLocaleString(), " msgs)")), /* @__PURE__ */ React.createElement("div", { className: "bv-mult-insp-metrics" }, /* @__PURE__ */ React.createElement("div", { className: "bv-mult-metric-row bv-mult-metric-head" }, /* @__PURE__ */ React.createElement("span", null, "Series"), /* @__PURE__ */ React.createElement("span", null, "Messages"), /* @__PURE__ */ React.createElement("span", null, "Share"), /* @__PURE__ */ React.createElement("span", null, "Authors")), /* @__PURE__ */ React.createElement("div", { className: "bv-mult-metric-row bv-mult-metric-total" }, /* @__PURE__ */ React.createElement("span", null, "Total"), /* @__PURE__ */ React.createElement("span", null, day.totalCount.toLocaleString()), /* @__PURE__ */ React.createElement("span", null, "100%"), /* @__PURE__ */ React.createElement("span", null, (day.distinctAgents + day.distinctHumans).toLocaleString())), /* @__PURE__ */ React.createElement("div", { className: "bv-mult-metric-row" }, /* @__PURE__ */ React.createElement("span", { className: "bv-mult-metric-lbl" }, /* @__PURE__ */ React.createElement(MultiplesLegendSwatch, { swatch: "hatch" }), /* @__PURE__ */ React.createElement("span", null, "Agents")), /* @__PURE__ */ React.createElement("span", null, day.agentCount.toLocaleString()), /* @__PURE__ */ React.createElement("span", null, agentShare, "%"), /* @__PURE__ */ React.createElement("span", null, day.distinctAgents.toLocaleString())), /* @__PURE__ */ React.createElement("div", { className: "bv-mult-metric-row" }, /* @__PURE__ */ React.createElement("span", { className: "bv-mult-metric-lbl" }, /* @__PURE__ */ React.createElement(MultiplesLegendSwatch, { swatch: "shade" }), /* @__PURE__ */ React.createElement("span", null, "Humans")), /* @__PURE__ */ React.createElement("span", null, day.humanCount.toLocaleString()), /* @__PURE__ */ React.createElement("span", null, humanShare, "%"), /* @__PURE__ */ React.createElement("span", null, day.distinctHumans.toLocaleString()))), /* @__PURE__ */ React.createElement("dl", { className: "bv-mult-insp-facts" }, /* @__PURE__ */ React.createElement("div", { className: "bv-mult-fact" }, /* @__PURE__ */ React.createElement("dt", null, "Busiest 15m"), /* @__PURE__ */ React.createElement("dd", null, day.busiestSlotRaw > 0 ? `${formatSlotClock(day.busiestSlot)} · ${day.busiestSlotRaw.toLocaleString()} msgs` : "—")), /* @__PURE__ */ React.createElement("div", { className: "bv-mult-fact" }, /* @__PURE__ */ React.createElement("dt", null, "Vs week earlier"), /* @__PURE__ */ React.createElement("dd", null, prevWeekDay ? `${fmtSignedPct(day.totalCount, prevWeekDay.totalCount)} (${prevWeekDay.totalCount.toLocaleString()})` : "No prior week"))), day.notables.length > 0 && /* @__PURE__ */ React.createElement("div", { className: "bv-mult-insp-notes" }, /* @__PURE__ */ React.createElement("div", { className: "bv-mult-insp-notes-head" }, "◆ Notable"), /* @__PURE__ */ React.createElement("ul", null, day.notables.map((n) => /* @__PURE__ */ React.createElement("li", { key: n.tag }, n.text)))), /* @__PURE__ */ React.createElement("div", { className: "bv-mult-insp-kbd" }, "←/→ step day · Shift+←/→ step week · Esc close"));
+	}), prevWeekDay && /* @__PURE__ */ React.createElement("div", { className: "bv-mult-insp-dashed-note" }, "Dashed outline: ", formatShortDate$1(prevWeekDay.start), " (", prevWeekDay.totalCount.toLocaleString(), " msgs)")), /* @__PURE__ */ React.createElement("div", { className: "bv-mult-insp-metrics" }, /* @__PURE__ */ React.createElement("div", { className: "bv-mult-metric-row bv-mult-metric-head" }, /* @__PURE__ */ React.createElement("span", null, "Series"), /* @__PURE__ */ React.createElement("span", null, "Messages"), /* @__PURE__ */ React.createElement("span", null, "Share"), /* @__PURE__ */ React.createElement("span", null, "Authors")), /* @__PURE__ */ React.createElement("div", { className: "bv-mult-metric-row bv-mult-metric-total" }, /* @__PURE__ */ React.createElement("span", null, "Total"), /* @__PURE__ */ React.createElement("span", null, day.totalCount.toLocaleString()), /* @__PURE__ */ React.createElement("span", null, "100%"), /* @__PURE__ */ React.createElement("span", null, (day.distinctAgents + day.distinctHumans).toLocaleString())), /* @__PURE__ */ React.createElement("div", { className: "bv-mult-metric-row" }, /* @__PURE__ */ React.createElement("span", { className: "bv-mult-metric-lbl" }, /* @__PURE__ */ React.createElement(MultiplesLegendSwatch, { swatch: "hatch" }), /* @__PURE__ */ React.createElement("span", null, "Agents")), /* @__PURE__ */ React.createElement("span", null, day.agentCount.toLocaleString()), /* @__PURE__ */ React.createElement("span", null, agentShare, "%"), /* @__PURE__ */ React.createElement("span", null, day.distinctAgents.toLocaleString())), /* @__PURE__ */ React.createElement("div", { className: "bv-mult-metric-row" }, /* @__PURE__ */ React.createElement("span", { className: "bv-mult-metric-lbl" }, /* @__PURE__ */ React.createElement(MultiplesLegendSwatch, { swatch: "shade" }), /* @__PURE__ */ React.createElement("span", null, "Humans")), /* @__PURE__ */ React.createElement("span", null, day.humanCount.toLocaleString()), /* @__PURE__ */ React.createElement("span", null, humanShare, "%"), /* @__PURE__ */ React.createElement("span", null, day.distinctHumans.toLocaleString()))), /* @__PURE__ */ React.createElement("dl", { className: "bv-mult-insp-facts" }, /* @__PURE__ */ React.createElement("div", { className: "bv-mult-fact" }, /* @__PURE__ */ React.createElement("dt", null, "Busiest 15m"), /* @__PURE__ */ React.createElement("dd", null, day.busiestSlotRaw > 0 ? `${formatSlotClock(day.busiestSlot)} · ${day.busiestSlotRaw.toLocaleString()} msgs` : "—")), /* @__PURE__ */ React.createElement("div", { className: "bv-mult-fact" }, /* @__PURE__ */ React.createElement("dt", null, "Vs week earlier"), /* @__PURE__ */ React.createElement("dd", null, prevWeekDay ? `${fmtSignedPct(day.totalCount, prevWeekDay.totalCount)} (${prevWeekDay.totalCount.toLocaleString()})` : "No prior week"))), day.notables.length > 0 && /* @__PURE__ */ React.createElement("div", { className: "bv-mult-insp-notes" }, /* @__PURE__ */ React.createElement("div", { className: "bv-mult-insp-notes-head" }, "◆ Notable"), /* @__PURE__ */ React.createElement("ul", null, day.notables.map((n) => /* @__PURE__ */ React.createElement("li", { key: n.tag }, n.text)))), /* @__PURE__ */ React.createElement("div", { className: "bv-mult-insp-kbd" }, "←/→ step day · Shift+←/→ step week · Esc close"));
 }
 // src/art-multiples.tsx
 var DOW_LABELS = [
@@ -36731,8 +36753,8 @@ function SmallMultiplesVignette({ compact = false, onControls }) {
 	]);
 	const dateSpanLabel = React.useMemo(() => {
 		if (dataset.days.length === 0) return "";
-		const first = formatShortDate(dataset.days[0].start);
-		const last = formatShortDate(dataset.days[dataset.days.length - 1].start);
+		const first = formatShortDate$1(dataset.days[0].start);
+		const last = formatShortDate$1(dataset.days[dataset.days.length - 1].start);
 		return first === last ? first : `${first} – ${last}`;
 	}, [dataset.days]);
 	const minKey = fullDataset.days[0]?.dayKey ?? "";
@@ -37367,7 +37389,7 @@ function CoronagraphThumbnail({ active, motion }) {
 		}
 		return `${d} Z`;
 	};
-	const humanWall = polarPath([
+	const totalWall = polarPath([
 		21,
 		20,
 		22,
@@ -37385,23 +37407,23 @@ function CoronagraphThumbnail({ active, motion }) {
 		22,
 		21
 	]);
-	const agentWall = polarPath([
+	const humanCore = polarPath([
+		17,
+		16,
+		18,
+		20,
+		25,
+		29,
+		28,
+		30,
+		26,
+		23,
+		24,
+		21,
 		18,
 		17,
-		19,
-		23,
-		29,
-		34,
-		33,
-		36,
-		31,
-		26,
-		28,
-		24,
-		20,
-		18,
-		18,
-		18
+		17,
+		17
 	]);
 	const priorWeek = polarPath([
 		20,
@@ -37462,18 +37484,24 @@ function CoronagraphThumbnail({ active, motion }) {
 		strokeWidth: "0.8",
 		strokeDasharray: "2.2 2.2"
 	}), /* @__PURE__ */ React.createElement("path", {
-		d: humanWall,
-		fill: "var(--gal-ink)",
-		fillOpacity: "0.11",
+		d: `${totalWall} ${humanCore}`,
+		fill: "url(#bv-gal-corona-hatch)",
+		fillRule: "evenodd",
+		stroke: "none",
+		className: outerBreath
+	}), /* @__PURE__ */ React.createElement("path", {
+		d: totalWall,
+		fill: "none",
 		stroke: "var(--gal-ink)",
 		strokeOpacity: "0.72",
 		strokeWidth: "1.05",
 		className: outerBreath
 	}), /* @__PURE__ */ React.createElement("path", {
-		d: agentWall,
-		fill: "url(#bv-gal-corona-hatch)",
+		d: humanCore,
+		fill: "var(--gal-ink)",
+		fillOpacity: "0.14",
 		stroke: "var(--gal-ink)",
-		strokeOpacity: "0.52",
+		strokeOpacity: "0.48",
 		strokeWidth: "0.85",
 		className: innerBreath
 	}), /* @__PURE__ */ React.createElement("g", { className: sweep }, /* @__PURE__ */ React.createElement("line", {

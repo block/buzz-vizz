@@ -8,6 +8,7 @@ import type { ReactNode } from "react";
 import { React } from "./react";
 import { SLOTS } from "./art-drafting-history";
 import {
+  areaSplitRadius,
   circlePath,
   reach,
   ringPath,
@@ -192,12 +193,11 @@ function normalizedRingPath(
   return d + "Z";
 }
 
-/** Full circle SVG path in `[0, 1]` `objectBoundingBox` coordinates with exact 4-decimal arc diameter. */
-function normalizedCirclePath(cx: number, cy: number, radius: number): string {
-  const r = Number(radius.toFixed(4));
-  const rStr = r.toFixed(4);
-  const dStr = (2 * r).toFixed(4);
-  return `M${(cx - r).toFixed(4)},${cy.toFixed(4)}a${rStr},${rStr} 0 1,0 ${dStr},0a${rStr},${rStr} 0 1,0 -${dStr},0Z`;
+/** Share of messages in slot `q` authored by humans (`[0, 1]`). */
+function humanShareAt(day: MultiplesDay, q: number): number {
+  const tot = day.smoothedTotal[q];
+  if (tot <= 0) return 0;
+  return Math.max(0, Math.min(1, (tot - day.smoothedAgent[q]) / tot));
 }
 
 // Cell hatch rect spans `[-10%, 110%]` (`120%` of the outer SVG) so peak flares (`CELL_RADIUS = 1.1 * CELL_VIEW`,
@@ -283,18 +283,20 @@ export const coronagraphCellRenderer: DayCellRenderer = {
 
   renderCell({ day, dataset, scaleMode, defsId }: DayCellRenderContext) {
     const ceiling = scaleMode === "per-day" ? day.peakSlotCount : dataset.globalScale;
-    const wall = (c: number) => CELL_BORE + reach(c, ceiling) * CELL_WALL;
-    const outer = ringPath(0, 0, (q) => wall(day.smoothedTotal[q]));
-    const inner = ringPath(0, 0, (q) => wall(day.smoothedAgent[q]));
-    const innerClip =
-      normalizedRingPath(0.5, 0.5, CELL_HATCH_SPAN, (q) => wall(day.smoothedAgent[q])) +
-      normalizedCirclePath(0.5, 0.5, CELL_BORE / CELL_HATCH_SPAN);
+    const outerR = (q: number) => CELL_BORE + reach(day.smoothedTotal[q], ceiling) * CELL_WALL;
+    const splitR = (q: number) => areaSplitRadius(CELL_BORE, outerR(q), humanShareAt(day, q));
+    const outer = ringPath(0, 0, outerR);
+    const split = ringPath(0, 0, splitR);
+    const bore = circlePath(0, 0, CELL_BORE);
+    const agentClip =
+      normalizedRingPath(0.5, 0.5, CELL_HATCH_SPAN, outerR) +
+      normalizedRingPath(0.5, 0.5, CELL_HATCH_SPAN, splitR);
     const clipId = `${defsId}-cor-c-${day.index}`;
 
     return (
       <svg className="bv-mult-cell-svg" aria-hidden>
         <clipPath id={clipId} clipPathUnits="objectBoundingBox">
-          <path clipRule="evenodd" d={innerClip} />
+          <path clipRule="evenodd" d={agentClip} />
         </clipPath>
         <rect
           x="-10%"
@@ -310,8 +312,9 @@ export const coronagraphCellRenderer: DayCellRenderer = {
           height="100%"
           overflow="visible"
         >
-          <path className="s-mark" fillRule="evenodd" d={outer + inner} />
-          <path className="s-2 corona-ns" d={circlePath(0, 0, CELL_BORE)} />
+          {/* Humans inner shaded core [bore, split] */}
+          <path className="s-mark" fillRule="evenodd" d={split + bore} />
+          <path className="s-2 corona-ns" d={bore} />
           <path className="s-1 corona-ns" d={outer} />
         </svg>
       </svg>
@@ -321,12 +324,14 @@ export const coronagraphCellRenderer: DayCellRenderer = {
   renderDetail({ day, dataset, scaleMode, prevWeekDay, defsId }: DayDetailRenderContext) {
     const ceiling = scaleMode === "per-day" ? day.peakSlotCount : dataset.globalScale;
     const wall = (c: number) => DETAIL_BORE + reach(c, ceiling) * DETAIL_WALL;
-    const outer = ringPath(DETAIL_CX, DETAIL_CY, (q) => wall(day.smoothedTotal[q]));
-    const inner = ringPath(DETAIL_CX, DETAIL_CY, (q) => wall(day.smoothedAgent[q]));
-    const innerClip =
-      normalizedRingPath(DETAIL_CX / DETAIL_SIZE, DETAIL_CY / DETAIL_SIZE, DETAIL_SIZE, (q) =>
-        wall(day.smoothedAgent[q]),
-      ) + normalizedCirclePath(DETAIL_CX / DETAIL_SIZE, DETAIL_CY / DETAIL_SIZE, DETAIL_BORE / DETAIL_SIZE);
+    const outerR = (q: number) => wall(day.smoothedTotal[q]);
+    const splitR = (q: number) => areaSplitRadius(DETAIL_BORE, outerR(q), humanShareAt(day, q));
+    const outer = ringPath(DETAIL_CX, DETAIL_CY, outerR);
+    const split = ringPath(DETAIL_CX, DETAIL_CY, splitR);
+    const bore = circlePath(DETAIL_CX, DETAIL_CY, DETAIL_BORE);
+    const agentClip =
+      normalizedRingPath(DETAIL_CX / DETAIL_SIZE, DETAIL_CY / DETAIL_SIZE, DETAIL_SIZE, outerR) +
+      normalizedRingPath(DETAIL_CX / DETAIL_SIZE, DETAIL_CY / DETAIL_SIZE, DETAIL_SIZE, splitR);
     const prevOuter = prevWeekDay
       ? ringPath(DETAIL_CX, DETAIL_CY, (q) => wall(prevWeekDay.smoothedTotal[q]))
       : null;
@@ -334,7 +339,7 @@ export const coronagraphCellRenderer: DayCellRenderer = {
 
     // Busiest 15-minute slot pointer ray.
     const peakAngle = slotAngle(day.busiestSlot + 0.5);
-    const peakRadius = wall(day.smoothedTotal[day.busiestSlot]);
+    const peakRadius = outerR(day.busiestSlot);
     const px = DETAIL_CX + Math.cos(peakAngle) * peakRadius;
     const py = DETAIL_CY + Math.sin(peakAngle) * peakRadius;
 
@@ -345,10 +350,10 @@ export const coronagraphCellRenderer: DayCellRenderer = {
         aria-label={`24-hour coronagraph disc for ${day.dayKey}: ${day.totalCount.toLocaleString()} messages`}
       >
         <clipPath id={clipId} clipPathUnits="objectBoundingBox">
-          <path clipRule="evenodd" d={innerClip} />
+          <path clipRule="evenodd" d={agentClip} />
         </clipPath>
 
-        {/* Background guides + shaded humans wall */}
+        {/* Background guides + shaded humans inner core */}
         <svg viewBox={`0 0 ${DETAIL_SIZE} ${DETAIL_SIZE}`} width="100%" height="100%" overflow="visible">
           <circle className="bv-mult-detail-rim" cx={DETAIL_CX} cy={DETAIL_CY} r={DETAIL_MAX_R} />
           <circle className="bv-mult-detail-mid" cx={DETAIL_CX} cy={DETAIL_CY} r={DETAIL_BORE + DETAIL_WALL * 0.5} />
@@ -370,10 +375,10 @@ export const coronagraphCellRenderer: DayCellRenderer = {
             );
           })}
           {prevOuter && <path className="s-hidden" d={prevOuter} />}
-          <path className="s-mark" fillRule="evenodd" d={outer + inner} />
+          <path className="s-mark" fillRule="evenodd" d={split + bore} />
         </svg>
 
-        {/* Agents inner wall filled in 1:1 CSS-pixel space with integer 8×8 unrotated diagonal hatch */}
+        {/* Agents outer corona filled in 1:1 CSS-pixel space with integer 8×8 unrotated diagonal hatch */}
         <rect
           x={0}
           y={0}
@@ -385,8 +390,8 @@ export const coronagraphCellRenderer: DayCellRenderer = {
 
         {/* Foreground outlines + peak marker above hatch */}
         <svg viewBox={`0 0 ${DETAIL_SIZE} ${DETAIL_SIZE}`} width="100%" height="100%" overflow="visible">
-          <path className="s-2" d={circlePath(DETAIL_CX, DETAIL_CY, DETAIL_BORE)} />
-          <path className="s-2" d={inner} />
+          <path className="s-2" d={bore} />
+          <path className="s-2" d={split} />
           <path className="s-1" d={outer} />
           {day.busiestSlotRaw > 0 && <circle className="bv-mult-detail-peak" cx={px} cy={py} r={3.2} />}
         </svg>
@@ -413,7 +418,8 @@ export const coronagraphCellRenderer: DayCellRenderer = {
     const boreR = CELL_BORE * unit;
     const maxR = CELL_RADIUS * unit;
     const ceiling = scaleMode === "per-day" ? day.peakSlotCount : dataset.globalScale;
-    const wallR = (c: number) => (CELL_BORE + reach(c, ceiling) * CELL_WALL) * unit;
+    const outerR = (q: number) => (CELL_BORE + reach(day.smoothedTotal[q], ceiling) * CELL_WALL) * unit;
+    const splitR = (q: number) => areaSplitRadius(boreR, outerR(q), humanShareAt(day, q));
     const strokeScale = detail
       ? Math.max(1.2, Math.min(2.2, size / 310))
       : Math.max(0.65, Math.min(2.1, size / 120));
@@ -459,21 +465,21 @@ export const coronagraphCellRenderer: DayCellRenderer = {
       ctx.restore();
     }
 
-    // Outer shaded wall (people: annulus between outer and inner)
+    // Inner shaded core (humans: exact area-proportional annulus between bore and split)
     ctx.save();
     ctx.beginPath();
-    tracePolarRing(ctx, cx, cy, (q) => wallR(day.smoothedTotal[q]));
-    tracePolarRing(ctx, cx, cy, (q) => wallR(day.smoothedAgent[q]));
+    tracePolarRing(ctx, cx, cy, splitR);
+    ctx.moveTo(cx + boreR, cy);
+    ctx.arc(cx, cy, boreR, 0, Math.PI * 2, true);
     ctx.fillStyle = palette.markFill;
     ctx.fill("evenodd");
 
-    // Inner hatched wall (agents: annulus between inner and bore)
+    // Outer hatched corona (agents: annulus between outer and split)
     if (hatchPattern) {
       ctx.save();
       ctx.beginPath();
-      tracePolarRing(ctx, cx, cy, (q) => wallR(day.smoothedAgent[q]));
-      ctx.moveTo(cx + boreR, cy);
-      ctx.arc(cx, cy, boreR, 0, Math.PI * 2, true);
+      tracePolarRing(ctx, cx, cy, outerR);
+      tracePolarRing(ctx, cx, cy, splitR);
       ctx.clip("evenodd");
       ctx.fillStyle = hatchPattern;
       ctx.fillRect(cx - maxR, cy - maxR, maxR * 2, maxR * 2);
@@ -488,10 +494,10 @@ export const coronagraphCellRenderer: DayCellRenderer = {
     ctx.lineWidth = 0.75 * strokeScale;
     ctx.stroke();
 
-    // Inner agent boundary hairline in hero detail mode
+    // Inner human/agent boundary hairline in hero detail mode
     if (detail) {
       ctx.beginPath();
-      tracePolarRing(ctx, cx, cy, (q) => wallR(day.smoothedAgent[q]));
+      tracePolarRing(ctx, cx, cy, splitR);
       ctx.strokeStyle = palette.ink;
       ctx.globalAlpha = 0.42;
       ctx.lineWidth = 0.8 * strokeScale;
@@ -500,7 +506,7 @@ export const coronagraphCellRenderer: DayCellRenderer = {
 
     // Crisp outer silhouette stroke
     ctx.beginPath();
-    tracePolarRing(ctx, cx, cy, (q) => wallR(day.smoothedTotal[q]));
+    tracePolarRing(ctx, cx, cy, outerR);
     ctx.strokeStyle = palette.ink;
     ctx.globalAlpha = 1;
     ctx.lineWidth = (detail ? 1.35 : 1.05) * strokeScale;
@@ -524,9 +530,10 @@ export const coronagraphCellRenderer: DayCellRenderer = {
     const cx = x + size * 0.5;
     const cy = y + size * 0.5;
     const ceiling = scaleMode === "per-day" ? day.peakSlotCount : dataset.globalScale;
-    const wall = (c: number) => CELL_BORE + reach(c, ceiling) * CELL_WALL;
-    const outer = ringPath(0, 0, (q) => wall(day.smoothedTotal[q]));
-    const inner = ringPath(0, 0, (q) => wall(day.smoothedAgent[q]));
+    const outerR = (q: number) => CELL_BORE + reach(day.smoothedTotal[q], ceiling) * CELL_WALL;
+    const splitR = (q: number) => areaSplitRadius(CELL_BORE, outerR(q), humanShareAt(day, q));
+    const outer = ringPath(0, 0, outerR);
+    const split = ringPath(0, 0, splitR);
     const bore = circlePath(0, 0, CELL_BORE);
     const clipId = `${defsId}-exp-c-${day.index}`;
     const strokeOuter = (1.15 / scale).toFixed(2);
@@ -534,8 +541,8 @@ export const coronagraphCellRenderer: DayCellRenderer = {
 
     return (
       `<g transform="translate(${cx.toFixed(2)} ${cy.toFixed(2)}) scale(${scale.toFixed(5)})">` +
-      `<clipPath id="${clipId}"><path clip-rule="evenodd" d="${inner}${bore}"/></clipPath>` +
-      `<path fill="${palette.markFill}" fill-rule="evenodd" d="${outer}${inner}"/>` +
+      `<clipPath id="${clipId}"><path clip-rule="evenodd" d="${outer}${split}"/></clipPath>` +
+      `<path fill="${palette.markFill}" fill-rule="evenodd" d="${split}${bore}"/>` +
       `<rect x="${-CELL_RADIUS}" y="${-CELL_RADIUS}" width="${2 * CELL_RADIUS}" height="${2 * CELL_RADIUS}" fill="url(#${defsId}-cor-hatch)" clip-path="url(#${clipId})"/>` +
       `<path fill="none" stroke="${palette.ink}" stroke-opacity="0.72" stroke-width="${strokeBore}" d="${bore}"/>` +
       `<path fill="none" stroke="${palette.ink}" stroke-width="${strokeOuter}" stroke-linejoin="round" d="${outer}"/>` +
