@@ -178,10 +178,10 @@ export function MultiplesFlipbook({
       const heroX = Math.round((cssSize - heroSize) * 0.5);
       const heroY = Math.round((cssSize - heroSize) * 0.5);
 
-      const hatchKey = `${palette.isLight ? "L" : "D"}:${heroSize}`;
+      const hatchKey = `${palette.isLight ? "L" : "D"}:${heroSize}:${dpr}`;
       let hatch = hatchCacheRef.current.pattern;
       if (hatchCacheRef.current.key !== hatchKey) {
-        hatch = createDiagonalHatchPattern(ctx, palette, heroSize, true);
+        hatch = createDiagonalHatchPattern(ctx, palette, heroSize, true, dpr);
         hatchCacheRef.current = { key: hatchKey, pattern: hatch };
       }
 

@@ -6765,9 +6765,19 @@ describe("xyz.block.buzz-vizz", () => {
       fireEvent.click(screen.getByRole("button", { name: "Zoom in" }));
       expect(view.container.querySelector(".bv-mult-wall")?.getAttribute("data-zoom")).toBe("3");
 
-      // Finer Coronagraph diagonal hatch pattern (width=7 instead of chunky 22)
+      // Screen-pixel-exact unrotated integer 45° diagonal hatch patterns (no patternTransform rotate)
       const cellHatch = view.container.querySelector('pattern[id$="-cor-cell-hatch"]');
-      expect(cellHatch?.getAttribute("width")).toBe("7");
+      expect(cellHatch?.getAttribute("width")).toBe("6");
+      expect(cellHatch?.getAttribute("height")).toBe("6");
+      expect(cellHatch?.getAttribute("patternTransform")).toBeNull();
+      const detailHatch = view.container.querySelector('pattern[id$="-cor-detail-hatch"]');
+      expect(detailHatch?.getAttribute("width")).toBe("8");
+      expect(detailHatch?.getAttribute("height")).toBe("8");
+      expect(detailHatch?.getAttribute("patternTransform")).toBeNull();
+      const firstCellSvg = view.container.querySelector("button.bv-mult-cell svg.bv-mult-cell-svg");
+      expect(firstCellSvg?.getAttribute("viewBox")).toBeNull();
+      expect(firstCellSvg?.querySelector('clipPath[clipPathUnits="objectBoundingBox"]')).toBeTruthy();
+      expect(firstCellSvg?.querySelector("svg[viewBox]")).toBeTruthy();
 
       // Toolbar has small multiple picker + Grid/Calendar toggle + collapsed Date Range popover trigger
       const toolbarText = view.container.querySelector(".test-toolbar")!.textContent ?? "";
@@ -6814,7 +6824,11 @@ describe("xyz.block.buzz-vizz", () => {
       fireEvent.click(cells[5]);
       const inspector = view.container.querySelector(".bv-mult-inspector");
       expect(inspector).toBeTruthy();
-      expect(inspector!.querySelector("svg.bv-mult-detail-svg")).toBeTruthy();
+      const detailSvg = inspector!.querySelector("svg.bv-mult-detail-svg");
+      expect(detailSvg).toBeTruthy();
+      expect(detailSvg?.getAttribute("viewBox")).toBeNull();
+      expect(detailSvg?.querySelector('clipPath[clipPathUnits="objectBoundingBox"]')).toBeTruthy();
+      expect(detailSvg?.querySelector("svg[viewBox]")).toBeTruthy();
 
       // No live entrance animation clutter (no Replay button)
       expect(screen.queryByRole("button", { name: "Replay entrance animation" })).toBeNull();
@@ -7031,6 +7045,7 @@ describe("xyz.block.buzz-vizz", () => {
       expect(posterSvg).toContain("AGENTS");
       expect(posterSvg).toContain("HUMANS");
       expect(posterSvg).toContain("bvm-exp-cor-hatch");
+      expect(posterSvg).not.toContain('patternTransform="rotate(-45)"');
 
       view.unmount();
     } finally {

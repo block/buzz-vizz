@@ -6975,13 +6975,16 @@ const MULTIPLES_CSS = `
   stroke-dasharray: 3 4.5;
 }
 .buzz-vizz .bv-mult-root .s-hatch {
+  fill: none;
   stroke: var(--ink);
   stroke-width: 1;
   stroke-opacity: 0.35;
 }
 .buzz-vizz .bv-mult-root .s-hatch-strong {
+  fill: none;
   stroke: var(--ink);
-  stroke-opacity: 0.88;
+  stroke-width: 1;
+  stroke-opacity: 0.56;
 }
 .buzz-vizz .bv-mult-root .s-mark {
   fill: var(--ink);
@@ -6998,7 +7001,7 @@ const MULTIPLES_CSS = `
   stroke-opacity: 0.22;
 }
 .buzz-vizz[data-bv-theme="light"] .bv-mult-root .s-hatch-strong {
-  stroke-opacity: 0.55;
+  stroke-opacity: 0.52;
 }
 
 /* Main workspace: scrolling small-multiples grid + optional slide-in Day Inspector */
@@ -7349,9 +7352,10 @@ const MULTIPLES_CSS = `
   padding: 6px 0 2px;
 }
 .buzz-vizz .bv-mult-detail-svg {
+  display: block;
   width: 100%;
   max-width: 268px;
-  height: auto;
+  aspect-ratio: 1 / 1;
   overflow: visible;
 }
 .buzz-vizz .bv-mult-detail-rim {

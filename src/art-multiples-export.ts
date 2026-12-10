@@ -376,38 +376,53 @@ export function computeExportScene(opts: {
   };
 }
 
-/** Build a fine 45° diagonal hatch CanvasPattern scaled cleanly to the exported cell size. */
+/**
+ * Build a crisp 45° (`/`) diagonal hatch CanvasPattern with one exact integer physical-pixel
+ * period per tile (no alternating half-pixel offset, no bilinear upscaling on Retina displays).
+ */
 export function createDiagonalHatchPattern(
   ctx: CanvasRenderingContext2D,
   palette: MultiplesExportPalette,
   cellSize: number,
   detail = false,
+  dpr = 1,
 ): CanvasPattern | null {
   if (typeof document === "undefined") return null;
-  const ratio = detail ? 0.017 : 0.036;
-  const pitch = Math.max(4, Math.round(cellSize * ratio * 2) / 2);
-  const tileSize = Math.max(8, Math.round(pitch * Math.SQRT2));
+  const scaleDpr = Number.isFinite(dpr) && dpr > 0 ? Math.max(1, Math.min(4, dpr)) : 1;
+  const targetTileCss = detail ? cellSize * 0.018 : cellSize * 0.052;
+  const tileCss = Math.max(detail ? 8 : 6, Math.round(targetTileCss));
+  const tilePx = Math.max(6, Math.round(tileCss * scaleDpr));
+
   const tile = document.createElement("canvas");
-  tile.width = tileSize;
-  tile.height = tileSize;
+  tile.width = tilePx;
+  tile.height = tilePx;
   const tctx = tile.getContext("2d");
   if (!tctx) return null;
 
+  const lineWidthCss = detail
+    ? Math.max(1.0, Math.min(1.6, cellSize * 0.0022))
+    : Math.max(0.95, Math.min(2.0, cellSize * 0.0068));
+  const lineWidthPx = lineWidthCss * scaleDpr;
+  const pad = Math.max(2, Math.ceil(lineWidthPx * 2));
+
   tctx.strokeStyle = palette.hatchStroke;
   tctx.globalAlpha = palette.hatchOpacity;
-  tctx.lineWidth = detail
-    ? Math.max(1.0, Math.min(1.6, cellSize * 0.0022))
-    : Math.max(0.75, Math.min(2.2, cellSize * 0.0062));
+  tctx.lineWidth = lineWidthPx;
   tctx.beginPath();
-  tctx.moveTo(-tileSize * 0.25, tileSize * 0.75);
-  tctx.lineTo(tileSize * 0.75, -tileSize * 0.25);
-  tctx.moveTo(0, tileSize);
-  tctx.lineTo(tileSize, 0);
-  tctx.moveTo(tileSize * 0.25, tileSize * 1.25);
-  tctx.lineTo(tileSize * 1.25, tileSize * 0.25);
+  // One exact 45° period per tile: x + y = 0, tilePx, 2 * tilePx
+  tctx.moveTo(-pad, pad);
+  tctx.lineTo(pad, -pad);
+  tctx.moveTo(-pad, tilePx + pad);
+  tctx.lineTo(tilePx + pad, -pad);
+  tctx.moveTo(tilePx - pad, tilePx + pad);
+  tctx.lineTo(tilePx + pad, tilePx - pad);
   tctx.stroke();
 
-  return ctx.createPattern(tile, "repeat");
+  const pattern = ctx.createPattern(tile, "repeat");
+  if (pattern && scaleDpr !== 1 && typeof DOMMatrix !== "undefined" && typeof pattern.setTransform === "function") {
+    pattern.setTransform(new DOMMatrix().scale(1 / scaleDpr));
+  }
+  return pattern;
 }
 
 /**

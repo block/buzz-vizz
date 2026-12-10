@@ -11280,13 +11280,16 @@ var MULTIPLES_CSS = `
   stroke-dasharray: 3 4.5;
 }
 .buzz-vizz .bv-mult-root .s-hatch {
+  fill: none;
   stroke: var(--ink);
   stroke-width: 1;
   stroke-opacity: 0.35;
 }
 .buzz-vizz .bv-mult-root .s-hatch-strong {
+  fill: none;
   stroke: var(--ink);
-  stroke-opacity: 0.88;
+  stroke-width: 1;
+  stroke-opacity: 0.56;
 }
 .buzz-vizz .bv-mult-root .s-mark {
   fill: var(--ink);
@@ -11303,7 +11306,7 @@ var MULTIPLES_CSS = `
   stroke-opacity: 0.22;
 }
 .buzz-vizz[data-bv-theme="light"] .bv-mult-root .s-hatch-strong {
-  stroke-opacity: 0.55;
+  stroke-opacity: 0.52;
 }
 
 /* Main workspace: scrolling small-multiples grid + optional slide-in Day Inspector */
@@ -11654,9 +11657,10 @@ var MULTIPLES_CSS = `
   padding: 6px 0 2px;
 }
 .buzz-vizz .bv-mult-detail-svg {
+  display: block;
   width: 100%;
   max-width: 268px;
-  height: auto;
+  aspect-ratio: 1 / 1;
   overflow: visible;
 }
 .buzz-vizz .bv-mult-detail-rim {
@@ -33969,6 +33973,30 @@ var DETAIL_HOURS = [
 		label: "6 pm"
 	}
 ];
+/**
+* Closed polar SVG path normalized into `[0, 1]` `objectBoundingBox` coordinates.
+* Used so the hatched fill `<rect>` can live in a 1:1 CSS-pixel outer `<svg>` with an exact
+* integer-pixel unrotated pattern tile while clipping cleanly to the scaled vector geometry.
+*/
+function normalizedRingPath(centerU, centerV, spanUnits, radiusAt) {
+	let d = "";
+	for (let q = 0; q < 96; q++) {
+		const a = slotAngle(q + .5);
+		const r = radiusAt(q) / spanUnits;
+		const u = centerU + Math.cos(a) * r;
+		const v = centerV + Math.sin(a) * r;
+		d += `${q ? "L" : "M"}${u.toFixed(4)},${v.toFixed(4)}`;
+	}
+	return d + "Z";
+}
+/** Full circle SVG path in `[0, 1]` `objectBoundingBox` coordinates with exact 4-decimal arc diameter. */
+function normalizedCirclePath(cx, cy, radius) {
+	const r = Number(radius.toFixed(4));
+	const rStr = r.toFixed(4);
+	const dStr = (2 * r).toFixed(4);
+	return `M${(cx - r).toFixed(4)},${cy.toFixed(4)}a${rStr},${rStr} 0 1,0 ${dStr},0a${rStr},${rStr} 0 1,0 -${dStr},0Z`;
+}
+var CELL_HATCH_SPAN = 2.4 * CELL_VIEW;
 /** Trace a 96-slot closed polar ring onto a Canvas2D path. */
 function tracePolarRing(ctx, cx, cy, radiusAt) {
 	for (let q = 0; q < 96; q++) {
@@ -34000,30 +34028,22 @@ var MULTIPLES_RENDERERS = [{
 	renderDefs(defsId) {
 		return /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("pattern", {
 			id: `${defsId}-cor-cell-hatch`,
-			width: 7,
-			height: 7,
-			patternUnits: "userSpaceOnUse",
-			patternTransform: "rotate(-45)"
-		}, /* @__PURE__ */ React.createElement("line", {
+			width: 6,
+			height: 6,
+			patternUnits: "userSpaceOnUse"
+		}, /* @__PURE__ */ React.createElement("path", {
 			className: "s-hatch s-hatch-strong",
-			x1: 0,
-			y1: 0,
-			x2: 0,
-			y2: 7,
-			style: { strokeWidth: 1.25 }
+			fill: "none",
+			d: "M-1.5 1.5L1.5 -1.5M-1.5 7.5L7.5 -1.5M4.5 7.5L7.5 4.5"
 		})), /* @__PURE__ */ React.createElement("pattern", {
 			id: `${defsId}-cor-detail-hatch`,
-			width: 5.5,
-			height: 5.5,
-			patternUnits: "userSpaceOnUse",
-			patternTransform: "rotate(-45)"
-		}, /* @__PURE__ */ React.createElement("line", {
+			width: 8,
+			height: 8,
+			patternUnits: "userSpaceOnUse"
+		}, /* @__PURE__ */ React.createElement("path", {
 			className: "s-hatch s-hatch-strong",
-			x1: 0,
-			y1: 0,
-			x2: 0,
-			y2: 5.5,
-			style: { strokeWidth: .9 }
+			fill: "none",
+			d: "M-2 2L2 -2M-2 10L10 -2M6 10L10 6"
 		})));
 	},
 	renderKey() {
@@ -34037,38 +34057,47 @@ var MULTIPLES_RENDERERS = [{
 		const wall = (c) => CELL_BORE + reach(c, ceiling) * CELL_WALL;
 		const outer = ringPath(0, 0, (q) => wall(day.smoothedTotal[q]));
 		const inner = ringPath(0, 0, (q) => wall(day.smoothedAgent[q]));
+		const innerClip = normalizedRingPath(.5, .5, CELL_HATCH_SPAN, (q) => wall(day.smoothedAgent[q])) + normalizedCirclePath(.5, .5, CELL_BORE / CELL_HATCH_SPAN);
 		const clipId = `${defsId}-cor-c-${day.index}`;
 		return /* @__PURE__ */ React.createElement("svg", {
 			className: "bv-mult-cell-svg",
-			viewBox: `-107.27272727272727 -107.27272727272727 ${2 * CELL_VIEW} ${2 * CELL_VIEW}`,
 			"aria-hidden": true
-		}, /* @__PURE__ */ React.createElement("clipPath", { id: clipId }, /* @__PURE__ */ React.createElement("path", {
+		}, /* @__PURE__ */ React.createElement("clipPath", {
+			id: clipId,
+			clipPathUnits: "objectBoundingBox"
+		}, /* @__PURE__ */ React.createElement("path", {
 			clipRule: "evenodd",
-			d: inner + circlePath(0, 0, CELL_BORE)
-		})), /* @__PURE__ */ React.createElement("path", {
+			d: innerClip
+		})), /* @__PURE__ */ React.createElement("rect", {
+			x: "-10%",
+			y: "-10%",
+			width: "120%",
+			height: "120%",
+			style: { fill: `url(#${defsId}-cor-cell-hatch)` },
+			clipPath: `url(#${clipId})`
+		}), /* @__PURE__ */ React.createElement("svg", {
+			viewBox: `-107.27272727272727 -107.27272727272727 ${2 * CELL_VIEW} ${2 * CELL_VIEW}`,
+			width: "100%",
+			height: "100%",
+			overflow: "visible"
+		}, /* @__PURE__ */ React.createElement("path", {
 			className: "s-mark",
 			fillRule: "evenodd",
 			d: outer + inner
-		}), /* @__PURE__ */ React.createElement("rect", {
-			x: -118,
-			y: -118,
-			width: 236,
-			height: 236,
-			style: { fill: `url(#${defsId}-cor-cell-hatch)` },
-			clipPath: `url(#${clipId})`
 		}), /* @__PURE__ */ React.createElement("path", {
 			className: "s-2 corona-ns",
 			d: circlePath(0, 0, CELL_BORE)
 		}), /* @__PURE__ */ React.createElement("path", {
 			className: "s-1 corona-ns",
 			d: outer
-		}));
+		})));
 	},
 	renderDetail({ day, dataset, scaleMode, prevWeekDay, defsId }) {
 		const ceiling = scaleMode === "per-day" ? day.peakSlotCount : dataset.globalScale;
 		const wall = (c) => DETAIL_BORE + reach(c, ceiling) * DETAIL_WALL;
 		const outer = ringPath(DETAIL_CX, DETAIL_CY, (q) => wall(day.smoothedTotal[q]));
 		const inner = ringPath(DETAIL_CX, DETAIL_CY, (q) => wall(day.smoothedAgent[q]));
+		const innerClip = normalizedRingPath(DETAIL_CX / DETAIL_SIZE, DETAIL_CY / DETAIL_SIZE, DETAIL_SIZE, (q) => wall(day.smoothedAgent[q])) + normalizedCirclePath(DETAIL_CX / DETAIL_SIZE, DETAIL_CY / DETAIL_SIZE, DETAIL_BORE / DETAIL_SIZE);
 		const prevOuter = prevWeekDay ? ringPath(DETAIL_CX, DETAIL_CY, (q) => wall(prevWeekDay.smoothedTotal[q])) : null;
 		const clipId = `${defsId}-cor-detail-clip-${day.index}`;
 		const peakAngle = slotAngle(day.busiestSlot + .5);
@@ -34077,9 +34106,19 @@ var MULTIPLES_RENDERERS = [{
 		const py = DETAIL_CY + Math.sin(peakAngle) * peakRadius;
 		return /* @__PURE__ */ React.createElement("svg", {
 			className: "bv-mult-detail-svg",
-			viewBox: `0 0 ${DETAIL_SIZE} ${DETAIL_SIZE}`,
 			role: "img",
 			"aria-label": `24-hour coronagraph disc for ${day.dayKey}: ${day.totalCount.toLocaleString()} messages`
+		}, /* @__PURE__ */ React.createElement("clipPath", {
+			id: clipId,
+			clipPathUnits: "objectBoundingBox"
+		}, /* @__PURE__ */ React.createElement("path", {
+			clipRule: "evenodd",
+			d: innerClip
+		})), /* @__PURE__ */ React.createElement("svg", {
+			viewBox: `0 0 ${DETAIL_SIZE} ${DETAIL_SIZE}`,
+			width: "100%",
+			height: "100%",
+			overflow: "visible"
 		}, /* @__PURE__ */ React.createElement("circle", {
 			className: "bv-mult-detail-rim",
 			cx: DETAIL_CX,
@@ -34113,21 +34152,23 @@ var MULTIPLES_RENDERERS = [{
 		}), prevOuter && /* @__PURE__ */ React.createElement("path", {
 			className: "s-hidden",
 			d: prevOuter
-		}), /* @__PURE__ */ React.createElement("clipPath", { id: clipId }, /* @__PURE__ */ React.createElement("path", {
-			clipRule: "evenodd",
-			d: inner + circlePath(DETAIL_CX, DETAIL_CY, DETAIL_BORE)
-		})), /* @__PURE__ */ React.createElement("path", {
+		}), /* @__PURE__ */ React.createElement("path", {
 			className: "s-mark",
 			fillRule: "evenodd",
 			d: outer + inner
-		}), /* @__PURE__ */ React.createElement("rect", {
-			x: 35,
-			y: 35,
-			width: 280,
-			height: 280,
+		})), /* @__PURE__ */ React.createElement("rect", {
+			x: 0,
+			y: 0,
+			width: "100%",
+			height: "100%",
 			style: { fill: `url(#${defsId}-cor-detail-hatch)` },
 			clipPath: `url(#${clipId})`
-		}), /* @__PURE__ */ React.createElement("path", {
+		}), /* @__PURE__ */ React.createElement("svg", {
+			viewBox: `0 0 ${DETAIL_SIZE} ${DETAIL_SIZE}`,
+			width: "100%",
+			height: "100%",
+			overflow: "visible"
+		}, /* @__PURE__ */ React.createElement("path", {
 			className: "s-2",
 			d: circlePath(DETAIL_CX, DETAIL_CY, DETAIL_BORE)
 		}), /* @__PURE__ */ React.createElement("path", {
@@ -34141,7 +34182,7 @@ var MULTIPLES_RENDERERS = [{
 			cx: px,
 			cy: py,
 			r: 3.2
-		}));
+		})));
 	},
 	drawCanvasCell({ ctx, x, y, size, day, dataset, scaleMode, palette, hatchPattern, detail = false }) {
 		const cx = x + size * .5;
@@ -34242,7 +34283,7 @@ var MULTIPLES_RENDERERS = [{
 		ctx.restore();
 	},
 	renderSvgExportDefs(defsId, palette) {
-		return `<pattern id="${defsId}-cor-hatch" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(-45)"><line x1="0" y1="0" x2="0" y2="7" stroke="${palette.hatchStroke}" stroke-opacity="${palette.hatchOpacity}" stroke-width="1.25" /></pattern>`;
+		return `<pattern id="${defsId}-cor-hatch" width="12" height="12" patternUnits="userSpaceOnUse"><path d="M-2 2L2 -2M-2 14L14 -2M10 14L14 10" fill="none" stroke="${palette.hatchStroke}" stroke-opacity="${palette.hatchOpacity}" stroke-width="1.6" /></pattern>`;
 	},
 	renderSvgExportCell({ x, y, size, day, dataset, scaleMode, defsId, palette }) {
 		const scale = (size - size * .04 * 2) / (2 * CELL_VIEW);
@@ -34515,28 +34556,36 @@ function computeExportScene(opts) {
 		metaRight
 	};
 }
-/** Build a fine 45° diagonal hatch CanvasPattern scaled cleanly to the exported cell size. */
-function createDiagonalHatchPattern(ctx, palette, cellSize, detail = false) {
+/**
+* Build a crisp 45° (`/`) diagonal hatch CanvasPattern with one exact integer physical-pixel
+* period per tile (no alternating half-pixel offset, no bilinear upscaling on Retina displays).
+*/
+function createDiagonalHatchPattern(ctx, palette, cellSize, detail = false, dpr = 1) {
 	if (typeof document === "undefined") return null;
-	const pitch = Math.max(4, Math.round(cellSize * (detail ? .017 : .036) * 2) / 2);
-	const tileSize = Math.max(8, Math.round(pitch * Math.SQRT2));
+	const scaleDpr = Number.isFinite(dpr) && dpr > 0 ? Math.max(1, Math.min(4, dpr)) : 1;
+	const targetTileCss = detail ? cellSize * .018 : cellSize * .052;
+	const tilePx = Math.max(6, Math.round(Math.max(detail ? 8 : 6, Math.round(targetTileCss)) * scaleDpr));
 	const tile = document.createElement("canvas");
-	tile.width = tileSize;
-	tile.height = tileSize;
+	tile.width = tilePx;
+	tile.height = tilePx;
 	const tctx = tile.getContext("2d");
 	if (!tctx) return null;
+	const lineWidthPx = (detail ? Math.max(1, Math.min(1.6, cellSize * .0022)) : Math.max(.95, Math.min(2, cellSize * .0068))) * scaleDpr;
+	const pad = Math.max(2, Math.ceil(lineWidthPx * 2));
 	tctx.strokeStyle = palette.hatchStroke;
 	tctx.globalAlpha = palette.hatchOpacity;
-	tctx.lineWidth = detail ? Math.max(1, Math.min(1.6, cellSize * .0022)) : Math.max(.75, Math.min(2.2, cellSize * .0062));
+	tctx.lineWidth = lineWidthPx;
 	tctx.beginPath();
-	tctx.moveTo(-tileSize * .25, tileSize * .75);
-	tctx.lineTo(tileSize * .75, -tileSize * .25);
-	tctx.moveTo(0, tileSize);
-	tctx.lineTo(tileSize, 0);
-	tctx.moveTo(tileSize * .25, tileSize * 1.25);
-	tctx.lineTo(tileSize * 1.25, tileSize * .25);
+	tctx.moveTo(-pad, pad);
+	tctx.lineTo(pad, -pad);
+	tctx.moveTo(-pad, tilePx + pad);
+	tctx.lineTo(tilePx + pad, -pad);
+	tctx.moveTo(tilePx - pad, tilePx + pad);
+	tctx.lineTo(tilePx + pad, tilePx - pad);
 	tctx.stroke();
-	return ctx.createPattern(tile, "repeat");
+	const pattern = ctx.createPattern(tile, "repeat");
+	if (pattern && scaleDpr !== 1 && typeof DOMMatrix !== "undefined" && typeof pattern.setTransform === "function") pattern.setTransform(new DOMMatrix().scale(1 / scaleDpr));
+	return pattern;
 }
 /**
 * Draw a minimal, centered monochrome swatch legend (`[///] AGENTS   [░░░] HUMANS`) on Canvas 2D.
@@ -35713,10 +35762,10 @@ function MultiplesFlipbook({ dataset, renderer }) {
 		const heroSize = Math.round(cssSize * .94);
 		const heroX = Math.round((cssSize - heroSize) * .5);
 		const heroY = Math.round((cssSize - heroSize) * .5);
-		const hatchKey = `${palette.isLight ? "L" : "D"}:${heroSize}`;
+		const hatchKey = `${palette.isLight ? "L" : "D"}:${heroSize}:${dpr}`;
 		let hatch = hatchCacheRef.current.pattern;
 		if (hatchCacheRef.current.key !== hatchKey) {
-			hatch = createDiagonalHatchPattern(ctx, palette, heroSize, true);
+			hatch = createDiagonalHatchPattern(ctx, palette, heroSize, true, dpr);
 			hatchCacheRef.current = {
 				key: hatchKey,
 				pattern: hatch

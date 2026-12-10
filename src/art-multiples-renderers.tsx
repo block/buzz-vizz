@@ -170,6 +170,40 @@ const DETAIL_HOURS = [
   { hour: 18, label: "6 pm" },
 ] as const;
 
+/**
+ * Closed polar SVG path normalized into `[0, 1]` `objectBoundingBox` coordinates.
+ * Used so the hatched fill `<rect>` can live in a 1:1 CSS-pixel outer `<svg>` with an exact
+ * integer-pixel unrotated pattern tile while clipping cleanly to the scaled vector geometry.
+ */
+function normalizedRingPath(
+  centerU: number,
+  centerV: number,
+  spanUnits: number,
+  radiusAt: (q: number) => number,
+): string {
+  let d = "";
+  for (let q = 0; q < SLOTS; q++) {
+    const a = slotAngle(q + 0.5);
+    const r = radiusAt(q) / spanUnits;
+    const u = centerU + Math.cos(a) * r;
+    const v = centerV + Math.sin(a) * r;
+    d += `${q ? "L" : "M"}${u.toFixed(4)},${v.toFixed(4)}`;
+  }
+  return d + "Z";
+}
+
+/** Full circle SVG path in `[0, 1]` `objectBoundingBox` coordinates with exact 4-decimal arc diameter. */
+function normalizedCirclePath(cx: number, cy: number, radius: number): string {
+  const r = Number(radius.toFixed(4));
+  const rStr = r.toFixed(4);
+  const dStr = (2 * r).toFixed(4);
+  return `M${(cx - r).toFixed(4)},${cy.toFixed(4)}a${rStr},${rStr} 0 1,0 ${dStr},0a${rStr},${rStr} 0 1,0 -${dStr},0Z`;
+}
+
+// Cell hatch rect spans `[-10%, 110%]` (`120%` of the outer SVG) so peak flares (`CELL_RADIUS = 1.1 * CELL_VIEW`,
+// which overflow the `[0%, 100%]` cell box by 5% on each side) stay cleanly inside `[0, 1]` objectBoundingBox space.
+const CELL_HATCH_SPAN = 2.4 * CELL_VIEW;
+
 /** Trace a 96-slot closed polar ring onto a Canvas2D path. */
 function tracePolarRing(
   ctx: CanvasRenderingContext2D,
@@ -199,25 +233,34 @@ export const coronagraphCellRenderer: DayCellRenderer = {
   ],
 
   renderDefs(defsId: string) {
+    // Unrotated integer CSS-pixel 45° (`/`) hatch tiles rendered in 1:1 CSS-pixel outer SVGs:
+    // avoids irrational `rotate(-45)` periods (`w * sqrt(2)`), WebKit bitmap rotation blur,
+    // subpixel splitting on 1x monitors, and moiré/RGB rainbowing on Retina displays.
     return (
       <>
         <pattern
           id={`${defsId}-cor-cell-hatch`}
-          width={7}
-          height={7}
+          width={6}
+          height={6}
           patternUnits="userSpaceOnUse"
-          patternTransform="rotate(-45)"
         >
-          <line className="s-hatch s-hatch-strong" x1={0} y1={0} x2={0} y2={7} style={{ strokeWidth: 1.25 }} />
+          <path
+            className="s-hatch s-hatch-strong"
+            fill="none"
+            d="M-1.5 1.5L1.5 -1.5M-1.5 7.5L7.5 -1.5M4.5 7.5L7.5 4.5"
+          />
         </pattern>
         <pattern
           id={`${defsId}-cor-detail-hatch`}
-          width={5.5}
-          height={5.5}
+          width={8}
+          height={8}
           patternUnits="userSpaceOnUse"
-          patternTransform="rotate(-45)"
         >
-          <line className="s-hatch s-hatch-strong" x1={0} y1={0} x2={0} y2={5.5} style={{ strokeWidth: 0.9 }} />
+          <path
+            className="s-hatch s-hatch-strong"
+            fill="none"
+            d="M-2 2L2 -2M-2 10L10 -2M6 10L10 6"
+          />
         </pattern>
       </>
     );
@@ -243,28 +286,34 @@ export const coronagraphCellRenderer: DayCellRenderer = {
     const wall = (c: number) => CELL_BORE + reach(c, ceiling) * CELL_WALL;
     const outer = ringPath(0, 0, (q) => wall(day.smoothedTotal[q]));
     const inner = ringPath(0, 0, (q) => wall(day.smoothedAgent[q]));
+    const innerClip =
+      normalizedRingPath(0.5, 0.5, CELL_HATCH_SPAN, (q) => wall(day.smoothedAgent[q])) +
+      normalizedCirclePath(0.5, 0.5, CELL_BORE / CELL_HATCH_SPAN);
     const clipId = `${defsId}-cor-c-${day.index}`;
 
     return (
-      <svg
-        className="bv-mult-cell-svg"
-        viewBox={`${-CELL_VIEW} ${-CELL_VIEW} ${2 * CELL_VIEW} ${2 * CELL_VIEW}`}
-        aria-hidden
-      >
-        <clipPath id={clipId}>
-          <path clipRule="evenodd" d={inner + circlePath(0, 0, CELL_BORE)} />
+      <svg className="bv-mult-cell-svg" aria-hidden>
+        <clipPath id={clipId} clipPathUnits="objectBoundingBox">
+          <path clipRule="evenodd" d={innerClip} />
         </clipPath>
-        <path className="s-mark" fillRule="evenodd" d={outer + inner} />
         <rect
-          x={-CELL_RADIUS}
-          y={-CELL_RADIUS}
-          width={2 * CELL_RADIUS}
-          height={2 * CELL_RADIUS}
+          x="-10%"
+          y="-10%"
+          width="120%"
+          height="120%"
           style={{ fill: `url(#${defsId}-cor-cell-hatch)` }}
           clipPath={`url(#${clipId})`}
         />
-        <path className="s-2 corona-ns" d={circlePath(0, 0, CELL_BORE)} />
-        <path className="s-1 corona-ns" d={outer} />
+        <svg
+          viewBox={`${-CELL_VIEW} ${-CELL_VIEW} ${2 * CELL_VIEW} ${2 * CELL_VIEW}`}
+          width="100%"
+          height="100%"
+          overflow="visible"
+        >
+          <path className="s-mark" fillRule="evenodd" d={outer + inner} />
+          <path className="s-2 corona-ns" d={circlePath(0, 0, CELL_BORE)} />
+          <path className="s-1 corona-ns" d={outer} />
+        </svg>
       </svg>
     );
   },
@@ -274,6 +323,10 @@ export const coronagraphCellRenderer: DayCellRenderer = {
     const wall = (c: number) => DETAIL_BORE + reach(c, ceiling) * DETAIL_WALL;
     const outer = ringPath(DETAIL_CX, DETAIL_CY, (q) => wall(day.smoothedTotal[q]));
     const inner = ringPath(DETAIL_CX, DETAIL_CY, (q) => wall(day.smoothedAgent[q]));
+    const innerClip =
+      normalizedRingPath(DETAIL_CX / DETAIL_SIZE, DETAIL_CY / DETAIL_SIZE, DETAIL_SIZE, (q) =>
+        wall(day.smoothedAgent[q]),
+      ) + normalizedCirclePath(DETAIL_CX / DETAIL_SIZE, DETAIL_CY / DETAIL_SIZE, DETAIL_BORE / DETAIL_SIZE);
     const prevOuter = prevWeekDay
       ? ringPath(DETAIL_CX, DETAIL_CY, (q) => wall(prevWeekDay.smoothedTotal[q]))
       : null;
@@ -288,53 +341,55 @@ export const coronagraphCellRenderer: DayCellRenderer = {
     return (
       <svg
         className="bv-mult-detail-svg"
-        viewBox={`0 0 ${DETAIL_SIZE} ${DETAIL_SIZE}`}
         role="img"
         aria-label={`24-hour coronagraph disc for ${day.dayKey}: ${day.totalCount.toLocaleString()} messages`}
       >
-        {/* Reference rim + quarter-day clock spokes */}
-        <circle className="bv-mult-detail-rim" cx={DETAIL_CX} cy={DETAIL_CY} r={DETAIL_MAX_R} />
-        <circle className="bv-mult-detail-mid" cx={DETAIL_CX} cy={DETAIL_CY} r={DETAIL_BORE + DETAIL_WALL * 0.5} />
-        {DETAIL_HOURS.map(({ hour, label }) => {
-          const a = (hour / 24) * Math.PI * 2 - Math.PI / 2;
-          const x0 = DETAIL_CX + Math.cos(a) * (DETAIL_BORE - 4);
-          const y0 = DETAIL_CY + Math.sin(a) * (DETAIL_BORE - 4);
-          const x1 = DETAIL_CX + Math.cos(a) * (DETAIL_MAX_R + 7);
-          const y1 = DETAIL_CY + Math.sin(a) * (DETAIL_MAX_R + 7);
-          const lx = DETAIL_CX + Math.cos(a) * (DETAIL_MAX_R + 21);
-          const ly = DETAIL_CY + Math.sin(a) * (DETAIL_MAX_R + 21);
-          return (
-            <g key={hour}>
-              <line className="bv-mult-detail-spoke" x1={x0} y1={y0} x2={x1} y2={y1} />
-              <text className="bv-mult-detail-hour" x={lx} y={ly + 3} textAnchor="middle">
-                {label}
-              </text>
-            </g>
-          );
-        })}
-
-        {/* Same weekday 7 days earlier (dashed hidden line, Plotter convention) */}
-        {prevOuter && <path className="s-hidden" d={prevOuter} />}
-
-        {/* Humans (outer shaded wall) + Agents (inner 45° hatched wall) */}
-        <clipPath id={clipId}>
-          <path clipRule="evenodd" d={inner + circlePath(DETAIL_CX, DETAIL_CY, DETAIL_BORE)} />
+        <clipPath id={clipId} clipPathUnits="objectBoundingBox">
+          <path clipRule="evenodd" d={innerClip} />
         </clipPath>
-        <path className="s-mark" fillRule="evenodd" d={outer + inner} />
+
+        {/* Background guides + shaded humans wall */}
+        <svg viewBox={`0 0 ${DETAIL_SIZE} ${DETAIL_SIZE}`} width="100%" height="100%" overflow="visible">
+          <circle className="bv-mult-detail-rim" cx={DETAIL_CX} cy={DETAIL_CY} r={DETAIL_MAX_R} />
+          <circle className="bv-mult-detail-mid" cx={DETAIL_CX} cy={DETAIL_CY} r={DETAIL_BORE + DETAIL_WALL * 0.5} />
+          {DETAIL_HOURS.map(({ hour, label }) => {
+            const a = (hour / 24) * Math.PI * 2 - Math.PI / 2;
+            const x0 = DETAIL_CX + Math.cos(a) * (DETAIL_BORE - 4);
+            const y0 = DETAIL_CY + Math.sin(a) * (DETAIL_BORE - 4);
+            const x1 = DETAIL_CX + Math.cos(a) * (DETAIL_MAX_R + 7);
+            const y1 = DETAIL_CY + Math.sin(a) * (DETAIL_MAX_R + 7);
+            const lx = DETAIL_CX + Math.cos(a) * (DETAIL_MAX_R + 21);
+            const ly = DETAIL_CY + Math.sin(a) * (DETAIL_MAX_R + 21);
+            return (
+              <g key={hour}>
+                <line className="bv-mult-detail-spoke" x1={x0} y1={y0} x2={x1} y2={y1} />
+                <text className="bv-mult-detail-hour" x={lx} y={ly + 3} textAnchor="middle">
+                  {label}
+                </text>
+              </g>
+            );
+          })}
+          {prevOuter && <path className="s-hidden" d={prevOuter} />}
+          <path className="s-mark" fillRule="evenodd" d={outer + inner} />
+        </svg>
+
+        {/* Agents inner wall filled in 1:1 CSS-pixel space with integer 8×8 unrotated diagonal hatch */}
         <rect
-          x={DETAIL_CX - DETAIL_MAX_R}
-          y={DETAIL_CY - DETAIL_MAX_R}
-          width={DETAIL_MAX_R * 2}
-          height={DETAIL_MAX_R * 2}
+          x={0}
+          y={0}
+          width="100%"
+          height="100%"
           style={{ fill: `url(#${defsId}-cor-detail-hatch)` }}
           clipPath={`url(#${clipId})`}
         />
-        <path className="s-2" d={circlePath(DETAIL_CX, DETAIL_CY, DETAIL_BORE)} />
-        <path className="s-2" d={inner} />
-        <path className="s-1" d={outer} />
 
-        {/* Peak quarter-hour dot */}
-        {day.busiestSlotRaw > 0 && <circle className="bv-mult-detail-peak" cx={px} cy={py} r={3.2} />}
+        {/* Foreground outlines + peak marker above hatch */}
+        <svg viewBox={`0 0 ${DETAIL_SIZE} ${DETAIL_SIZE}`} width="100%" height="100%" overflow="visible">
+          <path className="s-2" d={circlePath(DETAIL_CX, DETAIL_CY, DETAIL_BORE)} />
+          <path className="s-2" d={inner} />
+          <path className="s-1" d={outer} />
+          {day.busiestSlotRaw > 0 && <circle className="bv-mult-detail-peak" cx={px} cy={py} r={3.2} />}
+        </svg>
       </svg>
     );
   },
@@ -456,8 +511,8 @@ export const coronagraphCellRenderer: DayCellRenderer = {
 
   renderSvgExportDefs(defsId: string, palette: MultiplesExportPalette) {
     return (
-      `<pattern id="${defsId}-cor-hatch" width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(-45)">` +
-      `<line x1="0" y1="0" x2="0" y2="7" stroke="${palette.hatchStroke}" stroke-opacity="${palette.hatchOpacity}" stroke-width="1.25" />` +
+      `<pattern id="${defsId}-cor-hatch" width="12" height="12" patternUnits="userSpaceOnUse">` +
+      `<path d="M-2 2L2 -2M-2 14L14 -2M10 14L14 10" fill="none" stroke="${palette.hatchStroke}" stroke-opacity="${palette.hatchOpacity}" stroke-width="1.6" />` +
       `</pattern>`
     );
   },
