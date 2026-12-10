@@ -1245,6 +1245,7 @@ describe("xyz.block.buzz-vizz", () => {
       "trace",
       "pulse",
       "resonator",
+      "multiples",
     ]);
     expect(VIZ_REGISTRY.find((v) => v.id === "resonator")?.requiresHardware).toBe("webgpu");
     expect(() => validateVizRegistry(VIZ_REGISTRY)).not.toThrow();
@@ -3864,7 +3865,7 @@ describe("xyz.block.buzz-vizz", () => {
       setWebGpuSupportForTest("unsupported");
       const { rerender, container } = render(React.createElement(Page));
       expect(screen.queryByRole("button", { name: /Resonator/i })).toBeNull();
-      expect(screen.getByText(/6 views · Local/i)).toBeTruthy();
+      expect(screen.getByText(/7 views · Local/i)).toBeTruthy();
 
       // Open Stream and verify Resonator is absent from the top viz switcher
       fireEvent.click(screen.getByRole("button", { name: /Stream/i }));
@@ -3877,7 +3878,7 @@ describe("xyz.block.buzz-vizz", () => {
 
       await waitFor(() => {
         expect(screen.getByRole("button", { name: /Resonator/i })).toBeTruthy();
-        expect(screen.getByText(/7 views · Local/i)).toBeTruthy();
+        expect(screen.getByText(/8 views · Local/i)).toBeTruthy();
       });
 
       // Opening Resonator mounts zero extra top-bar clutter (always full relay, always redacted, Buzz mark in HUD, bare About only in top-right)
@@ -6582,6 +6583,488 @@ describe("xyz.block.buzz-vizz", () => {
       window.localStorage?.removeItem(`buzz-vizz:pref:${AUDIO_MUTE_PREF}`);
       window.localStorage?.removeItem("buzz-vizz:pref:resonator-muted");
       (window as unknown as { AudioContext: unknown }).AudioContext = prevAC;
+    }
+  });
+
+  it("builds Small Multiples calendar datasets, notable findings, and hotel-stay range edges", async () => {
+    const {
+      areaSplitRadius,
+      buildCalendarMonths,
+      buildMultiplesDataset,
+      computeRangeEdges,
+      formatSlotClock,
+      reach,
+      smoothSlots,
+      summarizeRange,
+    } = await import("./art-multiples-model");
+    const { SLOTS } = await import("./art-drafting-history");
+
+    const makeRow = (year: number, monthIdx: number, day: number, humanPerSlot: number, agentPerSlot: number) => {
+      const start = Math.floor(new Date(year, monthIdx, day, 0, 0, 0, 0).getTime() / 1000);
+      const human = new Uint16Array(SLOTS);
+      const agent = new Uint16Array(SLOTS);
+      for (let q = 0; q < SLOTS; q++) {
+        human[q] = humanPerSlot;
+        agent[q] = agentPerSlot;
+      }
+      return {
+        start,
+        human,
+        agent,
+        total: (humanPerSlot + agentPerSlot) * SLOTS,
+        humans: humanPerSlot > 0 ? [101, 102] : [],
+        agents: agentPerSlot > 0 ? [201] : [],
+      };
+    };
+
+    // 20 days in March 2026, with a huge human+agent record on day 18
+    const rows = Array.from({ length: 20 }, (_, idx) => {
+      const d = idx + 1;
+      if (d === 18) return makeRow(2026, 2, d, 25, 10);
+      return makeRow(2026, 2, d, 4, 2);
+    });
+    const nowSec = Math.floor(new Date(2026, 2, 22, 14, 0, 0).getTime() / 1000);
+    const todayRow = makeRow(2026, 2, 22, 5, 3);
+
+    // By default, incomplete current day (todayRow or any history row >= todayStart) is excluded
+    const ds = buildMultiplesDataset([...rows, todayRow], todayRow, { nowSec });
+    expect(ds.days).toHaveLength(20);
+    expect(ds.days.every((d) => !d.isToday)).toBe(true);
+    expect(ds.days[ds.days.length - 1].dayKey).toBe("2026-03-20");
+    expect(ds.globalScale).toBe(35);
+    expect(ds.days[7].prevWeekIdx).toBe(0);
+    expect(ds.notesByIndex.get(17)?.some((n) => n.tag === "busiest so far")).toBe(true);
+
+    // Explicit opt-in still supports including today when needed
+    const dsWithToday = buildMultiplesDataset(rows, todayRow, { nowSec, includeToday: true });
+    expect(dsWithToday.days).toHaveLength(21);
+    expect(dsWithToday.days[dsWithToday.days.length - 1].isToday).toBe(true);
+
+    // Circular smoothing & reach
+    const impulse = new Uint16Array(SLOTS);
+    impulse[0] = 4;
+    const sm = smoothSlots(impulse);
+    expect(sm[0]).toBe(2);
+    expect(sm[1]).toBe(1);
+    expect(sm[SLOTS - 1]).toBe(1);
+    expect(reach(25, 100)).toBeCloseTo(0.5);
+    // Exact annulus area split: inner share f occupies literally f of (rOuter² - bore²)
+    for (const f of [0, 0.2, 0.5, 0.8, 1]) {
+      const rSplit = areaSplitRadius(52, 202, f);
+      const areaFrac = (rSplit * rSplit - 52 * 52) / (202 * 202 - 52 * 52);
+      expect(areaFrac).toBeCloseTo(f, 6);
+    }
+    expect(formatSlotClock(0)).toBe("12:00 am");
+    expect(formatSlotClock(48)).toBe("12:00 pm");
+
+    // Calendar month blocks (Monday-first: March 1, 2026 is Sunday -> lead = 6)
+    const monthsOldest = buildCalendarMonths(ds.days, "oldest");
+    expect(monthsOldest).toHaveLength(1);
+    expect(monthsOldest[0].lead).toBe(6);
+    expect(monthsOldest[0].days).toHaveLength(31);
+    expect(monthsOldest[0].activeDays).toBe(20);
+
+    // Range summary & continuous outline edges
+    const summary = summarizeRange(ds.days, 1, 3);
+    expect(summary.dayCount).toBe(3);
+    expect(summary.total).toBe(3 * 6 * SLOTS);
+    expect(summary.agentSharePct).toBe(33);
+
+    const edgesFirst = computeRangeEdges(monthsOldest[0].days, monthsOldest[0].lead, 1, 1, 3);
+    expect(edgesFirst).toContain("e-t");
+    expect(edgesFirst).toContain("e-l");
+    expect(edgesFirst).not.toContain("e-r");
+  });
+
+  it("renders minimal Small Multiples Grid (touching wall) and Calendar layouts, date range toolbar, and Day Inspector", async () => {
+    const { SmallMultiplesVignette } = await import("./art-multiples");
+    const { MULTIPLES_RENDERERS, getMultiplesRenderer } = await import("./art-multiples-renderers");
+    const { buildMinimalCalendarMonths, buildMultiplesDataset, sliceDatasetToRange } = await import("./art-multiples-model");
+    const { VIZ_REGISTRY } = await import("./gallery");
+    const { dayHistory, SLOTS } = await import("./art-drafting-history");
+    const { getTodayStore, relayObserver } = await import("./observer");
+
+    expect(VIZ_REGISTRY.find((v) => v.id === "multiples")?.title).toBe("Small Multiples");
+    expect(MULTIPLES_RENDERERS.length).toBeGreaterThanOrEqual(1);
+    expect(getMultiplesRenderer("coronagraph").id).toBe("coronagraph");
+    expect(getMultiplesRenderer("unknown-fallback").id).toBe("coronagraph");
+
+    const makeRow = (year: number, monthIdx: number, day: number, hVal: number, aVal: number) => {
+      const start = Math.floor(new Date(year, monthIdx, day, 0, 0, 0, 0).getTime() / 1000);
+      const human = new Uint16Array(SLOTS);
+      const agent = new Uint16Array(SLOTS);
+      for (let q = 0; q < SLOTS; q++) {
+        human[q] = hVal;
+        agent[q] = aVal;
+      }
+      return {
+        start,
+        human,
+        agent,
+        total: (hVal + aVal) * SLOTS,
+        humans: [11, 12],
+        agents: [21],
+      };
+    };
+
+    // 20 consecutive days (March 1..20, 2026)
+    const sampleDays = Array.from({ length: 20 }, (_, i) => makeRow(2026, 2, i + 1, 3 + (i % 4), 2 + (i % 3)));
+    const fullDs = buildMultiplesDataset(sampleDays, null, {
+      nowSec: Math.floor(new Date(2026, 2, 22, 12, 0, 0).getTime() / 1000),
+    });
+    const sliced14 = sliceDatasetToRange(fullDs, "14d");
+    expect(sliced14.days).toHaveLength(14);
+    // March 7..20 -> single minimal month MAR, Saturday lead = 5, 14 day cells, zero trailing future blanks
+    const minMonths = buildMinimalCalendarMonths(sliced14.days);
+    expect(minMonths).toHaveLength(1);
+    expect(minMonths[0].label).toBe("MAR");
+    expect(minMonths[0].cells.filter((c) => c.kind === "lead")).toHaveLength(5);
+    expect(minMonths[0].cells.filter((c) => c.kind === "day")).toHaveLength(14);
+
+    const listSpy = vi.spyOn(dayHistory, "list").mockReturnValue(sampleDays);
+    const subSpy = vi.spyOn(dayHistory, "subscribe").mockImplementation(() => () => {});
+    const todayStore = getTodayStore(relayObserver);
+    todayStore.reset();
+    const todayEnsureSpy = vi.spyOn(todayStore, "ensure").mockResolvedValue(undefined);
+    const origProgress = { ...dayHistory.progress };
+    dayHistory.progress = {
+      phase: "done",
+      daysDone: sampleDays.length,
+      daysWanted: sampleDays.length,
+      eventsFetched: 0,
+      first: sampleDays[0].start,
+      frontierSec: sampleDays[0].start,
+    };
+
+    const Host = () => {
+      const [controls, setControls] = React.useState<React.ReactNode>(null);
+      return React.createElement(
+        "div",
+        { className: "buzz-vizz", "data-bv-theme": "dark" },
+        React.createElement("div", { className: "test-toolbar" }, controls),
+        React.createElement(SmallMultiplesVignette, {
+          observer: relayObserver,
+          onControls: setControls,
+        }),
+      );
+    };
+
+    try {
+      window.localStorage?.removeItem("buzz-vizz:pref:multiples-range");
+      window.localStorage?.removeItem("buzz-vizz:pref:multiples-layout");
+      window.localStorage?.removeItem("buzz-vizz:pref:multiples-cal-cols");
+      window.localStorage?.removeItem("buzz-vizz:pref:multiples-grid-zoom");
+      window.localStorage?.removeItem("buzz-vizz:pref:multiples-flipbook-onion");
+      const view = render(React.createElement(Host));
+
+      // Default Grid mode: full-bleed touching squares, no month/weekday/day labels, no Nostr footer
+      expect(view.container.querySelector(".art-nostr")).toBeNull();
+      expect(view.container.querySelector(".bv-mult-wall")).toBeTruthy();
+      expect(view.container.querySelector(".bv-mult-wall")?.getAttribute("data-zoom")).toBe("2");
+      expect(view.container.querySelector(".bv-mult-cal")).toBeNull();
+      expect(view.container.querySelectorAll("button.bv-mult-cell.wall")).toHaveLength(20);
+      expect(view.container.querySelector("button.bv-mult-cell svg.bv-mult-cell-svg")).toBeTruthy();
+
+      // Grid zoom controls step tile density out and in
+      fireEvent.click(screen.getByRole("button", { name: "Zoom out" }));
+      expect(view.container.querySelector(".bv-mult-wall")?.getAttribute("data-zoom")).toBe("1");
+      fireEvent.click(screen.getByRole("button", { name: "Zoom in" }));
+      fireEvent.click(screen.getByRole("button", { name: "Zoom in" }));
+      expect(view.container.querySelector(".bv-mult-wall")?.getAttribute("data-zoom")).toBe("3");
+
+      // Screen-pixel-exact unrotated integer 45° diagonal hatch patterns (no patternTransform rotate)
+      const cellHatch = view.container.querySelector('pattern[id$="-cor-cell-hatch"]');
+      expect(cellHatch?.getAttribute("width")).toBe("6");
+      expect(cellHatch?.getAttribute("height")).toBe("6");
+      expect(cellHatch?.getAttribute("patternTransform")).toBeNull();
+      const detailHatch = view.container.querySelector('pattern[id$="-cor-detail-hatch"]');
+      expect(detailHatch?.getAttribute("width")).toBe("8");
+      expect(detailHatch?.getAttribute("height")).toBe("8");
+      expect(detailHatch?.getAttribute("patternTransform")).toBeNull();
+      const firstCellSvg = view.container.querySelector("button.bv-mult-cell svg.bv-mult-cell-svg");
+      expect(firstCellSvg?.getAttribute("viewBox")).toBeNull();
+      expect(firstCellSvg?.querySelector('clipPath[clipPathUnits="objectBoundingBox"]')).toBeTruthy();
+      expect(firstCellSvg?.querySelector("svg[viewBox]")).toBeTruthy();
+
+      // Toolbar has small multiple picker + Grid/Calendar toggle + collapsed Date Range popover trigger
+      const toolbarText = view.container.querySelector(".test-toolbar")!.textContent ?? "";
+      expect(toolbarText).toContain("Coronagraph");
+      expect(toolbarText).toContain("Grid");
+      expect(toolbarText).toContain("Calendar");
+      expect(toolbarText).toContain("Last 30 days");
+      expect(toolbarText).not.toContain("Shared");
+      expect(toolbarText).not.toContain("Per-day");
+
+      // Opening the Date Range popover reveals prefixed rolling options and narrows grid to 14 cells
+      fireEvent.click(screen.getByRole("button", { name: "Date range" }));
+      expect(screen.getByRole("menuitemradio", { name: /Last 14 days/i })).toBeTruthy();
+      expect(screen.getByRole("menuitemradio", { name: /All history/i })).toBeTruthy();
+      fireEvent.click(screen.getByRole("menuitemradio", { name: /Last 14 days/i }));
+      expect(view.container.querySelectorAll("button.bv-mult-cell.wall")).toHaveLength(14);
+      expect(view.container.querySelector(".test-toolbar")!.textContent).toContain("Last 14 days");
+
+      // Custom range slicing helper
+      const { sliceDatasetToCustomRange } = await import("./art-multiples-model");
+      expect(sliceDatasetToCustomRange(fullDs, "2026-03-05", "2026-03-09").days).toHaveLength(5);
+
+      // Switching layout to Calendar shows minimal month label, weekday initials, and tiny day numbers
+      fireEvent.click(screen.getByRole("button", { name: "Calendar" }));
+      expect(view.container.querySelector(".bv-mult-cal")).toBeTruthy();
+      expect(view.container.querySelector(".bv-mult-cal")?.getAttribute("data-cols")).toBe("1");
+      expect(view.container.querySelector(".bv-mult-wall")).toBeNull();
+      expect(view.container.querySelector(".bv-mult-cal-month-lbl")?.textContent).toBe("MAR");
+      expect(view.container.querySelectorAll(".bv-mult-cal-dow")).toHaveLength(7);
+      expect(view.container.querySelectorAll(".bv-mult-cal-day")).toHaveLength(14);
+
+      // Calendar zoom steps from 1 month across out to 2, 3, 4 months across and back in
+      fireEvent.click(screen.getByRole("button", { name: "Zoom out" }));
+      expect(view.container.querySelector(".bv-mult-cal")?.getAttribute("data-cols")).toBe("2");
+      fireEvent.click(screen.getByRole("button", { name: "Zoom out" }));
+      fireEvent.click(screen.getByRole("button", { name: "Zoom out" }));
+      expect(view.container.querySelector(".bv-mult-cal")?.getAttribute("data-cols")).toBe("4");
+      expect((screen.getByRole("button", { name: "Zoom out" }) as HTMLButtonElement).disabled).toBe(true);
+      fireEvent.click(screen.getByRole("button", { name: "Zoom in" }));
+      expect(view.container.querySelector(".bv-mult-cal")?.getAttribute("data-cols")).toBe("3");
+
+      // Clicking a cell opens the Day Inspector with enlarged 24h Coronagraph disc
+      const cells = view.container.querySelectorAll("button.bv-mult-cell.cal");
+      fireEvent.click(cells[5]);
+      const inspector = view.container.querySelector(".bv-mult-inspector");
+      expect(inspector).toBeTruthy();
+      const detailSvg = inspector!.querySelector("svg.bv-mult-detail-svg");
+      expect(detailSvg).toBeTruthy();
+      expect(detailSvg?.getAttribute("viewBox")).toBeNull();
+      expect(detailSvg?.querySelector('clipPath[clipPathUnits="objectBoundingBox"]')).toBeTruthy();
+      expect(detailSvg?.querySelector("svg[viewBox]")).toBeTruthy();
+
+      // No live entrance animation clutter (no Replay button)
+      expect(screen.queryByRole("button", { name: "Replay entrance animation" })).toBeNull();
+
+      // Switch to ultra-minimal Flipbook layout mode (no onion skin, no sound, no detail inspector)
+      fireEvent.click(screen.getByRole("button", { name: /^Flipbook$/i }));
+      const slider = screen.getByRole("slider", { name: /Flipbook day scrubber/i });
+      expect(slider.getAttribute("aria-valuenow")).toBe("14");
+      expect(screen.queryByRole("button", { name: /Zoom out/i })).toBeNull();
+      expect(screen.queryByRole("button", { name: /Onion skin/i })).toBeNull();
+      expect(screen.queryByRole("button", { name: /Sound|Muted/i })).toBeNull();
+      expect(screen.queryByRole("button", { name: /^Details$/i })).toBeNull();
+      expect(screen.queryByRole("complementary", { name: /Day details/i })).toBeNull();
+      expect(screen.getByRole("button", { name: /^Play$/i })).toBeTruthy();
+
+      // Verify critically-damped spring scrubber easing (zero overshoot, smooth S-curve velocity)
+      const { stepFlipbookSpring } = await import("./art-multiples-flipbook");
+      let sp = { pos: 0, vel: 0 };
+      const velocities: number[] = [];
+      let maxPos = 0;
+      for (let i = 0; i < 60; i++) {
+        sp = stepFlipbookSpring(sp, 30, 1 / 60, 12.5);
+        velocities.push(sp.vel);
+        if (sp.pos > maxPos) maxPos = sp.pos;
+      }
+      expect(maxPos).toBeLessThanOrEqual(30.001);
+      expect(velocities[4]).toBeGreaterThan(velocities[0]);
+      expect(velocities[4]).toBeGreaterThan(velocities[35]);
+      expect(sp.pos).toBeGreaterThan(29.8);
+
+      // Export popover exposes Poster (PNG), Poster (SVG), and 1:1 Flipbook Reel (MP4)
+      fireEvent.click(screen.getByRole("button", { name: "Export" }));
+      expect(screen.getByRole("menuitem", { name: /Poster \(PNG\)/i })).toBeTruthy();
+      expect(screen.getByRole("menuitem", { name: /Poster \(SVG\)/i })).toBeTruthy();
+      expect(screen.getByRole("menuitem", { name: /Flipbook Reel \(MP4\)/i })).toBeTruthy();
+
+      // Pure vector Poster SVG + slow->fast->slow Flipbook schedule + brutalist intro beats + distinct filenames
+      const { coronagraphCellRenderer, getMultiplesExportPalette } = await import("./art-multiples-renderers");
+      const {
+        FLIPBOOK_INTRO_BEATS_MS,
+        FLIPBOOK_INTRO_LEAD_IN_MS,
+        FLIPBOOK_INTRO_MS,
+        FLIPBOOK_INTRO_SHUTTER_MS,
+        FLIPBOOK_MIN_CARD_MS,
+        FLIPBOOK_SIZE,
+        buildFlipbookAudioCues,
+        buildMultiplesExportFilename,
+        buildPosterSvgString,
+        computeFlipSchedule,
+        drawFlipbookFrame,
+        drawFlipbookIntroFrame,
+        resolveFlipbookIntroPhase,
+      } = await import("./art-multiples-export");
+      expect(FLIPBOOK_SIZE).toBe(960);
+      expect(FLIPBOOK_INTRO_BEATS_MS).toHaveLength(4);
+      expect(FLIPBOOK_INTRO_LEAD_IN_MS).toBeGreaterThanOrEqual(180);
+      expect(FLIPBOOK_INTRO_BEATS_MS[0]).toBe(FLIPBOOK_INTRO_LEAD_IN_MS);
+      expect(FLIPBOOK_INTRO_MS).toBeGreaterThan(FLIPBOOK_INTRO_SHUTTER_MS);
+      expect(resolveFlipbookIntroPhase(0)).toBe(-1);
+      expect(resolveFlipbookIntroPhase(FLIPBOOK_INTRO_BEATS_MS[0])).toBe(0);
+      expect(resolveFlipbookIntroPhase(FLIPBOOK_INTRO_BEATS_MS[1])).toBe(1);
+      expect(resolveFlipbookIntroPhase(FLIPBOOK_INTRO_BEATS_MS[2])).toBe(2);
+      expect(resolveFlipbookIntroPhase(FLIPBOOK_INTRO_BEATS_MS[3])).toBe(3);
+      expect(resolveFlipbookIntroPhase(FLIPBOOK_INTRO_SHUTTER_MS)).toBe(4);
+      const cues14 = buildFlipbookAudioCues(sliced14.days, computeFlipSchedule(sliced14.days.length));
+      expect(cues14).toHaveLength(4 + sliced14.days.length);
+      expect(cues14[0].timeMs).toBe(FLIPBOOK_INTRO_BEATS_MS[0]);
+      expect(cues14[4].timeMs).toBe(FLIPBOOK_INTRO_MS);
+      for (let i = 1; i < cues14.length; i++) {
+        expect(cues14[i].timeMs).toBeGreaterThan(cues14[i - 1].timeMs);
+      }
+
+      // Verify all 4 brutalist typographic intro beats stamp BUZZ VIZZ, SMALL MULTIPLES, CORONAGRAPH, legend, and date range
+      const introTexts: string[] = [];
+      const horizontalStrokes: Array<{ x1: number; y1: number; x2: number; y2: number }> = [];
+      let curX = 0;
+      let curY = 0;
+      const mockCtx = {
+        save() {},
+        restore() {},
+        fillRect() {},
+        strokeRect() {},
+        rect() {},
+        clip() {},
+        arc() {},
+        fill() {},
+        closePath() {},
+        beginPath() {},
+        moveTo(x: number, y: number) {
+          curX = x;
+          curY = y;
+        },
+        lineTo(x: number, y: number) {
+          if (Math.abs(y - curY) < 0.01 && Math.abs(x - curX) > 400) {
+            horizontalStrokes.push({ x1: curX, y1: curY, x2: x, y2: y });
+          }
+          curX = x;
+          curY = y;
+        },
+        stroke() {},
+        measureText: (t: string) => ({ width: t.length * 8 }),
+        fillText: (t: string) => {
+          introTexts.push(t);
+        },
+        font: "",
+        fillStyle: "",
+        strokeStyle: "",
+        globalAlpha: 1,
+        lineWidth: 1,
+        lineJoin: "miter",
+        textAlign: "left",
+        textBaseline: "alphabetic",
+      } as unknown as CanvasRenderingContext2D;
+      // Lead-in (t=0) draws bare ruled paper with zero text so Beat 1 stamps in with its audio
+      drawFlipbookIntroFrame(mockCtx, {
+        size: FLIPBOOK_SIZE,
+        elapsedMs: 0,
+        dataset: sliced14,
+        renderer: coronagraphCellRenderer,
+        palette: getMultiplesExportPalette(false),
+      });
+      expect(introTexts).toHaveLength(0);
+
+      drawFlipbookIntroFrame(mockCtx, {
+        size: FLIPBOOK_SIZE,
+        elapsedMs: FLIPBOOK_INTRO_BEATS_MS[3] + 50,
+        dataset: sliced14,
+        renderer: coronagraphCellRenderer,
+        palette: getMultiplesExportPalette(false),
+      });
+      expect(introTexts).toContain("BUZZ VIZZ");
+      expect(introTexts).toContain("SMALL MULTIPLES");
+      expect(introTexts).toContain("CORONAGRAPH");
+      expect(introTexts).toContain("AGENTS");
+      expect(introTexts).toContain("HUMANS");
+      expect(introTexts.some((t) => t.includes("MAR 7") && t.includes("MAR 20"))).toBe(true);
+      expect(introTexts).toContain("14 DAYS");
+
+      // Shutter beat draws bare ruled paper with zero text
+      introTexts.length = 0;
+      drawFlipbookIntroFrame(mockCtx, {
+        size: FLIPBOOK_SIZE,
+        elapsedMs: FLIPBOOK_INTRO_SHUTTER_MS + 10,
+        dataset: sliced14,
+        renderer: coronagraphCellRenderer,
+        palette: getMultiplesExportPalette(false),
+      });
+      expect(introTexts).toHaveLength(0);
+
+      // Flipbook card frame renders minimal AGENTS / HUMANS legend and never flashes a center hinge line
+      introTexts.length = 0;
+      horizontalStrokes.length = 0;
+      drawFlipbookFrame(mockCtx, {
+        size: FLIPBOOK_SIZE,
+        dayIndex: 0,
+        dataset: sliced14,
+        renderer: coronagraphCellRenderer,
+        palette: getMultiplesExportPalette(false),
+        hatchPattern: null,
+        sinceFlipMs: 0,
+      });
+      expect(introTexts).toContain("CORONAGRAPH");
+      expect(introTexts).toContain("AGENTS");
+      expect(introTexts).toContain("HUMANS");
+      const midHeroY = FLIPBOOK_SIZE * 0.5;
+      expect(horizontalStrokes.some((l) => Math.abs(l.y1 - midHeroY) < 40)).toBe(false);
+      expect(
+        buildMultiplesExportFilename({
+          rendererId: "coronagraph",
+          dataset: sliced14,
+          layout: "grid",
+          calCols: 1,
+          gridZoom: 2,
+          isLight: false,
+          kind: "poster",
+          ext: "png",
+        }),
+      ).toBe("buzz-small-multiples-coronagraph-grid-z2-dark-poster-2026-03-07-to-2026-03-20.png");
+      expect(
+        buildMultiplesExportFilename({
+          rendererId: "coronagraph",
+          dataset: sliced14,
+          layout: "calendar",
+          calCols: 3,
+          gridZoom: 2,
+          isLight: true,
+          kind: "flipbook",
+          ext: "mp4",
+        }),
+      ).toBe("buzz-small-multiples-coronagraph-light-flipbook-960-2026-03-07-to-2026-03-20.mp4");
+
+      // Slow -> fast -> slow split-flap pacing curve with throttled minimum card floor
+      const sched30 = computeFlipSchedule(30);
+      expect(sched30.durationsMs).toHaveLength(30);
+      expect(sched30.durationsMs[0]).toBeGreaterThan(sched30.durationsMs[14] * 3);
+      expect(sched30.durationsMs[29]).toBeGreaterThan(sched30.durationsMs[14] * 3);
+      expect(Math.min(...sched30.durationsMs)).toBeGreaterThanOrEqual(FLIPBOOK_MIN_CARD_MS);
+      expect(sched30.totalDurationMs).toBeGreaterThan(3500);
+      expect(sched30.totalDurationMs).toBeLessThan(11000);
+
+      // Even very long ranges stay throttled >= FLIPBOOK_MIN_CARD_MS so rounded thumps never drop
+      const sched120 = computeFlipSchedule(120);
+      expect(Math.min(...sched120.durationsMs)).toBeGreaterThanOrEqual(FLIPBOOK_MIN_CARD_MS);
+
+      const posterSvg = buildPosterSvgString({
+        dataset: sliced14,
+        renderer: coronagraphCellRenderer,
+        layout: "calendar",
+        calCols: 2,
+        isLight: false,
+      });
+      expect(posterSvg).toContain("<svg xmlns=\"http://www.w3.org/2000/svg\"");
+      expect(posterSvg).toContain("CORONAGRAPH");
+      expect(posterSvg).toContain("AGENTS");
+      expect(posterSvg).toContain("HUMANS");
+      expect(posterSvg).toContain("bvm-exp-cor-hatch");
+      expect(posterSvg).not.toContain('patternTransform="rotate(-45)"');
+
+      view.unmount();
+    } finally {
+      window.localStorage?.removeItem("buzz-vizz:pref:multiples-range");
+      window.localStorage?.removeItem("buzz-vizz:pref:multiples-layout");
+      window.localStorage?.removeItem("buzz-vizz:pref:multiples-cal-cols");
+      window.localStorage?.removeItem("buzz-vizz:pref:multiples-grid-zoom");
+      window.localStorage?.removeItem("buzz-vizz:pref:multiples-flipbook-onion");
+      listSpy.mockRestore();
+      subSpy.mockRestore();
+      todayEnsureSpy.mockRestore();
+      dayHistory.progress = origProgress;
     }
   });
 });

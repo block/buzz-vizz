@@ -4525,16 +4525,16 @@ var CSS = `
 .s-plate .s-2 { fill: none; stroke: var(--ink); stroke-width: 1; stroke-opacity: 0.32; stroke-linejoin: round; }
 .s-plate .s-hidden { fill: none; stroke: var(--ink); stroke-width: 1; stroke-opacity: 0.32; stroke-dasharray: 3 5; }
 .s-plate .s-dash { stroke-dasharray: 4 6; }
-.s-plate .s-hatch { stroke: var(--ink); stroke-width: 1; stroke-opacity: 0.18; }
+.s-plate .s-hatch { fill: none; stroke: var(--ink); stroke-width: 1; stroke-opacity: 0.18; }
 .s-plate .s-center { fill: none; stroke: var(--ink); stroke-width: 1; stroke-opacity: 0.14; stroke-dasharray: 8 3 1 3; }
 .s-plate .s-guide { fill: none; stroke: var(--ink); stroke-width: 1; stroke-opacity: 0.14; }
 .s-plate .s-grid { stroke: var(--ink); stroke-width: 1; stroke-opacity: 0.06; }
-.s-plate .s-mark { fill: var(--ink); fill-opacity: 0.055; stroke: none; }
+.s-plate .s-mark { fill: var(--ink); fill-opacity: 0.3; stroke: none; }
 .s-plate text.s-name { font-size: 11px; font-weight: 400; fill: var(--ink); fill-opacity: 0.72; stroke: none; }
 .s-plate text.s-value { font-size: 10px; font-weight: 400; fill: var(--ink); fill-opacity: 0.5; stroke: none; }
 .s-plate text.s-head { font-size: 15px; font-weight: 400; fill: var(--ink); stroke: none; }
 .s-plate .s-edge { stroke: var(--ink); stroke-width: 1; stroke-opacity: 0.32; }
-.s-plate .s-hatch-strong { stroke-opacity: 0.45; }
+.s-plate .s-hatch-strong { fill: none; stroke-opacity: 0.52; }
 .s-plate text.s-num { font-family: var(--mono); font-variant-numeric: tabular-nums; font-size: 12px; fill: var(--ink); fill-opacity: 0.85; stroke: none; }
 .s-plate text.s-dim { fill-opacity: 0.5; }
 .s-plate text.s-mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
@@ -4587,8 +4587,8 @@ var CSS = `
 /* Coronagraph: no text selection (it is dragged and clicked, not read like a page), and in dark
    mode a brighter people fill and agents hatch: on black the light defaults all but vanish. */
 .corona-plate, .corona-stage { -webkit-user-select: none; user-select: none; }
-.buzz-vizz[data-bv-theme="dark"] .corona-plate .s-mark { fill-opacity: 0.2; }
-.buzz-vizz[data-bv-theme="dark"] .corona-plate .s-hatch-strong { stroke-opacity: 0.85; }
+.buzz-vizz[data-bv-theme="dark"] .corona-plate .s-mark { fill-opacity: 0.44; }
+.buzz-vizz[data-bv-theme="dark"] .corona-plate .s-hatch-strong { stroke-opacity: 0.56; }
 .corona-stage .corona { margin: 0; width: 100%; height: 100%; display: flex; }
 .corona-stage .corona > svg { flex: 1; width: 100%; height: 100%; border: none; background: var(--paper); outline: none; }
 .s-plate { position: relative; }
@@ -4631,16 +4631,16 @@ var CSS = `
 .corona-month-days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
 .corona-month-dow { font-size: 10px; opacity: 0.4; text-align: center; padding-bottom: 2px; }
 .corona-cell { all: unset; cursor: pointer; position: relative; display: block; aspect-ratio: 1; transition: opacity 0.15s; }
-.corona-cell svg { position: absolute; z-index: 1; inset: 4%; width: 92%; height: 92%; overflow: visible; border: none !important; background: none !important; }
+.corona-cell > svg { position: absolute; z-index: 1; inset: 4%; width: 92%; height: 92%; overflow: visible; border: none !important; background: none !important; }
 .corona-cell > span { position: absolute; z-index: 2; top: 3px; left: 4px; font-family: var(--mono); font-size: 9px; opacity: 0.45; line-height: 1; }
 .corona-cell.none > span { opacity: 0.2; }
 /* Selection is a quiet band of tone across the chosen days, a shade deeper at its two ends;
    days outside it only step back a little, so the calendar stays whole. */
 /* Nothing behind any day: the drawings carry the selection. In range, full ink; outside it, a soft gray line. */
-.corona-cell svg { transition: opacity 0.15s; }
-.corona-months.ranged .corona-cell.out svg { opacity: 0.38; }
+.corona-cell > svg { transition: opacity 0.15s; }
+.corona-months.ranged .corona-cell.out > svg { opacity: 0.38; }
 .corona-months.ranged .corona-cell.out > span { opacity: 0.35; }
-.corona-months .corona-cell:not(.none):hover svg { opacity: 1; }
+.corona-months .corona-cell:not(.none):hover > svg { opacity: 1; }
 .corona-months .corona-cell:not(.none):hover > span { opacity: 1; }
 .corona-cell.in > span { opacity: 0.7; }
 .corona-cell.on > span { opacity: 1; font-weight: 600; }
@@ -10979,11 +10979,1099 @@ var PULSAR_CSS = `
   }
 }
 `;
+var MULTIPLES_CSS = `
+/* ============================================================================
+   Small Multiples — Minimal Time-Ordered Grid + Pluggable Daily Cell Renderers
+   ============================================================================ */
+.buzz-vizz .bv-mult-ctls {
+  display: flex;
+  flex: 1 1 auto;
+  width: 100%;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.buzz-vizz .bv-mult-ctls-key {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+}
+.buzz-vizz .bv-mult-key {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  font-family: var(--bv-font-tech, var(--mono));
+  font-size: 10.5px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-metadata, var(--soft));
+  user-select: none;
+}
+.buzz-vizz .bv-mult-key-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.buzz-vizz .bv-mult-swatch {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  flex: none;
+  color: var(--text-standard, var(--ink));
+}
+.buzz-vizz .bv-mult-swatch-frame {
+  fill: none;
+  stroke: currentColor;
+  stroke-opacity: 0.4;
+  stroke-width: 1;
+}
+.buzz-vizz .bv-mult-swatch-hatch {
+  fill: none;
+  stroke: currentColor;
+  stroke-opacity: 0.84;
+  stroke-width: 1.05;
+  stroke-linecap: butt;
+}
+.buzz-vizz .bv-mult-swatch-shade {
+  fill: currentColor;
+  fill-opacity: 0.44;
+}
+.buzz-vizz[data-bv-theme="light"] .bv-mult-swatch-shade {
+  fill-opacity: 0.3;
+}
+.buzz-vizz .bv-mult-swatch-outline {
+  fill: none;
+  stroke: currentColor;
+  stroke-opacity: 0.82;
+  stroke-width: 1;
+}
+.buzz-vizz .bv-mult-swatch-solid {
+  fill: currentColor;
+  fill-opacity: 0.85;
+}
+.buzz-vizz .bv-mult-range-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+.buzz-vizz .bv-mult-range-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border-standard, var(--border));
+  background: var(--surface-panel, var(--bg));
+  color: var(--text-standard, var(--text));
+  letter-spacing: 0.02em;
+}
+.buzz-vizz .bv-mult-range-trigger:hover,
+.buzz-vizz .bv-mult-range-trigger.on {
+  background: var(--surface-elevated, var(--bg-active));
+}
+.buzz-vizz .bv-mult-range-prefix {
+  font-weight: 500;
+  color: var(--text-standard, var(--text));
+}
+.buzz-vizz .bv-mult-range-dates {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 10.5px;
+  color: var(--text-metadata, var(--muted));
+}
+.buzz-vizz .bv-mult-range-caret {
+  opacity: 0.65;
+  flex: none;
+}
+.buzz-vizz .bv-mult-range-menu {
+  --bv-pop-radius: var(--radius-row, 12px);
+  --bv-pop-inset: 6px;
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  min-width: 236px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: var(--bv-pop-inset);
+  background: var(--surface-popover, var(--surface-elevated, var(--bg-raised)));
+  border: 1px solid var(--border-standard, var(--border));
+  border-radius: var(--bv-pop-radius);
+  z-index: 40;
+  font-family: var(--font-sans, var(--sans));
+  font-size: var(--text-body-sm, 12.5px);
+  box-shadow: var(--shadow-panel, var(--elevation-popover, 0 12px 32px rgba(0, 0, 0, 0.28)));
+}
+.buzz-vizz .bv-mult-range-opt {
+  appearance: none;
+  background: transparent;
+  border: 0;
+  border-radius: max(0px, calc(var(--bv-pop-radius) - var(--bv-pop-inset) - 1px));
+  min-height: 30px;
+  padding: 5px 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  text-align: left;
+  font-family: var(--font-sans, var(--sans));
+  font-size: var(--text-body-sm, 12.5px);
+  color: var(--text-standard, var(--text));
+  cursor: pointer;
+}
+.buzz-vizz .bv-mult-range-opt:hover,
+.buzz-vizz .bv-mult-range-opt:focus-visible {
+  background: var(--affordance-row-hover, var(--bg-hover));
+  outline: none;
+}
+.buzz-vizz .bv-mult-range-opt:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+.buzz-vizz .bv-mult-range-opt:disabled:hover {
+  background: transparent;
+}
+.buzz-vizz .bv-mult-export-menu {
+  left: auto;
+  right: 0;
+  width: max-content;
+  min-width: 268px;
+}
+.buzz-vizz .bv-mult-export-menu .bv-mult-range-opt {
+  gap: 18px;
+}
+.buzz-vizz .bv-mult-reel-busy {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+  color: var(--text-standard, var(--text));
+  border-color: color-mix(in srgb, #e5484d 45%, var(--border-standard, var(--border)));
+}
+.buzz-vizz .bv-mult-reel-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #e5484d;
+  animation: bv-mult-pulse 1.1s ease-in-out infinite;
+}
+@keyframes bv-mult-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.38; transform: scale(0.82); }
+}
+.buzz-vizz .bv-mult-range-opt.on {
+  font-weight: 600;
+}
+.buzz-vizz .bv-mult-range-opt-lbl {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.buzz-vizz .bv-mult-range-opt-meta {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+  color: var(--text-metadata, var(--muted));
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.buzz-vizz .bv-mult-range-sep {
+  height: 1px;
+  background: var(--border-standard, var(--border));
+  margin: 4px 6px;
+  opacity: 0.7;
+}
+.buzz-vizz .bv-mult-range-custom {
+  padding: 6px 8px 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.buzz-vizz .bv-mult-range-custom-lbl {
+  font-size: 10.5px;
+  color: var(--text-metadata, var(--muted));
+  letter-spacing: 0.03em;
+}
+.buzz-vizz .bv-mult-range-inputs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+.buzz-vizz .bv-mult-range-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 10px;
+  color: var(--text-metadata, var(--muted));
+}
+.buzz-vizz .bv-mult-range-field input[type="date"] {
+  width: 100%;
+  box-sizing: border-box;
+  height: 26px;
+  padding: 0 6px;
+  border-radius: 5px;
+  border: 1px solid var(--border-standard, var(--border));
+  background: var(--surface-panel, var(--bg));
+  color: var(--text-standard, var(--text));
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color-scheme: dark;
+}
+.buzz-vizz[data-bv-theme="light"] .bv-mult-range-field input[type="date"] {
+  color-scheme: light;
+}
+
+.buzz-vizz .bv-mult-root {
+  --paper: #080808;
+  --ink: #f5f5f5;
+  --soft: rgba(245, 245, 245, 0.58);
+  --faint: rgba(245, 245, 245, 0.16);
+  --mult-grid-line: rgba(245, 245, 245, 0.085);
+  position: relative;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--paper);
+  color: var(--ink);
+  outline: none;
+  -webkit-user-select: none;
+  user-select: none;
+  overflow: hidden;
+}
+.buzz-vizz[data-bv-theme="light"] .bv-mult-root {
+  --paper: #ffffff;
+  --ink: #111111;
+  --soft: rgba(17, 17, 17, 0.56);
+  --faint: rgba(17, 17, 17, 0.15);
+  --mult-grid-line: rgba(17, 17, 17, 0.085);
+}
+
+.buzz-vizz .bv-mult-defs {
+  position: absolute;
+  width: 0;
+  height: 0;
+  pointer-events: none;
+  border: none;
+}
+
+/* Plotter monochrome SVG ink tokens scoped to Small Multiples (explicit high contrast in dark & light) */
+.buzz-vizz .bv-mult-root .s-1 {
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 1.1;
+  stroke-opacity: 0.92;
+  stroke-linejoin: round;
+}
+.buzz-vizz .bv-mult-root .s-2 {
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 1;
+  stroke-opacity: 0.44;
+  stroke-linejoin: round;
+}
+.buzz-vizz .bv-mult-root .s-hidden {
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 1;
+  stroke-opacity: 0.42;
+  stroke-dasharray: 3 4.5;
+}
+.buzz-vizz .bv-mult-root .s-hatch {
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 1;
+  stroke-opacity: 0.35;
+}
+.buzz-vizz .bv-mult-root .s-hatch-strong {
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 1;
+  stroke-opacity: 0.56;
+}
+.buzz-vizz .bv-mult-root .s-mark {
+  fill: var(--ink);
+  fill-opacity: 0.44;
+  stroke: none;
+}
+.buzz-vizz[data-bv-theme="light"] .bv-mult-root .s-2 {
+  stroke-opacity: 0.38;
+}
+.buzz-vizz[data-bv-theme="light"] .bv-mult-root .s-mark {
+  fill-opacity: 0.3;
+}
+.buzz-vizz[data-bv-theme="light"] .bv-mult-root .s-hatch {
+  stroke-opacity: 0.22;
+}
+.buzz-vizz[data-bv-theme="light"] .bv-mult-root .s-hatch-strong {
+  stroke-opacity: 0.52;
+}
+
+/* Main workspace: scrolling small-multiples grid + optional slide-in Day Inspector */
+.buzz-vizz .bv-mult-workspace {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+  position: relative;
+}
+.buzz-vizz .bv-mult-scroll {
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+.buzz-vizz .bv-mult-scroll.mode-grid {
+  padding: 0;
+}
+.buzz-vizz .bv-mult-scroll.mode-calendar {
+  padding: 20px 26px 36px;
+}
+
+/* Mode 1: Full-bleed responsive wall of touching day squares */
+.buzz-vizz .bv-mult-wall {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(var(--mult-wall-min, 118px), 100%), 1fr));
+  gap: 0;
+  width: 100%;
+  box-sizing: border-box;
+  border-top: 1px solid var(--mult-grid-line);
+  border-left: 1px solid var(--mult-grid-line);
+}
+.buzz-vizz .bv-mult-wall.zoom-0 .bv-mult-cell-svg {
+  inset: 2%;
+  width: 96%;
+  height: 96%;
+}
+
+/* Minimal +/- zoom button pair */
+.buzz-vizz .bv-mult-zoom-btn {
+  min-width: 24px;
+  padding-left: 6px;
+  padding-right: 6px;
+  font-family: var(--mono);
+  font-size: 13px;
+  line-height: 1;
+}
+.buzz-vizz .bv-mult-zoom-btn:disabled {
+  opacity: 0.32;
+  cursor: default;
+}
+
+/* Mode 2: Ultra-minimal 7-column Mon..Sun calendar — zoomable into a multi-month grid */
+.buzz-vizz .bv-mult-cal {
+  display: grid;
+  grid-template-columns: repeat(1, minmax(0, 1fr));
+  gap: 28px;
+  max-width: 1280px;
+  margin: 0 auto;
+  align-items: start;
+}
+.buzz-vizz .bv-mult-cal.cols-2 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 28px 26px;
+  max-width: 1560px;
+}
+.buzz-vizz .bv-mult-cal.cols-3 {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 24px 20px;
+  max-width: 1760px;
+}
+.buzz-vizz .bv-mult-cal.cols-4 {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 20px 16px;
+  max-width: none;
+}
+.buzz-vizz .bv-mult-cal-month {
+  min-width: 0;
+}
+.buzz-vizz .bv-mult-cal-month-lbl {
+  font-family: var(--mono);
+  font-size: 9.5px;
+  letter-spacing: 0.14em;
+  color: var(--soft);
+  opacity: 0.68;
+  margin: 0 0 6px 2px;
+}
+.buzz-vizz .bv-mult-cal-grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 6px;
+}
+.buzz-vizz .bv-mult-cal-dow {
+  font-family: var(--mono);
+  font-size: 8.5px;
+  color: var(--soft);
+  opacity: 0.42;
+  text-align: center;
+  padding-bottom: 3px;
+}
+.buzz-vizz .bv-mult-cal-day {
+  position: absolute;
+  z-index: 2;
+  top: 3px;
+  left: 4px;
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 8px;
+  line-height: 1;
+  color: var(--ink);
+  opacity: 0.34;
+  pointer-events: none;
+  transition: opacity 0.12s ease;
+}
+.buzz-vizz .bv-mult-cell.cal.none .bv-mult-cal-day {
+  opacity: 0.16;
+}
+.buzz-vizz .bv-mult-cell.cal:not(.none):hover .bv-mult-cal-day,
+.buzz-vizz .bv-mult-cell.cal.selected .bv-mult-cal-day {
+  opacity: 0.85;
+}
+.buzz-vizz .bv-mult-cal.cols-2 .bv-mult-cal-grid {
+  gap: 3px;
+}
+.buzz-vizz .bv-mult-cal.cols-2 .bv-mult-cal-dow {
+  font-size: 7.5px;
+  padding-bottom: 2px;
+}
+.buzz-vizz .bv-mult-cal.cols-2 .bv-mult-cal-day {
+  font-size: 7px;
+  top: 2px;
+  left: 3px;
+  opacity: 0.28;
+}
+.buzz-vizz .bv-mult-cal.cols-3 .bv-mult-cal-grid {
+  gap: 2px;
+}
+.buzz-vizz .bv-mult-cal.cols-3 .bv-mult-cal-month-lbl {
+  font-size: 9px;
+  margin: 0 0 4px 1px;
+}
+.buzz-vizz .bv-mult-cal.cols-3 .bv-mult-cal-dow {
+  font-size: 7px;
+  opacity: 0.32;
+  padding-bottom: 2px;
+}
+.buzz-vizz .bv-mult-cal.cols-3 .bv-mult-cal-day,
+.buzz-vizz .bv-mult-cal.cols-4 .bv-mult-cal-day {
+  opacity: 0;
+  font-size: 7px;
+  top: 1px;
+  left: 2px;
+}
+.buzz-vizz .bv-mult-cal.cols-3 .bv-mult-cell.cal:not(.none):hover .bv-mult-cal-day,
+.buzz-vizz .bv-mult-cal.cols-3 .bv-mult-cell.cal.selected .bv-mult-cal-day,
+.buzz-vizz .bv-mult-cal.cols-4 .bv-mult-cell.cal:not(.none):hover .bv-mult-cal-day,
+.buzz-vizz .bv-mult-cal.cols-4 .bv-mult-cell.cal.selected .bv-mult-cal-day {
+  opacity: 0.85;
+}
+.buzz-vizz .bv-mult-cal.cols-4 .bv-mult-cal-grid {
+  gap: 1px;
+}
+.buzz-vizz .bv-mult-cal.cols-4 .bv-mult-cal-month-lbl {
+  font-size: 8.5px;
+  margin: 0 0 4px 1px;
+}
+.buzz-vizz .bv-mult-cal.cols-4 .bv-mult-cal-dow {
+  display: none;
+}
+.buzz-vizz .bv-mult-cal.cols-3 .bv-mult-cell-svg,
+.buzz-vizz .bv-mult-cal.cols-4 .bv-mult-cell-svg {
+  inset: 2%;
+  width: 96%;
+  height: 96%;
+}
+
+/* Individual day cell */
+.buzz-vizz .bv-mult-cell {
+  all: unset;
+  cursor: pointer;
+  position: relative;
+  display: block;
+  aspect-ratio: 1;
+  box-sizing: border-box;
+  border-radius: 3px;
+  transition: background-color 0.12s ease;
+}
+.buzz-vizz .bv-mult-cell.wall {
+  border-radius: 0;
+  border-right: 1px solid var(--mult-grid-line);
+  border-bottom: 1px solid var(--mult-grid-line);
+}
+.buzz-vizz .bv-mult-cell.none {
+  cursor: default;
+  pointer-events: none;
+}
+.buzz-vizz .bv-mult-cell:not(.none):hover {
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+}
+.buzz-vizz .bv-mult-cell:focus-visible {
+  outline: 1.5px solid var(--ink);
+  outline-offset: -1.5px;
+  z-index: 3;
+}
+.buzz-vizz .bv-mult-cell.selected {
+  background: color-mix(in srgb, var(--ink) 9%, transparent);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 45%, transparent);
+  z-index: 2;
+}
+.buzz-vizz .bv-mult-cell-svg {
+  position: absolute;
+  z-index: 1;
+  inset: 4%;
+  width: 92%;
+  height: 92%;
+  overflow: visible;
+  pointer-events: none;
+}
+.buzz-vizz .bv-mult-export-toast {
+  position: absolute;
+  right: 16px;
+  bottom: 14px;
+  z-index: 24;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 11px;
+  border-radius: var(--radius-row, 10px);
+  background: var(--surface-popover, var(--paper));
+  border: 1px solid var(--border-standard, var(--faint));
+  box-shadow: var(--shadow-panel, 0 10px 28px rgba(0, 0, 0, 0.28));
+  font-family: var(--font-sans, var(--sans));
+  font-size: 12px;
+  color: var(--text-standard, var(--ink));
+}
+.buzz-vizz .bv-mult-export-toast.is-err {
+  border-color: color-mix(in srgb, #e5484d 50%, var(--border-standard, var(--faint)));
+}
+.buzz-vizz .bv-mult-export-toast-act {
+  all: unset;
+  cursor: pointer;
+  padding: 2px 7px;
+  border-radius: 5px;
+  border: 1px solid var(--border-standard, var(--faint));
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-standard, var(--ink));
+}
+.buzz-vizz .bv-mult-export-toast-act:hover {
+  background: var(--affordance-row-hover, color-mix(in srgb, var(--ink) 8%, transparent));
+}
+.buzz-vizz .bv-mult-export-toast-close {
+  all: unset;
+  cursor: pointer;
+  width: 18px;
+  height: 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 4px;
+  font-size: 14px;
+  line-height: 1;
+  color: var(--text-metadata, var(--soft));
+}
+.buzz-vizz .bv-mult-export-toast-close:hover {
+  color: var(--text-standard, var(--ink));
+}
+
+/* Slide-in Day Inspector */
+.buzz-vizz .bv-mult-inspector {
+  width: 316px;
+  flex: none;
+  border-left: 1px solid var(--faint);
+  background: var(--paper);
+  padding: 18px 18px 28px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.buzz-vizz .bv-mult-insp-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+.buzz-vizz .bv-mult-insp-title-wrap {
+  min-width: 0;
+}
+.buzz-vizz .bv-mult-insp-date {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+  line-height: 1.25;
+}
+.buzz-vizz .bv-mult-live-pill {
+  font-family: var(--mono);
+  font-size: 9.5px;
+  font-weight: 500;
+  padding: 2px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--faint);
+  color: var(--ink);
+}
+.buzz-vizz .bv-mult-insp-sub {
+  font-size: 11px;
+  color: var(--soft);
+  margin-top: 2px;
+}
+.buzz-vizz .bv-mult-insp-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+.buzz-vizz .bv-mult-icon-btn {
+  all: unset;
+  cursor: pointer;
+  width: 24px;
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--faint);
+  border-radius: 4px;
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--ink);
+}
+.buzz-vizz .bv-mult-icon-btn:hover:not(:disabled),
+.buzz-vizz .bv-mult-icon-btn:focus-visible:not(:disabled) {
+  background: color-mix(in srgb, var(--ink) 10%, transparent);
+}
+.buzz-vizz .bv-mult-icon-btn:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+
+.buzz-vizz .bv-mult-insp-graphic {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 0 2px;
+}
+.buzz-vizz .bv-mult-detail-svg {
+  display: block;
+  width: 100%;
+  max-width: 268px;
+  aspect-ratio: 1 / 1;
+  overflow: visible;
+}
+.buzz-vizz .bv-mult-detail-rim {
+  fill: none;
+  stroke: var(--ink);
+  stroke-opacity: 0.16;
+  stroke-width: 0.75;
+}
+.buzz-vizz .bv-mult-detail-mid {
+  fill: none;
+  stroke: var(--ink);
+  stroke-opacity: 0.1;
+  stroke-width: 0.6;
+  stroke-dasharray: 2 3;
+}
+.buzz-vizz .bv-mult-detail-spoke {
+  stroke: var(--ink);
+  stroke-opacity: 0.22;
+  stroke-width: 0.7;
+}
+.buzz-vizz .bv-mult-detail-hour {
+  fill: var(--ink);
+  fill-opacity: 0.6;
+  font-family: var(--mono);
+  font-size: 9.5px;
+}
+.buzz-vizz .bv-mult-detail-peak {
+  fill: var(--ink);
+  stroke: var(--paper);
+  stroke-width: 1.5;
+}
+.buzz-vizz .bv-mult-insp-dashed-note {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 10px;
+  color: var(--soft);
+  text-align: center;
+}
+
+.buzz-vizz .bv-mult-insp-metrics {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  border-top: 1px solid var(--faint);
+  border-bottom: 1px solid var(--faint);
+  padding: 10px 0;
+}
+.buzz-vizz .bv-mult-metric-row {
+  display: grid;
+  grid-template-columns: 1.1fr 1fr 0.7fr 0.8fr;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 11px;
+  color: var(--ink);
+}
+.buzz-vizz .bv-mult-metric-lbl {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.buzz-vizz .bv-mult-metric-row > span:not(:first-child) {
+  text-align: right;
+}
+.buzz-vizz .bv-mult-metric-head {
+  font-size: 9.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--soft);
+  padding-bottom: 2px;
+}
+.buzz-vizz .bv-mult-metric-total {
+  font-weight: 600;
+}
+
+.buzz-vizz .bv-mult-insp-facts {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.buzz-vizz .bv-mult-fact {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 10px;
+  font-size: 11px;
+}
+.buzz-vizz .bv-mult-fact dt {
+  color: var(--soft);
+}
+.buzz-vizz .bv-mult-fact dd {
+  margin: 0;
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+  text-align: right;
+}
+
+.buzz-vizz .bv-mult-insp-notes {
+  border-top: 1px solid var(--faint);
+  padding-top: 10px;
+  font-size: 11.5px;
+}
+.buzz-vizz .bv-mult-insp-notes-head {
+  font-family: var(--mono);
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--soft);
+  margin-bottom: 6px;
+}
+.buzz-vizz .bv-mult-insp-notes ul {
+  margin: 0;
+  padding-left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  line-height: 1.38;
+}
+.buzz-vizz .bv-mult-insp-kbd {
+  margin-top: auto;
+  font-family: var(--mono);
+  font-size: 9.5px;
+  color: var(--soft);
+  opacity: 0.72;
+}
+
+/* Empty state */
+.buzz-vizz .bv-mult-empty {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 36px 24px;
+  text-align: center;
+}
+.buzz-vizz .bv-mult-empty-line {
+  width: 120px;
+  height: 1px;
+  background: var(--ink);
+  opacity: 0.35;
+}
+.buzz-vizz .bv-mult-empty-title {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--soft);
+}
+
+/* Subtle hover/focus thumbnail motion for MultiplesThumbnail */
+.buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-mult-a {
+  animation: bv-gal-mult-kf 2.1s ease-in-out infinite;
+}
+.buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-mult-b {
+  animation: bv-gal-mult-kf 2.1s ease-in-out -0.7s infinite;
+}
+.buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-mult-c {
+  animation: bv-gal-mult-kf 2.1s ease-in-out -1.4s infinite;
+}
+@keyframes bv-gal-mult-kf {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.09); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-mult-a,
+  .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-mult-b,
+  .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-mult-c {
+    animation: none;
+  }
+}
+
+/* Interactive Onion-Skin Flipbook view */
+.buzz-vizz .bv-mult-flip {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  padding: 16px 28px 22px;
+  gap: 8px;
+  overflow: hidden;
+  user-select: none;
+}
+.buzz-vizz .bv-mult-flip-stage {
+  flex: 1 1 auto;
+  width: 100%;
+  min-height: 180px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+.buzz-vizz .bv-mult-flip-canvas {
+  display: block;
+}
+.buzz-vizz .bv-mult-flip-dock {
+  flex: none;
+  width: 100%;
+  max-width: 680px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 6px;
+}
+.buzz-vizz .bv-mult-flip-meta {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+.buzz-vizz .bv-mult-flip-date-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+.buzz-vizz .bv-mult-flip-date {
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  color: var(--ink);
+}
+.buzz-vizz .bv-mult-flip-msgs {
+  font-size: 11px;
+  color: var(--soft);
+  opacity: 0.85;
+}
+.buzz-vizz .bv-mult-flip-counter {
+  font-size: 11.5px;
+  letter-spacing: 0.06em;
+  color: var(--soft);
+  flex: none;
+}
+.buzz-vizz .bv-mult-flip-track {
+  position: relative;
+  width: 100%;
+  height: 30px;
+  cursor: ew-resize;
+  touch-action: none;
+  display: flex;
+  align-items: center;
+}
+.buzz-vizz .bv-mult-flip-track:focus-visible {
+  outline: 1.5px solid var(--ink);
+  outline-offset: 2px;
+  border-radius: 3px;
+}
+.buzz-vizz .bv-mult-flip-rail {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 1px;
+  background: var(--mult-grid-line);
+  transform: translateY(-0.5px);
+  pointer-events: none;
+}
+.buzz-vizz .bv-mult-flip-fill {
+  position: absolute;
+  left: 0;
+  top: 50%;
+  height: 1.5px;
+  background: var(--ink);
+  opacity: 0.72;
+  transform: translateY(-0.75px);
+  pointer-events: none;
+}
+.buzz-vizz .bv-mult-flip-ticks {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.buzz-vizz .bv-mult-flip-tick {
+  position: absolute;
+  top: 50%;
+  width: 1px;
+  height: 6px;
+  background: var(--ink);
+  opacity: 0.2;
+  transform: translate(-0.5px, -50%);
+}
+.buzz-vizz .bv-mult-flip-tick.on {
+  height: 12px;
+  opacity: 0.65;
+}
+.buzz-vizz .bv-mult-flip-target {
+  position: absolute;
+  top: 50%;
+  width: 1px;
+  height: 18px;
+  background: var(--ink);
+  opacity: 0;
+  transform: translate(-0.5px, -50%);
+  pointer-events: none;
+  transition: opacity 0.12s ease;
+}
+.buzz-vizz .bv-mult-flip-thumb {
+  position: absolute;
+  top: 50%;
+  width: 3px;
+  height: 18px;
+  border-radius: 1px;
+  background: var(--ink);
+  transform: translate(-1.5px, -50%);
+  pointer-events: none;
+}
+.buzz-vizz .bv-mult-flip-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.buzz-vizz .bv-mult-flip-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.buzz-vizz .bv-mult-flip-btn {
+  all: unset;
+  cursor: pointer;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 4px;
+  border: 1px solid var(--mult-grid-line);
+  font-family: var(--mono);
+  font-size: 10.5px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--soft);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: border-color 0.12s ease, color 0.12s ease, background-color 0.12s ease;
+}
+.buzz-vizz .bv-mult-flip-btn:hover:not(:disabled),
+.buzz-vizz .bv-mult-flip-btn:focus-visible:not(:disabled) {
+  color: var(--ink);
+  border-color: color-mix(in srgb, var(--ink) 35%, transparent);
+  background: color-mix(in srgb, var(--ink) 6%, transparent);
+}
+.buzz-vizz .bv-mult-flip-btn.on {
+  color: var(--ink);
+  border-color: color-mix(in srgb, var(--ink) 45%, transparent);
+  background: color-mix(in srgb, var(--ink) 10%, transparent);
+}
+.buzz-vizz .bv-mult-flip-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.buzz-vizz .bv-mult-flip-hint {
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.04em;
+  color: var(--soft);
+  opacity: 0.55;
+  margin-right: 4px;
+}
+
+/* Responsive layout for narrow side panels */
+@container bv-shell (max-width: 820px) {
+  .buzz-vizz .bv-mult-cal.cols-3,
+  .buzz-vizz .bv-mult-cal.cols-4 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@container bv-shell (max-width: 720px) {
+  .buzz-vizz .bv-mult-workspace {
+    flex-direction: column;
+  }
+  .buzz-vizz .bv-mult-inspector {
+    width: 100%;
+    max-height: 52%;
+    border-left: none;
+    border-top: 1px solid var(--faint);
+  }
+  .buzz-vizz .bv-mult-scroll.mode-calendar {
+    padding: 14px 14px 28px;
+  }
+  .buzz-vizz .bv-mult-cal-grid {
+    gap: 4px;
+  }
+  .buzz-vizz .bv-mult-flip {
+    padding: 12px 14px 16px;
+  }
+  .buzz-vizz .bv-mult-flip-hint {
+    display: none;
+  }
+}
+@container bv-shell (max-width: 520px) {
+  .buzz-vizz .bv-mult-cal.cols-2,
+  .buzz-vizz .bv-mult-cal.cols-3,
+  .buzz-vizz .bv-mult-cal.cols-4 {
+    grid-template-columns: repeat(1, minmax(0, 1fr));
+  }
+}
+`;
 function mountStyles() {
 	if (typeof document === "undefined") return () => {};
 	const style = document.createElement("style");
 	style.setAttribute("data-buzz-vizz", "true");
-	style.textContent = CSS + SHELL_CSS + GALLERY_CSS + PULSAR_CSS;
+	style.textContent = CSS + SHELL_CSS + GALLERY_CSS + PULSAR_CSS + MULTIPLES_CSS;
 	document.head.appendChild(style);
 	return () => {
 		style.remove();
@@ -15506,6 +16594,392 @@ function TypingVignette({ onControls }) {
 		}]
 	}, "Ephemeral (20000–29999): the relay forwards it to whoever is subscribed right now and never stores it. Each is signed by the typer; Buzz sends one every ~3 s while someone types or an agent works."));
 }
+// src/art-multiples-model.ts
+var MULTIPLES_DATE_RANGE_DAYS = {
+	"14d": 14,
+	"30d": 30,
+	"60d": 60,
+	"90d": 90,
+	all: null
+};
+var WEEKDAY_SHORT$2 = [
+	"Sun",
+	"Mon",
+	"Tue",
+	"Wed",
+	"Thu",
+	"Fri",
+	"Sat"
+];
+function localDayKey$1(startSec) {
+	const d = /* @__PURE__ */ new Date(startSec * 1e3);
+	return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+/** Circular 3-tap binomial smoothing (1-2-1 / 4) across 96 quarter-hour slots (wraps at midnight). */
+function smoothSlots(a) {
+	const out = new Array(96);
+	for (let q = 0; q < 96; q++) out[q] = (a[(q + 96 - 1) % 96] + 2 * a[q] + a[(q + 1) % 96]) / 4;
+	return out;
+}
+/**
+* Square-root radial reach in [0, 1] matching Coronagraph: quiet days remain legible
+* (a quarter of peak reaches halfway) while the busiest slot touches the rim without clipping.
+*/
+function reach$1(count, ceiling) {
+	if (ceiling <= 0) return 0;
+	return Math.sqrt(Math.max(0, Math.min(1, count / ceiling)));
+}
+/**
+* Exact area-proportional split radius inside an annulus `[bore, rOuter]` so an inner group
+* with share `innerShare ∈ [0, 1]` occupies literally `innerShare` of the painted ring area
+* (`(rSplit² - bore²) / (rOuter² - bore²) === innerShare`) instead of getting inflated by `sqrt()`.
+*/
+function areaSplitRadius(bore, rOuter, innerShare) {
+	if (rOuter <= bore) return bore;
+	const f = Math.max(0, Math.min(1, innerShare));
+	return Math.sqrt(bore * bore + f * (rOuter * rOuter - bore * bore));
+}
+/** Angle in radians for a 15-minute slot (0..95): midnight at 12 o'clock, clockwise. */
+function slotAngle(q) {
+	return q / 96 * Math.PI * 2 - Math.PI / 2;
+}
+/** Closed polar SVG path through one radius per quarter-hour slot. */
+function ringPath(cx, cy, radiusAt) {
+	let d = "";
+	for (let q = 0; q < 96; q++) {
+		const a = slotAngle(q + .5);
+		const r = radiusAt(q);
+		d += `${q ? "L" : "M"}${(cx + Math.cos(a) * r).toFixed(1)},${(cy + Math.sin(a) * r).toFixed(1)}`;
+	}
+	return d + "Z";
+}
+/** Full circle SVG path centered at (cx, cy) with radius r. */
+function circlePath(cx, cy, r) {
+	return `M${cx - r},${cy}a${r},${r} 0 1,0 ${2 * r},0a${r},${r} 0 1,0 ${-2 * r},0Z`;
+}
+function median$1(values) {
+	if (!values.length) return 0;
+	const sorted = [...values].sort((a, b) => a - b);
+	return sorted[Math.floor(sorted.length / 2)];
+}
+function isWeekday$1(startSec) {
+	const dow = (/* @__PURE__ */ new Date(startSec * 1e3)).getDay();
+	return dow > 0 && dow < 6;
+}
+function fmtN$1(x) {
+	return Math.round(x).toLocaleString();
+}
+/**
+* Automatically detect notable days directly from counts (ported from Coronagraph's `notables()`):
+* - New record ("busiest so far") after the first 2 weeks (+20% over prior peak)
+* - Human spike (>= 2.5× local 14-day median) while agents stay flat (< 1.3× median)
+* - Quiet weekday (< 45% of nearby weekday median)
+* - First night agents sent > 1,000 messages before 6 am
+* - Full-week weekday step-up (>= 1.6× the busier of the two prior full weeks)
+*/
+function detectNotableDays(rows, sums, options) {
+	const out = /* @__PURE__ */ new Map();
+	const ignoreIdx = options?.ignoreTodayIndex ?? null;
+	const add = (i, text, tag) => {
+		out.set(i, [...out.get(i) ?? [], {
+			text,
+			tag
+		}]);
+	};
+	let best = 0;
+	let night = false;
+	rows.forEach((d, i) => {
+		const all = sums.all[i];
+		if (i >= 14 && all > best * 1.2) add(i, `busiest day so far: ${fmtN$1(all)} messages`, "busiest so far");
+		best = Math.max(best, all);
+		if (i < 7) return;
+		const near = (arr, k) => arr.slice(Math.max(0, i - k), i + k + 1).filter((_, j) => j !== Math.min(i, k));
+		const h = median$1(near(sums.human, 7));
+		const a = median$1(near(sums.agent, 7));
+		if (h > 0 && sums.human[i] > h * 2.5 && sums.agent[i] < a * 1.3) add(i, `humans posted ${(sums.human[i] / h).toFixed(1)}× their usual; agents didn't`, "human spike");
+		if (i !== ignoreIdx && isWeekday$1(d.start)) {
+			const wk = [];
+			for (let j = Math.max(0, i - 14); j <= Math.min(rows.length - 1, i + 14); j++) if (j !== i && j !== ignoreIdx && isWeekday$1(rows[j].start)) wk.push(sums.all[j]);
+			const m = median$1(wk);
+			if (m > 0 && all < m * .45) add(i, `quiet weekday: ${Math.round(all / m * 100)}% of a normal one`, "quiet");
+		}
+		if (!night) {
+			let early = 0;
+			for (let q = 0; q < 24; q++) early += d.agent[q];
+			if (early > 1e3) {
+				night = true;
+				add(i, "first night agents sent 1,000 messages before 6 am", "agents busy overnight");
+			}
+		}
+	});
+	const weeks = /* @__PURE__ */ new Map();
+	rows.forEach((d, i) => {
+		if (i === ignoreIdx || !isWeekday$1(d.start)) return;
+		const dt = /* @__PURE__ */ new Date(d.start * 1e3);
+		dt.setDate(dt.getDate() - (dt.getDay() + 6) % 7);
+		const k = midnight(dt.getTime() / 1e3);
+		weeks.set(k, [...weeks.get(k) ?? [], i]);
+	});
+	const full = [];
+	for (const dayIndices of weeks.values()) {
+		if (dayIndices.length < 5) continue;
+		const mean = dayIndices.reduce((t, i) => t + sums.all[i], 0) / dayIndices.length;
+		const was = full.length ? Math.max(...full.slice(-2)) : 0;
+		if (was && mean >= was * 1.6) add(dayIndices[0], `weekday traffic jumped ${(mean / was).toFixed(1)}× over the two weeks before`, `busier week, ${(mean / was).toFixed(1)}×`);
+		full.push(mean);
+	}
+	return out;
+}
+/**
+* Assemble the Small Multiples dataset from completed `dayHistory` rows.
+* By default, excludes the incomplete current day (`start >= todayStart`) so every cell,
+* poster, and flipbook card shows a complete 24-hour rendering. Leading empty days are trimmed.
+*/
+function buildMultiplesDataset(historyDays, todayRow = null, options) {
+	const todayStart = midnight(options?.nowSec ?? Math.floor(Date.now() / 1e3));
+	const todayKey = localDayKey$1(todayStart);
+	const firstSec = options?.firstSec ?? null;
+	const includeToday = options?.includeToday ?? false;
+	const byKey = /* @__PURE__ */ new Map();
+	for (const row of historyDays) {
+		if (firstSec != null && row.start < firstSec) continue;
+		if (row.start >= todayStart) continue;
+		byKey.set(localDayKey$1(row.start), row);
+	}
+	if (includeToday && todayRow && todayRow.total > 0) byKey.set(localDayKey$1(todayRow.start), todayRow);
+	const orderedRows = [...byKey.values()].sort((a, b) => a.start - b.start);
+	while (orderedRows.length > 0 && orderedRows[0].total === 0) orderedRows.shift();
+	if (orderedRows.length === 0) return {
+		days: [],
+		globalScale: 1,
+		notesByIndex: /* @__PURE__ */ new Map(),
+		totalMessages: 0,
+		totalAgentMessages: 0,
+		totalHumanMessages: 0
+	};
+	const allSums = [];
+	const agentSums = [];
+	const humanSums = [];
+	let ignoreTodayIdx = null;
+	const indexByKey = /* @__PURE__ */ new Map();
+	orderedRows.forEach((row, idx) => {
+		const key = localDayKey$1(row.start);
+		indexByKey.set(key, idx);
+		if (key === todayKey) ignoreTodayIdx = idx;
+		const ag = sum(row.agent);
+		const hu = sum(row.human);
+		const tot = row.total || ag + hu;
+		allSums.push(tot);
+		agentSums.push(ag);
+		humanSums.push(hu);
+	});
+	const notesByIndex = detectNotableDays(orderedRows, {
+		all: allSums,
+		agent: agentSums,
+		human: humanSums
+	}, { ignoreTodayIndex: ignoreTodayIdx });
+	let globalScale = 1;
+	let totalMessages = 0;
+	let totalAgentMessages = 0;
+	let totalHumanMessages = 0;
+	return {
+		days: orderedRows.map((row, index) => {
+			const rawTotal = new Array(96);
+			let busiestSlot = 0;
+			let busiestSlotRaw = 0;
+			for (let q = 0; q < 96; q++) {
+				const v = (row.human[q] ?? 0) + (row.agent[q] ?? 0);
+				rawTotal[q] = v;
+				if (v > busiestSlotRaw) {
+					busiestSlotRaw = v;
+					busiestSlot = q;
+				}
+			}
+			const smoothedTotal = smoothSlots(rawTotal);
+			const smoothedAgent = smoothSlots(row.agent);
+			let peakSlotCount = 1;
+			for (let q = 0; q < 96; q++) if (smoothedTotal[q] > peakSlotCount) peakSlotCount = smoothedTotal[q];
+			if (peakSlotCount > globalScale) globalScale = peakSlotCount;
+			const dt = /* @__PURE__ */ new Date(row.start * 1e3);
+			dt.setDate(dt.getDate() - 7);
+			const prevWeekKey = localDayKey$1(Math.floor(dt.getTime() / 1e3));
+			const prevWeekIdx = indexByKey.get(prevWeekKey) ?? null;
+			const totalCount = allSums[index];
+			const agentCount = agentSums[index];
+			const humanCount = humanSums[index];
+			totalMessages += totalCount;
+			totalAgentMessages += agentCount;
+			totalHumanMessages += humanCount;
+			const key = localDayKey$1(row.start);
+			return {
+				index,
+				start: row.start,
+				dayKey: key,
+				isToday: key === todayKey,
+				row,
+				smoothedTotal,
+				smoothedAgent,
+				totalCount,
+				agentCount,
+				humanCount,
+				distinctHumans: row.humans.length,
+				distinctAgents: row.agents.length,
+				peakSlotCount,
+				busiestSlot,
+				busiestSlotRaw,
+				prevWeekIdx,
+				notables: notesByIndex.get(index) ?? []
+			};
+		}),
+		globalScale,
+		notesByIndex,
+		totalMessages,
+		totalAgentMessages,
+		totalHumanMessages
+	};
+}
+function formatShortDate$1(startSec) {
+	return (/* @__PURE__ */ new Date(startSec * 1e3)).toLocaleDateString([], {
+		month: "short",
+		day: "numeric"
+	});
+}
+function formatFullDay(startSec) {
+	const d = /* @__PURE__ */ new Date(startSec * 1e3);
+	return `${WEEKDAY_SHORT$2[d.getDay()]} ${d.toLocaleDateString([], {
+		month: "short",
+		day: "numeric",
+		year: "numeric"
+	})}`;
+}
+function formatWeekdayShortDate(startSec) {
+	const d = /* @__PURE__ */ new Date(startSec * 1e3);
+	return `${WEEKDAY_SHORT$2[d.getDay()]} ${d.toLocaleDateString([], {
+		month: "short",
+		day: "numeric"
+	})}`;
+}
+function formatSlotClock(slot) {
+	const totalMin = (slot % 96 + 96) % 96 * 15;
+	const h24 = Math.floor(totalMin / 60);
+	const m = totalMin % 60;
+	const suffix = h24 < 12 ? "am" : "pm";
+	return `${h24 % 12 === 0 ? 12 : h24 % 12}:${String(m).padStart(2, "0")} ${suffix}`;
+}
+function reindexDatasetDays(kept) {
+	const indexByKey = /* @__PURE__ */ new Map();
+	kept.forEach((d, idx) => indexByKey.set(d.dayKey, idx));
+	let globalScale = 1;
+	let totalMessages = 0;
+	let totalAgentMessages = 0;
+	let totalHumanMessages = 0;
+	const notesByIndex = /* @__PURE__ */ new Map();
+	return {
+		days: kept.map((d, idx) => {
+			if (d.peakSlotCount > globalScale) globalScale = d.peakSlotCount;
+			totalMessages += d.totalCount;
+			totalAgentMessages += d.agentCount;
+			totalHumanMessages += d.humanCount;
+			if (d.notables.length > 0) notesByIndex.set(idx, d.notables);
+			const dt = /* @__PURE__ */ new Date(d.start * 1e3);
+			dt.setDate(dt.getDate() - 7);
+			const prevKey = localDayKey$1(Math.floor(dt.getTime() / 1e3));
+			return {
+				...d,
+				index: idx,
+				prevWeekIdx: indexByKey.get(prevKey) ?? null
+			};
+		}),
+		globalScale,
+		notesByIndex,
+		totalMessages,
+		totalAgentMessages,
+		totalHumanMessages
+	};
+}
+/**
+* Slice a `MultiplesDataset` to the trailing `range` window (by calendar date from the latest day)
+* and recompute `globalScale` strictly across the visible slice so cells fill their frames honestly.
+*/
+function sliceDatasetToRange(dataset, range) {
+	const maxDays = MULTIPLES_DATE_RANGE_DAYS[range];
+	if (maxDays == null || dataset.days.length <= 1) return dataset;
+	const latest = dataset.days[dataset.days.length - 1];
+	const cutoffDate = /* @__PURE__ */ new Date(latest.start * 1e3);
+	cutoffDate.setHours(0, 0, 0, 0);
+	cutoffDate.setDate(cutoffDate.getDate() - (maxDays - 1));
+	const cutoffSec = Math.floor(cutoffDate.getTime() / 1e3);
+	const kept = dataset.days.filter((d) => d.start >= cutoffSec);
+	if (kept.length === dataset.days.length) return dataset;
+	return reindexDatasetDays(kept);
+}
+/**
+* Slice a `MultiplesDataset` to an inclusive `[fromKey, toKey]` (YYYY-MM-DD) custom window
+* and recompute `globalScale` strictly across the visible slice.
+*/
+function sliceDatasetToCustomRange(dataset, fromKey, toKey) {
+	if (dataset.days.length === 0) return dataset;
+	const lo = fromKey <= toKey ? fromKey : toKey;
+	const hi = fromKey <= toKey ? toKey : fromKey;
+	const kept = dataset.days.filter((d) => d.dayKey >= lo && d.dayKey <= hi);
+	if (kept.length === dataset.days.length) return dataset;
+	return reindexDatasetDays(kept);
+}
+/**
+* Group `days` into minimal Monday-first calendar months, trimming empty weeks
+* before the range starts and after the range ends so there is never dead space.
+*/
+function buildMinimalCalendarMonths(days) {
+	if (days.length === 0) return [];
+	const byKey = /* @__PURE__ */ new Map();
+	for (const d of days) byKey.set(d.dayKey, d);
+	const firstDate = /* @__PURE__ */ new Date(days[0].start * 1e3);
+	firstDate.setHours(0, 0, 0, 0);
+	const lastDate = /* @__PURE__ */ new Date(days[days.length - 1].start * 1e3);
+	lastDate.setHours(0, 0, 0, 0);
+	const multiYear = firstDate.getFullYear() !== lastDate.getFullYear();
+	const out = [];
+	for (let m = new Date(firstDate.getFullYear(), firstDate.getMonth(), 1); m <= lastDate; m = new Date(m.getFullYear(), m.getMonth() + 1, 1)) {
+		const year = m.getFullYear();
+		const month = m.getMonth();
+		const daysInMonth = new Date(year, month + 1, 0).getDate();
+		const isFirstMonth = year === firstDate.getFullYear() && month === firstDate.getMonth();
+		const isLastMonth = year === lastDate.getFullYear() && month === lastDate.getMonth();
+		const startDay = isFirstMonth ? firstDate.getDate() : 1;
+		const endDay = isLastMonth ? lastDate.getDate() : daysInMonth;
+		const lead = (new Date(year, month, startDay).getDay() + 6) % 7;
+		const cells = [];
+		for (let i = 0; i < lead; i++) cells.push({
+			kind: "lead",
+			key: `${year}-${month}-lead-${i}`
+		});
+		for (let dayNum = startDay; dayNum <= endDay; dayNum++) {
+			const k = `${year}-${String(month + 1).padStart(2, "0")}-${String(dayNum).padStart(2, "0")}`;
+			const day = byKey.get(k);
+			if (day) cells.push({
+				kind: "day",
+				key: k,
+				dayNum,
+				day
+			});
+			else cells.push({
+				kind: "empty",
+				key: `${k}-empty`,
+				dayNum
+			});
+		}
+		const label = m.toLocaleDateString([], multiYear ? {
+			month: "short",
+			year: "numeric"
+		} : { month: "short" }).toUpperCase();
+		out.push({
+			key: `${year}-${String(month + 1).padStart(2, "0")}`,
+			label,
+			cells
+		});
+	}
+	return out;
+}
 // src/art-coronagraph.tsx
 var SW = 1140;
 var BORE = 52;
@@ -15595,6 +17069,16 @@ function ring(cx, cy, r) {
 	return d + "Z";
 }
 var circle = (cx, cy, r) => `M${cx - r},${cy}a${r},${r} 0 1,0 ${2 * r},0a${r},${r} 0 1,0 ${-2 * r},0Z`;
+/** Closed polar ring in `[0, 1]` `objectBoundingBox` space so hatches can live in 1:1 CSS-pixel SVGs. */
+function normalizedRing(cx, cy, span, r) {
+	let d = "";
+	for (let q = 0; q < 96; q++) {
+		const a = ang(q + .5);
+		const rr = r(q) / span;
+		d += `${q ? "L" : "M"}${(cx + Math.cos(a) * rr).toFixed(4)},${(cy + Math.sin(a) * rr).toFixed(4)}`;
+	}
+	return d + "Z";
+}
 /** A small corona for the view icons: a ring of radius ~10 with flares, squeezed sideways by
 *  `sx` (to tilt it into depth), scaled by `k`, its flares turned by `turn`. */
 var FLARE = [
@@ -15770,15 +17254,31 @@ function SectionPlate({ stage = false }) {
 		setRangeState(r);
 		artPref.set("coronagraph-range", r ? r.join("..") : "");
 	};
-	const [narrow, setNarrow] = React.useState(false);
+	const [figSize, setFigSize] = React.useState({
+		w: 0,
+		h: 0
+	});
 	React.useEffect(() => {
 		const el = fig.current;
 		if (!el) return;
-		const ro = new ResizeObserver(([e]) => setNarrow(e.contentRect.width < 820));
+		const ro = new ResizeObserver(([e]) => {
+			const w = Math.round(e.contentRect.width);
+			const h = Math.round(e.contentRect.height);
+			setFigSize((cur) => cur.w === w && cur.h === h ? cur : {
+				w,
+				h
+			});
+		});
 		ro.observe(el);
 		return () => ro.disconnect();
 	}, [grid, n > 0]);
-	const L = narrow ? NARROW : WIDE;
+	const L = figSize.w > 0 && figSize.w < 820 ? NARROW : WIDE;
+	const svgH = stage ? L.h - 30 : L.h;
+	const vbScale = figSize.w > 0 && figSize.h > 0 ? Math.min(figSize.w / L.w, figSize.h / svgH) : figSize.w > 0 ? figSize.w / L.w : 1;
+	const hatchTile = 8 / Math.max(.2, vbScale);
+	const hatchStroke = 1 / Math.max(.2, vbScale);
+	const hatchPad = hatchTile * .25;
+	const hatchPath = `M${(-hatchPad).toFixed(3)} ${hatchPad.toFixed(3)}L${hatchPad.toFixed(3)} ${(-hatchPad).toFixed(3)}M${(-hatchPad).toFixed(3)} ${(hatchTile + hatchPad).toFixed(3)}L${(hatchTile + hatchPad).toFixed(3)} ${(-hatchPad).toFixed(3)}M${(hatchTile - hatchPad).toFixed(3)} ${(hatchTile + hatchPad).toFixed(3)}L${(hatchTile + hatchPad).toFixed(3)} ${(hatchTile - hatchPad).toFixed(3)}`;
 	let lo = 0;
 	let hi = n - 1;
 	if (range && n) {
@@ -16025,8 +17525,10 @@ function SectionPlate({ stage = false }) {
 	const ag = blend(v.agent, p);
 	const prev = p >= WEEK ? blend(v.total, p - WEEK) : null;
 	const wall = (c) => BORE + reach(c, v.scale) * WALL;
-	const outer = ring(L.cx, L.cy, (q) => wall(tot[q]));
-	const inner = ring(L.cx, L.cy, (q) => wall(ag[q]));
+	const outerR = (q) => wall(tot[q]);
+	const splitR = (q) => areaSplitRadius(BORE, outerR(q), tot[q] > 0 ? (tot[q] - ag[q]) / tot[q] : 0);
+	const outer = ring(L.cx, L.cy, outerR);
+	const split = ring(L.cx, L.cy, splitR);
 	const bore = circle(L.cx, L.cy, BORE);
 	const num = (a, at) => {
 		if (at < 0) return null;
@@ -16198,26 +17700,24 @@ function SectionPlate({ stage = false }) {
 		ref: fig,
 		className: cls
 	}, /* @__PURE__ */ React.createElement("svg", {
-		viewBox: `0 0 ${L.w} ${stage ? L.h - 30 : L.h}`,
+		viewBox: `0 0 ${L.w} ${svgH}`,
 		role: "img",
 		"aria-label": `${fmtDay(day.start)}: ${v.sums.agent[at]} messages by agents, ${v.sums.human[at]} by humans`,
 		tabIndex: 0,
 		onKeyDown: keys
 	}, /* @__PURE__ */ React.createElement("defs", null, /* @__PURE__ */ React.createElement("pattern", {
 		id: `${ids}h`,
-		width: 6,
-		height: 6,
-		patternUnits: "userSpaceOnUse",
-		patternTransform: "rotate(-45)"
-	}, /* @__PURE__ */ React.createElement("line", {
+		width: hatchTile,
+		height: hatchTile,
+		patternUnits: "userSpaceOnUse"
+	}, /* @__PURE__ */ React.createElement("path", {
 		className: "s-hatch s-hatch-strong",
-		x1: 0,
-		y1: 0,
-		x2: 0,
-		y2: 6
+		fill: "none",
+		d: hatchPath,
+		style: { strokeWidth: hatchStroke }
 	})), /* @__PURE__ */ React.createElement("clipPath", { id: `${ids}a` }, /* @__PURE__ */ React.createElement("path", {
 		clipRule: "evenodd",
-		d: inner + bore
+		d: outer + split
 	}))), !stage && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("rect", {
 		className: "d-frame",
 		x: 12,
@@ -16263,7 +17763,7 @@ function SectionPlate({ stage = false }) {
 	}), mix === 0 && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("path", {
 		className: "s-mark",
 		fillRule: "evenodd",
-		d: outer + inner
+		d: split + bore
 	}), /* @__PURE__ */ React.createElement("rect", {
 		x: L.cx - R,
 		y: L.cy - R,
@@ -16281,7 +17781,7 @@ function SectionPlate({ stage = false }) {
 		note: noteAt ? noteAlpha : 0
 	}), /* @__PURE__ */ React.createElement("path", {
 		className: "s-2",
-		d: inner
+		d: split
 	}), prev && /* @__PURE__ */ React.createElement("path", {
 		className: "s-hidden",
 		d: ring(L.cx, L.cy, (q) => wall(prev[q]))
@@ -16489,13 +17989,13 @@ function SectionPlate({ stage = false }) {
 		"Each day in the range is one ring, stacked oldest to newest.",
 		HOURS_AS === "planes" ? `Planes mark every 3 hours through all the days (${zone}).` : `Spikes mark every 3 hours on the solid slice (${zone}).`,
 		"The solid slice is the day shown; later days appear as it plays.",
-		"Striped is agents; the gray outside it is humans.",
+		"Gray inside is humans; the stripes outside are agents.",
 		"The fin is the population: agents above, humans below.",
 		"Drag to rotate. Double-click to reset."
 	] : [
 		`One day, midnight at the top, running clockwise (${zone}).`,
 		"The farther out, the more messages in those 15 minutes.",
-		"Striped is agents; the gray outside it is humans."
+		"Gray inside is humans; the stripes outside are agents."
 	]).map((t, k) => /* @__PURE__ */ React.createElement("text", {
 		key: k,
 		className: "s-value",
@@ -16976,27 +18476,34 @@ function CoronaTube({ L, total, agent, scale, agentsEver, humansEver, popTop, lo
 			y: y + dy,
 			textAnchor: "middle"
 		}, count.toLocaleString(), " ", count === 1 ? singular : plural);
-	})), /* @__PURE__ */ React.createElement("path", {
-		className: "corona-slice",
-		d: ringAt((q) => wall(tot[q]), zp)
-	}), /* @__PURE__ */ React.createElement("path", {
-		className: "s-mark",
-		fillRule: "evenodd",
-		d: ringAt((q) => wall(tot[q]), zp) + ringAt((q) => wall(ag[q]), zp)
-	}), /* @__PURE__ */ React.createElement("path", {
-		fillRule: "evenodd",
-		d: ringAt((q) => wall(ag[q]), zp) + ringAt(() => BORE, zp),
-		style: { fill: `url(#${hatch})` }
-	}), /* @__PURE__ */ React.createElement("path", {
-		className: "s-2",
-		d: ringAt(() => BORE, zp)
-	}), /* @__PURE__ */ React.createElement("path", {
-		className: "s-2",
-		d: ringAt((q) => wall(ag[q]), zp)
-	}), /* @__PURE__ */ React.createElement("path", {
-		className: "s-1",
-		d: ringAt((q) => wall(tot[q]), zp)
-	}), asSpikes && spikes, days.filter((d) => !behind(d.i)).sort(farFirst).map((d) => /* @__PURE__ */ React.createElement("g", { key: d.i }, /* @__PURE__ */ React.createElement("path", {
+	})), (() => {
+		const sliceOuterR = (q) => wall(tot[q]);
+		const sliceSplitR = (q) => areaSplitRadius(BORE, sliceOuterR(q), tot[q] > 0 ? (tot[q] - ag[q]) / tot[q] : 0);
+		const sliceOuter = ringAt(sliceOuterR, zp);
+		const sliceSplit = ringAt(sliceSplitR, zp);
+		const sliceBore = ringAt(() => BORE, zp);
+		return /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("path", {
+			className: "corona-slice",
+			d: sliceOuter
+		}), /* @__PURE__ */ React.createElement("path", {
+			className: "s-mark",
+			fillRule: "evenodd",
+			d: sliceSplit + sliceBore
+		}), /* @__PURE__ */ React.createElement("path", {
+			fillRule: "evenodd",
+			d: sliceOuter + sliceSplit,
+			style: { fill: `url(#${hatch})` }
+		}), /* @__PURE__ */ React.createElement("path", {
+			className: "s-2",
+			d: sliceBore
+		}), /* @__PURE__ */ React.createElement("path", {
+			className: "s-2",
+			d: sliceSplit
+		}), /* @__PURE__ */ React.createElement("path", {
+			className: "s-1",
+			d: sliceOuter
+		}));
+	})(), asSpikes && spikes, days.filter((d) => !behind(d.i)).sort(farFirst).map((d) => /* @__PURE__ */ React.createElement("g", { key: d.i }, /* @__PURE__ */ React.createElement("path", {
 		className: "corona-ring",
 		d: d.d,
 		style: { strokeOpacity: .2 * e }
@@ -17104,17 +18611,13 @@ function CoronaGrid({ rows, total, agent, scale, at, lo, hi, whole, notes, onRan
 		"aria-hidden": true
 	}, /* @__PURE__ */ React.createElement("defs", null, /* @__PURE__ */ React.createElement("pattern", {
 		id: `${ids}g`,
-		width: 22,
-		height: 22,
-		patternUnits: "userSpaceOnUse",
-		patternTransform: "rotate(-45)"
-	}, /* @__PURE__ */ React.createElement("line", {
+		width: 6,
+		height: 6,
+		patternUnits: "userSpaceOnUse"
+	}, /* @__PURE__ */ React.createElement("path", {
 		className: "s-hatch s-hatch-strong",
-		x1: 0,
-		y1: 0,
-		x2: 0,
-		y2: 22,
-		style: { strokeWidth: 3 }
+		fill: "none",
+		d: "M-1.5 1.5L1.5 -1.5M-1.5 7.5L7.5 -1.5M4.5 7.5L7.5 4.5"
 	})))), /* @__PURE__ */ React.createElement("div", { className: "corona-range" }, /* @__PURE__ */ React.createElement("span", { className: "corona-range-hint" }, anchor == null ? "Click a start day, then an end day. Double-click a day to open it." : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("span", { className: "corona-range-dates" }, day(a), " – ", day(b)), /* @__PURE__ */ React.createElement("span", { className: "corona-range-n" }, b - a + 1, " ", b === a ? "day" : "days"), " · Now click an end day, or press Esc to cancel.")), /* @__PURE__ */ React.createElement("button", {
 		type: "button",
 		className: "corona-everyday-btn",
@@ -17145,8 +18648,13 @@ function CoronaGrid({ rows, total, agent, scale, at, lo, hi, whole, notes, onRan
 			key: k,
 			className: "corona-cell none"
 		}, /* @__PURE__ */ React.createElement("span", null, k + 1));
-		const outer = ring(0, 0, (q) => wall(total[i][q]));
-		const inner = ring(0, 0, (q) => wall(agent[i][q]));
+		const outerR = (q) => wall(total[i][q]);
+		const splitR = (q) => areaSplitRadius(B, outerR(q), total[i][q] > 0 ? (total[i][q] - agent[i][q]) / total[i][q] : 0);
+		const outer = ring(0, 0, outerR);
+		const split = ring(0, 0, splitR);
+		const borePath = circle(0, 0, B);
+		const hatchSpan = 2.4 * Z;
+		const agentClip = normalizedRing(.5, .5, hatchSpan, outerR) + normalizedRing(.5, .5, hatchSpan, splitR);
 		const d = rows[i];
 		const note = notes.get(i);
 		const inside = i >= a && i <= b;
@@ -17177,27 +18685,38 @@ function CoronaGrid({ rows, total, agent, scale, at, lo, hi, whole, notes, onRan
 			onDoubleClick: () => open(i, before.current),
 			onPointerEnter: () => setHover(i),
 			title: `${fmtDay(d.start)} · ${d.total.toLocaleString()} messages${note ? "\n◆ " + note.map((x) => x.text).join("\n◆ ") : ""}`
-		}, /* @__PURE__ */ React.createElement("svg", { viewBox: `-107.27272727272727 -107.27272727272727 ${2 * Z} ${2 * Z}` }, /* @__PURE__ */ React.createElement("clipPath", { id: `${ids}c${i}` }, /* @__PURE__ */ React.createElement("path", {
+		}, /* @__PURE__ */ React.createElement("svg", { "aria-hidden": true }, /* @__PURE__ */ React.createElement("clipPath", {
+			id: `${ids}c${i}`,
+			clipPathUnits: "objectBoundingBox"
+		}, /* @__PURE__ */ React.createElement("path", {
 			clipRule: "evenodd",
-			d: inner + circle(0, 0, B)
-		})), /* @__PURE__ */ React.createElement("path", {
-			className: "s-mark",
-			fillRule: "evenodd",
-			d: outer + inner
-		}), /* @__PURE__ */ React.createElement("rect", {
-			x: -118,
-			y: -118,
-			width: 236,
-			height: 236,
+			d: agentClip
+		})), /* @__PURE__ */ React.createElement("rect", {
+			x: "-10%",
+			y: "-10%",
+			width: "120%",
+			height: "120%",
 			style: { fill: `url(#${ids}g)` },
 			clipPath: `url(#${ids}c${i})`
+		}), /* @__PURE__ */ React.createElement("svg", {
+			viewBox: `-107.27272727272727 -107.27272727272727 ${2 * Z} ${2 * Z}`,
+			width: "100%",
+			height: "100%",
+			overflow: "visible"
+		}, /* @__PURE__ */ React.createElement("path", {
+			className: "s-mark",
+			fillRule: "evenodd",
+			d: split + borePath
 		}), /* @__PURE__ */ React.createElement("path", {
 			className: "s-2 corona-ns",
-			d: circle(0, 0, B)
+			d: borePath
+		}), /* @__PURE__ */ React.createElement("path", {
+			className: "s-2 corona-ns",
+			d: split
 		}), /* @__PURE__ */ React.createElement("path", {
 			className: "s-1 corona-ns",
 			d: outer
-		})), /* @__PURE__ */ React.createElement("span", null, k + 1));
+		}))), /* @__PURE__ */ React.createElement("span", null, k + 1));
 	}))))), noted.length > 0 && /* @__PURE__ */ React.createElement("aside", { className: "corona-notes" }, /* @__PURE__ */ React.createElement("header", null, /* @__PURE__ */ React.createElement("span", { className: "corona-month-name" }, "Notable days"), /* @__PURE__ */ React.createElement("span", { className: "corona-month-sum" }, "◆ found automatically")), /* @__PURE__ */ React.createElement("div", { className: "corona-notes-list" }, noted.map(([i, t]) => /* @__PURE__ */ React.createElement("button", {
 		key: i,
 		className: i >= a && i <= b ? void 0 : "out",
@@ -32410,6 +33929,3037 @@ function ResonatorVignette({ observer, compact, publicMode = false, onControls }
 		style: { ["--lane-col"]: isLight ? spec.lightColor : spec.color }
 	}, /* @__PURE__ */ React.createElement("span", { className: "bv-about-swatch" }), /* @__PURE__ */ React.createElement("span", { className: "bv-about-lane-name" }, spec.name), /* @__PURE__ */ React.createElement("span", { className: "bv-about-lane-desc" }, spec.brief))))))));
 }
+// src/art-multiples-renderers.tsx
+function getMultiplesExportPalette(isLight) {
+	if (isLight) return {
+		isLight: true,
+		paper: "#ffffff",
+		ink: "#111111",
+		soft: "#555555",
+		gridLine: "rgba(17, 17, 17, 0.10)",
+		markFill: "rgba(17, 17, 17, 0.30)",
+		hatchStroke: "#111111",
+		hatchOpacity: .55
+	};
+	return {
+		isLight: false,
+		paper: "#080808",
+		ink: "#f5f5f5",
+		soft: "#9a9a9a",
+		gridLine: "rgba(245, 245, 245, 0.095)",
+		markFill: "rgba(245, 245, 245, 0.44)",
+		hatchStroke: "#f5f5f5",
+		hatchOpacity: .58
+	};
+}
+/** Minimal self-contained monochrome SVG swatch for live toolbar & inspector keys. */
+function MultiplesLegendSwatch({ swatch }) {
+	return /* @__PURE__ */ React.createElement("svg", {
+		className: `bv-mult-swatch is-${swatch}`,
+		viewBox: "0 0 10 10",
+		width: "10",
+		height: "10",
+		"aria-hidden": true
+	}, swatch === "hatch" && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("rect", {
+		className: "bv-mult-swatch-frame",
+		x: .75,
+		y: .75,
+		width: 8.5,
+		height: 8.5,
+		rx: 1
+	}), /* @__PURE__ */ React.createElement("path", {
+		className: "bv-mult-swatch-hatch",
+		d: "M1 4.2L4.2 1 M1 7.6L7.6 1 M2.4 9L9 2.4 M5.8 9L9 5.8"
+	})), swatch === "shade" && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("rect", {
+		className: "bv-mult-swatch-shade",
+		x: .75,
+		y: .75,
+		width: 8.5,
+		height: 8.5,
+		rx: 1
+	}), /* @__PURE__ */ React.createElement("rect", {
+		className: "bv-mult-swatch-outline",
+		x: .75,
+		y: .75,
+		width: 8.5,
+		height: 8.5,
+		rx: 1
+	})), swatch === "solid" && /* @__PURE__ */ React.createElement("rect", {
+		className: "bv-mult-swatch-solid",
+		x: .75,
+		y: .75,
+		width: 8.5,
+		height: 8.5,
+		rx: 1
+	}), swatch === "outline" && /* @__PURE__ */ React.createElement("rect", {
+		className: "bv-mult-swatch-outline",
+		x: .75,
+		y: .75,
+		width: 8.5,
+		height: 8.5,
+		rx: 1
+	}));
+}
+var CELL_BORE = 18;
+var CELL_WALL = 100;
+var CELL_RADIUS = 118;
+var CELL_VIEW = CELL_RADIUS / 1.1;
+var DETAIL_BORE = 36;
+var DETAIL_WALL = 104;
+var DETAIL_MAX_R = 140;
+var DETAIL_CX = 175;
+var DETAIL_CY = 175;
+var DETAIL_SIZE = 350;
+var DETAIL_HOURS = [
+	{
+		hour: 0,
+		label: "midnight"
+	},
+	{
+		hour: 6,
+		label: "6 am"
+	},
+	{
+		hour: 12,
+		label: "noon"
+	},
+	{
+		hour: 18,
+		label: "6 pm"
+	}
+];
+/**
+* Closed polar SVG path normalized into `[0, 1]` `objectBoundingBox` coordinates.
+* Used so the hatched fill `<rect>` can live in a 1:1 CSS-pixel outer `<svg>` with an exact
+* integer-pixel unrotated pattern tile while clipping cleanly to the scaled vector geometry.
+*/
+function normalizedRingPath(centerU, centerV, spanUnits, radiusAt) {
+	let d = "";
+	for (let q = 0; q < 96; q++) {
+		const a = slotAngle(q + .5);
+		const r = radiusAt(q) / spanUnits;
+		const u = centerU + Math.cos(a) * r;
+		const v = centerV + Math.sin(a) * r;
+		d += `${q ? "L" : "M"}${u.toFixed(4)},${v.toFixed(4)}`;
+	}
+	return d + "Z";
+}
+/** Share of messages in slot `q` authored by humans (`[0, 1]`). */
+function humanShareAt(day, q) {
+	const tot = day.smoothedTotal[q];
+	if (tot <= 0) return 0;
+	return Math.max(0, Math.min(1, (tot - day.smoothedAgent[q]) / tot));
+}
+var CELL_HATCH_SPAN = 2.4 * CELL_VIEW;
+/** Trace a 96-slot closed polar ring onto a Canvas2D path. */
+function tracePolarRing(ctx, cx, cy, radiusAt) {
+	for (let q = 0; q < 96; q++) {
+		const a = slotAngle(q);
+		const r = radiusAt(q);
+		const px = cx + Math.cos(a) * r;
+		const py = cy + Math.sin(a) * r;
+		if (q === 0) ctx.moveTo(px, py);
+		else ctx.lineTo(px, py);
+	}
+	ctx.closePath();
+}
+/**
+* Pluggable cell renderer registry.
+* To add another cell visualization, define a `DayCellRenderer` and append it here.
+*/
+var MULTIPLES_RENDERERS = [{
+	id: "coronagraph",
+	title: "Coronagraph",
+	subtitle: "24h polar ring · midnight at 12 o'clock",
+	legendSummary: "Hatched = agents · Shaded = humans · ◆ notable day",
+	legendItems: [{
+		label: "Agents",
+		swatch: "hatch"
+	}, {
+		label: "Humans",
+		swatch: "shade"
+	}],
+	renderDefs(defsId) {
+		return /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("pattern", {
+			id: `${defsId}-cor-cell-hatch`,
+			width: 6,
+			height: 6,
+			patternUnits: "userSpaceOnUse"
+		}, /* @__PURE__ */ React.createElement("path", {
+			className: "s-hatch s-hatch-strong",
+			fill: "none",
+			d: "M-1.5 1.5L1.5 -1.5M-1.5 7.5L7.5 -1.5M4.5 7.5L7.5 4.5"
+		})), /* @__PURE__ */ React.createElement("pattern", {
+			id: `${defsId}-cor-detail-hatch`,
+			width: 8,
+			height: 8,
+			patternUnits: "userSpaceOnUse"
+		}, /* @__PURE__ */ React.createElement("path", {
+			className: "s-hatch s-hatch-strong",
+			fill: "none",
+			d: "M-2 2L2 -2M-2 10L10 -2M6 10L10 6"
+		})));
+	},
+	renderKey() {
+		return /* @__PURE__ */ React.createElement("span", {
+			className: "bv-mult-key",
+			"aria-label": "Legend: hatched agents, shaded humans"
+		}, /* @__PURE__ */ React.createElement("span", { className: "bv-mult-key-item" }, /* @__PURE__ */ React.createElement(MultiplesLegendSwatch, { swatch: "hatch" }), /* @__PURE__ */ React.createElement("span", null, "Agents")), /* @__PURE__ */ React.createElement("span", { className: "bv-mult-key-item" }, /* @__PURE__ */ React.createElement(MultiplesLegendSwatch, { swatch: "shade" }), /* @__PURE__ */ React.createElement("span", null, "Humans")));
+	},
+	renderCell({ day, dataset, scaleMode, defsId }) {
+		const ceiling = scaleMode === "per-day" ? day.peakSlotCount : dataset.globalScale;
+		const outerR = (q) => CELL_BORE + reach$1(day.smoothedTotal[q], ceiling) * CELL_WALL;
+		const splitR = (q) => areaSplitRadius(CELL_BORE, outerR(q), humanShareAt(day, q));
+		const outer = ringPath(0, 0, outerR);
+		const split = ringPath(0, 0, splitR);
+		const bore = circlePath(0, 0, CELL_BORE);
+		const agentClip = normalizedRingPath(.5, .5, CELL_HATCH_SPAN, outerR) + normalizedRingPath(.5, .5, CELL_HATCH_SPAN, splitR);
+		const clipId = `${defsId}-cor-c-${day.index}`;
+		return /* @__PURE__ */ React.createElement("svg", {
+			className: "bv-mult-cell-svg",
+			"aria-hidden": true
+		}, /* @__PURE__ */ React.createElement("clipPath", {
+			id: clipId,
+			clipPathUnits: "objectBoundingBox"
+		}, /* @__PURE__ */ React.createElement("path", {
+			clipRule: "evenodd",
+			d: agentClip
+		})), /* @__PURE__ */ React.createElement("rect", {
+			x: "-10%",
+			y: "-10%",
+			width: "120%",
+			height: "120%",
+			style: { fill: `url(#${defsId}-cor-cell-hatch)` },
+			clipPath: `url(#${clipId})`
+		}), /* @__PURE__ */ React.createElement("svg", {
+			viewBox: `-107.27272727272727 -107.27272727272727 ${2 * CELL_VIEW} ${2 * CELL_VIEW}`,
+			width: "100%",
+			height: "100%",
+			overflow: "visible"
+		}, /* @__PURE__ */ React.createElement("path", {
+			className: "s-mark",
+			fillRule: "evenodd",
+			d: split + bore
+		}), /* @__PURE__ */ React.createElement("path", {
+			className: "s-2 corona-ns",
+			d: bore
+		}), /* @__PURE__ */ React.createElement("path", {
+			className: "s-2 corona-ns",
+			d: split
+		}), /* @__PURE__ */ React.createElement("path", {
+			className: "s-1 corona-ns",
+			d: outer
+		})));
+	},
+	renderDetail({ day, dataset, scaleMode, prevWeekDay, defsId }) {
+		const ceiling = scaleMode === "per-day" ? day.peakSlotCount : dataset.globalScale;
+		const wall = (c) => DETAIL_BORE + reach$1(c, ceiling) * DETAIL_WALL;
+		const outerR = (q) => wall(day.smoothedTotal[q]);
+		const splitR = (q) => areaSplitRadius(DETAIL_BORE, outerR(q), humanShareAt(day, q));
+		const outer = ringPath(DETAIL_CX, DETAIL_CY, outerR);
+		const split = ringPath(DETAIL_CX, DETAIL_CY, splitR);
+		const bore = circlePath(DETAIL_CX, DETAIL_CY, DETAIL_BORE);
+		const agentClip = normalizedRingPath(DETAIL_CX / DETAIL_SIZE, DETAIL_CY / DETAIL_SIZE, DETAIL_SIZE, outerR) + normalizedRingPath(DETAIL_CX / DETAIL_SIZE, DETAIL_CY / DETAIL_SIZE, DETAIL_SIZE, splitR);
+		const prevOuter = prevWeekDay ? ringPath(DETAIL_CX, DETAIL_CY, (q) => wall(prevWeekDay.smoothedTotal[q])) : null;
+		const clipId = `${defsId}-cor-detail-clip-${day.index}`;
+		const peakAngle = slotAngle(day.busiestSlot + .5);
+		const peakRadius = outerR(day.busiestSlot);
+		const px = DETAIL_CX + Math.cos(peakAngle) * peakRadius;
+		const py = DETAIL_CY + Math.sin(peakAngle) * peakRadius;
+		return /* @__PURE__ */ React.createElement("svg", {
+			className: "bv-mult-detail-svg",
+			role: "img",
+			"aria-label": `24-hour coronagraph disc for ${day.dayKey}: ${day.totalCount.toLocaleString()} messages`
+		}, /* @__PURE__ */ React.createElement("clipPath", {
+			id: clipId,
+			clipPathUnits: "objectBoundingBox"
+		}, /* @__PURE__ */ React.createElement("path", {
+			clipRule: "evenodd",
+			d: agentClip
+		})), /* @__PURE__ */ React.createElement("svg", {
+			viewBox: `0 0 ${DETAIL_SIZE} ${DETAIL_SIZE}`,
+			width: "100%",
+			height: "100%",
+			overflow: "visible"
+		}, /* @__PURE__ */ React.createElement("circle", {
+			className: "bv-mult-detail-rim",
+			cx: DETAIL_CX,
+			cy: DETAIL_CY,
+			r: DETAIL_MAX_R
+		}), /* @__PURE__ */ React.createElement("circle", {
+			className: "bv-mult-detail-mid",
+			cx: DETAIL_CX,
+			cy: DETAIL_CY,
+			r: 88
+		}), DETAIL_HOURS.map(({ hour, label }) => {
+			const a = hour / 24 * Math.PI * 2 - Math.PI / 2;
+			const x0 = DETAIL_CX + Math.cos(a) * 32;
+			const y0 = DETAIL_CY + Math.sin(a) * 32;
+			const x1 = DETAIL_CX + Math.cos(a) * 147;
+			const y1 = DETAIL_CY + Math.sin(a) * 147;
+			const lx = DETAIL_CX + Math.cos(a) * 161;
+			const ly = DETAIL_CY + Math.sin(a) * 161;
+			return /* @__PURE__ */ React.createElement("g", { key: hour }, /* @__PURE__ */ React.createElement("line", {
+				className: "bv-mult-detail-spoke",
+				x1: x0,
+				y1: y0,
+				x2: x1,
+				y2: y1
+			}), /* @__PURE__ */ React.createElement("text", {
+				className: "bv-mult-detail-hour",
+				x: lx,
+				y: ly + 3,
+				textAnchor: "middle"
+			}, label));
+		}), prevOuter && /* @__PURE__ */ React.createElement("path", {
+			className: "s-hidden",
+			d: prevOuter
+		}), /* @__PURE__ */ React.createElement("path", {
+			className: "s-mark",
+			fillRule: "evenodd",
+			d: split + bore
+		})), /* @__PURE__ */ React.createElement("rect", {
+			x: 0,
+			y: 0,
+			width: "100%",
+			height: "100%",
+			style: { fill: `url(#${defsId}-cor-detail-hatch)` },
+			clipPath: `url(#${clipId})`
+		}), /* @__PURE__ */ React.createElement("svg", {
+			viewBox: `0 0 ${DETAIL_SIZE} ${DETAIL_SIZE}`,
+			width: "100%",
+			height: "100%",
+			overflow: "visible"
+		}, /* @__PURE__ */ React.createElement("path", {
+			className: "s-2",
+			d: bore
+		}), /* @__PURE__ */ React.createElement("path", {
+			className: "s-2",
+			d: split
+		}), /* @__PURE__ */ React.createElement("path", {
+			className: "s-1",
+			d: outer
+		}), day.busiestSlotRaw > 0 && /* @__PURE__ */ React.createElement("circle", {
+			className: "bv-mult-detail-peak",
+			cx: px,
+			cy: py,
+			r: 3.2
+		})));
+	},
+	drawCanvasCell({ ctx, x, y, size, day, dataset, scaleMode, palette, hatchPattern, detail = false }) {
+		const cx = x + size * .5;
+		const cy = y + size * .5;
+		const unit = size * (detail ? .84 : .92) / (2 * CELL_VIEW);
+		const boreR = CELL_BORE * unit;
+		const maxR = CELL_RADIUS * unit;
+		const ceiling = scaleMode === "per-day" ? day.peakSlotCount : dataset.globalScale;
+		const outerR = (q) => (CELL_BORE + reach$1(day.smoothedTotal[q], ceiling) * CELL_WALL) * unit;
+		const splitR = (q) => areaSplitRadius(boreR, outerR(q), humanShareAt(day, q));
+		const strokeScale = detail ? Math.max(1.2, Math.min(2.2, size / 310)) : Math.max(.65, Math.min(2.1, size / 120));
+		if (detail) {
+			const monoFont = "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace";
+			ctx.save();
+			ctx.strokeStyle = palette.ink;
+			ctx.globalAlpha = .11;
+			ctx.lineWidth = 1;
+			ctx.beginPath();
+			ctx.arc(cx, cy, maxR, 0, Math.PI * 2);
+			ctx.stroke();
+			ctx.globalAlpha = .06;
+			ctx.beginPath();
+			ctx.arc(cx, cy, boreR + (maxR - boreR) * .5, 0, Math.PI * 2);
+			ctx.stroke();
+			const cardinals = [
+				{
+					hour: 0,
+					label: "00"
+				},
+				{
+					hour: 6,
+					label: "06"
+				},
+				{
+					hour: 12,
+					label: "12"
+				},
+				{
+					hour: 18,
+					label: "18"
+				}
+			];
+			ctx.font = `400 ${Math.round(Math.max(10, size * .017))}px ${monoFont}`;
+			ctx.fillStyle = palette.soft;
+			ctx.textAlign = "center";
+			ctx.textBaseline = "middle";
+			for (const c of cardinals) {
+				const a = c.hour / 24 * Math.PI * 2 - Math.PI / 2;
+				const cosA = Math.cos(a);
+				const sinA = Math.sin(a);
+				ctx.globalAlpha = .14;
+				ctx.beginPath();
+				ctx.moveTo(cx + cosA * (maxR - 4), cy + sinA * (maxR - 4));
+				ctx.lineTo(cx + cosA * (maxR + 7), cy + sinA * (maxR + 7));
+				ctx.stroke();
+				ctx.globalAlpha = .42;
+				ctx.fillText(c.label, cx + cosA * (maxR + 21), cy + sinA * (maxR + 21));
+			}
+			ctx.restore();
+		}
+		ctx.save();
+		ctx.beginPath();
+		tracePolarRing(ctx, cx, cy, splitR);
+		ctx.moveTo(cx + boreR, cy);
+		ctx.arc(cx, cy, boreR, 0, Math.PI * 2, true);
+		ctx.fillStyle = palette.markFill;
+		ctx.fill("evenodd");
+		if (hatchPattern) {
+			ctx.save();
+			ctx.beginPath();
+			tracePolarRing(ctx, cx, cy, outerR);
+			tracePolarRing(ctx, cx, cy, splitR);
+			ctx.clip("evenodd");
+			ctx.fillStyle = hatchPattern;
+			ctx.fillRect(cx - maxR, cy - maxR, maxR * 2, maxR * 2);
+			ctx.restore();
+		}
+		ctx.beginPath();
+		ctx.arc(cx, cy, boreR, 0, Math.PI * 2);
+		ctx.strokeStyle = palette.ink;
+		ctx.globalAlpha = .72;
+		ctx.lineWidth = .75 * strokeScale;
+		ctx.stroke();
+		ctx.beginPath();
+		tracePolarRing(ctx, cx, cy, splitR);
+		ctx.strokeStyle = palette.ink;
+		ctx.globalAlpha = detail ? .5 : .45;
+		ctx.lineWidth = (detail ? .85 : .7) * strokeScale;
+		ctx.stroke();
+		ctx.beginPath();
+		tracePolarRing(ctx, cx, cy, outerR);
+		ctx.strokeStyle = palette.ink;
+		ctx.globalAlpha = 1;
+		ctx.lineWidth = (detail ? 1.35 : 1.05) * strokeScale;
+		ctx.lineJoin = "round";
+		ctx.stroke();
+		ctx.restore();
+	},
+	renderSvgExportDefs(defsId, palette) {
+		return `<pattern id="${defsId}-cor-hatch" width="12" height="12" patternUnits="userSpaceOnUse"><path d="M-2 2L2 -2M-2 14L14 -2M10 14L14 10" fill="none" stroke="${palette.hatchStroke}" stroke-opacity="${palette.hatchOpacity}" stroke-width="1.6" /></pattern>`;
+	},
+	renderSvgExportCell({ x, y, size, day, dataset, scaleMode, defsId, palette }) {
+		const scale = (size - size * .04 * 2) / (2 * CELL_VIEW);
+		const cx = x + size * .5;
+		const cy = y + size * .5;
+		const ceiling = scaleMode === "per-day" ? day.peakSlotCount : dataset.globalScale;
+		const outerR = (q) => CELL_BORE + reach$1(day.smoothedTotal[q], ceiling) * CELL_WALL;
+		const splitR = (q) => areaSplitRadius(CELL_BORE, outerR(q), humanShareAt(day, q));
+		const outer = ringPath(0, 0, outerR);
+		const split = ringPath(0, 0, splitR);
+		const bore = circlePath(0, 0, CELL_BORE);
+		const clipId = `${defsId}-exp-c-${day.index}`;
+		const strokeOuter = (1.15 / scale).toFixed(2);
+		const strokeBore = (.75 / scale).toFixed(2);
+		return `<g transform="translate(${cx.toFixed(2)} ${cy.toFixed(2)}) scale(${scale.toFixed(5)})"><clipPath id="${clipId}"><path clip-rule="evenodd" d="${outer}${split}"/></clipPath><path fill="${palette.markFill}" fill-rule="evenodd" d="${split}${bore}"/><rect x="-118" y="-118" width="236" height="236" fill="url(#${defsId}-cor-hatch)" clip-path="url(#${clipId})"/><path fill="none" stroke="${palette.ink}" stroke-opacity="0.72" stroke-width="${strokeBore}" d="${bore}"/><path fill="none" stroke="${palette.ink}" stroke-opacity="0.48" stroke-width="${strokeBore}" d="${split}"/><path fill="none" stroke="${palette.ink}" stroke-width="${strokeOuter}" stroke-linejoin="round" d="${outer}"/></g>`;
+	}
+}];
+function getMultiplesRenderer(id) {
+	return MULTIPLES_RENDERERS.find((r) => r.id === id) ?? MULTIPLES_RENDERERS[0];
+}
+// src/art-multiples-export.ts
+var DOW_LABELS$1 = [
+	"M",
+	"T",
+	"W",
+	"T",
+	"F",
+	"S",
+	"S"
+];
+var FLIPBOOK_VIDEO_BPS = 45e5;
+var FLIPBOOK_INTRO_BEATS_MS = [
+	220,
+	540,
+	860,
+	1180
+];
+var FLIPBOOK_INTRO_MS = 2210;
+/** Calibrated WebAudio lookahead (s) matching captureStream video frame-commit latency after canvas paint. */
+var FLIPBOOK_AUDIO_SYNC_LOOKAHEAD_SEC = .018;
+/** 30fps keeps hard-cut Flipbook cards crisp (>=95ms each) while halving WKWebView H.264 encode load. */
+var FLIPBOOK_EXPORT_FPS = 30;
+/** Gentle static-hold keepalive interval (ms) to keep WebKit's captureStream clocked without GPU readback stalls. */
+var FLIPBOOK_KEEPALIVE_MS = 120;
+function escapeXml(text) {
+	return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+function buildMultiplesExportFilename(cfg) {
+	const slug = cfg.rendererId.toLowerCase().replace(/[^a-z0-9-]+/g, "-") || "multiples";
+	const theme = cfg.isLight ? "light" : "dark";
+	const first = cfg.dataset.days[0]?.dayKey;
+	const last = cfg.dataset.days[cfg.dataset.days.length - 1]?.dayKey;
+	const span = first && last ? first === last ? first : `${first}-to-${last}` : "export";
+	if (cfg.kind === "flipbook") return `buzz-small-multiples-${slug}-${theme}-flipbook-960-${span}.${cfg.ext}`;
+	const posterLayout = cfg.layout === "calendar" ? "calendar" : "grid";
+	return `buzz-small-multiples-${slug}-${posterLayout}-${posterLayout === "calendar" ? `${cfg.calCols}col` : `z${cfg.gridZoom}`}-${theme}-poster-${span}.${cfg.ext}`;
+}
+function buildDateSpanLabel(dataset) {
+	if (dataset.days.length === 0) return "";
+	const first = dataset.days[0].start;
+	const last = dataset.days[dataset.days.length - 1].start;
+	const a = formatShortDate$1(first);
+	const b = formatShortDate$1(last);
+	const yr = (/* @__PURE__ */ new Date(last * 1e3)).getFullYear();
+	return a === b ? `${a}, ${yr}` : `${a} – ${b}, ${yr}`;
+}
+function formatFlipbookDate(startSec) {
+	const d = /* @__PURE__ */ new Date(startSec * 1e3);
+	return `${formatWeekdayShortDate(startSec).toUpperCase().replace(", ", " · ")}, ${d.getFullYear()}`;
+}
+/**
+* Compute a slow -> fast -> slow split-flap timing schedule across `count` days.
+* Starts deliberate so the viewer reads the glyph, accelerates into a steady throttled
+* middle cruise (>= FLIPBOOK_MIN_CARD_MS so every card and its rounded thump land cleanly),
+* then decelerates smoothly onto the final card with a crisp closing hold.
+*/
+function computeFlipSchedule(count) {
+	if (count <= 0) return {
+		startTimesMs: [],
+		durationsMs: [],
+		totalDurationMs: 0
+	};
+	if (count === 1) return {
+		startTimesMs: [0],
+		durationsMs: [1800],
+		totalDurationMs: 1800
+	};
+	const slowMs = 380;
+	const fastMs = Math.max(95, Math.min(135, Math.round(3600 / Math.max(12, count))));
+	const edgePower = count > 45 ? 3.2 : 2.4;
+	const durationsMs = [];
+	for (let i = 0; i < count; i++) {
+		const u = i / (count - 1);
+		const edge = Math.pow(Math.abs(2 * u - 1), edgePower);
+		durationsMs.push(Math.max(95, Math.round(fastMs + (slowMs - fastMs) * edge)));
+	}
+	durationsMs[0] += 160;
+	durationsMs[count - 1] += 1050;
+	const startTimesMs = [];
+	let cursor = 0;
+	for (let i = 0; i < count; i++) {
+		startTimesMs.push(cursor);
+		cursor += durationsMs[i];
+	}
+	return {
+		startTimesMs,
+		durationsMs,
+		totalDurationMs: cursor
+	};
+}
+/** Pick visually balanced columns for a Grid poster according to zoom density. */
+function chooseGridColumns(count, gridZoom = 2) {
+	if (count <= 1) return 1;
+	if (gridZoom === 0) return Math.min(count, 14);
+	if (gridZoom === 1) return Math.min(count, 10);
+	if (gridZoom === 3) return Math.min(count, 5);
+	if (count <= 7) return count;
+	if (count <= 14) return 7;
+	if (count <= 24) return 6;
+	if (count <= 35) return 7;
+	if (count <= 64) return 8;
+	if (count <= 100) return 10;
+	return 14;
+}
+/**
+* Compute exact poster geometry for all days, optional calendar headers,
+* and colophon footer in either Grid or Calendar mode.
+*/
+function computeExportScene(opts) {
+	const { dataset, renderer, layout, calCols, gridZoom = 2, width } = opts;
+	const scale = width / 1280;
+	const marginX = Math.round(76 * scale);
+	const marginTop = Math.round(68 * scale);
+	const footerH = Math.round(64 * scale);
+	const marginBottom = Math.round(44 * scale);
+	const innerW = width - marginX * 2;
+	const span = buildDateSpanLabel(dataset);
+	const titleLeft = `${renderer.title.toUpperCase()}  ·  SMALL MULTIPLES`;
+	const metaRight = [
+		span.toUpperCase(),
+		`${dataset.days.length} ${dataset.days.length === 1 ? "DAY" : "DAYS"}`,
+		`${dataset.totalMessages.toLocaleString()} MESSAGES`
+	].filter(Boolean).join("  ·  ");
+	const cells = [];
+	const monthHeaders = [];
+	const effectiveLayout = layout === "calendar" ? "calendar" : "grid";
+	if (effectiveLayout === "grid") {
+		const n = dataset.days.length;
+		const cols = chooseGridColumns(n, gridZoom);
+		const rows = Math.max(1, Math.ceil(n / cols));
+		const cellSize = innerW / cols;
+		const gridW = cols * cellSize;
+		const gridH = rows * cellSize;
+		const originX = marginX + (innerW - gridW) * .5;
+		const originY = marginTop;
+		for (let i = 0; i < n; i++) {
+			const col = i % cols;
+			const row = Math.floor(i / cols);
+			cells.push({
+				day: dataset.days[i],
+				x: originX + col * cellSize,
+				y: originY + row * cellSize,
+				size: cellSize
+			});
+		}
+		const totalH = Math.round(originY + gridH + footerH + marginBottom);
+		const footerY = totalH - marginBottom - Math.round(footerH * .35);
+		return {
+			width,
+			height: totalH,
+			layout: effectiveLayout,
+			effectiveCols: cols,
+			cellSize,
+			gridBounds: {
+				x: originX,
+				y: originY,
+				width: gridW,
+				height: gridH,
+				cols,
+				rows
+			},
+			cells,
+			monthHeaders,
+			footerY,
+			marginX,
+			titleLeft,
+			metaRight
+		};
+	}
+	const months = buildMinimalCalendarMonths(dataset.days);
+	const monthCount = Math.max(1, months.length);
+	const chosenCols = Math.min(calCols, monthCount);
+	const colGap = Math.round((chosenCols >= 4 ? 18 : chosenCols === 3 ? 22 : 28) * scale);
+	const rowGap = Math.round((chosenCols >= 4 ? 20 : chosenCols === 3 ? 24 : 32) * scale);
+	const showDow = chosenCols < 4;
+	const showDayNums = chosenCols < 3;
+	const cellGap = Math.max(1, Math.round((chosenCols >= 4 ? 1.5 : chosenCols === 3 ? 2.5 : chosenCols === 2 ? 4 : 6) * scale));
+	const monthW = (innerW - colGap * (chosenCols - 1)) / chosenCols;
+	const cellSize = (monthW - cellGap * 6) / 7;
+	const lblH = Math.round((chosenCols >= 4 ? 15 : 19) * scale);
+	const dowH = showDow ? Math.round((chosenCols >= 3 ? 12 : 15) * scale) : 0;
+	const rowCount = Math.ceil(monthCount / chosenCols);
+	const rowHeights = [];
+	for (let r = 0; r < rowCount; r++) {
+		let maxWeeks = 1;
+		for (let c = 0; c < chosenCols; c++) {
+			const m = months[r * chosenCols + c];
+			if (m) maxWeeks = Math.max(maxWeeks, Math.ceil(m.cells.length / 7));
+		}
+		const gridH = maxWeeks * cellSize + Math.max(0, maxWeeks - 1) * cellGap;
+		rowHeights.push(lblH + dowH + gridH);
+	}
+	const contentH = rowHeights.reduce((a, b) => a + b, 0) + Math.max(0, rowCount - 1) * rowGap;
+	let curY = marginTop;
+	for (let r = 0; r < rowCount; r++) {
+		for (let c = 0; c < chosenCols; c++) {
+			const m = months[r * chosenCols + c];
+			if (!m) continue;
+			const mx = marginX + c * (monthW + colGap);
+			const my = curY;
+			const gridTop = my + lblH + dowH;
+			const emptyDays = [];
+			for (let idx = 0; idx < m.cells.length; idx++) {
+				const slot = m.cells[idx];
+				const col = idx % 7;
+				const row = Math.floor(idx / 7);
+				const cx = mx + col * (cellSize + cellGap);
+				const cy = gridTop + row * (cellSize + cellGap);
+				if (slot.kind === "day") cells.push({
+					day: slot.day,
+					x: cx,
+					y: cy,
+					size: cellSize,
+					dayNum: slot.dayNum,
+					showDayNum: showDayNums
+				});
+				else if (slot.kind === "empty") emptyDays.push({
+					x: cx,
+					y: cy,
+					size: cellSize,
+					dayNum: slot.dayNum,
+					showDayNum: showDayNums
+				});
+			}
+			monthHeaders.push({
+				label: m.label,
+				x: mx,
+				y: my + lblH * .72,
+				width: monthW,
+				showDow,
+				dowY: my + lblH + dowH * .65,
+				cellSize,
+				cellGap,
+				emptyDays
+			});
+		}
+		curY += rowHeights[r] + rowGap;
+	}
+	const totalH = Math.round(marginTop + contentH + footerH + marginBottom);
+	return {
+		width,
+		height: totalH,
+		layout,
+		effectiveCols: chosenCols,
+		cellSize,
+		cells,
+		monthHeaders,
+		footerY: totalH - marginBottom - Math.round(footerH * .35),
+		marginX,
+		titleLeft,
+		metaRight
+	};
+}
+/**
+* Build a crisp 45° (`/`) diagonal hatch CanvasPattern with one exact integer physical-pixel
+* period per tile (no alternating half-pixel offset, no bilinear upscaling on Retina displays).
+*/
+function createDiagonalHatchPattern(ctx, palette, cellSize, detail = false, dpr = 1) {
+	if (typeof document === "undefined") return null;
+	const scaleDpr = Number.isFinite(dpr) && dpr > 0 ? Math.max(1, Math.min(4, dpr)) : 1;
+	const targetTileCss = detail ? cellSize * .018 : cellSize * .052;
+	const tilePx = Math.max(6, Math.round(Math.max(detail ? 8 : 6, Math.round(targetTileCss)) * scaleDpr));
+	const tile = document.createElement("canvas");
+	tile.width = tilePx;
+	tile.height = tilePx;
+	const tctx = tile.getContext("2d");
+	if (!tctx) return null;
+	const lineWidthPx = (detail ? Math.max(1, Math.min(1.6, cellSize * .0022)) : Math.max(.95, Math.min(2, cellSize * .0068))) * scaleDpr;
+	const pad = Math.max(2, Math.ceil(lineWidthPx * 2));
+	tctx.strokeStyle = palette.hatchStroke;
+	tctx.globalAlpha = palette.hatchOpacity;
+	tctx.lineWidth = lineWidthPx;
+	tctx.beginPath();
+	tctx.moveTo(-pad, pad);
+	tctx.lineTo(pad, -pad);
+	tctx.moveTo(-pad, tilePx + pad);
+	tctx.lineTo(tilePx + pad, -pad);
+	tctx.moveTo(tilePx - pad, tilePx + pad);
+	tctx.lineTo(tilePx + pad, tilePx - pad);
+	tctx.stroke();
+	const pattern = ctx.createPattern(tile, "repeat");
+	if (pattern && scaleDpr !== 1 && typeof DOMMatrix !== "undefined" && typeof pattern.setTransform === "function") pattern.setTransform(new DOMMatrix().scale(1 / scaleDpr));
+	return pattern;
+}
+/**
+* Draw a minimal, centered monochrome swatch legend (`[///] AGENTS   [░░░] HUMANS`) on Canvas 2D.
+* Uses crisp vector strokes per swatch so diagonal hatching stays sharp at every export resolution.
+*/
+function drawCanvasLegend(ctx, items, opts) {
+	if (items.length === 0) return;
+	const { centerX, baselineY, fontPx, palette, maxWidth } = opts;
+	const monoFont = "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace";
+	const sw = Math.max(8, Math.round(fontPx * .85));
+	const swatchTextGap = Math.max(5, Math.round(fontPx * .52));
+	const itemGap = Math.max(14, Math.round(fontPx * 1.65));
+	ctx.save();
+	ctx.font = `500 ${fontPx}px ${monoFont}`;
+	const labels = items.map((it) => it.label.toUpperCase());
+	const widths = labels.map((lbl) => sw + swatchTextGap + ctx.measureText(lbl).width);
+	const totalW = widths.reduce((a, b) => a + b, 0) + itemGap * Math.max(0, items.length - 1);
+	if (maxWidth != null && totalW > maxWidth) {
+		ctx.restore();
+		return;
+	}
+	let curX = Math.round(centerX - totalW * .5);
+	const swatchY = Math.round(baselineY - fontPx * .36 - sw * .5);
+	const shadeFill = palette.markFill;
+	for (let i = 0; i < items.length; i++) {
+		const item = items[i];
+		const sx = curX;
+		const sy = swatchY;
+		ctx.save();
+		if (item.swatch === "hatch") {
+			ctx.save();
+			ctx.beginPath();
+			ctx.rect(sx + .5, sy + .5, sw - 1, sw - 1);
+			ctx.clip();
+			ctx.strokeStyle = palette.hatchStroke;
+			ctx.globalAlpha = .84;
+			ctx.lineWidth = Math.max(1, sw * .1);
+			const step = Math.max(2.6, sw * .29);
+			ctx.beginPath();
+			for (let d = -sw; d <= sw * 2; d += step) {
+				ctx.moveTo(sx + d, sy + sw);
+				ctx.lineTo(sx + d + sw, sy);
+			}
+			ctx.stroke();
+			ctx.restore();
+			ctx.strokeStyle = palette.ink;
+			ctx.globalAlpha = .4;
+			ctx.lineWidth = 1;
+			ctx.strokeRect(sx + .5, sy + .5, sw - 1, sw - 1);
+		} else if (item.swatch === "shade") {
+			ctx.fillStyle = shadeFill;
+			ctx.globalAlpha = 1;
+			ctx.fillRect(sx + .5, sy + .5, sw - 1, sw - 1);
+			ctx.strokeStyle = palette.ink;
+			ctx.globalAlpha = .82;
+			ctx.lineWidth = 1;
+			ctx.strokeRect(sx + .5, sy + .5, sw - 1, sw - 1);
+		} else if (item.swatch === "solid") {
+			ctx.fillStyle = palette.ink;
+			ctx.globalAlpha = .85;
+			ctx.fillRect(sx + .5, sy + .5, sw - 1, sw - 1);
+		} else {
+			ctx.strokeStyle = palette.ink;
+			ctx.globalAlpha = .82;
+			ctx.lineWidth = 1;
+			ctx.strokeRect(sx + .5, sy + .5, sw - 1, sw - 1);
+		}
+		ctx.restore();
+		ctx.fillStyle = palette.soft;
+		ctx.globalAlpha = .82;
+		ctx.textAlign = "left";
+		ctx.textBaseline = "alphabetic";
+		ctx.fillText(labels[i], curX + sw + swatchTextGap, baselineY);
+		curX += Math.round(widths[i] + itemGap);
+	}
+	ctx.restore();
+}
+/** Build matching standalone vector SVG markup for the minimal centered swatch legend. */
+function buildSvgLegendMarkup(items, opts) {
+	if (items.length === 0) return "";
+	const { centerX, baselineY, fontPx, palette, defsId } = opts;
+	const monoFont = "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace";
+	const sw = Math.max(8, Math.round(fontPx * .85));
+	const swatchTextGap = Math.max(5, Math.round(fontPx * .52));
+	const itemGap = Math.max(14, Math.round(fontPx * 1.65));
+	const charAdv = fontPx * .62 + 1;
+	const labels = items.map((it) => it.label.toUpperCase());
+	const widths = labels.map((lbl) => sw + swatchTextGap + lbl.length * charAdv);
+	let curX = centerX - (widths.reduce((a, b) => a + b, 0) + itemGap * Math.max(0, items.length - 1)) * .5;
+	const swatchY = baselineY - fontPx * .36 - sw * .5;
+	const shadeFill = palette.markFill;
+	const out = [`<g class="bv-mult-export-legend">`];
+	for (let i = 0; i < items.length; i++) {
+		const item = items[i];
+		const sx = curX.toFixed(2);
+		const sy = swatchY.toFixed(2);
+		if (item.swatch === "hatch") {
+			const clipId = `${defsId}-leg-h-${i}`;
+			const step = Math.max(2.6, sw * .29);
+			const lines = [];
+			for (let d = -sw; d <= sw * 2; d += step) lines.push(`M${(curX + d).toFixed(2)} ${(swatchY + sw).toFixed(2)}L${(curX + d + sw).toFixed(2)} ${sy}`);
+			out.push(`<clipPath id="${clipId}"><rect x="${sx}" y="${sy}" width="${sw}" height="${sw}"/></clipPath>`);
+			out.push(`<path d="${lines.join("")}" fill="none" stroke="${palette.hatchStroke}" stroke-opacity="0.84" stroke-width="${Math.max(1, sw * .1).toFixed(2)}" clip-path="url(#${clipId})"/>`);
+			out.push(`<rect x="${sx}" y="${sy}" width="${sw}" height="${sw}" fill="none" stroke="${palette.ink}" stroke-opacity="0.4" stroke-width="1"/>`);
+		} else if (item.swatch === "shade") out.push(`<rect x="${sx}" y="${sy}" width="${sw}" height="${sw}" fill="${shadeFill}" stroke="${palette.ink}" stroke-opacity="0.82" stroke-width="1"/>`);
+		else if (item.swatch === "solid") out.push(`<rect x="${sx}" y="${sy}" width="${sw}" height="${sw}" fill="${palette.ink}" fill-opacity="0.85"/>`);
+		else out.push(`<rect x="${sx}" y="${sy}" width="${sw}" height="${sw}" fill="none" stroke="${palette.ink}" stroke-opacity="0.82" stroke-width="1"/>`);
+		out.push(`<text x="${(curX + sw + swatchTextGap).toFixed(2)}" y="${baselineY.toFixed(2)}" fill="${palette.soft}" fill-opacity="0.82" font-family="${monoFont}" font-size="${fontPx}" font-weight="500" letter-spacing="1.0">${escapeXml(labels[i])}</text>`);
+		curX += widths[i] + itemGap;
+	}
+	out.push(`</g>`);
+	return out.join("");
+}
+/** Draw one complete static Poster frame onto Canvas 2D. */
+function drawExportSceneToCanvas(ctx, scene, opts) {
+	const { dataset, renderer, palette } = opts;
+	const scale = scene.width / 1280;
+	const hatch = opts.hatchPattern ?? createDiagonalHatchPattern(ctx, palette, scene.cellSize);
+	ctx.save();
+	ctx.fillStyle = palette.paper;
+	ctx.fillRect(0, 0, scene.width, scene.height);
+	if (scene.layout === "grid" && scene.gridBounds) {
+		const { x, y, width, height, cols, rows } = scene.gridBounds;
+		ctx.save();
+		ctx.strokeStyle = palette.gridLine;
+		ctx.lineWidth = Math.max(1, Math.round(scale));
+		ctx.beginPath();
+		for (let c = 0; c <= cols; c++) {
+			const lx = Math.round(x + c * scene.cellSize) + .5;
+			ctx.moveTo(lx, y);
+			ctx.lineTo(lx, y + height);
+		}
+		for (let r = 0; r <= rows; r++) {
+			const ly = Math.round(y + r * scene.cellSize) + .5;
+			ctx.moveTo(x, ly);
+			ctx.lineTo(x + width, ly);
+		}
+		ctx.stroke();
+		ctx.restore();
+	}
+	const monoFont = "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace";
+	if (scene.layout === "calendar") for (const mh of scene.monthHeaders) {
+		ctx.save();
+		ctx.fillStyle = palette.soft;
+		ctx.globalAlpha = .72;
+		ctx.font = `500 ${Math.max(8, Math.round((scene.effectiveCols >= 4 ? 9 : 10.5) * scale))}px ${monoFont}`;
+		ctx.textAlign = "left";
+		ctx.textBaseline = "alphabetic";
+		ctx.fillText(mh.label, mh.x + 1, mh.y);
+		if (mh.showDow) {
+			ctx.globalAlpha = .42;
+			ctx.font = `400 ${Math.max(7, Math.round((scene.effectiveCols >= 3 ? 7.5 : 8.5) * scale))}px ${monoFont}`;
+			ctx.textAlign = "center";
+			for (let k = 0; k < 7; k++) {
+				const dx = mh.x + k * (mh.cellSize + mh.cellGap) + mh.cellSize * .5;
+				ctx.fillText(DOW_LABELS$1[k], dx, mh.dowY);
+			}
+		}
+		for (const empty of mh.emptyDays) {
+			if (!empty.showDayNum) continue;
+			ctx.globalAlpha = .16;
+			ctx.font = `400 ${Math.max(6.5, Math.round((scene.effectiveCols >= 2 ? 7 : 8) * scale))}px ${monoFont}`;
+			ctx.textAlign = "left";
+			ctx.textBaseline = "top";
+			ctx.fillText(String(empty.dayNum), empty.x + 3 * scale, empty.y + 2.5 * scale);
+		}
+		ctx.restore();
+	}
+	for (const cell of scene.cells) {
+		renderer.drawCanvasCell({
+			ctx,
+			x: cell.x,
+			y: cell.y,
+			size: cell.size,
+			day: cell.day,
+			dataset,
+			scaleMode: "shared",
+			palette,
+			hatchPattern: hatch
+		});
+		if (cell.showDayNum && cell.dayNum != null) {
+			ctx.save();
+			ctx.fillStyle = palette.ink;
+			ctx.globalAlpha = .34;
+			ctx.font = `400 ${Math.max(6.5, Math.round((scene.effectiveCols >= 2 ? 7 : 8) * scale))}px ${monoFont}`;
+			ctx.textAlign = "left";
+			ctx.textBaseline = "top";
+			ctx.fillText(String(cell.dayNum), cell.x + 3 * scale, cell.y + 2.5 * scale);
+			ctx.restore();
+		}
+	}
+	ctx.save();
+	const ruleY = scene.footerY - Math.round(16 * scale);
+	ctx.strokeStyle = palette.gridLine;
+	ctx.lineWidth = Math.max(1, Math.round(scale));
+	ctx.beginPath();
+	ctx.moveTo(scene.marginX, ruleY);
+	ctx.lineTo(scene.width - scene.marginX, ruleY);
+	ctx.stroke();
+	const colPx = Math.max(9.5, Math.round(10.5 * scale));
+	ctx.font = `500 ${colPx}px ${monoFont}`;
+	ctx.fillStyle = palette.soft;
+	ctx.globalAlpha = .78;
+	ctx.textBaseline = "alphabetic";
+	ctx.textAlign = "left";
+	ctx.fillText(scene.titleLeft, scene.marginX, scene.footerY);
+	ctx.textAlign = "right";
+	ctx.fillText(scene.metaRight, scene.width - scene.marginX, scene.footerY);
+	if (renderer.legendItems?.length) {
+		const leftEnd = scene.marginX + ctx.measureText(scene.titleLeft).width;
+		const rightStart = scene.width - scene.marginX - ctx.measureText(scene.metaRight).width;
+		const gap = rightStart - leftEnd;
+		if (gap > 80 * scale) {
+			const center = scene.width * .5;
+			const useCenter = Math.min(center - leftEnd, rightStart - center) * 2 - 32 * scale > 120 * scale ? center : (leftEnd + rightStart) * .5;
+			drawCanvasLegend(ctx, renderer.legendItems, {
+				centerX: useCenter,
+				baselineY: scene.footerY,
+				fontPx: colPx,
+				palette,
+				maxWidth: Math.max(0, gap - 32 * scale)
+			});
+		}
+	}
+	ctx.restore();
+	ctx.restore();
+}
+/** Generate a lossless, standalone vector Poster SVG string. */
+function buildPosterSvgString(opts) {
+	const palette = getMultiplesExportPalette(opts.isLight);
+	const width = opts.width ?? 1600;
+	const scene = computeExportScene({
+		dataset: opts.dataset,
+		renderer: opts.renderer,
+		layout: opts.layout,
+		calCols: opts.calCols,
+		gridZoom: opts.gridZoom,
+		width
+	});
+	const scale = scene.width / 1280;
+	const defsId = "bvm-exp";
+	const defsMarkup = opts.renderer.renderSvgExportDefs?.(defsId, palette) ?? "";
+	const parts = [];
+	parts.push(`<svg xmlns="http://www.w3.org/2000/svg" width="${scene.width}" height="${scene.height}" viewBox="0 0 ${scene.width} ${scene.height}">`);
+	if (defsMarkup) parts.push(`<defs>${defsMarkup}</defs>`);
+	parts.push(`<rect width="${scene.width}" height="${scene.height}" fill="${palette.paper}"/>`);
+	if (scene.layout === "grid" && scene.gridBounds) {
+		const { x, y, width: gw, height: gh, cols, rows } = scene.gridBounds;
+		const sw = Math.max(1, Math.round(scale));
+		const lines = [];
+		for (let c = 0; c <= cols; c++) {
+			const lx = (x + c * scene.cellSize).toFixed(2);
+			lines.push(`M${lx} ${y.toFixed(2)}V${(y + gh).toFixed(2)}`);
+		}
+		for (let r = 0; r <= rows; r++) {
+			const ly = (y + r * scene.cellSize).toFixed(2);
+			lines.push(`M${x.toFixed(2)} ${ly}H${(x + gw).toFixed(2)}`);
+		}
+		parts.push(`<path d="${lines.join("")}" fill="none" stroke="${palette.gridLine}" stroke-width="${sw}"/>`);
+	}
+	const monoFont = "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace";
+	if (scene.layout === "calendar") for (const mh of scene.monthHeaders) {
+		const lblPx = Math.max(8, Math.round((scene.effectiveCols >= 4 ? 9 : 10.5) * scale));
+		parts.push(`<text x="${(mh.x + 1).toFixed(2)}" y="${mh.y.toFixed(2)}" fill="${palette.soft}" fill-opacity="0.72" font-family="${monoFont}" font-size="${lblPx}" font-weight="500" letter-spacing="1.4">${escapeXml(mh.label)}</text>`);
+		if (mh.showDow) {
+			const dowPx = Math.max(7, Math.round((scene.effectiveCols >= 3 ? 7.5 : 8.5) * scale));
+			for (let k = 0; k < 7; k++) {
+				const dx = (mh.x + k * (mh.cellSize + mh.cellGap) + mh.cellSize * .5).toFixed(2);
+				parts.push(`<text x="${dx}" y="${mh.dowY.toFixed(2)}" text-anchor="middle" fill="${palette.soft}" fill-opacity="0.42" font-family="${monoFont}" font-size="${dowPx}">${DOW_LABELS$1[k]}</text>`);
+			}
+		}
+		for (const empty of mh.emptyDays) {
+			if (!empty.showDayNum) continue;
+			const numPx = Math.max(6.5, Math.round((scene.effectiveCols >= 2 ? 7 : 8) * scale));
+			parts.push(`<text x="${(empty.x + 3 * scale).toFixed(2)}" y="${(empty.y + (numPx + 2.5 * scale)).toFixed(2)}" fill="${palette.ink}" fill-opacity="0.16" font-family="${monoFont}" font-size="${numPx}">${empty.dayNum}</text>`);
+		}
+	}
+	for (const cell of scene.cells) {
+		parts.push(opts.renderer.renderSvgExportCell({
+			x: cell.x,
+			y: cell.y,
+			size: cell.size,
+			day: cell.day,
+			dataset: opts.dataset,
+			scaleMode: "shared",
+			defsId,
+			palette
+		}));
+		if (cell.showDayNum && cell.dayNum != null) {
+			const numPx = Math.max(6.5, Math.round((scene.effectiveCols >= 2 ? 7 : 8) * scale));
+			parts.push(`<text x="${(cell.x + 3 * scale).toFixed(2)}" y="${(cell.y + (numPx + 2.5 * scale)).toFixed(2)}" fill="${palette.ink}" fill-opacity="0.34" font-family="${monoFont}" font-size="${numPx}">${cell.dayNum}</text>`);
+		}
+	}
+	const ruleY = (scene.footerY - Math.round(16 * scale)).toFixed(2);
+	const colPx = Math.max(9.5, Math.round(10.5 * scale));
+	parts.push(`<line x1="${scene.marginX}" y1="${ruleY}" x2="${scene.width - scene.marginX}" y2="${ruleY}" stroke="${palette.gridLine}" stroke-width="${Math.max(1, Math.round(scale))}"/>`);
+	parts.push(`<text x="${scene.marginX}" y="${scene.footerY}" fill="${palette.soft}" fill-opacity="0.78" font-family="${monoFont}" font-size="${colPx}" font-weight="500" letter-spacing="1.2">${escapeXml(scene.titleLeft)}</text>`);
+	if (opts.renderer.legendItems?.length) parts.push(buildSvgLegendMarkup(opts.renderer.legendItems, {
+		centerX: scene.width * .5,
+		baselineY: scene.footerY,
+		fontPx: colPx,
+		palette,
+		defsId
+	}));
+	parts.push(`<text x="${scene.width - scene.marginX}" y="${scene.footerY}" text-anchor="end" fill="${palette.soft}" fill-opacity="0.78" font-family="${monoFont}" font-size="${colPx}" font-weight="500" letter-spacing="1.0">${escapeXml(scene.metaRight)}</text>`);
+	parts.push("</svg>");
+	return parts.join("\n");
+}
+/** Render a high-resolution (2400px wide) print-ready Poster PNG Blob. */
+async function renderPosterPngBlob(opts) {
+	const palette = getMultiplesExportPalette(opts.isLight);
+	const scene = computeExportScene({
+		dataset: opts.dataset,
+		renderer: opts.renderer,
+		layout: opts.layout,
+		calCols: opts.calCols,
+		gridZoom: opts.gridZoom,
+		width: opts.width ?? 2400
+	});
+	const canvas = document.createElement("canvas");
+	canvas.width = scene.width;
+	canvas.height = scene.height;
+	const ctx = canvas.getContext("2d");
+	if (!ctx) throw new Error("Canvas 2D context unavailable for PNG export");
+	drawExportSceneToCanvas(ctx, scene, {
+		dataset: opts.dataset,
+		renderer: opts.renderer,
+		palette
+	});
+	return new Promise((resolve, reject) => {
+		canvas.toBlob((blob) => {
+			if (blob) resolve(blob);
+			else reject(/* @__PURE__ */ new Error("Failed to encode PNG poster"));
+		}, "image/png");
+	});
+}
+/**
+* Build the complete deterministic cue sheet (4 intro stamp beats + every day card)
+* so the entire Flipbook soundtrack can be pre-rendered sample-accurately in one offline pass
+* with zero dropped beats or skipped cards during H.264 recording.
+*/
+function buildFlipbookAudioCues(days, schedule) {
+	const cues = [];
+	const peakDayTotal = Math.max(1, ...days.map((d) => d.totalCount));
+	for (let b = 0; b < FLIPBOOK_INTRO_BEATS_MS.length; b++) cues.push({
+		timeMs: FLIPBOOK_INTRO_BEATS_MS[b],
+		index: b,
+		intensity: .45 + b * .12,
+		durationMs: 320
+	});
+	for (let i = 0; i < days.length; i++) cues.push({
+		timeMs: FLIPBOOK_INTRO_MS + (schedule.startTimesMs[i] ?? 0),
+		index: i + FLIPBOOK_INTRO_BEATS_MS.length,
+		intensity: days[i].totalCount / peakDayTotal,
+		durationMs: schedule.durationsMs[i] ?? 95
+	});
+	return cues;
+}
+/** Build a deterministic 65ms noise buffer for the soft muffled seal / cushion contact layer. */
+function createSeededNoiseBuffer(ctx, sampleRate) {
+	const noiseLen = Math.max(512, Math.round(sampleRate * .065));
+	const noiseBuf = ctx.createBuffer(1, noiseLen, sampleRate);
+	const data = noiseBuf.getChannelData(0);
+	let seed = 0x51a7f1a9;
+	for (let i = 0; i < noiseLen; i++) {
+		seed = seed * 1664525 + 0x3c6ef35f >>> 0;
+		data[i] = seed / 0xffffffff * 2 - 1;
+	}
+	return noiseBuf;
+}
+/** Synthesize one quiet, warm, rounded heavy damped thump (car-door seal feel) at `whenSec`. */
+function scheduleDampedThump(ctx, master, noiseBuf, whenSec, opts) {
+	const { index, intensity, durationMs } = opts;
+	const jitter = (index * 7919 % 100 / 100 - .5) * .08;
+	const fastFactor = Math.max(0, Math.min(1, (180 - durationMs) / 90));
+	const bodyDecay = .062 - fastFactor * .01;
+	const sealDecay = .036 - fastFactor * .006;
+	const clampedIntensity = Math.max(.15, Math.min(1, intensity));
+	const osc = ctx.createOscillator();
+	osc.type = "sine";
+	const fStart = (116 + clampedIntensity * 18) * (1 + jitter);
+	const fEnd = 42 * (1 + jitter * .4);
+	osc.frequency.setValueAtTime(fStart, whenSec);
+	osc.frequency.exponentialRampToValueAtTime(fEnd, whenSec + bodyDecay * .85);
+	const bodyGain = ctx.createGain();
+	const bodyPeak = (.38 + clampedIntensity * .1) * (1 - fastFactor * .1);
+	bodyGain.gain.setValueAtTime(1e-4, whenSec);
+	bodyGain.gain.linearRampToValueAtTime(bodyPeak, whenSec + .0038);
+	bodyGain.gain.exponentialRampToValueAtTime(1e-4, whenSec + bodyDecay);
+	osc.connect(bodyGain);
+	bodyGain.connect(master);
+	osc.start(whenSec);
+	osc.stop(whenSec + bodyDecay + .008);
+	const noiseSrc = ctx.createBufferSource();
+	noiseSrc.buffer = noiseBuf;
+	const lp = ctx.createBiquadFilter();
+	lp.type = "lowpass";
+	lp.frequency.setValueAtTime((620 + clampedIntensity * 140) * (1 + jitter), whenSec);
+	lp.Q.setValueAtTime(.85, whenSec);
+	const sealGain = ctx.createGain();
+	const sealPeak = (.14 + clampedIntensity * .05) * (1 - fastFactor * .12);
+	sealGain.gain.setValueAtTime(1e-4, whenSec);
+	sealGain.gain.linearRampToValueAtTime(sealPeak, whenSec + .0032);
+	sealGain.gain.exponentialRampToValueAtTime(1e-4, whenSec + sealDecay);
+	noiseSrc.connect(lp);
+	lp.connect(sealGain);
+	sealGain.connect(master);
+	noiseSrc.start(whenSec);
+	noiseSrc.stop(whenSec + sealDecay + .008);
+}
+/**
+* Pre-render the entire Flipbook soundtrack into one continuous, sample-accurate stereo PCM
+* AudioBuffer via OfflineAudioContext. Eliminates live node allocation, GC jitter, and dropped
+* audio transients when MediaRecorder encodes H.264 + AAC in real time.
+*/
+async function renderSoundtrackOffline(cues, totalReelMs, sampleRate) {
+	if (typeof window === "undefined") return null;
+	const OfflineCtx = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+	if (typeof OfflineCtx !== "function") return null;
+	try {
+		const totalSec = (totalReelMs + 350) / 1e3;
+		const offline = new OfflineCtx(2, Math.max(1, Math.ceil(totalSec * sampleRate)), sampleRate);
+		const masterFilter = offline.createBiquadFilter();
+		masterFilter.type = "lowpass";
+		masterFilter.frequency.value = 1050;
+		masterFilter.Q.value = .65;
+		const master = offline.createGain();
+		master.gain.value = .34;
+		master.connect(masterFilter);
+		masterFilter.connect(offline.destination);
+		const noiseBuf = createSeededNoiseBuffer(offline, sampleRate);
+		for (const cue of cues) scheduleDampedThump(offline, master, noiseBuf, Math.max(.002, cue.timeMs / 1e3 + FLIPBOOK_AUDIO_SYNC_LOOKAHEAD_SEC), cue);
+		const maybePromise = offline.startRendering();
+		if (maybePromise && typeof maybePromise.then === "function") return await maybePromise;
+		return await new Promise((resolve, reject) => {
+			offline.oncomplete = (ev) => resolve(ev.renderedBuffer);
+			setTimeout(() => reject(/* @__PURE__ */ new Error("Offline audio render timed out")), 4e3);
+		});
+	} catch {
+		return null;
+	}
+}
+/**
+* Pure Web Audio engine routing either a pre-rendered sample-accurate stereo AudioBuffer
+* (preferred) or live damped thumps (fallback) into a MediaStream for MP4 muxing.
+*/
+function createSplitFlapAudioEngine() {
+	if (typeof window === "undefined") return null;
+	const AudioCtx = window.AudioContext || window.webkitAudioContext;
+	if (typeof AudioCtx !== "function") return null;
+	try {
+		const ctx = new AudioCtx();
+		if (typeof ctx.createMediaStreamDestination !== "function") {
+			ctx.close().catch(() => {});
+			return null;
+		}
+		const dest = ctx.createMediaStreamDestination();
+		const sampleRate = ctx.sampleRate || 48e3;
+		const masterFilter = ctx.createBiquadFilter();
+		masterFilter.type = "lowpass";
+		masterFilter.frequency.value = 1050;
+		masterFilter.Q.value = .65;
+		const master = ctx.createGain();
+		master.gain.value = .34;
+		master.connect(masterFilter);
+		masterFilter.connect(dest);
+		const keepOsc = ctx.createOscillator();
+		const keepGain = ctx.createGain();
+		keepOsc.frequency.value = 40;
+		keepGain.gain.value = 1e-5;
+		keepOsc.connect(keepGain);
+		keepGain.connect(master);
+		keepOsc.start();
+		const noiseBuf = createSeededNoiseBuffer(ctx, sampleRate);
+		let lastScheduledAt = 0;
+		let soundtrackSrc = null;
+		const ready = async () => {
+			if (ctx.state === "suspended") await Promise.race([ctx.resume().catch(() => {}), new Promise((resolve) => setTimeout(resolve, 100))]);
+			if (ctx.currentTime <= 0) {
+				const deadline = performance.now() + 120;
+				while (ctx.currentTime <= 0 && performance.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 10));
+			}
+		};
+		const startSoundtrack = (buffer) => {
+			if (ctx.state === "suspended") ctx.resume().catch(() => {});
+			const startAt = ctx.currentTime + .024;
+			const src = ctx.createBufferSource();
+			src.buffer = buffer;
+			src.connect(dest);
+			src.start(startAt);
+			soundtrackSrc = src;
+			return startAt;
+		};
+		const getSoundtrackElapsedMs = (startAtSec) => {
+			if (ctx.state !== "running") return null;
+			return Math.max(0, (ctx.currentTime - startAtSec) * 1e3);
+		};
+		const triggerFlap = ({ index, intensity, durationMs }) => {
+			if (ctx.state === "suspended") ctx.resume().catch(() => {});
+			const when = Math.max(ctx.currentTime + FLIPBOOK_AUDIO_SYNC_LOOKAHEAD_SEC, lastScheduledAt + .068);
+			lastScheduledAt = when;
+			scheduleDampedThump(ctx, master, noiseBuf, when, {
+				index,
+				intensity,
+				durationMs
+			});
+		};
+		const close = () => {
+			try {
+				soundtrackSrc?.stop();
+			} catch {}
+			try {
+				keepOsc.stop();
+			} catch {}
+			ctx.close().catch(() => {});
+		};
+		return {
+			stream: dest.stream,
+			sampleRate,
+			ready,
+			startSoundtrack,
+			getSoundtrackElapsedMs,
+			triggerFlap,
+			close
+		};
+	} catch {
+		return null;
+	}
+}
+/** Fit a single line of text within `maxWidth` by stepping font size down cleanly if needed. */
+function fitCanvasFontSize(ctx, text, weight, family, targetPx, maxWidth) {
+	let px = targetPx;
+	ctx.font = `${weight} ${px}px ${family}`;
+	const measured = ctx.measureText(text).width;
+	if (measured > maxWidth && measured > 0) px = Math.max(14, Math.floor(px * maxWidth / measured));
+	return px;
+}
+/**
+* Resolve the active phase of the brutalist intro sequence for `elapsedMs`:
+*   -1: bare ruled paper lead-in (before Beat 1)
+*    0..3: Beat 1..4 stamped in
+*    4: bare ruled paper shutter cut right before Card 01
+*/
+function resolveFlipbookIntroPhase(elapsedMs) {
+	if (elapsedMs >= 2120) return 4;
+	for (let b = FLIPBOOK_INTRO_BEATS_MS.length - 1; b >= 0; b--) if (elapsedMs >= FLIPBOOK_INTRO_BEATS_MS[b]) return b;
+	return -1;
+}
+/**
+* Paint one frame of the brutalist Swiss typographic intro (960x960) before Day 1 of the Flipbook.
+* Starts on bare ruled paper (0..220ms lead-in), then stamps four monochrome bands divided by 1px rules:
+*   Beat 1 (220ms):  BUZZ VIZZ
+*   Beat 2 (540ms):  SMALL MULTIPLES
+*   Beat 3 (860ms):  STYLE · <RENDERER> (e.g. CORONAGRAPH)
+*   Beat 4 (1180ms): RANGE · <DATE SPAN> + <N DAYS> + bottom colophon
+*   Shutter (2120-2210ms): bare ruled paper cut straight into Card 01.
+*/
+function drawFlipbookIntroFrame(ctx, opts) {
+	const { size, elapsedMs, dataset, renderer, palette } = opts;
+	const pad = Math.round(size * .056);
+	const contentW = size - pad * 2;
+	const grotesk = "\"Helvetica Neue\", -apple-system, BlinkMacSystemFont, \"Inter\", \"Arial\", sans-serif";
+	const mono = "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace";
+	ctx.save();
+	ctx.fillStyle = palette.paper;
+	ctx.fillRect(0, 0, size, size);
+	const topY = pad;
+	const bottomY = size - pad;
+	const drawRule = (y, alpha = 1) => {
+		const ry = Math.round(y) + .5;
+		ctx.save();
+		ctx.strokeStyle = palette.ink;
+		ctx.globalAlpha = .22 * alpha;
+		ctx.lineWidth = 1;
+		ctx.beginPath();
+		ctx.moveTo(pad, ry);
+		ctx.lineTo(size - pad, ry);
+		ctx.stroke();
+		ctx.restore();
+	};
+	drawRule(topY);
+	drawRule(bottomY);
+	if (elapsedMs >= 2120) {
+		ctx.restore();
+		return;
+	}
+	const r1 = Math.round(topY + (bottomY - topY) * .255);
+	const r2 = Math.round(topY + (bottomY - topY) * .51);
+	const r3 = Math.round(topY + (bottomY - topY) * .75);
+	const r4 = Math.round(bottomY - Math.round(size * .055));
+	const microPx = Math.round(size * .0125);
+	if (elapsedMs >= FLIPBOOK_INTRO_BEATS_MS[0]) {
+		drawRule(r1);
+		ctx.save();
+		ctx.fillStyle = palette.soft;
+		ctx.globalAlpha = .65;
+		ctx.font = `500 ${microPx}px ${mono}`;
+		ctx.textBaseline = "top";
+		ctx.textAlign = "left";
+		ctx.fillText("01", pad, topY + 12);
+		ctx.textAlign = "right";
+		ctx.fillText("ARCHIVE", size - pad, topY + 12);
+		const text = "BUZZ VIZZ";
+		const px = fitCanvasFontSize(ctx, text, "700", grotesk, Math.round(size * .128), contentW);
+		ctx.fillStyle = palette.ink;
+		ctx.globalAlpha = 1;
+		ctx.font = `700 ${px}px ${grotesk}`;
+		ctx.textAlign = "left";
+		ctx.textBaseline = "alphabetic";
+		ctx.fillText(text, pad - 4, r1 - 22);
+		ctx.restore();
+	}
+	if (elapsedMs >= FLIPBOOK_INTRO_BEATS_MS[1]) {
+		drawRule(r2);
+		ctx.save();
+		ctx.fillStyle = palette.soft;
+		ctx.globalAlpha = .65;
+		ctx.font = `500 ${microPx}px ${mono}`;
+		ctx.textBaseline = "top";
+		ctx.textAlign = "left";
+		ctx.fillText("02", pad, r1 + 12);
+		ctx.textAlign = "right";
+		ctx.fillText("SERIES", size - pad, r1 + 12);
+		const text = "SMALL MULTIPLES";
+		const px = fitCanvasFontSize(ctx, text, "700", grotesk, Math.round(size * .094), contentW);
+		ctx.fillStyle = palette.ink;
+		ctx.globalAlpha = 1;
+		ctx.font = `700 ${px}px ${grotesk}`;
+		ctx.textAlign = "left";
+		ctx.textBaseline = "alphabetic";
+		ctx.fillText(text, pad - 3, r2 - 24);
+		ctx.restore();
+	}
+	if (elapsedMs >= FLIPBOOK_INTRO_BEATS_MS[2]) {
+		drawRule(r3);
+		ctx.save();
+		ctx.fillStyle = palette.soft;
+		ctx.globalAlpha = .65;
+		ctx.font = `500 ${microPx}px ${mono}`;
+		ctx.textBaseline = "top";
+		ctx.textAlign = "left";
+		ctx.fillText("03  /  STYLE", pad, r2 + 12);
+		ctx.textAlign = "right";
+		const spec = renderer.id === "coronagraph" ? "24H POLAR" : renderer.subtitle.toUpperCase().slice(0, 22);
+		ctx.fillText(spec, size - pad, r2 + 12);
+		const styleTitle = renderer.title.toUpperCase();
+		const px = fitCanvasFontSize(ctx, styleTitle, "700", grotesk, Math.round(size * .094), contentW);
+		ctx.fillStyle = palette.ink;
+		ctx.globalAlpha = 1;
+		ctx.font = `700 ${px}px ${grotesk}`;
+		ctx.textAlign = "left";
+		ctx.textBaseline = "alphabetic";
+		ctx.fillText(styleTitle, pad - 3, r3 - 24);
+		ctx.restore();
+	}
+	if (elapsedMs >= FLIPBOOK_INTRO_BEATS_MS[3]) {
+		drawRule(r4);
+		ctx.save();
+		ctx.fillStyle = palette.soft;
+		ctx.globalAlpha = .65;
+		ctx.font = `500 ${microPx}px ${mono}`;
+		ctx.textBaseline = "top";
+		ctx.textAlign = "left";
+		ctx.fillText("04  /  RANGE", pad, r3 + 12);
+		ctx.textAlign = "right";
+		ctx.fillText(`${dataset.days.length} ${dataset.days.length === 1 ? "DAY" : "DAYS"}`, size - pad, r3 + 12);
+		const spanRaw = buildDateSpanLabel(dataset).toUpperCase().replace(" – ", " — ");
+		const spanPx = fitCanvasFontSize(ctx, spanRaw, "600", mono, Math.round(size * .044), contentW);
+		ctx.fillStyle = palette.ink;
+		ctx.globalAlpha = .96;
+		ctx.font = `600 ${spanPx}px ${mono}`;
+		ctx.textAlign = "left";
+		ctx.textBaseline = "alphabetic";
+		ctx.fillText(spanRaw, pad, r4 - 26);
+		const footY = Math.round((r4 + bottomY) * .5) + Math.round(microPx * .35);
+		ctx.fillStyle = palette.soft;
+		ctx.globalAlpha = .72;
+		ctx.font = `500 ${microPx}px ${mono}`;
+		ctx.textAlign = "left";
+		ctx.fillText("SHARED SCALE  ·  DAILY", pad, footY);
+		if (renderer.legendItems?.length) drawCanvasLegend(ctx, renderer.legendItems, {
+			centerX: size * .5,
+			baselineY: footY,
+			fontPx: microPx,
+			palette,
+			maxWidth: contentW * .44
+		});
+		ctx.textAlign = "right";
+		ctx.fillText(`${dataset.totalMessages.toLocaleString()} MESSAGES`, size - pad, footY);
+		ctx.restore();
+	}
+	ctx.restore();
+}
+/** Paint one crisp 960x960 1:1 Flipbook card frame onto Canvas 2D. */
+function drawFlipbookFrame(ctx, opts) {
+	const { size, dayIndex, dataset, renderer, palette, hatchPattern } = opts;
+	const day = dataset.days[dayIndex];
+	if (!day) return;
+	const pad = Math.round(size * .056);
+	const monoFont = "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace";
+	ctx.save();
+	ctx.fillStyle = palette.paper;
+	ctx.fillRect(0, 0, size, size);
+	const topY = Math.round(pad * 1.12);
+	const headPx = Math.round(size * .0135);
+	ctx.font = `500 ${headPx}px ${monoFont}`;
+	ctx.fillStyle = palette.soft;
+	ctx.globalAlpha = .72;
+	ctx.textBaseline = "alphabetic";
+	ctx.textAlign = "left";
+	ctx.fillText(renderer.title.toUpperCase(), pad, topY);
+	if (renderer.legendItems?.length) drawCanvasLegend(ctx, renderer.legendItems, {
+		centerX: size * .5,
+		baselineY: topY,
+		fontPx: headPx,
+		palette,
+		maxWidth: (size - pad * 2) * .5
+	});
+	const countWidth = String(dataset.days.length).length;
+	const counterText = `${String(dayIndex + 1).padStart(countWidth, "0")} / ${dataset.days.length}`;
+	ctx.textAlign = "right";
+	ctx.fillText(counterText, size - pad, topY);
+	const topRuleY = Math.round(topY + size * .017) + .5;
+	ctx.strokeStyle = palette.gridLine;
+	ctx.globalAlpha = 1;
+	ctx.lineWidth = 1;
+	ctx.beginPath();
+	ctx.moveTo(pad, topRuleY);
+	ctx.lineTo(size - pad, topRuleY);
+	ctx.stroke();
+	const heroSize = Math.round(size * .69);
+	const heroX = Math.round((size - heroSize) * .5);
+	const heroY = Math.round((size - heroSize) * .5) - Math.round(size * .008);
+	renderer.drawCanvasCell({
+		ctx,
+		x: heroX,
+		y: heroY,
+		size: heroSize,
+		day,
+		dataset,
+		scaleMode: "shared",
+		palette,
+		hatchPattern,
+		detail: true
+	});
+	const barY = Math.round(size - pad * .85) + .5;
+	const metaY = Math.round(barY - size * .028);
+	ctx.fillStyle = palette.ink;
+	ctx.globalAlpha = .92;
+	ctx.font = `500 ${Math.round(size * .017)}px ${monoFont}`;
+	ctx.textAlign = "left";
+	ctx.textBaseline = "alphabetic";
+	ctx.fillText(formatFlipbookDate(day.start), pad, metaY);
+	ctx.fillStyle = palette.soft;
+	ctx.globalAlpha = .8;
+	ctx.font = `500 ${Math.round(size * .0145)}px ${monoFont}`;
+	ctx.textAlign = "right";
+	ctx.fillText(`${day.totalCount.toLocaleString()} MESSAGES`, size - pad, metaY);
+	const trackW = size - pad * 2;
+	const totalDays = dataset.days.length;
+	const frac = totalDays <= 1 ? 1 : dayIndex / (totalDays - 1);
+	ctx.save();
+	ctx.strokeStyle = palette.gridLine;
+	ctx.globalAlpha = 1;
+	ctx.lineWidth = 1;
+	ctx.beginPath();
+	ctx.moveTo(pad, barY);
+	ctx.lineTo(pad + trackW, barY);
+	ctx.stroke();
+	ctx.strokeStyle = palette.ink;
+	ctx.globalAlpha = .78;
+	ctx.lineWidth = 1.5;
+	ctx.beginPath();
+	ctx.moveTo(pad, barY);
+	ctx.lineTo(pad + trackW * frac, barY);
+	ctx.stroke();
+	if (totalDays > 1 && totalDays <= 95) {
+		ctx.beginPath();
+		for (let i = 0; i < totalDays; i++) {
+			const tx = pad + i / (totalDays - 1) * trackW;
+			const tickH = i === dayIndex ? 6 : 2.5;
+			ctx.moveTo(tx, barY - tickH);
+			ctx.lineTo(tx, barY + tickH);
+		}
+		ctx.strokeStyle = palette.ink;
+		ctx.globalAlpha = .22;
+		ctx.lineWidth = 1;
+		ctx.stroke();
+	}
+	const curX = pad + frac * trackW;
+	ctx.strokeStyle = palette.ink;
+	ctx.globalAlpha = .95;
+	ctx.lineWidth = 2;
+	ctx.beginPath();
+	ctx.moveTo(curX, barY - 6);
+	ctx.lineTo(curX, barY + 6);
+	ctx.stroke();
+	ctx.restore();
+	ctx.restore();
+}
+/**
+* Record an automated 1:1 square (960x960 @ 60fps) Flipbook MP4 (or WebM fallback)
+* flashing through every day with slow -> fast -> slow split-flap pacing and
+* synthesized mechanical card-click sound baked into the audio track.
+*/
+async function recordMultiplesFlipbookReel(opts) {
+	if (!isRecordingSupported()) throw new Error("Video recording is not supported in this runtime");
+	const days = opts.dataset.days;
+	if (days.length === 0) throw new Error("No days available to record");
+	const palette = getMultiplesExportPalette(opts.isLight);
+	const schedule = computeFlipSchedule(days.length);
+	const totalReelMs = FLIPBOOK_INTRO_MS + schedule.totalDurationMs;
+	const peakDayTotal = Math.max(1, ...days.map((d) => d.totalCount));
+	const audioEngine = createSplitFlapAudioEngine();
+	if (audioEngine) await audioEngine.ready();
+	const preRenderedSoundtrack = audioEngine != null ? await renderSoundtrackOffline(buildFlipbookAudioCues(days, schedule), totalReelMs, audioEngine.sampleRate) : null;
+	if (opts.signal?.aborted) {
+		audioEngine?.close();
+		throw new Error("Reel recording canceled");
+	}
+	const hasAudio = audioEngine != null && audioEngine.stream.getAudioTracks().length > 0;
+	const mime = pickTwitterMimeType(hasAudio) ?? pickTwitterMimeType(false);
+	if (!mime) {
+		audioEngine?.close();
+		throw new Error("No supported video encoder found");
+	}
+	const canvas = document.createElement("canvas");
+	canvas.width = 960;
+	canvas.height = 960;
+	const ctx = canvas.getContext("2d");
+	if (!ctx) {
+		audioEngine?.close();
+		throw new Error("Canvas 2D context unavailable for flipbook export");
+	}
+	const hatch = createDiagonalHatchPattern(ctx, palette, Math.round(662.4), true);
+	drawFlipbookIntroFrame(ctx, {
+		size: 960,
+		elapsedMs: 0,
+		dataset: opts.dataset,
+		renderer: opts.renderer,
+		palette
+	});
+	const videoStream = canvas.captureStream(FLIPBOOK_EXPORT_FPS);
+	const primaryVideoTrack = videoStream.getVideoTracks()[0];
+	const nudgeVideoFrame = () => {
+		try {
+			primaryVideoTrack?.requestFrame?.();
+		} catch {}
+	};
+	let lastKeepaliveMs = -120;
+	const touchCanvasKeepalive = (elapsedMs, force = false) => {
+		if (!force && elapsedMs - lastKeepaliveMs < FLIPBOOK_KEEPALIVE_MS) return;
+		lastKeepaliveMs = elapsedMs;
+		ctx.fillStyle = palette.paper;
+		ctx.fillRect(0, 0, 1, 1);
+	};
+	const tracks = [...videoStream.getVideoTracks()];
+	if (hasAudio && audioEngine) tracks.push(...audioEngine.stream.getAudioTracks());
+	const combinedStream = new MediaStream(tracks);
+	const recOpts = { videoBitsPerSecond: FLIPBOOK_VIDEO_BPS };
+	if (hasAudio) recOpts.audioBitsPerSecond = EXPORT_AUDIO_BPS;
+	if (mime.mimeType) recOpts.mimeType = mime.mimeType;
+	const recorder = new MediaRecorder(combinedStream, recOpts);
+	const chunks = [];
+	recorder.ondataavailable = (ev) => {
+		if (ev.data && ev.data.size > 0) chunks.push(ev.data);
+	};
+	return new Promise((resolve, reject) => {
+		let rafId = 0;
+		let startFallbackTimer = 0;
+		let settled = false;
+		let loopStarted = false;
+		let startTs = -1;
+		let soundtrackStartSec = null;
+		let lastIntroBeat = -1;
+		let lastTriggeredIdx = -1;
+		let lastVisualKey = "intro:-1";
+		const cleanup = () => {
+			if (rafId) cancelAnimationFrame(rafId);
+			if (startFallbackTimer) {
+				clearTimeout(startFallbackTimer);
+				startFallbackTimer = 0;
+			}
+			for (const track of videoStream.getTracks()) try {
+				track.stop();
+			} catch {}
+			audioEngine?.close();
+		};
+		const onAbort = () => {
+			if (settled) return;
+			settled = true;
+			cleanup();
+			try {
+				if (recorder.state !== "inactive") recorder.stop();
+			} catch {}
+			reject(/* @__PURE__ */ new Error("Reel recording canceled"));
+		};
+		if (opts.signal?.aborted) {
+			onAbort();
+			return;
+		}
+		opts.signal?.addEventListener("abort", onAbort, { once: true });
+		recorder.onerror = () => {
+			if (settled) return;
+			settled = true;
+			opts.signal?.removeEventListener("abort", onAbort);
+			cleanup();
+			reject(/* @__PURE__ */ new Error("Video encoder error"));
+		};
+		recorder.onstop = () => {
+			if (settled) return;
+			settled = true;
+			opts.signal?.removeEventListener("abort", onAbort);
+			cleanup();
+			resolve({
+				blob: new Blob(chunks, { type: mime.mimeType || (mime.ext === "mp4" ? "video/mp4" : "video/webm") }),
+				ext: mime.ext,
+				formatLabel: mime.formatLabel,
+				hasAudio,
+				filename: buildMultiplesExportFilename({
+					rendererId: opts.renderer.id,
+					dataset: opts.dataset,
+					layout: opts.layout,
+					calCols: opts.calCols,
+					gridZoom: opts.gridZoom ?? 2,
+					isLight: opts.isLight,
+					kind: "flipbook",
+					ext: mime.ext
+				})
+			});
+		};
+		const step = (now) => {
+			if (settled) return;
+			if (startTs < 0) startTs = now;
+			const elapsed = (soundtrackStartSec != null && audioEngine ? audioEngine.getSoundtrackElapsedMs(soundtrackStartSec) : null) ?? Math.max(0, now - startTs - (soundtrackStartSec != null ? 24 : 0));
+			const frac = Math.min(1, elapsed / Math.max(1, totalReelMs));
+			opts.onProgress?.(frac);
+			if (elapsed < 2210) {
+				const phase = resolveFlipbookIntroPhase(elapsed);
+				const visualKey = `intro:${phase}`;
+				if (visualKey !== lastVisualKey) {
+					drawFlipbookIntroFrame(ctx, {
+						size: 960,
+						elapsedMs: elapsed,
+						dataset: opts.dataset,
+						renderer: opts.renderer,
+						palette
+					});
+					nudgeVideoFrame();
+					lastVisualKey = visualKey;
+					lastKeepaliveMs = elapsed;
+				} else touchCanvasKeepalive(elapsed);
+				if (soundtrackStartSec == null && phase >= 0 && phase <= 3 && phase > lastIntroBeat) {
+					audioEngine?.triggerFlap({
+						index: phase,
+						intensity: .45 + phase * .12,
+						durationMs: 320
+					});
+					lastIntroBeat = phase;
+				}
+				rafId = requestAnimationFrame(step);
+				return;
+			}
+			const flipElapsed = elapsed - FLIPBOOK_INTRO_MS;
+			let idx = days.length - 1;
+			for (let i = 0; i < schedule.startTimesMs.length; i++) if (flipElapsed < schedule.startTimesMs[i] + schedule.durationsMs[i]) {
+				idx = i;
+				break;
+			}
+			const visualKey = `card:${idx}`;
+			if (visualKey !== lastVisualKey) {
+				const sinceFlipMs = flipElapsed - schedule.startTimesMs[idx];
+				drawFlipbookFrame(ctx, {
+					size: 960,
+					dayIndex: idx,
+					dataset: opts.dataset,
+					renderer: opts.renderer,
+					palette,
+					hatchPattern: hatch,
+					sinceFlipMs
+				});
+				nudgeVideoFrame();
+				lastVisualKey = visualKey;
+				lastKeepaliveMs = elapsed;
+			} else touchCanvasKeepalive(elapsed);
+			if (soundtrackStartSec == null && idx > lastTriggeredIdx) {
+				const day = days[idx];
+				audioEngine?.triggerFlap({
+					index: idx + FLIPBOOK_INTRO_BEATS_MS.length,
+					intensity: day.totalCount / peakDayTotal,
+					durationMs: schedule.durationsMs[idx]
+				});
+				lastTriggeredIdx = idx;
+			}
+			if (elapsed >= totalReelMs) {
+				if (recorder.state !== "inactive") recorder.stop();
+				return;
+			}
+			rafId = requestAnimationFrame(step);
+		};
+		const beginLoop = () => {
+			if (settled || loopStarted) return;
+			loopStarted = true;
+			if (startFallbackTimer) {
+				clearTimeout(startFallbackTimer);
+				startFallbackTimer = 0;
+			}
+			if (preRenderedSoundtrack && audioEngine) soundtrackStartSec = audioEngine.startSoundtrack(preRenderedSoundtrack);
+			touchCanvasKeepalive(0, true);
+			nudgeVideoFrame();
+			rafId = requestAnimationFrame(step);
+		};
+		recorder.onstart = beginLoop;
+		recorder.start(250);
+		startFallbackTimer = window.setTimeout(beginLoop, 150);
+	});
+}
+/** Save an exported Poster (PNG/SVG) or Flipbook Reel (MP4/WebM) using Buzz's native Save dialog with fallback. */
+async function saveMultiplesExport(opts) {
+	const nativeRes = await saveNativeFile({
+		blob: opts.blob,
+		filename: opts.filename,
+		prompt: opts.prompt
+	});
+	if (nativeRes.status === "saved") return {
+		status: "saved",
+		path: nativeRes.path,
+		dir: nativeRes.dir,
+		name: nativeRes.name
+	};
+	if (nativeRes.status === "canceled") return { status: "canceled" };
+	const url = URL.createObjectURL(opts.blob);
+	try {
+		const a = document.createElement("a");
+		a.href = url;
+		a.download = opts.filename;
+		a.rel = "noopener";
+		a.style.display = "none";
+		document.body.appendChild(a);
+		a.click();
+		document.body.removeChild(a);
+	} finally {
+		setTimeout(() => URL.revokeObjectURL(url), 1e3);
+	}
+	return {
+		status: "saved",
+		name: opts.filename
+	};
+}
+// src/art-multiples-flipbook.tsx
+/**
+* Analytical critically-damped 2nd-order spring step (zero overshoot, unconditionally stable).
+* Accelerates smoothly out of rest into a fast middle riffle, then decelerates cleanly onto `target`.
+*/
+function stepFlipbookSpring(state, target, dtSec, omega = 12.5) {
+	const dt = Math.max(0, Math.min(.05, dtSec));
+	if (dt === 0) return state;
+	const x0 = state.pos - target;
+	const v0 = state.vel;
+	const exp = Math.exp(-omega * dt);
+	const c2 = v0 + omega * x0;
+	const nextX = (x0 + c2 * dt) * exp;
+	const nextV = (v0 - c2 * omega * dt) * exp;
+	if (Math.abs(nextX) < .002 && Math.abs(nextV) < .01) return {
+		pos: target,
+		vel: 0
+	};
+	return {
+		pos: target + nextX,
+		vel: nextV
+	};
+}
+function formatFlipDate(startSec) {
+	const d = /* @__PURE__ */ new Date(startSec * 1e3);
+	return `${formatWeekdayShortDate(startSec).toUpperCase()}, ${d.getFullYear()}`;
+}
+function MultiplesFlipbook({ dataset, renderer }) {
+	const days = dataset.days;
+	const count = days.length;
+	const maxIdx = Math.max(0, count - 1);
+	const rootRef = React.useRef(null);
+	const stageRef = React.useRef(null);
+	const canvasRef = React.useRef(null);
+	const trackRef = React.useRef(null);
+	const fillRef = React.useRef(null);
+	const thumbRef = React.useRef(null);
+	const targetMarkerRef = React.useRef(null);
+	const [activeIdx, setActiveIdx] = React.useState(() => maxIdx);
+	const [playing, setPlaying] = React.useState(false);
+	const [isLight, setIsLight] = React.useState(false);
+	const [stagePx, setStagePx] = React.useState(480);
+	const springRef = React.useRef({
+		pos: maxIdx,
+		vel: 0
+	});
+	const targetRef = React.useRef(maxIdx);
+	const lastCardIdxRef = React.useRef(maxIdx);
+	const draggingRef = React.useRef(false);
+	const playingRef = React.useRef(false);
+	const playStartTsRef = React.useRef(0);
+	const rafIdRef = React.useRef(0);
+	const wheelSnapTimerRef = React.useRef(0);
+	const lastFrameTsRef = React.useRef(0);
+	const isLightRef = React.useRef(isLight);
+	const hatchCacheRef = React.useRef({
+		key: "",
+		pattern: null
+	});
+	isLightRef.current = isLight;
+	playingRef.current = playing;
+	const schedule = React.useMemo(() => computeFlipSchedule(count), [count]);
+	React.useEffect(() => {
+		return () => {
+			if (rafIdRef.current) cancelAnimationFrame(rafIdRef.current);
+			if (wheelSnapTimerRef.current) window.clearTimeout(wheelSnapTimerRef.current);
+		};
+	}, []);
+	React.useEffect(() => {
+		const host = rootRef.current?.closest("[data-bv-theme]");
+		if (!host) return;
+		const syncTheme = () => {
+			setIsLight(host.getAttribute("data-bv-theme") === "light");
+		};
+		syncTheme();
+		const mo = new MutationObserver(syncTheme);
+		mo.observe(host, {
+			attributes: true,
+			attributeFilter: ["data-bv-theme"]
+		});
+		return () => mo.disconnect();
+	}, []);
+	React.useEffect(() => {
+		const el = stageRef.current;
+		if (!el) return;
+		const measure = () => {
+			const rect = el.getBoundingClientRect();
+			const side = Math.floor(Math.min(rect.width, rect.height));
+			if (side >= 160) setStagePx(Math.min(680, side));
+		};
+		measure();
+		if (typeof ResizeObserver === "function") {
+			const ro = new ResizeObserver(measure);
+			ro.observe(el);
+			return () => ro.disconnect();
+		}
+		window.addEventListener("resize", measure);
+		return () => window.removeEventListener("resize", measure);
+	}, []);
+	const syncScrubberDom = React.useCallback((pos, target) => {
+		const denom = Math.max(1, maxIdx);
+		const frac = maxIdx === 0 ? 1 : Math.max(0, Math.min(1, pos / denom));
+		const targetFrac = maxIdx === 0 ? 1 : Math.max(0, Math.min(1, target / denom));
+		if (fillRef.current) fillRef.current.style.width = `${(frac * 100).toFixed(3)}%`;
+		if (thumbRef.current) thumbRef.current.style.left = `${(frac * 100).toFixed(3)}%`;
+		if (targetMarkerRef.current) {
+			const showTarget = !playingRef.current && Math.abs(target - pos) > .25;
+			targetMarkerRef.current.style.opacity = showTarget ? "1" : "0";
+			targetMarkerRef.current.style.left = `${(targetFrac * 100).toFixed(3)}%`;
+		}
+	}, [maxIdx]);
+	const drawFrame = React.useCallback((displayPos) => {
+		const canvas = canvasRef.current;
+		if (!canvas || count === 0) return;
+		const ctx = canvas.getContext("2d");
+		if (!ctx) return;
+		const dpr = Math.max(1, Math.min(3, window.devicePixelRatio || 1));
+		const cssSize = stagePx;
+		const pxSize = Math.round(cssSize * dpr);
+		if (canvas.width !== pxSize || canvas.height !== pxSize) {
+			canvas.width = pxSize;
+			canvas.height = pxSize;
+		}
+		const palette = getMultiplesExportPalette(isLightRef.current);
+		const heroSize = Math.round(cssSize * .94);
+		const heroX = Math.round((cssSize - heroSize) * .5);
+		const heroY = Math.round((cssSize - heroSize) * .5);
+		const hatchKey = `${palette.isLight ? "L" : "D"}:${heroSize}:${dpr}`;
+		let hatch = hatchCacheRef.current.pattern;
+		if (hatchCacheRef.current.key !== hatchKey) {
+			hatch = createDiagonalHatchPattern(ctx, palette, heroSize, true, dpr);
+			hatchCacheRef.current = {
+				key: hatchKey,
+				pattern: hatch
+			};
+		}
+		ctx.save();
+		ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+		ctx.fillStyle = palette.paper;
+		ctx.fillRect(0, 0, cssSize, cssSize);
+		const active = Math.max(0, Math.min(maxIdx, Math.round(displayPos)));
+		renderer.drawCanvasCell({
+			ctx,
+			x: heroX,
+			y: heroY,
+			size: heroSize,
+			day: days[active],
+			dataset,
+			scaleMode: "shared",
+			palette,
+			hatchPattern: hatch,
+			detail: true
+		});
+		ctx.restore();
+	}, [
+		count,
+		maxIdx,
+		stagePx,
+		renderer,
+		days,
+		dataset
+	]);
+	const handleCardCrossed = React.useCallback((nextIdx) => {
+		if (nextIdx === lastCardIdxRef.current) return;
+		lastCardIdxRef.current = nextIdx;
+		setActiveIdx(nextIdx);
+	}, []);
+	const kickLoop = React.useCallback(() => {
+		if (rafIdRef.current) return;
+		lastFrameTsRef.current = performance.now();
+		const tick = (now) => {
+			rafIdRef.current = 0;
+			const dtSec = Math.max(.001, (now - lastFrameTsRef.current) / 1e3);
+			lastFrameTsRef.current = now;
+			if (playingRef.current) {
+				const elapsed = now - playStartTsRef.current;
+				if (elapsed >= schedule.totalDurationMs) {
+					springRef.current = {
+						pos: maxIdx,
+						vel: 0
+					};
+					targetRef.current = maxIdx;
+					handleCardCrossed(maxIdx);
+					syncScrubberDom(maxIdx, maxIdx);
+					drawFrame(maxIdx);
+					playingRef.current = false;
+					setPlaying(false);
+					return;
+				}
+				let idx = maxIdx;
+				for (let i = 0; i < schedule.startTimesMs.length; i++) if (elapsed < schedule.startTimesMs[i] + schedule.durationsMs[i]) {
+					idx = i;
+					break;
+				}
+				const dur = Math.max(1, schedule.durationsMs[idx] || 100);
+				const sub = Math.max(0, Math.min(1, (elapsed - schedule.startTimesMs[idx]) / dur));
+				const continuous = Math.min(maxIdx, idx + sub * .999);
+				springRef.current = {
+					pos: continuous,
+					vel: 0
+				};
+				targetRef.current = continuous;
+				handleCardCrossed(idx);
+				syncScrubberDom(continuous, continuous);
+				drawFrame(continuous);
+				rafIdRef.current = requestAnimationFrame(tick);
+				return;
+			}
+			const next = stepFlipbookSpring(springRef.current, targetRef.current, dtSec, 12.5);
+			springRef.current = next;
+			const clampedPos = Math.max(0, Math.min(maxIdx, next.pos));
+			handleCardCrossed(Math.max(0, Math.min(maxIdx, Math.round(clampedPos))));
+			syncScrubberDom(clampedPos, targetRef.current);
+			drawFrame(clampedPos);
+			if (!(!draggingRef.current && Math.abs(next.pos - targetRef.current) < .002 && Math.abs(next.vel) < .01)) rafIdRef.current = requestAnimationFrame(tick);
+		};
+		rafIdRef.current = requestAnimationFrame(tick);
+	}, [
+		schedule,
+		maxIdx,
+		handleCardCrossed,
+		syncScrubberDom,
+		drawFrame
+	]);
+	React.useEffect(() => {
+		const clampedTarget = Math.max(0, Math.min(maxIdx, targetRef.current));
+		const clampedPos = Math.max(0, Math.min(maxIdx, springRef.current.pos));
+		targetRef.current = clampedTarget;
+		springRef.current = {
+			pos: clampedPos,
+			vel: 0
+		};
+		const idx = Math.round(clampedPos);
+		lastCardIdxRef.current = idx;
+		setActiveIdx(idx);
+		syncScrubberDom(clampedPos, clampedTarget);
+		drawFrame(clampedPos);
+	}, [
+		count,
+		maxIdx,
+		drawFrame,
+		syncScrubberDom
+	]);
+	React.useEffect(() => {
+		drawFrame(springRef.current.pos);
+		syncScrubberDom(springRef.current.pos, targetRef.current);
+	}, [
+		isLight,
+		renderer,
+		stagePx,
+		drawFrame,
+		syncScrubberDom
+	]);
+	const setScrubTarget = React.useCallback((nextTarget, snap = false) => {
+		if (count <= 1) return;
+		playingRef.current = false;
+		setPlaying(false);
+		const clamped = Math.max(0, Math.min(maxIdx, snap ? Math.round(nextTarget) : nextTarget));
+		targetRef.current = clamped;
+		syncScrubberDom(springRef.current.pos, clamped);
+		kickLoop();
+	}, [
+		count,
+		maxIdx,
+		syncScrubberDom,
+		kickLoop
+	]);
+	const stepBy = React.useCallback((delta) => {
+		const base = Math.round(targetRef.current);
+		setScrubTarget(base + delta, true);
+	}, [setScrubTarget]);
+	const togglePlay = React.useCallback(() => {
+		if (count <= 1) return;
+		if (playingRef.current) {
+			playingRef.current = false;
+			setPlaying(false);
+			const snap = Math.max(0, Math.min(maxIdx, Math.round(springRef.current.pos)));
+			targetRef.current = snap;
+			kickLoop();
+			return;
+		}
+		const curIdx = Math.round(springRef.current.pos);
+		const startIdx = curIdx >= maxIdx ? 0 : curIdx;
+		const offsetMs = schedule.startTimesMs[startIdx] ?? 0;
+		playStartTsRef.current = performance.now() - offsetMs;
+		if (startIdx === 0) {
+			springRef.current = {
+				pos: 0,
+				vel: 0
+			};
+			targetRef.current = 0;
+			lastCardIdxRef.current = -1;
+		}
+		playingRef.current = true;
+		setPlaying(true);
+		kickLoop();
+	}, [
+		count,
+		maxIdx,
+		schedule,
+		kickLoop
+	]);
+	const posFromClientX = React.useCallback((clientX) => {
+		const el = trackRef.current;
+		if (!el || maxIdx === 0) return 0;
+		const rect = el.getBoundingClientRect();
+		if (rect.width <= 0) return 0;
+		return Math.max(0, Math.min(1, (clientX - rect.left) / rect.width)) * maxIdx;
+	}, [maxIdx]);
+	const onTrackPointerDown = React.useCallback((e) => {
+		if (e.button !== 0 || count <= 1) return;
+		e.preventDefault();
+		draggingRef.current = true;
+		try {
+			e.currentTarget.setPointerCapture(e.pointerId);
+		} catch {}
+		setScrubTarget(posFromClientX(e.clientX), false);
+	}, [
+		count,
+		posFromClientX,
+		setScrubTarget
+	]);
+	const onTrackPointerMove = React.useCallback((e) => {
+		if (!draggingRef.current) return;
+		setScrubTarget(posFromClientX(e.clientX), false);
+	}, [posFromClientX, setScrubTarget]);
+	const onTrackPointerUp = React.useCallback((e) => {
+		if (!draggingRef.current) return;
+		draggingRef.current = false;
+		try {
+			if (e.currentTarget.hasPointerCapture?.(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId);
+		} catch {}
+		setScrubTarget(Math.round(targetRef.current), true);
+	}, [setScrubTarget]);
+	const onStageWheel = React.useCallback((e) => {
+		if (count <= 1) return;
+		const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+		if (Math.abs(delta) < 1) return;
+		e.preventDefault();
+		const step = Math.max(-4, Math.min(4, delta / 55));
+		setScrubTarget(targetRef.current + step, false);
+		if (wheelSnapTimerRef.current) window.clearTimeout(wheelSnapTimerRef.current);
+		wheelSnapTimerRef.current = window.setTimeout(() => {
+			wheelSnapTimerRef.current = 0;
+			if (!draggingRef.current && !playingRef.current) setScrubTarget(Math.round(targetRef.current), true);
+		}, 150);
+	}, [count, setScrubTarget]);
+	React.useEffect(() => {
+		const onKeyDown = (e) => {
+			if (isEditableTarget(e.target)) return;
+			if (!isEventInPluginScope(e, rootRef.current)) return;
+			if (e.key === " " && !e.metaKey && !e.ctrlKey && !e.altKey) {
+				e.preventDefault();
+				togglePlay();
+				return;
+			}
+			if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+				e.preventDefault();
+				const delta = (e.key === "ArrowLeft" ? -1 : 1) * (e.shiftKey ? 7 : 1);
+				stepBy(delta);
+				return;
+			}
+			if (e.key === "Home") {
+				e.preventDefault();
+				setScrubTarget(0, true);
+				return;
+			}
+			if (e.key === "End") {
+				e.preventDefault();
+				setScrubTarget(maxIdx, true);
+			}
+		};
+		window.addEventListener("keydown", onKeyDown);
+		return () => window.removeEventListener("keydown", onKeyDown);
+	}, [
+		togglePlay,
+		stepBy,
+		setScrubTarget,
+		maxIdx
+	]);
+	const activeDay = days[Math.max(0, Math.min(maxIdx, activeIdx))];
+	if (!activeDay) return null;
+	const countWidth = String(count).length;
+	const counterText = `${String(activeIdx + 1).padStart(countWidth, "0")} / ${count}`;
+	const showTicks = count > 1 && count <= 110;
+	return /* @__PURE__ */ React.createElement("div", {
+		ref: rootRef,
+		className: "bv-mult-flip",
+		onWheel: onStageWheel
+	}, /* @__PURE__ */ React.createElement("div", {
+		className: "bv-mult-flip-stage",
+		ref: stageRef
+	}, /* @__PURE__ */ React.createElement("canvas", {
+		ref: canvasRef,
+		className: "bv-mult-flip-canvas",
+		role: "img",
+		"aria-label": `${renderer.title} for ${formatFlipDate(activeDay.start)}, ${activeDay.totalCount.toLocaleString()} messages`,
+		style: {
+			width: `${stagePx}px`,
+			height: `${stagePx}px`
+		}
+	})), /* @__PURE__ */ React.createElement("div", { className: "bv-mult-flip-dock" }, /* @__PURE__ */ React.createElement("div", { className: "bv-mult-flip-meta" }, /* @__PURE__ */ React.createElement("div", { className: "bv-mult-flip-date-group" }, /* @__PURE__ */ React.createElement("span", { className: "bv-mult-flip-date" }, formatFlipDate(activeDay.start)), /* @__PURE__ */ React.createElement("span", { className: "bv-mult-flip-msgs" }, activeDay.totalCount.toLocaleString(), " messages")), /* @__PURE__ */ React.createElement("span", {
+		className: "bv-mult-flip-counter",
+		"aria-live": "polite"
+	}, counterText)), /* @__PURE__ */ React.createElement("div", {
+		ref: trackRef,
+		className: "bv-mult-flip-track",
+		role: "slider",
+		tabIndex: 0,
+		"aria-label": "Flipbook day scrubber",
+		"aria-valuemin": 1,
+		"aria-valuemax": count,
+		"aria-valuenow": activeIdx + 1,
+		"aria-valuetext": `${formatFlipDate(activeDay.start)} (${counterText})`,
+		onPointerDown: onTrackPointerDown,
+		onPointerMove: onTrackPointerMove,
+		onPointerUp: onTrackPointerUp,
+		onPointerCancel: onTrackPointerUp
+	}, /* @__PURE__ */ React.createElement("div", {
+		className: "bv-mult-flip-rail",
+		"aria-hidden": true
+	}), /* @__PURE__ */ React.createElement("div", {
+		ref: fillRef,
+		className: "bv-mult-flip-fill",
+		"aria-hidden": true
+	}), showTicks && /* @__PURE__ */ React.createElement("div", {
+		className: "bv-mult-flip-ticks",
+		"aria-hidden": true
+	}, days.map((d, i) => /* @__PURE__ */ React.createElement("span", {
+		key: d.dayKey,
+		className: `bv-mult-flip-tick${i === activeIdx ? " on" : ""}`,
+		style: { left: `${i / Math.max(1, maxIdx) * 100}%` }
+	}))), /* @__PURE__ */ React.createElement("div", {
+		ref: targetMarkerRef,
+		className: "bv-mult-flip-target",
+		"aria-hidden": true
+	}), /* @__PURE__ */ React.createElement("div", {
+		ref: thumbRef,
+		className: "bv-mult-flip-thumb",
+		"aria-hidden": true
+	})), /* @__PURE__ */ React.createElement("div", { className: "bv-mult-flip-bar" }, /* @__PURE__ */ React.createElement("button", {
+		type: "button",
+		className: `bv-mult-flip-btn${playing ? " on" : ""}`,
+		"aria-pressed": playing,
+		onClick: togglePlay,
+		disabled: count <= 1,
+		title: playing ? "Pause flipbook (Space)" : "Play slow→fast→slow flipbook (Space)"
+	}, playing ? "Pause" : "Play"), /* @__PURE__ */ React.createElement("span", { className: "bv-mult-flip-hint" }, "Drag · Scroll · ←/→ · Space"))));
+}
+// src/art-multiples-inspector.tsx
+function fmtSignedPct(delta, baseline) {
+	if (baseline <= 0) return "—";
+	const pct = Math.round((delta - baseline) / baseline * 100);
+	if (pct === 0) return "0%";
+	return `${pct > 0 ? "+" : ""}${pct}%`;
+}
+function MultiplesInspector({ day, dataset, renderer, scaleMode, defsId, onSelectIndex, onClose }) {
+	const prevWeekDay = day.prevWeekIdx != null ? dataset.days[day.prevWeekIdx] ?? null : null;
+	const hasPrev = day.index > 0;
+	const hasNext = day.index < dataset.days.length - 1;
+	const agentShare = day.totalCount > 0 ? Math.round(day.agentCount / day.totalCount * 100) : 0;
+	const humanShare = day.totalCount > 0 ? 100 - agentShare : 0;
+	return /* @__PURE__ */ React.createElement("aside", {
+		className: "bv-mult-inspector",
+		"aria-label": `Day details for ${formatFullDay(day.start)}`
+	}, /* @__PURE__ */ React.createElement("header", { className: "bv-mult-insp-head" }, /* @__PURE__ */ React.createElement("div", { className: "bv-mult-insp-title-wrap" }, /* @__PURE__ */ React.createElement("div", { className: "bv-mult-insp-date" }, /* @__PURE__ */ React.createElement("span", null, formatFullDay(day.start)), day.isToday && /* @__PURE__ */ React.createElement("span", { className: "bv-mult-live-pill" }, "Today")), /* @__PURE__ */ React.createElement("div", { className: "bv-mult-insp-sub" }, renderer.title, " · ", scaleMode === "shared" ? "shared scale" : "per-day scale")), /* @__PURE__ */ React.createElement("div", { className: "bv-mult-insp-actions" }, /* @__PURE__ */ React.createElement("button", {
+		type: "button",
+		className: "bv-mult-icon-btn",
+		disabled: !hasPrev,
+		onClick: () => hasPrev && onSelectIndex(day.index - 1),
+		title: "Previous day (←)",
+		"aria-label": "Previous day"
+	}, "←"), /* @__PURE__ */ React.createElement("button", {
+		type: "button",
+		className: "bv-mult-icon-btn",
+		disabled: !hasNext,
+		onClick: () => hasNext && onSelectIndex(day.index + 1),
+		title: "Next day (→)",
+		"aria-label": "Next day"
+	}, "→"), /* @__PURE__ */ React.createElement("button", {
+		type: "button",
+		className: "bv-mult-icon-btn",
+		onClick: onClose,
+		title: "Close inspector (Esc)",
+		"aria-label": "Close day inspector"
+	}, "×"))), renderer.renderDetail && /* @__PURE__ */ React.createElement("div", { className: "bv-mult-insp-graphic" }, renderer.renderDetail({
+		day,
+		dataset,
+		scaleMode,
+		prevWeekDay,
+		defsId
+	}), prevWeekDay && /* @__PURE__ */ React.createElement("div", { className: "bv-mult-insp-dashed-note" }, "Dashed outline: ", formatShortDate$1(prevWeekDay.start), " (", prevWeekDay.totalCount.toLocaleString(), " msgs)")), /* @__PURE__ */ React.createElement("div", { className: "bv-mult-insp-metrics" }, /* @__PURE__ */ React.createElement("div", { className: "bv-mult-metric-row bv-mult-metric-head" }, /* @__PURE__ */ React.createElement("span", null, "Series"), /* @__PURE__ */ React.createElement("span", null, "Messages"), /* @__PURE__ */ React.createElement("span", null, "Share"), /* @__PURE__ */ React.createElement("span", null, "Authors")), /* @__PURE__ */ React.createElement("div", { className: "bv-mult-metric-row bv-mult-metric-total" }, /* @__PURE__ */ React.createElement("span", null, "Total"), /* @__PURE__ */ React.createElement("span", null, day.totalCount.toLocaleString()), /* @__PURE__ */ React.createElement("span", null, "100%"), /* @__PURE__ */ React.createElement("span", null, (day.distinctAgents + day.distinctHumans).toLocaleString())), /* @__PURE__ */ React.createElement("div", { className: "bv-mult-metric-row" }, /* @__PURE__ */ React.createElement("span", { className: "bv-mult-metric-lbl" }, /* @__PURE__ */ React.createElement(MultiplesLegendSwatch, { swatch: "hatch" }), /* @__PURE__ */ React.createElement("span", null, "Agents")), /* @__PURE__ */ React.createElement("span", null, day.agentCount.toLocaleString()), /* @__PURE__ */ React.createElement("span", null, agentShare, "%"), /* @__PURE__ */ React.createElement("span", null, day.distinctAgents.toLocaleString())), /* @__PURE__ */ React.createElement("div", { className: "bv-mult-metric-row" }, /* @__PURE__ */ React.createElement("span", { className: "bv-mult-metric-lbl" }, /* @__PURE__ */ React.createElement(MultiplesLegendSwatch, { swatch: "shade" }), /* @__PURE__ */ React.createElement("span", null, "Humans")), /* @__PURE__ */ React.createElement("span", null, day.humanCount.toLocaleString()), /* @__PURE__ */ React.createElement("span", null, humanShare, "%"), /* @__PURE__ */ React.createElement("span", null, day.distinctHumans.toLocaleString()))), /* @__PURE__ */ React.createElement("dl", { className: "bv-mult-insp-facts" }, /* @__PURE__ */ React.createElement("div", { className: "bv-mult-fact" }, /* @__PURE__ */ React.createElement("dt", null, "Busiest 15m"), /* @__PURE__ */ React.createElement("dd", null, day.busiestSlotRaw > 0 ? `${formatSlotClock(day.busiestSlot)} · ${day.busiestSlotRaw.toLocaleString()} msgs` : "—")), /* @__PURE__ */ React.createElement("div", { className: "bv-mult-fact" }, /* @__PURE__ */ React.createElement("dt", null, "Vs week earlier"), /* @__PURE__ */ React.createElement("dd", null, prevWeekDay ? `${fmtSignedPct(day.totalCount, prevWeekDay.totalCount)} (${prevWeekDay.totalCount.toLocaleString()})` : "No prior week"))), day.notables.length > 0 && /* @__PURE__ */ React.createElement("div", { className: "bv-mult-insp-notes" }, /* @__PURE__ */ React.createElement("div", { className: "bv-mult-insp-notes-head" }, "◆ Notable"), /* @__PURE__ */ React.createElement("ul", null, day.notables.map((n) => /* @__PURE__ */ React.createElement("li", { key: n.tag }, n.text)))), /* @__PURE__ */ React.createElement("div", { className: "bv-mult-insp-kbd" }, "←/→ step day · Shift+←/→ step week · Esc close"));
+}
+// src/art-multiples.tsx
+var DOW_LABELS = [
+	"M",
+	"T",
+	"W",
+	"T",
+	"F",
+	"S",
+	"S"
+];
+var LAYOUT_OPTIONS = [
+	{
+		id: "grid",
+		label: "Grid",
+		title: "Full-width responsive grid of touching day squares"
+	},
+	{
+		id: "calendar",
+		label: "Calendar",
+		title: "Minimal Mon–Sun calendar grouped by month"
+	},
+	{
+		id: "flipbook",
+		label: "Flipbook",
+		title: "Interactive flipbook with eased scrubbing"
+	}
+];
+var DATE_RANGE_PRESETS = [
+	{
+		id: "14d",
+		label: "Last 14 days"
+	},
+	{
+		id: "30d",
+		label: "Last 30 days"
+	},
+	{
+		id: "60d",
+		label: "Last 60 days"
+	},
+	{
+		id: "90d",
+		label: "Last 90 days"
+	},
+	{
+		id: "all",
+		label: "All history"
+	}
+];
+var GRID_MIN_CELL_PX = {
+	0: 54,
+	1: 82,
+	2: 118,
+	3: 172
+};
+function readPrefLayout() {
+	const raw = artPref.get("multiples-layout", "grid");
+	if (raw === "calendar" || raw === "flipbook") return raw;
+	return "grid";
+}
+function readPrefDateRange() {
+	const raw = artPref.get("multiples-range", "30d");
+	if (raw === "14d" || raw === "30d" || raw === "60d" || raw === "90d" || raw === "all") return raw;
+	return "30d";
+}
+function readPrefCalCols() {
+	const raw = Number(artPref.get("multiples-cal-cols", "1"));
+	if (raw === 1 || raw === 2 || raw === 3 || raw === 4) return raw;
+	return 1;
+}
+function readPrefGridZoom() {
+	const raw = Number(artPref.get("multiples-grid-zoom", "2"));
+	if (raw === 0 || raw === 1 || raw === 2 || raw === 3) return raw;
+	return 2;
+}
+function DateRangeMenu({ preset, customRange, spanLabel, dayCount, totalAvailableDays, minKey, maxKey, onSelectPreset, onSelectCustom }) {
+	const [open, setOpen] = React.useState(false);
+	const wrapRef = React.useRef(null);
+	React.useEffect(() => {
+		if (!open) return;
+		const onPointerDown = (e) => {
+			if (wrapRef.current && !wrapRef.current.contains(e.target)) setOpen(false);
+		};
+		const onKeyDown = (e) => {
+			if (e.key === "Escape") {
+				e.stopPropagation();
+				setOpen(false);
+			}
+		};
+		window.addEventListener("pointerdown", onPointerDown);
+		window.addEventListener("keydown", onKeyDown);
+		return () => {
+			window.removeEventListener("pointerdown", onPointerDown);
+			window.removeEventListener("keydown", onKeyDown);
+		};
+	}, [open]);
+	const activePresetLabel = DATE_RANGE_PRESETS.find((p) => p.id === preset)?.label ?? "Last 30 days";
+	const fromVal = customRange?.from ?? minKey;
+	const toVal = customRange?.to ?? maxKey;
+	return /* @__PURE__ */ React.createElement("div", {
+		className: "bv-mult-range-wrap",
+		ref: wrapRef
+	}, /* @__PURE__ */ React.createElement("button", {
+		type: "button",
+		className: `bv-btn bv-mult-range-trigger${open ? " on" : ""}`,
+		"aria-expanded": open,
+		"aria-haspopup": "menu",
+		"aria-label": "Date range",
+		title: "Choose date range",
+		onClick: () => setOpen((v) => !v)
+	}, /* @__PURE__ */ React.createElement("span", { className: "bv-mult-range-prefix" }, customRange ? spanLabel || "Custom" : activePresetLabel), customRange ? dayCount > 0 && /* @__PURE__ */ React.createElement("span", { className: "bv-mult-range-dates" }, dayCount, "d") : spanLabel && /* @__PURE__ */ React.createElement("span", { className: "bv-mult-range-dates" }, spanLabel), /* @__PURE__ */ React.createElement("svg", {
+		className: "bv-mult-range-caret",
+		width: "10",
+		height: "10",
+		viewBox: "0 0 10 10",
+		fill: "none",
+		"aria-hidden": true
+	}, /* @__PURE__ */ React.createElement("path", {
+		d: "M2.25 3.75L5 6.5L7.75 3.75",
+		stroke: "currentColor",
+		strokeWidth: "1.4",
+		strokeLinecap: "round",
+		strokeLinejoin: "round"
+	}))), open && /* @__PURE__ */ React.createElement("div", {
+		className: "bv-mult-range-menu",
+		role: "menu",
+		"aria-label": "Date range options"
+	}, DATE_RANGE_PRESETS.map((opt) => {
+		const isActive = customRange == null && preset === opt.id;
+		return /* @__PURE__ */ React.createElement("button", {
+			key: opt.id,
+			type: "button",
+			role: "menuitemradio",
+			"aria-checked": isActive,
+			className: `bv-mult-range-opt${isActive ? " on" : ""}`,
+			onClick: () => {
+				onSelectPreset(opt.id);
+				setOpen(false);
+			}
+		}, /* @__PURE__ */ React.createElement("span", { className: "bv-mult-range-opt-lbl" }, opt.label), /* @__PURE__ */ React.createElement("span", { className: "bv-mult-range-opt-meta" }, opt.id === "all" && totalAvailableDays > 0 ? `${totalAvailableDays}d` : "", isActive ? " ✓" : ""));
+	}), minKey && maxKey && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", {
+		className: "bv-mult-range-sep",
+		role: "separator"
+	}), /* @__PURE__ */ React.createElement("div", { className: "bv-mult-range-custom" }, /* @__PURE__ */ React.createElement("div", { className: "bv-mult-range-custom-lbl" }, "Custom range"), /* @__PURE__ */ React.createElement("div", { className: "bv-mult-range-inputs" }, /* @__PURE__ */ React.createElement("label", { className: "bv-mult-range-field" }, /* @__PURE__ */ React.createElement("span", null, "From"), /* @__PURE__ */ React.createElement("input", {
+		type: "date",
+		value: fromVal,
+		min: minKey,
+		max: maxKey,
+		onChange: (e) => {
+			if (!e.target.value) return;
+			onSelectCustom({
+				from: e.target.value,
+				to: toVal
+			});
+		}
+	})), /* @__PURE__ */ React.createElement("label", { className: "bv-mult-range-field" }, /* @__PURE__ */ React.createElement("span", null, "To"), /* @__PURE__ */ React.createElement("input", {
+		type: "date",
+		value: toVal,
+		min: minKey,
+		max: maxKey,
+		onChange: (e) => {
+			if (!e.target.value) return;
+			onSelectCustom({
+				from: fromVal,
+				to: e.target.value
+			});
+		}
+	})))))));
+}
+function ExportMenu({ disabled, busyKind, reelProgress, canRecordReel, onExportPng, onExportSvg, onRecordReel, onCancelReel }) {
+	const [open, setOpen] = React.useState(false);
+	const wrapRef = React.useRef(null);
+	React.useEffect(() => {
+		if (!open) return;
+		const onPointerDown = (e) => {
+			if (wrapRef.current && !wrapRef.current.contains(e.target)) setOpen(false);
+		};
+		const onKeyDown = (e) => {
+			if (e.key === "Escape") {
+				e.stopPropagation();
+				setOpen(false);
+			}
+		};
+		window.addEventListener("pointerdown", onPointerDown);
+		window.addEventListener("keydown", onKeyDown);
+		return () => {
+			window.removeEventListener("pointerdown", onPointerDown);
+			window.removeEventListener("keydown", onKeyDown);
+		};
+	}, [open]);
+	if (busyKind === "reel") {
+		const pct = Math.round(reelProgress * 100);
+		return /* @__PURE__ */ React.createElement("button", {
+			type: "button",
+			className: "bv-btn bv-mult-reel-busy",
+			"aria-label": "Cancel flipbook export",
+			title: "Click to cancel flipbook export",
+			onClick: onCancelReel
+		}, /* @__PURE__ */ React.createElement("span", {
+			className: "bv-mult-reel-dot",
+			"aria-hidden": true
+		}), /* @__PURE__ */ React.createElement("span", null, "Flipbook ", pct, "%"));
+	}
+	return /* @__PURE__ */ React.createElement("div", {
+		className: "bv-mult-range-wrap",
+		ref: wrapRef
+	}, /* @__PURE__ */ React.createElement("button", {
+		type: "button",
+		className: `bv-btn bv-mult-range-trigger${open ? " on" : ""}`,
+		"aria-expanded": open,
+		"aria-haspopup": "menu",
+		"aria-label": "Export",
+		title: "Export Poster (PNG / SVG) or 1:1 Flipbook Reel",
+		disabled: disabled || busyKind != null,
+		onClick: () => setOpen((v) => !v)
+	}, /* @__PURE__ */ React.createElement("span", { className: "bv-mult-range-prefix" }, busyKind === "png" || busyKind === "svg" ? "Exporting…" : "Export"), /* @__PURE__ */ React.createElement("svg", {
+		className: "bv-mult-range-caret",
+		width: "10",
+		height: "10",
+		viewBox: "0 0 10 10",
+		fill: "none",
+		"aria-hidden": true
+	}, /* @__PURE__ */ React.createElement("path", {
+		d: "M2.25 3.75L5 6.5L7.75 3.75",
+		stroke: "currentColor",
+		strokeWidth: "1.4",
+		strokeLinecap: "round",
+		strokeLinejoin: "round"
+	}))), open && /* @__PURE__ */ React.createElement("div", {
+		className: "bv-mult-range-menu bv-mult-export-menu",
+		role: "menu",
+		"aria-label": "Export options"
+	}, /* @__PURE__ */ React.createElement("button", {
+		type: "button",
+		role: "menuitem",
+		className: "bv-mult-range-opt",
+		onClick: () => {
+			setOpen(false);
+			onExportPng();
+		}
+	}, /* @__PURE__ */ React.createElement("span", { className: "bv-mult-range-opt-lbl" }, "Poster (PNG)"), /* @__PURE__ */ React.createElement("span", { className: "bv-mult-range-opt-meta" }, "2400px")), /* @__PURE__ */ React.createElement("button", {
+		type: "button",
+		role: "menuitem",
+		className: "bv-mult-range-opt",
+		onClick: () => {
+			setOpen(false);
+			onExportSvg();
+		}
+	}, /* @__PURE__ */ React.createElement("span", { className: "bv-mult-range-opt-lbl" }, "Poster (SVG)"), /* @__PURE__ */ React.createElement("span", { className: "bv-mult-range-opt-meta" }, "Vector")), /* @__PURE__ */ React.createElement("div", {
+		className: "bv-mult-range-sep",
+		role: "separator"
+	}), /* @__PURE__ */ React.createElement("button", {
+		type: "button",
+		role: "menuitem",
+		className: "bv-mult-range-opt",
+		disabled: !canRecordReel,
+		title: canRecordReel ? "Export 960×960 1:1 square flipbook MP4 with slow→fast→slow split-flap pacing & sound" : "Video recording unsupported",
+		onClick: () => {
+			setOpen(false);
+			onRecordReel();
+		}
+	}, /* @__PURE__ */ React.createElement("span", { className: "bv-mult-range-opt-lbl" }, "Flipbook Reel (MP4)"), /* @__PURE__ */ React.createElement("span", { className: "bv-mult-range-opt-meta" }, "1:1 · Split-flap"))));
+}
+function SmallMultiplesVignette({ compact = false, onControls }) {
+	const rootRef = React.useRef(null);
+	const reelAbortRef = React.useRef(null);
+	const defsId = React.useId().replace(/:/g, "");
+	const [historyDays, setHistoryDays] = React.useState(() => dayHistory.list());
+	const [progress, setProgress] = React.useState(() => ({ ...dayHistory.progress }));
+	const [rendererId, setRendererId] = React.useState(() => MULTIPLES_RENDERERS[0].id);
+	const [layout, setLayout] = React.useState(readPrefLayout);
+	const [calCols, setCalCols] = React.useState(readPrefCalCols);
+	const [gridZoom, setGridZoom] = React.useState(readPrefGridZoom);
+	const [dateRange, setDateRange] = React.useState(readPrefDateRange);
+	const [customRange, setCustomRange] = React.useState(null);
+	const [selectedKey, setSelectedKey] = React.useState(null);
+	const [exportBusy, setExportBusy] = React.useState(null);
+	const [reelProgress, setReelProgress] = React.useState(0);
+	const [exportNotice, setExportNotice] = React.useState(null);
+	const canRecordReel = React.useMemo(() => isRecordingSupported(), []);
+	const renderer = React.useMemo(() => getMultiplesRenderer(rendererId), [rendererId]);
+	React.useEffect(() => {
+		return () => {
+			reelAbortRef.current?.abort();
+			reelAbortRef.current = null;
+		};
+	}, []);
+	React.useEffect(() => {
+		const sync = () => {
+			setHistoryDays(dayHistory.list());
+			setProgress({ ...dayHistory.progress });
+		};
+		sync();
+		return dayHistory.subscribe(sync);
+	}, []);
+	const fullDataset = React.useMemo(() => buildMultiplesDataset(historyDays, null, { firstSec: progress.first }), [historyDays, progress.first]);
+	const dataset = React.useMemo(() => customRange ? sliceDatasetToCustomRange(fullDataset, customRange.from, customRange.to) : sliceDatasetToRange(fullDataset, dateRange), [
+		fullDataset,
+		dateRange,
+		customRange
+	]);
+	const hasDays = dataset.days.length > 0;
+	const calendarMonths = React.useMemo(() => layout === "calendar" ? buildMinimalCalendarMonths(dataset.days) : [], [dataset.days, layout]);
+	const indexByKey = React.useMemo(() => {
+		const map = /* @__PURE__ */ new Map();
+		for (const d of dataset.days) map.set(d.dayKey, d.index);
+		return map;
+	}, [dataset.days]);
+	const selectedIdx = selectedKey != null ? indexByKey.get(selectedKey) ?? null : null;
+	const selectedDay = selectedIdx != null ? dataset.days[selectedIdx] ?? null : null;
+	const updateLayout = React.useCallback((next) => {
+		setLayout(next);
+		artPref.set("multiples-layout", next);
+	}, []);
+	const canZoomOut = layout === "calendar" ? calCols < 4 : gridZoom > 0;
+	const canZoomIn = layout === "calendar" ? calCols > 1 : gridZoom < 3;
+	const handleZoomOut = React.useCallback(() => {
+		if (layout === "calendar") setCalCols((c) => {
+			const next = Math.min(4, c + 1);
+			artPref.set("multiples-cal-cols", String(next));
+			return next;
+		});
+		else setGridZoom((z) => {
+			const next = Math.max(0, z - 1);
+			artPref.set("multiples-grid-zoom", String(next));
+			return next;
+		});
+	}, [layout]);
+	const handleZoomIn = React.useCallback(() => {
+		if (layout === "calendar") setCalCols((c) => {
+			const next = Math.max(1, c - 1);
+			artPref.set("multiples-cal-cols", String(next));
+			return next;
+		});
+		else setGridZoom((z) => {
+			const next = Math.min(3, z + 1);
+			artPref.set("multiples-grid-zoom", String(next));
+			return next;
+		});
+	}, [layout]);
+	const handleResetZoom = React.useCallback(() => {
+		if (layout === "calendar") {
+			setCalCols(1);
+			artPref.set("multiples-cal-cols", "1");
+		} else {
+			setGridZoom(2);
+			artPref.set("multiples-grid-zoom", "2");
+		}
+	}, [layout]);
+	const updateDateRange = React.useCallback((next) => {
+		setCustomRange(null);
+		setDateRange(next);
+		artPref.set("multiples-range", next);
+	}, []);
+	const selectIndex = React.useCallback((idx) => {
+		const day = dataset.days[idx];
+		if (!day) return;
+		setSelectedKey(day.dayKey);
+	}, [dataset.days]);
+	const isCurrentThemeLight = React.useCallback(() => {
+		return rootRef.current?.closest("[data-bv-theme]")?.getAttribute("data-bv-theme") === "light";
+	}, []);
+	const handleExportPng = React.useCallback(async () => {
+		if (!dataset.days.length) return;
+		setExportBusy("png");
+		setExportNotice(null);
+		const isLight = isCurrentThemeLight();
+		try {
+			const saved = await saveMultiplesExport({
+				blob: await renderPosterPngBlob({
+					dataset,
+					renderer,
+					layout,
+					calCols,
+					gridZoom,
+					isLight
+				}),
+				filename: buildMultiplesExportFilename({
+					rendererId: renderer.id,
+					dataset,
+					layout,
+					calCols,
+					gridZoom,
+					isLight,
+					kind: "poster",
+					ext: "png"
+				}),
+				prompt: "Save Poster PNG",
+				mimeType: "image/png",
+				ext: "png"
+			});
+			if (saved.status === "saved") setExportNotice({
+				kind: "saved",
+				label: "Poster PNG",
+				name: saved.name,
+				path: saved.path
+			});
+		} catch (err) {
+			setExportNotice({
+				kind: "error",
+				message: err instanceof Error ? err.message : "PNG export failed"
+			});
+		} finally {
+			setExportBusy(null);
+		}
+	}, [
+		dataset,
+		renderer,
+		layout,
+		calCols,
+		gridZoom,
+		isCurrentThemeLight
+	]);
+	const handleExportSvg = React.useCallback(async () => {
+		if (!dataset.days.length) return;
+		setExportBusy("svg");
+		setExportNotice(null);
+		const isLight = isCurrentThemeLight();
+		try {
+			const svg = buildPosterSvgString({
+				dataset,
+				renderer,
+				layout,
+				calCols,
+				gridZoom,
+				isLight
+			});
+			const saved = await saveMultiplesExport({
+				blob: new Blob([svg], { type: "image/svg+xml;charset=utf-8" }),
+				filename: buildMultiplesExportFilename({
+					rendererId: renderer.id,
+					dataset,
+					layout,
+					calCols,
+					gridZoom,
+					isLight,
+					kind: "poster",
+					ext: "svg"
+				}),
+				prompt: "Save Poster SVG",
+				mimeType: "image/svg+xml",
+				ext: "svg"
+			});
+			if (saved.status === "saved") setExportNotice({
+				kind: "saved",
+				label: "Poster SVG",
+				name: saved.name,
+				path: saved.path
+			});
+		} catch (err) {
+			setExportNotice({
+				kind: "error",
+				message: err instanceof Error ? err.message : "SVG export failed"
+			});
+		} finally {
+			setExportBusy(null);
+		}
+	}, [
+		dataset,
+		renderer,
+		layout,
+		calCols,
+		gridZoom,
+		isCurrentThemeLight
+	]);
+	const handleRecordReel = React.useCallback(async () => {
+		if (!dataset.days.length) return;
+		reelAbortRef.current?.abort();
+		const controller = new AbortController();
+		reelAbortRef.current = controller;
+		setExportBusy("reel");
+		setReelProgress(0);
+		setExportNotice(null);
+		try {
+			const reel = await recordMultiplesFlipbookReel({
+				dataset,
+				renderer,
+				layout,
+				calCols,
+				gridZoom,
+				isLight: isCurrentThemeLight(),
+				signal: controller.signal,
+				onProgress: setReelProgress
+			});
+			const saved = await saveMultiplesExport({
+				blob: reel.blob,
+				filename: reel.filename,
+				prompt: `Save ${reel.formatLabel} Flipbook`,
+				mimeType: reel.ext === "mp4" ? "video/mp4" : "video/webm",
+				ext: reel.ext
+			});
+			if (saved.status === "saved") setExportNotice({
+				kind: "saved",
+				label: `${reel.formatLabel} Flipbook`,
+				name: saved.name,
+				path: saved.path
+			});
+		} catch (err) {
+			if (!controller.signal.aborted) setExportNotice({
+				kind: "error",
+				message: err instanceof Error ? err.message : "Flipbook export failed"
+			});
+		} finally {
+			if (reelAbortRef.current === controller) reelAbortRef.current = null;
+			setExportBusy(null);
+			setReelProgress(0);
+		}
+	}, [
+		dataset,
+		renderer,
+		layout,
+		calCols,
+		gridZoom,
+		isCurrentThemeLight
+	]);
+	const handleCancelReel = React.useCallback(() => {
+		reelAbortRef.current?.abort();
+		reelAbortRef.current = null;
+	}, []);
+	React.useEffect(() => {
+		const onKeyDown = (e) => {
+			if (isEditableTarget(e.target)) return;
+			if (!isEventInPluginScope(e, rootRef.current)) return;
+			if (e.key === "Escape" && selectedKey != null) {
+				e.preventDefault();
+				setSelectedKey(null);
+				return;
+			}
+			if (layout !== "flipbook" && !e.metaKey && !e.ctrlKey && !e.altKey) {
+				if (e.key === "-" || e.key === "_") {
+					e.preventDefault();
+					handleZoomOut();
+					return;
+				}
+				if (e.key === "+" || e.key === "=") {
+					e.preventDefault();
+					handleZoomIn();
+					return;
+				}
+				if (e.key === "0") {
+					e.preventDefault();
+					handleResetZoom();
+					return;
+				}
+			}
+			if (layout !== "flipbook" && selectedIdx != null && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
+				e.preventDefault();
+				const step = e.shiftKey ? 7 : 1;
+				const delta = e.key === "ArrowLeft" ? -step : step;
+				const nextIdx = Math.max(0, Math.min(dataset.days.length - 1, selectedIdx + delta));
+				if (nextIdx !== selectedIdx) selectIndex(nextIdx);
+			}
+		};
+		window.addEventListener("keydown", onKeyDown);
+		return () => window.removeEventListener("keydown", onKeyDown);
+	}, [
+		layout,
+		selectedKey,
+		selectedIdx,
+		dataset.days.length,
+		selectIndex,
+		handleZoomOut,
+		handleZoomIn,
+		handleResetZoom
+	]);
+	const dateSpanLabel = React.useMemo(() => {
+		if (dataset.days.length === 0) return "";
+		const first = formatShortDate$1(dataset.days[0].start);
+		const last = formatShortDate$1(dataset.days[dataset.days.length - 1].start);
+		return first === last ? first : `${first} – ${last}`;
+	}, [dataset.days]);
+	const minKey = fullDataset.days[0]?.dayKey ?? "";
+	const maxKey = fullDataset.days[fullDataset.days.length - 1]?.dayKey ?? "";
+	React.useEffect(() => {
+		onControls(/* @__PURE__ */ React.createElement("div", { className: "bv-mult-ctls" }, /* @__PURE__ */ React.createElement("div", {
+			className: "bv-str-seg",
+			role: "group",
+			"aria-label": "Small multiple"
+		}, MULTIPLES_RENDERERS.map((r) => /* @__PURE__ */ React.createElement("button", {
+			key: r.id,
+			type: "button",
+			className: `bv-btn${renderer.id === r.id ? " on" : ""}`,
+			"aria-pressed": renderer.id === r.id,
+			title: r.subtitle,
+			onClick: () => setRendererId(r.id)
+		}, r.title))), /* @__PURE__ */ React.createElement("span", {
+			className: "bv-sub-sep",
+			"aria-hidden": true
+		}), /* @__PURE__ */ React.createElement("div", {
+			className: "bv-str-seg",
+			role: "group",
+			"aria-label": "Layout"
+		}, LAYOUT_OPTIONS.map((opt) => /* @__PURE__ */ React.createElement("button", {
+			key: opt.id,
+			type: "button",
+			className: `bv-btn${layout === opt.id ? " on" : ""}`,
+			"aria-pressed": layout === opt.id,
+			title: opt.title,
+			onClick: () => updateLayout(opt.id)
+		}, opt.label))), layout !== "flipbook" && /* @__PURE__ */ React.createElement("div", {
+			className: "bv-str-seg bv-mult-zoom",
+			role: "group",
+			"aria-label": "Zoom"
+		}, /* @__PURE__ */ React.createElement("button", {
+			type: "button",
+			className: "bv-btn bv-mult-zoom-btn",
+			"aria-label": "Zoom out",
+			title: layout === "calendar" ? calCols < 4 ? `Zoom out (${calCols + 1} months across)` : "Widest calendar overview (4 months across)" : "Zoom out (denser grid)",
+			disabled: !canZoomOut,
+			onClick: handleZoomOut
+		}, "−"), /* @__PURE__ */ React.createElement("button", {
+			type: "button",
+			className: "bv-btn bv-mult-zoom-btn",
+			"aria-label": "Zoom in",
+			title: layout === "calendar" ? calCols > 1 ? `Zoom in (${calCols - 1} ${calCols - 1 === 1 ? "month" : "months"} across)` : "Closest calendar view (1 month across)" : "Zoom in (larger tiles)",
+			disabled: !canZoomIn,
+			onClick: handleZoomIn
+		}, "+")), /* @__PURE__ */ React.createElement("span", {
+			className: "bv-sub-sep",
+			"aria-hidden": true
+		}), /* @__PURE__ */ React.createElement(DateRangeMenu, {
+			preset: dateRange,
+			customRange,
+			spanLabel: dateSpanLabel,
+			dayCount: dataset.days.length,
+			totalAvailableDays: fullDataset.days.length,
+			minKey,
+			maxKey,
+			onSelectPreset: updateDateRange,
+			onSelectCustom: setCustomRange
+		}), /* @__PURE__ */ React.createElement(ExportMenu, {
+			disabled: !hasDays,
+			busyKind: exportBusy,
+			reelProgress,
+			canRecordReel,
+			onExportPng: handleExportPng,
+			onExportSvg: handleExportSvg,
+			onRecordReel: handleRecordReel,
+			onCancelReel: handleCancelReel
+		}), renderer.renderKey && /* @__PURE__ */ React.createElement("div", { className: "bv-mult-ctls-key" }, renderer.renderKey(defsId))));
+		return () => onControls(null);
+	}, [
+		onControls,
+		defsId,
+		renderer,
+		layout,
+		calCols,
+		canZoomOut,
+		canZoomIn,
+		handleZoomOut,
+		handleZoomIn,
+		dateRange,
+		customRange,
+		dateSpanLabel,
+		dataset.days.length,
+		fullDataset.days.length,
+		minKey,
+		maxKey,
+		updateLayout,
+		updateDateRange,
+		hasDays,
+		exportBusy,
+		reelProgress,
+		canRecordReel,
+		handleExportPng,
+		handleExportSvg,
+		handleRecordReel,
+		handleCancelReel
+	]);
+	const isLoading = progress.phase === "loading" || progress.probing;
+	return /* @__PURE__ */ React.createElement("div", {
+		ref: rootRef,
+		className: `bv-mult-root${compact ? " compact" : ""}`,
+		tabIndex: -1
+	}, renderer.renderDefs && /* @__PURE__ */ React.createElement("svg", {
+		className: "bv-mult-defs",
+		width: 0,
+		height: 0,
+		"aria-hidden": true
+	}, /* @__PURE__ */ React.createElement("defs", null, renderer.renderDefs(defsId))), dataset.days.length === 0 ? /* @__PURE__ */ React.createElement("div", { className: "bv-mult-empty" }, /* @__PURE__ */ React.createElement("div", {
+		className: "bv-mult-empty-line",
+		"aria-hidden": true
+	}), /* @__PURE__ */ React.createElement("div", { className: "bv-mult-empty-title" }, isLoading ? "Loading relay history…" : "No day history yet")) : /* @__PURE__ */ React.createElement("div", { className: "bv-mult-workspace" }, layout === "flipbook" ? /* @__PURE__ */ React.createElement(MultiplesFlipbook, {
+		dataset,
+		renderer
+	}) : /* @__PURE__ */ React.createElement("div", { className: `bv-mult-scroll mode-${layout}` }, layout === "grid" ? /* @__PURE__ */ React.createElement("div", {
+		className: `bv-mult-wall zoom-${gridZoom}`,
+		style: { "--mult-wall-min": `${GRID_MIN_CELL_PX[gridZoom]}px` },
+		"data-zoom": gridZoom,
+		role: "grid",
+		"aria-label": `${renderer.title} small multiples grid`
+	}, dataset.days.map((d) => {
+		const isSelected = selectedIdx === d.index;
+		return /* @__PURE__ */ React.createElement("button", {
+			key: d.dayKey,
+			type: "button",
+			className: `bv-mult-cell wall${isSelected ? " selected" : ""}`,
+			"aria-label": `${formatWeekdayShortDate(d.start)}, ${d.totalCount.toLocaleString()} messages`,
+			"aria-pressed": isSelected,
+			"data-day-key": d.dayKey,
+			onClick: () => setSelectedKey((cur) => cur === d.dayKey ? null : d.dayKey),
+			title: `${formatWeekdayShortDate(d.start)}${d.isToday ? " (Today)" : ""} · ${d.totalCount.toLocaleString()} messages`
+		}, renderer.renderCell({
+			day: d,
+			dataset,
+			scaleMode: "shared",
+			defsId
+		}));
+	})) : /* @__PURE__ */ React.createElement("div", {
+		className: `bv-mult-cal cols-${calCols}`,
+		"data-cols": calCols,
+		"aria-label": `${renderer.title} minimal calendar`
+	}, calendarMonths.map((m) => /* @__PURE__ */ React.createElement("section", {
+		key: m.key,
+		className: "bv-mult-cal-month",
+		"aria-label": m.label
+	}, /* @__PURE__ */ React.createElement("div", { className: "bv-mult-cal-month-lbl" }, m.label), /* @__PURE__ */ React.createElement("div", { className: "bv-mult-cal-grid" }, DOW_LABELS.map((dow, k) => /* @__PURE__ */ React.createElement("span", {
+		key: k,
+		className: "bv-mult-cal-dow",
+		"aria-hidden": true
+	}, dow)), m.cells.map((cell) => {
+		if (cell.kind === "lead") return /* @__PURE__ */ React.createElement("span", {
+			key: cell.key,
+			className: "bv-mult-cell cal none",
+			"aria-hidden": true
+		});
+		if (cell.kind === "empty") return /* @__PURE__ */ React.createElement("span", {
+			key: cell.key,
+			className: "bv-mult-cell cal none",
+			"aria-hidden": true
+		}, /* @__PURE__ */ React.createElement("span", { className: "bv-mult-cal-day" }, cell.dayNum));
+		const d = cell.day;
+		const isSelected = selectedIdx === d.index;
+		return /* @__PURE__ */ React.createElement("button", {
+			key: cell.key,
+			type: "button",
+			className: `bv-mult-cell cal${isSelected ? " selected" : ""}`,
+			"aria-label": `${formatWeekdayShortDate(d.start)}, ${d.totalCount.toLocaleString()} messages`,
+			"aria-pressed": isSelected,
+			"data-day-key": d.dayKey,
+			onClick: () => setSelectedKey((cur) => cur === d.dayKey ? null : d.dayKey),
+			title: `${formatWeekdayShortDate(d.start)}${d.isToday ? " (Today)" : ""} · ${d.totalCount.toLocaleString()} messages`
+		}, renderer.renderCell({
+			day: d,
+			dataset,
+			scaleMode: "shared",
+			defsId
+		}), /* @__PURE__ */ React.createElement("span", { className: "bv-mult-cal-day" }, cell.dayNum));
+	})))))), layout !== "flipbook" && selectedDay && /* @__PURE__ */ React.createElement(MultiplesInspector, {
+		day: selectedDay,
+		dataset,
+		renderer,
+		scaleMode: "shared",
+		defsId,
+		onSelectIndex: selectIndex,
+		onClose: () => setSelectedKey(null)
+	})), exportNotice && /* @__PURE__ */ React.createElement("div", {
+		className: `bv-mult-export-toast${exportNotice.kind === "error" ? " is-err" : ""}`,
+		role: "status"
+	}, /* @__PURE__ */ React.createElement("span", { className: "bv-mult-export-toast-text" }, exportNotice.kind === "saved" ? `Saved ${exportNotice.label}` : exportNotice.message), exportNotice.kind === "saved" && exportNotice.path && /* @__PURE__ */ React.createElement("button", {
+		type: "button",
+		className: "bv-mult-export-toast-act",
+		onClick: () => void revealNativeFile(exportNotice.path)
+	}, "Show in Finder"), /* @__PURE__ */ React.createElement("button", {
+		type: "button",
+		className: "bv-mult-export-toast-close",
+		"aria-label": "Dismiss export notice",
+		onClick: () => setExportNotice(null)
+	}, "×")));
+}
 // src/gallery/thumbnails.tsx
 function animClass(motion, cls) {
 	return motion === "subtle" ? cls : "";
@@ -32843,7 +37393,7 @@ function CoronagraphThumbnail({ active, motion }) {
 		}
 		return `${d} Z`;
 	};
-	const humanWall = polarPath([
+	const totalWall = polarPath([
 		21,
 		20,
 		22,
@@ -32861,23 +37411,23 @@ function CoronagraphThumbnail({ active, motion }) {
 		22,
 		21
 	]);
-	const agentWall = polarPath([
+	const humanCore = polarPath([
+		17,
+		16,
+		18,
+		20,
+		25,
+		29,
+		28,
+		30,
+		26,
+		23,
+		24,
+		21,
 		18,
 		17,
-		19,
-		23,
-		29,
-		34,
-		33,
-		36,
-		31,
-		26,
-		28,
-		24,
-		20,
-		18,
-		18,
-		18
+		17,
+		17
 	]);
 	const priorWeek = polarPath([
 		20,
@@ -32905,15 +37455,12 @@ function CoronagraphThumbnail({ active, motion }) {
 		"aria-label": "Coronagraph miniature: hatched 24-hour polar cross-section of agent and human activity"
 	}, /* @__PURE__ */ React.createElement("defs", null, /* @__PURE__ */ React.createElement("pattern", {
 		id: "bv-gal-corona-hatch",
-		width: "4.5",
-		height: "4.5",
-		patternUnits: "userSpaceOnUse",
-		patternTransform: "rotate(45)"
-	}, /* @__PURE__ */ React.createElement("line", {
-		x1: "0",
-		y1: "0",
-		x2: "0",
-		y2: "4.5",
+		width: "6",
+		height: "6",
+		patternUnits: "userSpaceOnUse"
+	}, /* @__PURE__ */ React.createElement("path", {
+		d: "M-1.5 1.5L1.5 -1.5M-1.5 7.5L7.5 -1.5M4.5 7.5L7.5 4.5",
+		fill: "none",
 		stroke: "var(--gal-ink)",
 		strokeOpacity: "0.46",
 		strokeWidth: "0.9"
@@ -32941,16 +37488,22 @@ function CoronagraphThumbnail({ active, motion }) {
 		strokeWidth: "0.8",
 		strokeDasharray: "2.2 2.2"
 	}), /* @__PURE__ */ React.createElement("path", {
-		d: humanWall,
-		fill: "var(--gal-ink)",
-		fillOpacity: "0.11",
+		d: `${totalWall} ${humanCore}`,
+		fill: "url(#bv-gal-corona-hatch)",
+		fillRule: "evenodd",
+		stroke: "none",
+		className: outerBreath
+	}), /* @__PURE__ */ React.createElement("path", {
+		d: totalWall,
+		fill: "none",
 		stroke: "var(--gal-ink)",
 		strokeOpacity: "0.72",
 		strokeWidth: "1.05",
 		className: outerBreath
 	}), /* @__PURE__ */ React.createElement("path", {
-		d: agentWall,
-		fill: "url(#bv-gal-corona-hatch)",
+		d: humanCore,
+		fill: "var(--gal-ink)",
+		fillOpacity: "0.34",
 		stroke: "var(--gal-ink)",
 		strokeOpacity: "0.52",
 		strokeWidth: "0.85",
@@ -33881,6 +38434,261 @@ function ResonatorThumbnail({ active, motion }) {
 		className: flowC
 	})));
 }
+/**
+* 08 · Small Multiples — Watch-sized gesture
+* A crisp 3×3 calendar grid where each cell holds a miniature 24h Coronagraph disc,
+* conveying time-ordered comparability at a glance.
+*/
+function MultiplesThumbnail({ active, motion }) {
+	const pulseA = animClass(motion, "bv-gal-mult-a");
+	const pulseB = animClass(motion, "bv-gal-mult-b");
+	const pulseC = animClass(motion, "bv-gal-mult-c");
+	const cells = [
+		{
+			col: 0,
+			row: 0,
+			day: 1,
+			radii: [
+				5.5,
+				7.2,
+				6.4,
+				8.8,
+				7.5,
+				6.2,
+				5.8,
+				5.2
+			],
+			inner: .56
+		},
+		{
+			col: 1,
+			row: 0,
+			day: 2,
+			radii: [
+				6,
+				9.4,
+				8.2,
+				10.6,
+				9.1,
+				7.2,
+				6.4,
+				5.6
+			],
+			inner: .62,
+			cls: pulseA
+		},
+		{
+			col: 2,
+			row: 0,
+			day: 3,
+			radii: [
+				5,
+				6.4,
+				7.8,
+				7.2,
+				8.5,
+				6.8,
+				5.6,
+				4.9
+			],
+			inner: .54
+		},
+		{
+			col: 0,
+			row: 1,
+			day: 4,
+			radii: [
+				6.4,
+				8.2,
+				10.4,
+				9.2,
+				11,
+				8.6,
+				6.8,
+				5.9
+			],
+			inner: .68,
+			notable: true,
+			cls: pulseB
+		},
+		{
+			col: 1,
+			row: 1,
+			day: 5,
+			radii: [
+				5.8,
+				7.6,
+				8.6,
+				9.4,
+				7.8,
+				7,
+				6.2,
+				5.5
+			],
+			inner: .6
+		},
+		{
+			col: 2,
+			row: 1,
+			day: 6,
+			radii: [
+				4.6,
+				5.4,
+				6.2,
+				5.9,
+				6,
+				5.2,
+				4.8,
+				4.5
+			],
+			inner: .5
+		},
+		{
+			col: 0,
+			row: 2,
+			day: 7,
+			radii: [
+				5.4,
+				8,
+				7,
+				9.6,
+				8.8,
+				7.4,
+				6,
+				5.2
+			],
+			inner: .58
+		},
+		{
+			col: 1,
+			row: 2,
+			day: 8,
+			radii: [
+				6.8,
+				9.8,
+				11.2,
+				10.2,
+				9.6,
+				8,
+				6.9,
+				6.2
+			],
+			inner: .72,
+			cls: pulseC
+		},
+		{
+			col: 2,
+			row: 2,
+			day: 9,
+			radii: [
+				5.6,
+				7.2,
+				8.4,
+				8,
+				7.4,
+				6.4,
+				5.8,
+				5.1
+			],
+			inner: .6
+		}
+	];
+	const miniRing = (cx, cy, radii, scale = 1) => {
+		const n = radii.length;
+		let d = "";
+		for (let i = 0; i < n; i++) {
+			const a = i / n * Math.PI * 2 - Math.PI / 2;
+			const r = radii[i] * scale;
+			d += `${i ? "L" : "M"}${(cx + Math.cos(a) * r).toFixed(1)},${(cy + Math.sin(a) * r).toFixed(1)}`;
+		}
+		return d + "Z";
+	};
+	const originX = 15;
+	const originY = 18;
+	const step = 30;
+	return /* @__PURE__ */ React.createElement("svg", {
+		className: "bv-gal-svg",
+		viewBox: "0 0 120 120",
+		"data-active": active ? "true" : "false",
+		role: "img",
+		"aria-label": "Small Multiples miniature: calendar grid of daily 24-hour polar activity discs"
+	}, /* @__PURE__ */ React.createElement("line", {
+		x1: "15",
+		y1: "14",
+		x2: "105",
+		y2: "14",
+		stroke: "var(--gal-ink)",
+		strokeOpacity: "0.22",
+		strokeWidth: "0.7"
+	}), /* @__PURE__ */ React.createElement("g", {
+		stroke: "var(--gal-ink)",
+		strokeOpacity: "0.1",
+		strokeWidth: "0.6",
+		fill: "none"
+	}, /* @__PURE__ */ React.createElement("line", {
+		x1: "45",
+		y1: "18",
+		x2: "45",
+		y2: "108"
+	}), /* @__PURE__ */ React.createElement("line", {
+		x1: "75",
+		y1: "18",
+		x2: "75",
+		y2: "108"
+	}), /* @__PURE__ */ React.createElement("line", {
+		x1: "15",
+		y1: "48",
+		x2: "105",
+		y2: "48"
+	}), /* @__PURE__ */ React.createElement("line", {
+		x1: "15",
+		y1: "78",
+		x2: "105",
+		y2: "78"
+	})), cells.map((cell) => {
+		const x0 = originX + cell.col * step;
+		const y0 = originY + cell.row * step;
+		const cx = x0 + step / 2;
+		const cy = y0 + step / 2 + 1;
+		const outer = miniRing(cx, cy, cell.radii, 1);
+		const inner = miniRing(cx, cy, cell.radii, cell.inner);
+		return /* @__PURE__ */ React.createElement("g", {
+			key: cell.day,
+			className: cell.cls || void 0,
+			style: { transformOrigin: `${cx}px ${cy}px` }
+		}, /* @__PURE__ */ React.createElement("path", {
+			d: outer,
+			fill: "var(--gal-ink)",
+			fillOpacity: "0.12",
+			stroke: "var(--gal-ink)",
+			strokeWidth: "0.95",
+			strokeOpacity: "0.82"
+		}), /* @__PURE__ */ React.createElement("path", {
+			d: inner,
+			fill: "var(--gal-agent)",
+			fillOpacity: "0.24",
+			stroke: "var(--gal-agent)",
+			strokeWidth: "0.75",
+			strokeOpacity: "0.8"
+		}), /* @__PURE__ */ React.createElement("circle", {
+			cx,
+			cy,
+			r: "2.2",
+			fill: "var(--gal-paper, transparent)",
+			stroke: "var(--gal-ink)",
+			strokeWidth: "0.6",
+			strokeOpacity: "0.55"
+		}), cell.notable && /* @__PURE__ */ React.createElement("rect", {
+			x: x0 + 3.2,
+			y: y0 + 3.2,
+			width: "2.6",
+			height: "2.6",
+			transform: `rotate(45 ${x0 + 4.5} ${y0 + 4.5})`,
+			fill: "var(--gal-ink)",
+			fillOpacity: "0.75"
+		}));
+	}));
+}
 // src/gallery/types.ts
 /** Identity helper that preserves literal types while enforcing VizDefinition. */
 function defineViz(viz) {
@@ -34029,6 +38837,21 @@ var VIZ_REGISTRY = [
 		Thumbnail: ResonatorThumbnail,
 		Component: (props) => /* @__PURE__ */ React.createElement(ResonatorVignette, props),
 		hasAudio: true
+	}),
+	defineViz({
+		id: "multiples",
+		title: "Small Multiples",
+		subtitle: "Time-based calendar grid of daily relay miniatures",
+		cadence: "Live + 24h",
+		requires: ["live", "dayHistory"],
+		thumbnailSpec: {
+			motion: "subtle",
+			aspectRatio: "1/1",
+			caption: "Monday-first calendar grid where each day renders a concise 24-hour polar activity disc"
+		},
+		Thumbnail: MultiplesThumbnail,
+		Component: (props) => /* @__PURE__ */ React.createElement(SmallMultiplesVignette, props),
+		hasCustomExport: true
 	})
 ];
 function isVizSupported(viz, webgpuState) {
@@ -34640,7 +39463,7 @@ function BuzzVizzPage({ title = "Buzz Vizz", compact = false, initialVizId = nul
 	}, item.title)))), /* @__PURE__ */ React.createElement("div", { className: "bv-bar-right" }, cacheState === "cleared" && /* @__PURE__ */ React.createElement("span", {
 		className: "bv-cache-toast",
 		role: "status"
-	}, "Cache cleared"), canRecord && /* @__PURE__ */ React.createElement("div", { className: "bv-rec-wrap" }, /* @__PURE__ */ React.createElement("button", {
+	}, "Cache cleared"), canRecord && !activeViz.hasCustomExport && /* @__PURE__ */ React.createElement("div", { className: "bv-rec-wrap" }, /* @__PURE__ */ React.createElement("button", {
 		type: "button",
 		className: `bv-rec-btn${recordState === "recording" ? " is-recording" : ""}${recordState === "saving" ? " is-saving" : ""}`,
 		onClick: onToggleRecord,
