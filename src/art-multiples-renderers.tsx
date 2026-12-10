@@ -37,7 +37,7 @@ export function getMultiplesExportPalette(isLight: boolean): MultiplesExportPale
       ink: "#111111",
       soft: "#555555",
       gridLine: "rgba(17, 17, 17, 0.10)",
-      markFill: "rgba(17, 17, 17, 0.085)",
+      markFill: "rgba(17, 17, 17, 0.30)",
       hatchStroke: "#111111",
       hatchOpacity: 0.55,
     };
@@ -48,7 +48,7 @@ export function getMultiplesExportPalette(isLight: boolean): MultiplesExportPale
     ink: "#f5f5f5",
     soft: "#9a9a9a",
     gridLine: "rgba(245, 245, 245, 0.095)",
-    markFill: "rgba(245, 245, 245, 0.12)",
+    markFill: "rgba(245, 245, 245, 0.44)",
     hatchStroke: "#f5f5f5",
     hatchOpacity: 0.58,
   };
@@ -315,6 +315,7 @@ export const coronagraphCellRenderer: DayCellRenderer = {
           {/* Humans inner shaded core [bore, split] */}
           <path className="s-mark" fillRule="evenodd" d={split + bore} />
           <path className="s-2 corona-ns" d={bore} />
+          <path className="s-2 corona-ns" d={split} />
           <path className="s-1 corona-ns" d={outer} />
         </svg>
       </svg>
@@ -494,15 +495,13 @@ export const coronagraphCellRenderer: DayCellRenderer = {
     ctx.lineWidth = 0.75 * strokeScale;
     ctx.stroke();
 
-    // Inner human/agent boundary hairline in hero detail mode
-    if (detail) {
-      ctx.beginPath();
-      tracePolarRing(ctx, cx, cy, splitR);
-      ctx.strokeStyle = palette.ink;
-      ctx.globalAlpha = 0.42;
-      ctx.lineWidth = 0.8 * strokeScale;
-      ctx.stroke();
-    }
+    // Human/agent boundary hairline so the shaded core separates cleanly from the hatched corona
+    ctx.beginPath();
+    tracePolarRing(ctx, cx, cy, splitR);
+    ctx.strokeStyle = palette.ink;
+    ctx.globalAlpha = detail ? 0.5 : 0.45;
+    ctx.lineWidth = (detail ? 0.85 : 0.7) * strokeScale;
+    ctx.stroke();
 
     // Crisp outer silhouette stroke
     ctx.beginPath();
@@ -545,6 +544,7 @@ export const coronagraphCellRenderer: DayCellRenderer = {
       `<path fill="${palette.markFill}" fill-rule="evenodd" d="${split}${bore}"/>` +
       `<rect x="${-CELL_RADIUS}" y="${-CELL_RADIUS}" width="${2 * CELL_RADIUS}" height="${2 * CELL_RADIUS}" fill="url(#${defsId}-cor-hatch)" clip-path="url(#${clipId})"/>` +
       `<path fill="none" stroke="${palette.ink}" stroke-opacity="0.72" stroke-width="${strokeBore}" d="${bore}"/>` +
+      `<path fill="none" stroke="${palette.ink}" stroke-opacity="0.48" stroke-width="${strokeBore}" d="${split}"/>` +
       `<path fill="none" stroke="${palette.ink}" stroke-width="${strokeOuter}" stroke-linejoin="round" d="${outer}"/>` +
       `</g>`
     );

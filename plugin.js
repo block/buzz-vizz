@@ -4529,7 +4529,7 @@ var CSS = `
 .s-plate .s-center { fill: none; stroke: var(--ink); stroke-width: 1; stroke-opacity: 0.14; stroke-dasharray: 8 3 1 3; }
 .s-plate .s-guide { fill: none; stroke: var(--ink); stroke-width: 1; stroke-opacity: 0.14; }
 .s-plate .s-grid { stroke: var(--ink); stroke-width: 1; stroke-opacity: 0.06; }
-.s-plate .s-mark { fill: var(--ink); fill-opacity: 0.055; stroke: none; }
+.s-plate .s-mark { fill: var(--ink); fill-opacity: 0.3; stroke: none; }
 .s-plate text.s-name { font-size: 11px; font-weight: 400; fill: var(--ink); fill-opacity: 0.72; stroke: none; }
 .s-plate text.s-value { font-size: 10px; font-weight: 400; fill: var(--ink); fill-opacity: 0.5; stroke: none; }
 .s-plate text.s-head { font-size: 15px; font-weight: 400; fill: var(--ink); stroke: none; }
@@ -4587,7 +4587,7 @@ var CSS = `
 /* Coronagraph: no text selection (it is dragged and clicked, not read like a page), and in dark
    mode a brighter people fill and agents hatch: on black the light defaults all but vanish. */
 .corona-plate, .corona-stage { -webkit-user-select: none; user-select: none; }
-.buzz-vizz[data-bv-theme="dark"] .corona-plate .s-mark { fill-opacity: 0.2; }
+.buzz-vizz[data-bv-theme="dark"] .corona-plate .s-mark { fill-opacity: 0.44; }
 .buzz-vizz[data-bv-theme="dark"] .corona-plate .s-hatch-strong { stroke-opacity: 0.56; }
 .corona-stage .corona { margin: 0; width: 100%; height: 100%; display: flex; }
 .corona-stage .corona > svg { flex: 1; width: 100%; height: 100%; border: none; background: var(--paper); outline: none; }
@@ -11034,10 +11034,10 @@ var MULTIPLES_CSS = `
 }
 .buzz-vizz .bv-mult-swatch-shade {
   fill: currentColor;
-  fill-opacity: 0.22;
+  fill-opacity: 0.44;
 }
 .buzz-vizz[data-bv-theme="light"] .bv-mult-swatch-shade {
-  fill-opacity: 0.16;
+  fill-opacity: 0.3;
 }
 .buzz-vizz .bv-mult-swatch-outline {
   fill: none;
@@ -11293,14 +11293,14 @@ var MULTIPLES_CSS = `
 }
 .buzz-vizz .bv-mult-root .s-mark {
   fill: var(--ink);
-  fill-opacity: 0.2;
+  fill-opacity: 0.44;
   stroke: none;
 }
 .buzz-vizz[data-bv-theme="light"] .bv-mult-root .s-2 {
   stroke-opacity: 0.38;
 }
 .buzz-vizz[data-bv-theme="light"] .bv-mult-root .s-mark {
-  fill-opacity: 0.085;
+  fill-opacity: 0.3;
 }
 .buzz-vizz[data-bv-theme="light"] .bv-mult-root .s-hatch {
   stroke-opacity: 0.22;
@@ -18710,6 +18710,9 @@ function CoronaGrid({ rows, total, agent, scale, at, lo, hi, whole, notes, onRan
 		}), /* @__PURE__ */ React.createElement("path", {
 			className: "s-2 corona-ns",
 			d: borePath
+		}), /* @__PURE__ */ React.createElement("path", {
+			className: "s-2 corona-ns",
+			d: split
 		}), /* @__PURE__ */ React.createElement("path", {
 			className: "s-1 corona-ns",
 			d: outer
@@ -33934,7 +33937,7 @@ function getMultiplesExportPalette(isLight) {
 		ink: "#111111",
 		soft: "#555555",
 		gridLine: "rgba(17, 17, 17, 0.10)",
-		markFill: "rgba(17, 17, 17, 0.085)",
+		markFill: "rgba(17, 17, 17, 0.30)",
 		hatchStroke: "#111111",
 		hatchOpacity: .55
 	};
@@ -33944,7 +33947,7 @@ function getMultiplesExportPalette(isLight) {
 		ink: "#f5f5f5",
 		soft: "#9a9a9a",
 		gridLine: "rgba(245, 245, 245, 0.095)",
-		markFill: "rgba(245, 245, 245, 0.12)",
+		markFill: "rgba(245, 245, 245, 0.44)",
 		hatchStroke: "#f5f5f5",
 		hatchOpacity: .58
 	};
@@ -34141,6 +34144,9 @@ var MULTIPLES_RENDERERS = [{
 			className: "s-2 corona-ns",
 			d: bore
 		}), /* @__PURE__ */ React.createElement("path", {
+			className: "s-2 corona-ns",
+			d: split
+		}), /* @__PURE__ */ React.createElement("path", {
 			className: "s-1 corona-ns",
 			d: outer
 		})));
@@ -34322,14 +34328,12 @@ var MULTIPLES_RENDERERS = [{
 		ctx.globalAlpha = .72;
 		ctx.lineWidth = .75 * strokeScale;
 		ctx.stroke();
-		if (detail) {
-			ctx.beginPath();
-			tracePolarRing(ctx, cx, cy, splitR);
-			ctx.strokeStyle = palette.ink;
-			ctx.globalAlpha = .42;
-			ctx.lineWidth = .8 * strokeScale;
-			ctx.stroke();
-		}
+		ctx.beginPath();
+		tracePolarRing(ctx, cx, cy, splitR);
+		ctx.strokeStyle = palette.ink;
+		ctx.globalAlpha = detail ? .5 : .45;
+		ctx.lineWidth = (detail ? .85 : .7) * strokeScale;
+		ctx.stroke();
 		ctx.beginPath();
 		tracePolarRing(ctx, cx, cy, outerR);
 		ctx.strokeStyle = palette.ink;
@@ -34355,7 +34359,7 @@ var MULTIPLES_RENDERERS = [{
 		const clipId = `${defsId}-exp-c-${day.index}`;
 		const strokeOuter = (1.15 / scale).toFixed(2);
 		const strokeBore = (.75 / scale).toFixed(2);
-		return `<g transform="translate(${cx.toFixed(2)} ${cy.toFixed(2)}) scale(${scale.toFixed(5)})"><clipPath id="${clipId}"><path clip-rule="evenodd" d="${outer}${split}"/></clipPath><path fill="${palette.markFill}" fill-rule="evenodd" d="${split}${bore}"/><rect x="-118" y="-118" width="236" height="236" fill="url(#${defsId}-cor-hatch)" clip-path="url(#${clipId})"/><path fill="none" stroke="${palette.ink}" stroke-opacity="0.72" stroke-width="${strokeBore}" d="${bore}"/><path fill="none" stroke="${palette.ink}" stroke-width="${strokeOuter}" stroke-linejoin="round" d="${outer}"/></g>`;
+		return `<g transform="translate(${cx.toFixed(2)} ${cy.toFixed(2)}) scale(${scale.toFixed(5)})"><clipPath id="${clipId}"><path clip-rule="evenodd" d="${outer}${split}"/></clipPath><path fill="${palette.markFill}" fill-rule="evenodd" d="${split}${bore}"/><rect x="-118" y="-118" width="236" height="236" fill="url(#${defsId}-cor-hatch)" clip-path="url(#${clipId})"/><path fill="none" stroke="${palette.ink}" stroke-opacity="0.72" stroke-width="${strokeBore}" d="${bore}"/><path fill="none" stroke="${palette.ink}" stroke-opacity="0.48" stroke-width="${strokeBore}" d="${split}"/><path fill="none" stroke="${palette.ink}" stroke-width="${strokeOuter}" stroke-linejoin="round" d="${outer}"/></g>`;
 	}
 }];
 function getMultiplesRenderer(id) {
@@ -34667,7 +34671,7 @@ function drawCanvasLegend(ctx, items, opts) {
 	}
 	let curX = Math.round(centerX - totalW * .5);
 	const swatchY = Math.round(baselineY - fontPx * .36 - sw * .5);
-	const shadeFill = palette.isLight ? "rgba(17, 17, 17, 0.16)" : "rgba(245, 245, 245, 0.22)";
+	const shadeFill = palette.markFill;
 	for (let i = 0; i < items.length; i++) {
 		const item = items[i];
 		const sx = curX;
@@ -34734,7 +34738,7 @@ function buildSvgLegendMarkup(items, opts) {
 	const widths = labels.map((lbl) => sw + swatchTextGap + lbl.length * charAdv);
 	let curX = centerX - (widths.reduce((a, b) => a + b, 0) + itemGap * Math.max(0, items.length - 1)) * .5;
 	const swatchY = baselineY - fontPx * .36 - sw * .5;
-	const shadeFill = palette.isLight ? "rgba(17, 17, 17, 0.16)" : "rgba(245, 245, 245, 0.22)";
+	const shadeFill = palette.markFill;
 	const out = [`<g class="bv-mult-export-legend">`];
 	for (let i = 0; i < items.length; i++) {
 		const item = items[i];
@@ -37499,9 +37503,9 @@ function CoronagraphThumbnail({ active, motion }) {
 	}), /* @__PURE__ */ React.createElement("path", {
 		d: humanCore,
 		fill: "var(--gal-ink)",
-		fillOpacity: "0.14",
+		fillOpacity: "0.34",
 		stroke: "var(--gal-ink)",
-		strokeOpacity: "0.48",
+		strokeOpacity: "0.52",
 		strokeWidth: "0.85",
 		className: innerBreath
 	}), /* @__PURE__ */ React.createElement("g", { className: sweep }, /* @__PURE__ */ React.createElement("line", {

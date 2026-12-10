@@ -1497,6 +1497,7 @@ function CoronaGrid({
                         <svg viewBox={`${-Z} ${-Z} ${2 * Z} ${2 * Z}`} width="100%" height="100%" overflow="visible">
                           <path className="s-mark" fillRule="evenodd" d={split + borePath} />
                           <path className="s-2 corona-ns" d={borePath} />
+                          <path className="s-2 corona-ns" d={split} />
                           <path className="s-1 corona-ns" d={outer} />
                         </svg>
                       </svg>

@@ -220,7 +220,7 @@ const CSS = `
 .s-plate .s-center { fill: none; stroke: var(--ink); stroke-width: 1; stroke-opacity: 0.14; stroke-dasharray: 8 3 1 3; }
 .s-plate .s-guide { fill: none; stroke: var(--ink); stroke-width: 1; stroke-opacity: 0.14; }
 .s-plate .s-grid { stroke: var(--ink); stroke-width: 1; stroke-opacity: 0.06; }
-.s-plate .s-mark { fill: var(--ink); fill-opacity: 0.055; stroke: none; }
+.s-plate .s-mark { fill: var(--ink); fill-opacity: 0.3; stroke: none; }
 .s-plate text.s-name { font-size: 11px; font-weight: 400; fill: var(--ink); fill-opacity: 0.72; stroke: none; }
 .s-plate text.s-value { font-size: 10px; font-weight: 400; fill: var(--ink); fill-opacity: 0.5; stroke: none; }
 .s-plate text.s-head { font-size: 15px; font-weight: 400; fill: var(--ink); stroke: none; }
@@ -278,7 +278,7 @@ const CSS = `
 /* Coronagraph: no text selection (it is dragged and clicked, not read like a page), and in dark
    mode a brighter people fill and agents hatch: on black the light defaults all but vanish. */
 .corona-plate, .corona-stage { -webkit-user-select: none; user-select: none; }
-.buzz-vizz[data-bv-theme="dark"] .corona-plate .s-mark { fill-opacity: 0.2; }
+.buzz-vizz[data-bv-theme="dark"] .corona-plate .s-mark { fill-opacity: 0.44; }
 .buzz-vizz[data-bv-theme="dark"] .corona-plate .s-hatch-strong { stroke-opacity: 0.56; }
 .corona-stage .corona { margin: 0; width: 100%; height: 100%; display: flex; }
 .corona-stage .corona > svg { flex: 1; width: 100%; height: 100%; border: none; background: var(--paper); outline: none; }
@@ -6729,10 +6729,10 @@ const MULTIPLES_CSS = `
 }
 .buzz-vizz .bv-mult-swatch-shade {
   fill: currentColor;
-  fill-opacity: 0.22;
+  fill-opacity: 0.44;
 }
 .buzz-vizz[data-bv-theme="light"] .bv-mult-swatch-shade {
-  fill-opacity: 0.16;
+  fill-opacity: 0.3;
 }
 .buzz-vizz .bv-mult-swatch-outline {
   fill: none;
@@ -6988,14 +6988,14 @@ const MULTIPLES_CSS = `
 }
 .buzz-vizz .bv-mult-root .s-mark {
   fill: var(--ink);
-  fill-opacity: 0.2;
+  fill-opacity: 0.44;
   stroke: none;
 }
 .buzz-vizz[data-bv-theme="light"] .bv-mult-root .s-2 {
   stroke-opacity: 0.38;
 }
 .buzz-vizz[data-bv-theme="light"] .bv-mult-root .s-mark {
-  fill-opacity: 0.085;
+  fill-opacity: 0.3;
 }
 .buzz-vizz[data-bv-theme="light"] .bv-mult-root .s-hatch {
   stroke-opacity: 0.22;

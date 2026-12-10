@@ -459,7 +459,7 @@ function drawCanvasLegend(
 
   let curX = Math.round(centerX - totalW * 0.5);
   const swatchY = Math.round(baselineY - fontPx * 0.36 - sw * 0.5);
-  const shadeFill = palette.isLight ? "rgba(17, 17, 17, 0.16)" : "rgba(245, 245, 245, 0.22)";
+  const shadeFill = palette.markFill;
 
   for (let i = 0; i < items.length; i++) {
     const item = items[i];
@@ -546,7 +546,7 @@ function buildSvgLegendMarkup(
   const totalW = widths.reduce((a, b) => a + b, 0) + itemGap * Math.max(0, items.length - 1);
   let curX = centerX - totalW * 0.5;
   const swatchY = baselineY - fontPx * 0.36 - sw * 0.5;
-  const shadeFill = palette.isLight ? "rgba(17, 17, 17, 0.16)" : "rgba(245, 245, 245, 0.22)";
+  const shadeFill = palette.markFill;
 
   const out: string[] = [`<g class="bv-mult-export-legend">`];
   for (let i = 0; i < items.length; i++) {

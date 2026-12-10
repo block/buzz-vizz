@@ -344,9 +344,9 @@ export function CoronagraphThumbnail({ active, motion }: VizThumbnailProps) {
       <path
         d={humanCore}
         fill="var(--gal-ink)"
-        fillOpacity="0.14"
+        fillOpacity="0.34"
         stroke="var(--gal-ink)"
-        strokeOpacity="0.48"
+        strokeOpacity="0.52"
         strokeWidth="0.85"
         className={innerBreath}
       />
