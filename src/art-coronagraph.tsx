@@ -75,6 +75,22 @@ function ring(cx: number, cy: number, r: (q: number) => number): string {
   return d + "Z";
 }
 const circle = (cx: number, cy: number, r: number) => `M${cx - r},${cy}a${r},${r} 0 1,0 ${2 * r},0a${r},${r} 0 1,0 ${-2 * r},0Z`;
+/** Closed polar ring in `[0, 1]` `objectBoundingBox` space so hatches can live in 1:1 CSS-pixel SVGs. */
+function normalizedRing(cx: number, cy: number, span: number, r: (q: number) => number): string {
+  let d = "";
+  for (let q = 0; q < SLOTS; q++) {
+    const a = ang(q + 0.5);
+    const rr = r(q) / span;
+    d += `${q ? "L" : "M"}${(cx + Math.cos(a) * rr).toFixed(4)},${(cy + Math.sin(a) * rr).toFixed(4)}`;
+  }
+  return d + "Z";
+}
+function normalizedCircle(cx: number, cy: number, radius: number): string {
+  const r = Number(radius.toFixed(4));
+  const rStr = r.toFixed(4);
+  const dStr = (2 * r).toFixed(4);
+  return `M${(cx - r).toFixed(4)},${cy.toFixed(4)}a${rStr},${rStr} 0 1,0 ${dStr},0a${rStr},${rStr} 0 1,0 -${dStr},0Z`;
+}
 /** A small corona for the view icons: a ring of radius ~10 with flares, squeezed sideways by
  *  `sx` (to tilt it into depth), scaled by `k`, its flares turned by `turn`. */
 // 36 points round: a ragged ring with a few sharp flares, like a busy day's corona.
@@ -225,17 +241,37 @@ export function SectionPlate({ stage = false }: { stage?: boolean }) {
     setRangeState(r);
     artPref.set("coronagraph-range", r ? r.join("..") : "");
   };
-  // Narrow (under ~820 CSS px): the reading moves below the disk instead of beside it.
-  const [narrow, setNarrow] = React.useState(false);
+  // Measure the figure so narrow (<820px) switches layout and the SVG diagonal hatch stays
+  // locked to an exact integer CSS-pixel tile (8×8 CSS px, 1 CSS px stroke) at every window size.
+  const [figSize, setFigSize] = React.useState<{ w: number; h: number }>({ w: 0, h: 0 });
   React.useEffect(() => {
     const el = fig.current;
     if (!el) return;
-    const ro = new ResizeObserver(([e]) => setNarrow(e.contentRect.width < 820));
+    const ro = new ResizeObserver(([e]) => {
+      const w = Math.round(e.contentRect.width);
+      const h = Math.round(e.contentRect.height);
+      setFigSize((cur) => (cur.w === w && cur.h === h ? cur : { w, h }));
+    });
     ro.observe(el);
     return () => ro.disconnect();
     // The figure is a new element when the view switches or the days arrive.
   }, [grid, n > 0]);
+  const narrow = figSize.w > 0 && figSize.w < 820;
   const L = narrow ? NARROW : WIDE;
+  const svgH = stage ? L.h - 30 : L.h;
+  const vbScale =
+    figSize.w > 0 && figSize.h > 0
+      ? Math.min(figSize.w / L.w, figSize.h / svgH)
+      : figSize.w > 0
+        ? figSize.w / L.w
+        : 1;
+  const hatchTile = 8 / Math.max(0.2, vbScale);
+  const hatchStroke = 1 / Math.max(0.2, vbScale);
+  const hatchPad = hatchTile * 0.25;
+  const hatchPath =
+    `M${(-hatchPad).toFixed(3)} ${hatchPad.toFixed(3)}L${hatchPad.toFixed(3)} ${(-hatchPad).toFixed(3)}` +
+    `M${(-hatchPad).toFixed(3)} ${(hatchTile + hatchPad).toFixed(3)}L${(hatchTile + hatchPad).toFixed(3)} ${(-hatchPad).toFixed(3)}` +
+    `M${(hatchTile - hatchPad).toFixed(3)} ${(hatchTile + hatchPad).toFixed(3)}L${(hatchTile + hatchPad).toFixed(3)} ${(hatchTile - hatchPad).toFixed(3)}`;
   // The range as day indexes, lo..hi; it falls back to every day when none of it is loaded.
   let lo = 0;
   let hi = n - 1;
@@ -659,11 +695,11 @@ export function SectionPlate({ stage = false }: { stage?: boolean }) {
 
   return (
     <figure ref={fig} className={cls}>
-      <svg viewBox={`0 0 ${L.w} ${stage ? L.h - 30 : L.h}`} role="img" aria-label={`${fmtDay(day.start)}: ${v.sums.agent[at]} messages by agents, ${v.sums.human[at]} by humans`} tabIndex={0} onKeyDown={keys}>
+      <svg viewBox={`0 0 ${L.w} ${svgH}`} role="img" aria-label={`${fmtDay(day.start)}: ${v.sums.agent[at]} messages by agents, ${v.sums.human[at]} by humans`} tabIndex={0} onKeyDown={keys}>
         <defs>
-          {/* Denser and darker than Plotter's 12-unit, 0.18 hatch: here it has to name a region at a glance. */}
-          <pattern id={`${ids}h`} width={6} height={6} patternUnits="userSpaceOnUse" patternTransform="rotate(-45)">
-            <line className="s-hatch s-hatch-strong" x1={0} y1={0} x2={0} y2={6} />
+          {/* Unrotated screen-pixel-exact 8×8 CSS px 45° (`/`) hatch tile: avoids rotated pattern bilinear blur & rainbowing. */}
+          <pattern id={`${ids}h`} width={hatchTile} height={hatchTile} patternUnits="userSpaceOnUse">
+            <path className="s-hatch s-hatch-strong" fill="none" d={hatchPath} style={{ strokeWidth: hatchStroke }} />
           </pattern>
           <clipPath id={`${ids}a`}>
             <path clipRule="evenodd" d={inner + bore} />
@@ -1331,8 +1367,12 @@ function CoronaGrid({
     <div className={`corona-grid${anchor != null ? " picking" : ""}`}>
       <svg className="corona-defs" width={0} height={0} aria-hidden>
         <defs>
-          <pattern id={`${ids}g`} width={22} height={22} patternUnits="userSpaceOnUse" patternTransform="rotate(-45)">
-            <line className="s-hatch s-hatch-strong" x1={0} y1={0} x2={0} y2={22} style={{ strokeWidth: 3 }} />
+          <pattern id={`${ids}g`} width={6} height={6} patternUnits="userSpaceOnUse">
+            <path
+              className="s-hatch s-hatch-strong"
+              fill="none"
+              d="M-1.5 1.5L1.5 -1.5M-1.5 7.5L7.5 -1.5M4.5 7.5L7.5 4.5"
+            />
           </pattern>
         </defs>
       </svg>
@@ -1392,6 +1432,10 @@ function CoronaGrid({
                     );
                   const outer = ring(0, 0, (q) => wall(total[i][q]));
                   const inner = ring(0, 0, (q) => wall(agent[i][q]));
+                  const hatchSpan = 2.4 * Z;
+                  const innerClip =
+                    normalizedRing(0.5, 0.5, hatchSpan, (q) => wall(agent[i][q])) +
+                    normalizedCircle(0.5, 0.5, B / hatchSpan);
                   const d = rows[i];
                   const note = notes.get(i);
                   const inside = i >= a && i <= b;
@@ -1425,14 +1469,23 @@ function CoronaGrid({
                       onPointerEnter={() => setHover(i)}
                       title={`${fmtDay(d.start)} · ${d.total.toLocaleString()} messages${note ? "\n◆ " + note.map((x) => x.text).join("\n◆ ") : ""}`}
                     >
-                      <svg viewBox={`${-Z} ${-Z} ${2 * Z} ${2 * Z}`}>
-                        <clipPath id={`${ids}c${i}`}>
-                          <path clipRule="evenodd" d={inner + circle(0, 0, B)} />
+                      <svg aria-hidden>
+                        <clipPath id={`${ids}c${i}`} clipPathUnits="objectBoundingBox">
+                          <path clipRule="evenodd" d={innerClip} />
                         </clipPath>
-                        <path className="s-mark" fillRule="evenodd" d={outer + inner} />
-                        <rect x={-R} y={-R} width={2 * R} height={2 * R} style={{ fill: `url(#${ids}g)` }} clipPath={`url(#${ids}c${i})`} />
-                        <path className="s-2 corona-ns" d={circle(0, 0, B)} />
-                        <path className="s-1 corona-ns" d={outer} />
+                        <rect
+                          x="-10%"
+                          y="-10%"
+                          width="120%"
+                          height="120%"
+                          style={{ fill: `url(#${ids}g)` }}
+                          clipPath={`url(#${ids}c${i})`}
+                        />
+                        <svg viewBox={`${-Z} ${-Z} ${2 * Z} ${2 * Z}`} width="100%" height="100%" overflow="visible">
+                          <path className="s-mark" fillRule="evenodd" d={outer + inner} />
+                          <path className="s-2 corona-ns" d={circle(0, 0, B)} />
+                          <path className="s-1 corona-ns" d={outer} />
+                        </svg>
                       </svg>
                       <span>{k + 1}</span>
                     </button>

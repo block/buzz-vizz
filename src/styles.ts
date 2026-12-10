@@ -216,7 +216,7 @@ const CSS = `
 .s-plate .s-2 { fill: none; stroke: var(--ink); stroke-width: 1; stroke-opacity: 0.32; stroke-linejoin: round; }
 .s-plate .s-hidden { fill: none; stroke: var(--ink); stroke-width: 1; stroke-opacity: 0.32; stroke-dasharray: 3 5; }
 .s-plate .s-dash { stroke-dasharray: 4 6; }
-.s-plate .s-hatch { stroke: var(--ink); stroke-width: 1; stroke-opacity: 0.18; }
+.s-plate .s-hatch { fill: none; stroke: var(--ink); stroke-width: 1; stroke-opacity: 0.18; }
 .s-plate .s-center { fill: none; stroke: var(--ink); stroke-width: 1; stroke-opacity: 0.14; stroke-dasharray: 8 3 1 3; }
 .s-plate .s-guide { fill: none; stroke: var(--ink); stroke-width: 1; stroke-opacity: 0.14; }
 .s-plate .s-grid { stroke: var(--ink); stroke-width: 1; stroke-opacity: 0.06; }
@@ -225,7 +225,7 @@ const CSS = `
 .s-plate text.s-value { font-size: 10px; font-weight: 400; fill: var(--ink); fill-opacity: 0.5; stroke: none; }
 .s-plate text.s-head { font-size: 15px; font-weight: 400; fill: var(--ink); stroke: none; }
 .s-plate .s-edge { stroke: var(--ink); stroke-width: 1; stroke-opacity: 0.32; }
-.s-plate .s-hatch-strong { stroke-opacity: 0.45; }
+.s-plate .s-hatch-strong { fill: none; stroke-opacity: 0.52; }
 .s-plate text.s-num { font-family: var(--mono); font-variant-numeric: tabular-nums; font-size: 12px; fill: var(--ink); fill-opacity: 0.85; stroke: none; }
 .s-plate text.s-dim { fill-opacity: 0.5; }
 .s-plate text.s-mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
@@ -279,7 +279,7 @@ const CSS = `
    mode a brighter people fill and agents hatch: on black the light defaults all but vanish. */
 .corona-plate, .corona-stage { -webkit-user-select: none; user-select: none; }
 .buzz-vizz[data-bv-theme="dark"] .corona-plate .s-mark { fill-opacity: 0.2; }
-.buzz-vizz[data-bv-theme="dark"] .corona-plate .s-hatch-strong { stroke-opacity: 0.85; }
+.buzz-vizz[data-bv-theme="dark"] .corona-plate .s-hatch-strong { stroke-opacity: 0.56; }
 .corona-stage .corona { margin: 0; width: 100%; height: 100%; display: flex; }
 .corona-stage .corona > svg { flex: 1; width: 100%; height: 100%; border: none; background: var(--paper); outline: none; }
 .s-plate { position: relative; }
@@ -322,16 +322,16 @@ const CSS = `
 .corona-month-days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
 .corona-month-dow { font-size: 10px; opacity: 0.4; text-align: center; padding-bottom: 2px; }
 .corona-cell { all: unset; cursor: pointer; position: relative; display: block; aspect-ratio: 1; transition: opacity 0.15s; }
-.corona-cell svg { position: absolute; z-index: 1; inset: 4%; width: 92%; height: 92%; overflow: visible; border: none !important; background: none !important; }
+.corona-cell > svg { position: absolute; z-index: 1; inset: 4%; width: 92%; height: 92%; overflow: visible; border: none !important; background: none !important; }
 .corona-cell > span { position: absolute; z-index: 2; top: 3px; left: 4px; font-family: var(--mono); font-size: 9px; opacity: 0.45; line-height: 1; }
 .corona-cell.none > span { opacity: 0.2; }
 /* Selection is a quiet band of tone across the chosen days, a shade deeper at its two ends;
    days outside it only step back a little, so the calendar stays whole. */
 /* Nothing behind any day: the drawings carry the selection. In range, full ink; outside it, a soft gray line. */
-.corona-cell svg { transition: opacity 0.15s; }
-.corona-months.ranged .corona-cell.out svg { opacity: 0.38; }
+.corona-cell > svg { transition: opacity 0.15s; }
+.corona-months.ranged .corona-cell.out > svg { opacity: 0.38; }
 .corona-months.ranged .corona-cell.out > span { opacity: 0.35; }
-.corona-months .corona-cell:not(.none):hover svg { opacity: 1; }
+.corona-months .corona-cell:not(.none):hover > svg { opacity: 1; }
 .corona-months .corona-cell:not(.none):hover > span { opacity: 1; }
 .corona-cell.in > span { opacity: 0.7; }
 .corona-cell.on > span { opacity: 1; font-weight: 600; }

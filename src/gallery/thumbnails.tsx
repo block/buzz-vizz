@@ -298,14 +298,14 @@ export function CoronagraphThumbnail({ active, motion }: VizThumbnailProps) {
       aria-label="Coronagraph miniature: hatched 24-hour polar cross-section of agent and human activity"
     >
       <defs>
-        <pattern
-          id="bv-gal-corona-hatch"
-          width="4.5"
-          height="4.5"
-          patternUnits="userSpaceOnUse"
-          patternTransform="rotate(45)"
-        >
-          <line x1="0" y1="0" x2="0" y2="4.5" stroke="var(--gal-ink)" strokeOpacity="0.46" strokeWidth="0.9" />
+        <pattern id="bv-gal-corona-hatch" width="6" height="6" patternUnits="userSpaceOnUse">
+          <path
+            d="M-1.5 1.5L1.5 -1.5M-1.5 7.5L7.5 -1.5M4.5 7.5L7.5 4.5"
+            fill="none"
+            stroke="var(--gal-ink)"
+            strokeOpacity="0.46"
+            strokeWidth="0.9"
+          />
         </pattern>
       </defs>
 

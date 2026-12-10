@@ -4525,7 +4525,7 @@ var CSS = `
 .s-plate .s-2 { fill: none; stroke: var(--ink); stroke-width: 1; stroke-opacity: 0.32; stroke-linejoin: round; }
 .s-plate .s-hidden { fill: none; stroke: var(--ink); stroke-width: 1; stroke-opacity: 0.32; stroke-dasharray: 3 5; }
 .s-plate .s-dash { stroke-dasharray: 4 6; }
-.s-plate .s-hatch { stroke: var(--ink); stroke-width: 1; stroke-opacity: 0.18; }
+.s-plate .s-hatch { fill: none; stroke: var(--ink); stroke-width: 1; stroke-opacity: 0.18; }
 .s-plate .s-center { fill: none; stroke: var(--ink); stroke-width: 1; stroke-opacity: 0.14; stroke-dasharray: 8 3 1 3; }
 .s-plate .s-guide { fill: none; stroke: var(--ink); stroke-width: 1; stroke-opacity: 0.14; }
 .s-plate .s-grid { stroke: var(--ink); stroke-width: 1; stroke-opacity: 0.06; }
@@ -4534,7 +4534,7 @@ var CSS = `
 .s-plate text.s-value { font-size: 10px; font-weight: 400; fill: var(--ink); fill-opacity: 0.5; stroke: none; }
 .s-plate text.s-head { font-size: 15px; font-weight: 400; fill: var(--ink); stroke: none; }
 .s-plate .s-edge { stroke: var(--ink); stroke-width: 1; stroke-opacity: 0.32; }
-.s-plate .s-hatch-strong { stroke-opacity: 0.45; }
+.s-plate .s-hatch-strong { fill: none; stroke-opacity: 0.52; }
 .s-plate text.s-num { font-family: var(--mono); font-variant-numeric: tabular-nums; font-size: 12px; fill: var(--ink); fill-opacity: 0.85; stroke: none; }
 .s-plate text.s-dim { fill-opacity: 0.5; }
 .s-plate text.s-mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
@@ -4588,7 +4588,7 @@ var CSS = `
    mode a brighter people fill and agents hatch: on black the light defaults all but vanish. */
 .corona-plate, .corona-stage { -webkit-user-select: none; user-select: none; }
 .buzz-vizz[data-bv-theme="dark"] .corona-plate .s-mark { fill-opacity: 0.2; }
-.buzz-vizz[data-bv-theme="dark"] .corona-plate .s-hatch-strong { stroke-opacity: 0.85; }
+.buzz-vizz[data-bv-theme="dark"] .corona-plate .s-hatch-strong { stroke-opacity: 0.56; }
 .corona-stage .corona { margin: 0; width: 100%; height: 100%; display: flex; }
 .corona-stage .corona > svg { flex: 1; width: 100%; height: 100%; border: none; background: var(--paper); outline: none; }
 .s-plate { position: relative; }
@@ -4631,16 +4631,16 @@ var CSS = `
 .corona-month-days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); }
 .corona-month-dow { font-size: 10px; opacity: 0.4; text-align: center; padding-bottom: 2px; }
 .corona-cell { all: unset; cursor: pointer; position: relative; display: block; aspect-ratio: 1; transition: opacity 0.15s; }
-.corona-cell svg { position: absolute; z-index: 1; inset: 4%; width: 92%; height: 92%; overflow: visible; border: none !important; background: none !important; }
+.corona-cell > svg { position: absolute; z-index: 1; inset: 4%; width: 92%; height: 92%; overflow: visible; border: none !important; background: none !important; }
 .corona-cell > span { position: absolute; z-index: 2; top: 3px; left: 4px; font-family: var(--mono); font-size: 9px; opacity: 0.45; line-height: 1; }
 .corona-cell.none > span { opacity: 0.2; }
 /* Selection is a quiet band of tone across the chosen days, a shade deeper at its two ends;
    days outside it only step back a little, so the calendar stays whole. */
 /* Nothing behind any day: the drawings carry the selection. In range, full ink; outside it, a soft gray line. */
-.corona-cell svg { transition: opacity 0.15s; }
-.corona-months.ranged .corona-cell.out svg { opacity: 0.38; }
+.corona-cell > svg { transition: opacity 0.15s; }
+.corona-months.ranged .corona-cell.out > svg { opacity: 0.38; }
 .corona-months.ranged .corona-cell.out > span { opacity: 0.35; }
-.corona-months .corona-cell:not(.none):hover svg { opacity: 1; }
+.corona-months .corona-cell:not(.none):hover > svg { opacity: 1; }
 .corona-months .corona-cell:not(.none):hover > span { opacity: 1; }
 .corona-cell.in > span { opacity: 0.7; }
 .corona-cell.on > span { opacity: 1; font-weight: 600; }
@@ -16683,6 +16683,22 @@ function ring(cx, cy, r) {
 	return d + "Z";
 }
 var circle = (cx, cy, r) => `M${cx - r},${cy}a${r},${r} 0 1,0 ${2 * r},0a${r},${r} 0 1,0 ${-2 * r},0Z`;
+/** Closed polar ring in `[0, 1]` `objectBoundingBox` space so hatches can live in 1:1 CSS-pixel SVGs. */
+function normalizedRing(cx, cy, span, r) {
+	let d = "";
+	for (let q = 0; q < 96; q++) {
+		const a = ang(q + .5);
+		const rr = r(q) / span;
+		d += `${q ? "L" : "M"}${(cx + Math.cos(a) * rr).toFixed(4)},${(cy + Math.sin(a) * rr).toFixed(4)}`;
+	}
+	return d + "Z";
+}
+function normalizedCircle(cx, cy, radius) {
+	const r = Number(radius.toFixed(4));
+	const rStr = r.toFixed(4);
+	const dStr = (2 * r).toFixed(4);
+	return `M${(cx - r).toFixed(4)},${cy.toFixed(4)}a${rStr},${rStr} 0 1,0 ${dStr},0a${rStr},${rStr} 0 1,0 -${dStr},0Z`;
+}
 /** A small corona for the view icons: a ring of radius ~10 with flares, squeezed sideways by
 *  `sx` (to tilt it into depth), scaled by `k`, its flares turned by `turn`. */
 var FLARE = [
@@ -16858,15 +16874,31 @@ function SectionPlate({ stage = false }) {
 		setRangeState(r);
 		artPref.set("coronagraph-range", r ? r.join("..") : "");
 	};
-	const [narrow, setNarrow] = React.useState(false);
+	const [figSize, setFigSize] = React.useState({
+		w: 0,
+		h: 0
+	});
 	React.useEffect(() => {
 		const el = fig.current;
 		if (!el) return;
-		const ro = new ResizeObserver(([e]) => setNarrow(e.contentRect.width < 820));
+		const ro = new ResizeObserver(([e]) => {
+			const w = Math.round(e.contentRect.width);
+			const h = Math.round(e.contentRect.height);
+			setFigSize((cur) => cur.w === w && cur.h === h ? cur : {
+				w,
+				h
+			});
+		});
 		ro.observe(el);
 		return () => ro.disconnect();
 	}, [grid, n > 0]);
-	const L = narrow ? NARROW : WIDE;
+	const L = figSize.w > 0 && figSize.w < 820 ? NARROW : WIDE;
+	const svgH = stage ? L.h - 30 : L.h;
+	const vbScale = figSize.w > 0 && figSize.h > 0 ? Math.min(figSize.w / L.w, figSize.h / svgH) : figSize.w > 0 ? figSize.w / L.w : 1;
+	const hatchTile = 8 / Math.max(.2, vbScale);
+	const hatchStroke = 1 / Math.max(.2, vbScale);
+	const hatchPad = hatchTile * .25;
+	const hatchPath = `M${(-hatchPad).toFixed(3)} ${hatchPad.toFixed(3)}L${hatchPad.toFixed(3)} ${(-hatchPad).toFixed(3)}M${(-hatchPad).toFixed(3)} ${(hatchTile + hatchPad).toFixed(3)}L${(hatchTile + hatchPad).toFixed(3)} ${(-hatchPad).toFixed(3)}M${(hatchTile - hatchPad).toFixed(3)} ${(hatchTile + hatchPad).toFixed(3)}L${(hatchTile + hatchPad).toFixed(3)} ${(hatchTile - hatchPad).toFixed(3)}`;
 	let lo = 0;
 	let hi = n - 1;
 	if (range && n) {
@@ -17286,23 +17318,21 @@ function SectionPlate({ stage = false }) {
 		ref: fig,
 		className: cls
 	}, /* @__PURE__ */ React.createElement("svg", {
-		viewBox: `0 0 ${L.w} ${stage ? L.h - 30 : L.h}`,
+		viewBox: `0 0 ${L.w} ${svgH}`,
 		role: "img",
 		"aria-label": `${fmtDay(day.start)}: ${v.sums.agent[at]} messages by agents, ${v.sums.human[at]} by humans`,
 		tabIndex: 0,
 		onKeyDown: keys
 	}, /* @__PURE__ */ React.createElement("defs", null, /* @__PURE__ */ React.createElement("pattern", {
 		id: `${ids}h`,
-		width: 6,
-		height: 6,
-		patternUnits: "userSpaceOnUse",
-		patternTransform: "rotate(-45)"
-	}, /* @__PURE__ */ React.createElement("line", {
+		width: hatchTile,
+		height: hatchTile,
+		patternUnits: "userSpaceOnUse"
+	}, /* @__PURE__ */ React.createElement("path", {
 		className: "s-hatch s-hatch-strong",
-		x1: 0,
-		y1: 0,
-		x2: 0,
-		y2: 6
+		fill: "none",
+		d: hatchPath,
+		style: { strokeWidth: hatchStroke }
 	})), /* @__PURE__ */ React.createElement("clipPath", { id: `${ids}a` }, /* @__PURE__ */ React.createElement("path", {
 		clipRule: "evenodd",
 		d: inner + bore
@@ -18192,17 +18222,13 @@ function CoronaGrid({ rows, total, agent, scale, at, lo, hi, whole, notes, onRan
 		"aria-hidden": true
 	}, /* @__PURE__ */ React.createElement("defs", null, /* @__PURE__ */ React.createElement("pattern", {
 		id: `${ids}g`,
-		width: 22,
-		height: 22,
-		patternUnits: "userSpaceOnUse",
-		patternTransform: "rotate(-45)"
-	}, /* @__PURE__ */ React.createElement("line", {
+		width: 6,
+		height: 6,
+		patternUnits: "userSpaceOnUse"
+	}, /* @__PURE__ */ React.createElement("path", {
 		className: "s-hatch s-hatch-strong",
-		x1: 0,
-		y1: 0,
-		x2: 0,
-		y2: 22,
-		style: { strokeWidth: 3 }
+		fill: "none",
+		d: "M-1.5 1.5L1.5 -1.5M-1.5 7.5L7.5 -1.5M4.5 7.5L7.5 4.5"
 	})))), /* @__PURE__ */ React.createElement("div", { className: "corona-range" }, /* @__PURE__ */ React.createElement("span", { className: "corona-range-hint" }, anchor == null ? "Click a start day, then an end day. Double-click a day to open it." : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("span", { className: "corona-range-dates" }, day(a), " – ", day(b)), /* @__PURE__ */ React.createElement("span", { className: "corona-range-n" }, b - a + 1, " ", b === a ? "day" : "days"), " · Now click an end day, or press Esc to cancel.")), /* @__PURE__ */ React.createElement("button", {
 		type: "button",
 		className: "corona-everyday-btn",
@@ -18235,6 +18261,8 @@ function CoronaGrid({ rows, total, agent, scale, at, lo, hi, whole, notes, onRan
 		}, /* @__PURE__ */ React.createElement("span", null, k + 1));
 		const outer = ring(0, 0, (q) => wall(total[i][q]));
 		const inner = ring(0, 0, (q) => wall(agent[i][q]));
+		const hatchSpan = 2.4 * Z;
+		const innerClip = normalizedRing(.5, .5, hatchSpan, (q) => wall(agent[i][q])) + normalizedCircle(.5, .5, B / hatchSpan);
 		const d = rows[i];
 		const note = notes.get(i);
 		const inside = i >= a && i <= b;
@@ -18265,27 +18293,35 @@ function CoronaGrid({ rows, total, agent, scale, at, lo, hi, whole, notes, onRan
 			onDoubleClick: () => open(i, before.current),
 			onPointerEnter: () => setHover(i),
 			title: `${fmtDay(d.start)} · ${d.total.toLocaleString()} messages${note ? "\n◆ " + note.map((x) => x.text).join("\n◆ ") : ""}`
-		}, /* @__PURE__ */ React.createElement("svg", { viewBox: `-107.27272727272727 -107.27272727272727 ${2 * Z} ${2 * Z}` }, /* @__PURE__ */ React.createElement("clipPath", { id: `${ids}c${i}` }, /* @__PURE__ */ React.createElement("path", {
+		}, /* @__PURE__ */ React.createElement("svg", { "aria-hidden": true }, /* @__PURE__ */ React.createElement("clipPath", {
+			id: `${ids}c${i}`,
+			clipPathUnits: "objectBoundingBox"
+		}, /* @__PURE__ */ React.createElement("path", {
 			clipRule: "evenodd",
-			d: inner + circle(0, 0, B)
-		})), /* @__PURE__ */ React.createElement("path", {
+			d: innerClip
+		})), /* @__PURE__ */ React.createElement("rect", {
+			x: "-10%",
+			y: "-10%",
+			width: "120%",
+			height: "120%",
+			style: { fill: `url(#${ids}g)` },
+			clipPath: `url(#${ids}c${i})`
+		}), /* @__PURE__ */ React.createElement("svg", {
+			viewBox: `-107.27272727272727 -107.27272727272727 ${2 * Z} ${2 * Z}`,
+			width: "100%",
+			height: "100%",
+			overflow: "visible"
+		}, /* @__PURE__ */ React.createElement("path", {
 			className: "s-mark",
 			fillRule: "evenodd",
 			d: outer + inner
-		}), /* @__PURE__ */ React.createElement("rect", {
-			x: -118,
-			y: -118,
-			width: 236,
-			height: 236,
-			style: { fill: `url(#${ids}g)` },
-			clipPath: `url(#${ids}c${i})`
 		}), /* @__PURE__ */ React.createElement("path", {
 			className: "s-2 corona-ns",
 			d: circle(0, 0, B)
 		}), /* @__PURE__ */ React.createElement("path", {
 			className: "s-1 corona-ns",
 			d: outer
-		})), /* @__PURE__ */ React.createElement("span", null, k + 1));
+		}))), /* @__PURE__ */ React.createElement("span", null, k + 1));
 	}))))), noted.length > 0 && /* @__PURE__ */ React.createElement("aside", { className: "corona-notes" }, /* @__PURE__ */ React.createElement("header", null, /* @__PURE__ */ React.createElement("span", { className: "corona-month-name" }, "Notable days"), /* @__PURE__ */ React.createElement("span", { className: "corona-month-sum" }, "◆ found automatically")), /* @__PURE__ */ React.createElement("div", { className: "corona-notes-list" }, noted.map(([i, t]) => /* @__PURE__ */ React.createElement("button", {
 		key: i,
 		className: i >= a && i <= b ? void 0 : "out",
@@ -37393,15 +37429,12 @@ function CoronagraphThumbnail({ active, motion }) {
 		"aria-label": "Coronagraph miniature: hatched 24-hour polar cross-section of agent and human activity"
 	}, /* @__PURE__ */ React.createElement("defs", null, /* @__PURE__ */ React.createElement("pattern", {
 		id: "bv-gal-corona-hatch",
-		width: "4.5",
-		height: "4.5",
-		patternUnits: "userSpaceOnUse",
-		patternTransform: "rotate(45)"
-	}, /* @__PURE__ */ React.createElement("line", {
-		x1: "0",
-		y1: "0",
-		x2: "0",
-		y2: "4.5",
+		width: "6",
+		height: "6",
+		patternUnits: "userSpaceOnUse"
+	}, /* @__PURE__ */ React.createElement("path", {
+		d: "M-1.5 1.5L1.5 -1.5M-1.5 7.5L7.5 -1.5M4.5 7.5L7.5 4.5",
+		fill: "none",
 		stroke: "var(--gal-ink)",
 		strokeOpacity: "0.46",
 		strokeWidth: "0.9"
