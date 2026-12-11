@@ -6229,6 +6229,8 @@ describe("xyz.block.buzz-vizz", () => {
     // 2. Runtime WebGPU engine pacing, backpressure, framebufferOnly toggle, WGSL invariants & compacted uploads
     const shaderSources: string[] = [];
     const configuredUsages: number[] = [];
+    const configuredAlphaModes: string[] = [];
+    const renderPassClearValues: Array<{ r: number; g: number; b: number; a: number }> = [];
     const createdTextures: Array<{ format?: string; size?: unknown; usage?: number }> = [];
     const workDoneResolvers: Array<() => void> = [];
     let getCurrentTextureCalls = 0;
@@ -6271,7 +6273,13 @@ describe("xyz.block.buzz-vizz", () => {
       createCommandEncoder: vi.fn(() => ({
         clearBuffer: vi.fn(),
         beginComputePass: vi.fn(makePass),
-        beginRenderPass: vi.fn(makePass),
+        beginRenderPass: vi.fn(
+          (desc?: { colorAttachments?: Array<{ clearValue?: { r: number; g: number; b: number; a: number } }> }) => {
+            const cv = desc?.colorAttachments?.[0]?.clearValue;
+            if (cv) renderPassClearValues.push(cv);
+            return makePass();
+          },
+        ),
         finish: vi.fn(() => ({})),
       })),
       queue: {
@@ -6293,8 +6301,9 @@ describe("xyz.block.buzz-vizz", () => {
       destroy: vi.fn(),
     };
     const fakeCtx = {
-      configure: vi.fn((cfg: { usage?: number }) => {
+      configure: vi.fn((cfg: { usage?: number; alphaMode?: string }) => {
         if (typeof cfg.usage === "number") configuredUsages.push(cfg.usage);
+        if (typeof cfg.alphaMode === "string") configuredAlphaModes.push(cfg.alphaMode);
       }),
       unconfigure: vi.fn(),
       getCurrentTexture: vi.fn(() => {
@@ -6332,11 +6341,16 @@ describe("xyz.block.buzz-vizz", () => {
       expect(allWgsl).toContain("let invLen = inverseSqrt(max(1e-6, r2));");
       expect(allWgsl).toContain("if (idx < (u32(u.count) >> 2u) && u.activeAgentBridges > 0u && u.bridgePull > 0.001)");
       expect(allWgsl).toContain("if (energy <= 0.0004)");
+      expect(allWgsl).toContain("return vec4(0.0, 0.0, 0.0, 0.0);");
       expect(allWgsl).toContain("if (u.lightMix >= 0.999)");
+      expect(allWgsl).toContain("let lightPremul = vec4(veinInk * inkAlpha, inkAlpha);");
+      expect(allWgsl).not.toContain("paperVig");
       expect(allWgsl).not.toContain("fn evalBezier");
 
-      // Default swapchain usage must omit COPY_SRC (0x01) so CAMetalLayer keeps framebufferOnly = YES
+      // Default swapchain usage must omit COPY_SRC (0x01) so CAMetalLayer keeps framebufferOnly = YES,
+      // and premultiplied alpha composites the 16:9 canvas seamlessly over both light & dark stage grounds.
       expect(configuredUsages).toEqual([0x10]);
+      expect(configuredAlphaModes).toEqual(["premultiplied"]);
       // Hardware-filterable rgba16float trail texture created at exact 16:9 (640x360)
       expect(createdTextures).toContainEqual(
         expect.objectContaining({ format: "rgba16float", size: { width: 640, height: 360 } }),
@@ -6356,8 +6370,10 @@ describe("xyz.block.buzz-vizz", () => {
       const frameCb = vi.fn();
       engine.setFrameCallback(frameCb);
       expect(configuredUsages[configuredUsages.length - 1]).toBe(0x11);
+      expect(configuredAlphaModes[configuredAlphaModes.length - 1]).toBe("premultiplied");
       engine.setFrameCallback(null);
       expect(configuredUsages[configuredUsages.length - 1]).toBe(0x10);
+      expect(configuredAlphaModes[configuredAlphaModes.length - 1]).toBe("premultiplied");
 
       // Reset submit counters after warmup
       submitCalls = 0;
@@ -6399,6 +6415,7 @@ describe("xyz.block.buzz-vizz", () => {
       engine.renderFrame(1000);
       expect(submitCalls).toBe(1);
       expect(getCurrentTextureCalls).toBe(1);
+      expect(renderPassClearValues[renderPassClearValues.length - 1]).toEqual({ r: 0, g: 0, b: 0, a: 0 });
       const latestUni = writtenUniforms[writtenUniforms.length - 1];
       expect(latestUni[8]).toBeGreaterThanOrEqual(1); // activeAttractors
       expect(latestUni[9]).toBeGreaterThanOrEqual(1); // activePulses

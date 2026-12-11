@@ -3850,6 +3850,7 @@ const GALLERY_CSS = `
   align-items: center;
   justify-content: center;
   background: #000000;
+  transition: background-color 240ms ease;
 }
 .buzz-vizz .bv-res-frame {
   position: relative;
@@ -3860,6 +3861,7 @@ const GALLERY_CSS = `
 }
 .buzz-vizz .bv-metal-stage .bv-rain-canvas {
   cursor: default;
+  background: transparent;
 }
 .buzz-vizz .bv-rain-controls {
   display: inline-flex;
