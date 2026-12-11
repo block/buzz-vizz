@@ -8157,6 +8157,7 @@ var GALLERY_CSS = `
   align-items: center;
   justify-content: center;
   background: #000000;
+  transition: background-color 240ms ease;
 }
 .buzz-vizz .bv-res-frame {
   position: relative;
@@ -8167,6 +8168,7 @@ var GALLERY_CSS = `
 }
 .buzz-vizz .bv-metal-stage .bv-rain-canvas {
   cursor: default;
+  background: transparent;
 }
 .buzz-vizz .bv-rain-controls {
   display: inline-flex;
@@ -31618,15 +31620,10 @@ fn toMineralInk(c: vec3<f32>) -> vec3<f32> {
   let raw = textureSample(trailTex, trailSamp, inp.uv).rgb;
   let energy = raw.r + raw.g + raw.b;
 
-  // Fast void early-out in BOTH dark & light modes skips filmic HDR/pulse/bridge math on ~65% empty pixels
+  // Fast void early-out in BOTH dark & light modes skips filmic HDR/pulse/bridge math on ~65% empty pixels.
+  // Transparent premultiplied output lets the stage ground show through with zero rectangular canvas seam.
   if (energy <= 0.0004) {
-    if (u.lightMix <= 0.001) {
-      return vec4(0.00043, 0.00064, 0.00107, 1.0);
-    }
-    if (u.lightMix >= 0.999) {
-      let paperVig0 = 1.0 - 0.032 * smoothstep(0.55, 1.40, length((inp.uv - 0.5) * 2.0));
-      return vec4(vec3(0.964, 0.960, 0.950) * paperVig0, 1.0);
-    }
+    return vec4(0.0, 0.0, 0.0, 0.0);
   }
 
   let naturalHue = raw / max(energy, 0.001);
@@ -31701,7 +31698,11 @@ fn toMineralInk(c: vec3<f32>) -> vec3<f32> {
   }
 
   let uvDist = length((inp.uv - 0.5) * 2.0);
-  var darkOut = vec3(0.0);
+  // Feather the outermost 2.5% canvas margin to zero so stray trails can never clip against the 16:9 frame edge
+  let edgeDist = min(min(inp.uv.x, 1.0 - inp.uv.x), min(inp.uv.y, 1.0 - inp.uv.y));
+  let edgeFade = smoothstep(0.0, 0.025, edgeDist);
+
+  var darkPremul = vec4(0.0);
   if (u.lightMix < 0.999) {
     let bg = vec3(0.002, 0.003, 0.005);
     let darkRaw = bg
@@ -31709,17 +31710,16 @@ fn toMineralInk(c: vec3<f32>) -> vec3<f32> {
       + vec3(1.0, 0.985, 0.95) * core * 1.05
       + pulseGlow;
     let vig = 1.0 - 0.26 * smoothstep(0.60, 1.40, uvDist);
-    darkOut = aces(darkRaw * vig);
+    let darkOut = aces(darkRaw * vig) * edgeFade;
+    let darkPeak = max(darkOut.r, max(darkOut.g, darkOut.b));
+    let darkAlpha = max(darkPeak, smoothstep(0.002, 0.04, darkPeak));
+    darkPremul = vec4(darkOut, darkAlpha);
     if (u.lightMix <= 0.001) {
-      return vec4(darkOut, 1.0);
+      return darkPremul;
     }
   }
 
-  // Archival sumi-ink & mineral pigment on warm gallery alabaster paper
-  let paperBg = vec3(0.964, 0.960, 0.950);
-  let paperVig = 1.0 - 0.032 * smoothstep(0.55, 1.40, uvDist);
-  let ground = paperBg * paperVig;
-
+  // Archival sumi-ink & mineral pigment composited seamlessly over the stage ground
   let inkWash = mappedE2;
   let inkSpine = mappedE2 * mappedE2;
   let warmBias = clamp(naturalHue.r - naturalHue.b, 0.0, 1.0);
@@ -31732,13 +31732,13 @@ fn toMineralInk(c: vec3<f32>) -> vec3<f32> {
     inkWash * 0.72 + inkSpine * 0.52 + min(0.26, lightTintWt * 0.24) * mappedE,
     0.0,
     0.94
-  );
-  let lightOut = mix(ground, veinInk, inkAlpha);
+  ) * edgeFade;
+  let lightPremul = vec4(veinInk * inkAlpha, inkAlpha);
 
   if (u.lightMix >= 0.999) {
-    return vec4(lightOut, 1.0);
+    return lightPremul;
   }
-  return vec4(mix(darkOut, lightOut, u.lightMix), 1.0);
+  return mix(darkPremul, lightPremul, u.lightMix);
 }
 `;
 var AGENT_BRIDGE_TS = [
@@ -32112,14 +32112,14 @@ var ResonatorFieldEngine = class ResonatorFieldEngine {
 			ctx.configure({
 				device,
 				format,
-				alphaMode: "opaque",
+				alphaMode: "premultiplied",
 				usage: GPU_TEX_RENDER_ATTACHMENT
 			});
 		} catch {
 			ctx.configure({
 				device,
 				format,
-				alphaMode: "opaque"
+				alphaMode: "premultiplied"
 			});
 		}
 		return new ResonatorFieldEngine(canvas, device, ctx, format, options?.onLost);
@@ -32130,7 +32130,7 @@ var ResonatorFieldEngine = class ResonatorFieldEngine {
 			this.ctx.configure({
 				device: this.device,
 				format: this.format,
-				alphaMode: "opaque",
+				alphaMode: "premultiplied",
 				usage
 			});
 			this.copySrcEnabled = allowCopySrc;
@@ -32138,7 +32138,7 @@ var ResonatorFieldEngine = class ResonatorFieldEngine {
 			this.ctx.configure({
 				device: this.device,
 				format: this.format,
-				alphaMode: "opaque"
+				alphaMode: "premultiplied"
 			});
 			this.copySrcEnabled = false;
 		}
@@ -32611,16 +32611,15 @@ var ResonatorFieldEngine = class ResonatorFieldEngine {
 				c2.dispatchWorkgroups(Math.ceil(MW / 16), Math.ceil(MH / 16));
 				c2.end();
 			}
-			const lm = this.lightMix;
 			const rp = enc.beginRenderPass({ colorAttachments: [{
 				view: this.ctx.getCurrentTexture().createView(),
 				loadOp: "clear",
 				storeOp: "store",
 				clearValue: {
-					r: .002 + .962 * lm,
-					g: .003 + .957 * lm,
-					b: .005 + .945 * lm,
-					a: 1
+					r: 0,
+					g: 0,
+					b: 0,
+					a: 0
 				}
 			}] });
 			rp.setPipeline(this.pRen);
