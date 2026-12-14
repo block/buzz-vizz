@@ -364,6 +364,8 @@ class Credentials {
   }
 }
 
+const LIVE_ID_CAP = 50_000;
+
 class Firehose {
   constructor() {
     this.credentials = new Credentials();
@@ -380,6 +382,8 @@ class Firehose {
     this.channelsLastSync = 0;
     this.botPubkeys = new Set();
     this.seen = new Set();
+    this.liveIdRing = [];
+    this.nextLiveId = 0;
     this.liveQueue = [];
     this.flushTimer = null;
     this.backoff = 1000;
@@ -420,7 +424,7 @@ class Firehose {
       this.channelMeta.clear();
       this.hasCachedMeta = false;
       this.channelsLastSync = 0;
-      this.seen.clear();
+      this.resetLiveIds();
       if (viewerChanged) this.pubkey = viewerPubkey;
     }
     this.stopped = false;
@@ -455,7 +459,7 @@ class Firehose {
     this.channelMeta.clear();
     this.hasCachedMeta = false;
     this.channelsLastSync = 0;
-    this.seen.clear();
+    this.resetLiveIds();
     this.setStatus("pairing");
     try {
       await this.credentials.pair(this.url);
@@ -1065,13 +1069,19 @@ class Firehose {
     }
   }
 
+  resetLiveIds() {
+    this.seen.clear();
+    this.liveIdRing.length = 0;
+    this.nextLiveId = 0;
+  }
+
   onLive(e) {
     if (this.seen.has(e.id)) return;
+    // Match the bridge FIFO without repeatedly iterating past deleted Set entries.
+    if (this.liveIdRing.length === LIVE_ID_CAP) this.seen.delete(this.liveIdRing[this.nextLiveId]);
+    this.liveIdRing[this.nextLiveId] = e.id;
+    this.nextLiveId = (this.nextLiveId + 1) % LIVE_ID_CAP;
     this.seen.add(e.id);
-    if (this.seen.size > 50_000) {
-      const oldest = this.seen.values().next().value;
-      if (oldest !== undefined) this.seen.delete(oldest);
-    }
     if (e.kind === 39000) {
       const res = this.ingestChannel(e);
       if (res.isNew && res.id) {

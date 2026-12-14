@@ -98,7 +98,8 @@ export class TodayStore {
   private rev = 0;
   private liveSeq = 0;
 
-  private listeners = new Set<() => void>();
+  private listeners = new Set<(added?: readonly NostrEvent[]) => void>();
+  private pendingAdditions: NostrEvent[] = [];
   private running: Promise<void> | null = null;
   private runController: AbortController | null = null;
   private runEpoch = 0;
@@ -120,6 +121,7 @@ export class TodayStore {
     this.dayStartSec = start;
     this.dayEndSec = end;
     this.events.clear();
+    this.pendingAdditions = [];
     this.human = new Uint16Array(SLOTS);
     this.agent = new Uint16Array(SLOTS);
     this.human5m = new Uint16Array(FINE_SLOTS);
@@ -163,9 +165,11 @@ export class TodayStore {
     this.rev++;
     this.cachedSnapshot = null;
     this.lastEmitMs = Date.now();
+    const added = this.status === "ready" && this.pendingAdditions.length ? this.pendingAdditions : undefined;
+    this.pendingAdditions = [];
     for (const cb of this.listeners) {
       try {
-        cb();
+        cb(added);
       } catch {
         // isolate subscriber errors
       }
@@ -236,6 +240,7 @@ export class TodayStore {
       if (e.created_at < this.dayStartSec || e.created_at >= this.dayEndSec) continue;
       if (this.events.has(e.id)) continue;
       this.events.set(e.id, e);
+      if (this.status === "ready" && this.listeners.size) this.pendingAdditions.push(e);
       added++;
 
       if (e.kind === 9) {
@@ -287,7 +292,8 @@ export class TodayStore {
     return this.cachedSnapshot;
   }
 
-  subscribe(cb: () => void): () => void {
+  /** After initial sync, ready-state additions are coalesced. Other changes require a full snapshot. */
+  subscribe(cb: (added?: readonly NostrEvent[]) => void): () => void {
     this.listeners.add(cb);
     this.attachStreams();
     return () => {

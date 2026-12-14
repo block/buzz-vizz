@@ -4,7 +4,7 @@ function bindReact(react) {
 	React = react;
 }
 // src/firehose-worker.cjs?raw
-var firehose_worker_default = "// Bundled Node firehose worker for Buzz Vizz (zero external dependencies; uses Node's built-in WebSocket + fetch).\n// Executed by the SHA-256 verified stdin bootstrap; receives `onCommand(fn)` and `emit(obj)` from the bootstrap.\nconst fs = require(\"node:fs\");\nconst path = require(\"node:path\");\nconst os = require(\"node:os\");\n\nconst PROVIDERS_DIR = path.join(os.homedir(), \".buzz-foundation\", \"credential-providers\");\nconst STORE_DIR = path.join(os.homedir(), \".buzz-vizz\");\nconst STORE_PATH = path.join(STORE_DIR, \"pairing.json\");\nconst CHANNELS_CACHE_PATH = path.join(STORE_DIR, \"channels-cache.json\");\nconst EXPORT_PREFS_PATH = path.join(STORE_DIR, \"export-prefs.json\");\nconst CLIENT_NAME = \"Buzz Vizz\";\n\n// Channel-scoped kinds requiring a `#h` filter. Strictly disjoint from LIVE_GLOBAL_KINDS\n// so the relay never sends duplicate WebSocket frames across `live-ch` and `live-global`.\nconst LIVE_CHANNEL_KINDS = [\n  // Chat & threads\n  9, 1111,\n  // Ephemeral channel signals (typing, huddle reaction bursts)\n  20002, 24810,\n  // NIP-29 membership, moderation & solo roles\n  9000, 9001, 9002, 9005, 9007, 9008, 9009, 9021, 9022,\n  9040, 9041, 9042, 9043, 9044, 9050,\n  // Stream v2, edits, pins, bookmarks, scheduled, reminders, diffs, system, canvas, pin list\n  40002, 40003, 40004, 40005, 40006, 40007, 40008, 40010, 40011, 40099, 40100, 30623,\n  // DM channel-scoped events (41001 is subscribed globally below)\n  41010, 41011, 41012,\n  // Forum & NIP-AR artifacts (+ removal)\n  45001, 45002, 45003, 45010, 45011,\n  // Channel-scoped workflow events (30620 and 46001..46012 are subscribed globally below)\n  46020, 46030, 46031,\n];\n// Public & shared-gated global kinds (explicitly excludes P-gated, engram, and author-only kinds\n// which are subscribed via dedicated self-scoped subscriptions below).\nconst LIVE_GLOBAL_KINDS = [\n  // Profiles, notes, contacts, deletions, reactions, metadata, files, reports\n  0, 1, 3, 5, 7, 41, 1063, 1984,\n  // NIP-43 membership, identity archival & workspace admin\n  8000, 8001, 8002, 8003, 9030, 9031, 9032, 9033, 9035, 9036, 13534, 13535, 28936,\n  // Lists & agent profiles\n  10000, 10001, 10002, 10003, 10030, 10100,\n  // Ephemeral global (presence, agent presence, pairing, operator listener)\n  20001, 20003, 24134, 24245,\n  // Sets, long-form notes, read state, personas/teams/agents, emojis, status, verified profiles\n  30000, 30003, 30023, 30030, 30078,\n  30175, 30176, 30177, 30178, 30180,\n  30315, 30382,\n  // NIP-34 Git, workflows, projects\n  1617, 1618, 1619, 1621, 1630, 1631, 1632, 1633,\n  30617, 30618, 30620, 30621,\n  // NIP-29 channel directory & group state\n  39000, 39001, 39002, 39003, 39005, 39006, 39007, 39008, 39009,\n  // Relay sidecars, DM creation, feedback, jobs, workflows, audit, huddles\n  40901, 40902, 41001, 42000,\n  43001, 43002, 43003, 43004, 43005, 43006,\n  46001, 46002, 46003, 46004, 46005, 46006, 46007, 46010, 46011, 46012,\n  48001, 48100, 48101, 48102, 48103, 48104, 48106,\n];\n// Author-only & private self-authored kinds (subscribed with authors=[self]).\nconst LIVE_AUTHOR_ONLY_KINDS = [30174, 30179, 30300, 30350];\n// Uniform IPC memory bound: keep short events zero-copy and trim oversized payloads (>2 KiB)\n// while preserving exact original `contentLength` and any trailing `buzz://` links for Trace.\nconst MAX_IPC_CONTENT_CHARS = 2048;\nconst BUZZ_LINK_RE = /buzz:\\/\\/[^\\s<>)\"'`\\]]+/g;\nconst LOOPBACK_HOSTS = new Set([\"127.0.0.1\", \"localhost\", \"::1\", \"[::1]\"]);\nconst H_PER_SUB = 2048;\nconst PAGE = 1000;\nconst FINE_SLOTS = 288;\nconst DIR_EMIT_CHUNK = 1500;\n\nconst nowSec = () => Math.floor(Date.now() / 1000);\n\nfunction fnv1a32(str) {\n  let h = 0x811c9dc5;\n  for (let i = 0; i < str.length; i++) h = Math.imul(h ^ str.charCodeAt(i), 0x01000193);\n  return h >>> 0;\n}\n\nfunction compileProjection(projection) {\n  if (!projection || typeof projection !== \"object\") return null;\n  const stripContent = Boolean(projection.stripContent);\n  const stripSig = Boolean(projection.stripSig);\n  const keepTags =\n    Array.isArray(projection.keepTags) && projection.keepTags.length > 0\n      ? new Set(projection.keepTags.filter((t) => typeof t === \"string\"))\n      : null;\n  if (!stripContent && !stripSig && !keepTags) return null;\n  return { stripContent, stripSig, keepTags };\n}\n\nfunction projectEventForIpc(e, proj) {\n  if (!proj) return trimEventForIpc(e);\n  if (!e || typeof e !== \"object\") return e;\n  let content = typeof e.content === \"string\" ? e.content : \"\";\n  let contentLength;\n  if (proj.stripContent) {\n    if (content.length > 0) contentLength = content.length;\n    content = \"\";\n  } else if (content.length > MAX_IPC_CONTENT_CHARS) {\n    contentLength = content.length;\n    let trimmed = content.slice(0, MAX_IPC_CONTENT_CHARS);\n    if (content.indexOf(\"buzz://\", MAX_IPC_CONTENT_CHARS) !== -1) {\n      const tailLinks = content.slice(MAX_IPC_CONTENT_CHARS).match(BUZZ_LINK_RE);\n      if (tailLinks && tailLinks.length) trimmed = `${trimmed}\\n${tailLinks.join(\" \")}`;\n    }\n    content = trimmed;\n  }\n  const tags =\n    proj.keepTags && Array.isArray(e.tags)\n      ? e.tags.filter((t) => Array.isArray(t) && proj.keepTags.has(t[0]))\n      : e.tags;\n  const out = {\n    id: e.id,\n    pubkey: e.pubkey,\n    created_at: e.created_at,\n    kind: e.kind,\n    tags,\n    content,\n  };\n  if (contentLength !== undefined) out.contentLength = contentLength;\n  if (!proj.stripSig && e.sig !== undefined) out.sig = e.sig;\n  return out;\n}\n\nfunction extractChannelMeta(ev) {\n  if (!ev || !Array.isArray(ev.tags)) return null;\n  let id = \"\";\n  let name;\n  let channelType;\n  let visibility;\n  let archived = false;\n  for (let i = 0; i < ev.tags.length; i++) {\n    const t = ev.tags[i];\n    if (!Array.isArray(t) || !t[0]) continue;\n    if (t[0] === \"d\" && t[1]) id = t[1];\n    else if (t[0] === \"name\" && t[1]) name = t[1];\n    else if ((t[0] === \"channel_type\" || t[0] === \"type\") && t[1]) {\n      if (t[1] === \"stream\" || t[1] === \"forum\" || t[1] === \"dm\" || t[1] === \"solo\" || t[1] === \"system\") {\n        channelType = t[1];\n      }\n    } else if (t[0] === \"private\") visibility = \"private\";\n    else if (t[0] === \"public\" && !visibility) visibility = \"public\";\n    else if (t[0] === \"archived\") archived = true;\n  }\n  if (!id) return null;\n  const meta = { id };\n  if (name) meta.name = name;\n  if (visibility) meta.visibility = visibility;\n  if (channelType) meta.channelType = channelType;\n  if (archived) meta.archived = true;\n  return meta;\n}\n\nfunction sameChannelMeta(a, b) {\n  if (!a && !b) return true;\n  if (!a || !b) return false;\n  return (\n    a.id === b.id &&\n    a.name === b.name &&\n    a.visibility === b.visibility &&\n    a.channelType === b.channelType &&\n    Boolean(a.archived) === Boolean(b.archived)\n  );\n}\n\nfunction isLoopbackHost(hostname) {\n  return LOOPBACK_HOSTS.has(String(hostname || \"\").toLowerCase());\n}\n\nfunction isAllowedCredentialUrl(rawUrl) {\n  try {\n    const u = new URL(rawUrl);\n    return (u.protocol === \"http:\" || u.protocol === \"https:\") && isLoopbackHost(u.hostname);\n  } catch {\n    return false;\n  }\n}\n\nfunction isAllowedRelayUrl(rawUrl) {\n  try {\n    const u = new URL(rawUrl);\n    if (u.protocol === \"wss:\") return true;\n    return u.protocol === \"ws:\" && isLoopbackHost(u.hostname);\n  } catch {\n    return false;\n  }\n}\n\nfunction trimEventForIpc(e) {\n  if (!e || typeof e.content !== \"string\" || e.content.length <= MAX_IPC_CONTENT_CHARS) {\n    return e;\n  }\n  const origLen = e.content.length;\n  let content = e.content.slice(0, MAX_IPC_CONTENT_CHARS);\n  // Fast native substring check before regex so large ciphertext / canvas blobs never scan via regex.\n  if (e.content.indexOf(\"buzz://\", MAX_IPC_CONTENT_CHARS) !== -1) {\n    const tailLinks = e.content.slice(MAX_IPC_CONTENT_CHARS).match(BUZZ_LINK_RE);\n    if (tailLinks && tailLinks.length) {\n      content = `${content}\\n${tailLinks.join(\" \")}`;\n    }\n  }\n  return { ...e, content, contentLength: origLen };\n}\n\nfunction discoverInstances() {\n  if (!fs.existsSync(PROVIDERS_DIR)) return [];\n  return fs\n    .readdirSync(PROVIDERS_DIR)\n    .filter((f) => f.endsWith(\".json\"))\n    .map((f) => {\n      try {\n        return JSON.parse(fs.readFileSync(path.join(PROVIDERS_DIR, f), \"utf8\"));\n      } catch {\n        return null;\n      }\n    })\n    .filter((x) => x && x.url && x.instance)\n    .sort((a, b) => (a.instance.includes(\".dev\") ? 1 : 0) - (b.instance.includes(\".dev\") ? 1 : 0));\n}\n\nclass Credentials {\n  constructor() {\n    this.n = 0;\n    this.mode = null;\n    this.provider = null;\n    this.pubkey = null;\n    this.relay = null;\n    const env = process.env.BUZZ_CREDENTIAL_PROVIDER;\n    if (env) {\n      try {\n        const p = JSON.parse(env);\n        this.provider = { url: p.url, token: p.token, instance: \"agent-env\" };\n        this.mode = \"agent\";\n        return;\n      } catch {}\n    }\n    this.loadPairing();\n  }\n\n  loadPairing() {\n    if (!fs.existsSync(STORE_PATH)) return;\n    try {\n      const saved = JSON.parse(fs.readFileSync(STORE_PATH, \"utf8\"));\n      if (!saved?.token) return;\n      const live = discoverInstances().find((i) => i.instance === saved.instance);\n      this.provider = { url: live?.url ?? saved.url, token: saved.token, instance: saved.instance };\n      this.pubkey = saved.pubkey ?? null;\n      this.relay = saved.relay ?? null;\n      this.mode = \"paired\";\n    } catch {\n      this.provider = null;\n    }\n  }\n\n  savePairing(saved) {\n    fs.mkdirSync(STORE_DIR, { recursive: true, mode: 0o700 });\n    fs.writeFileSync(STORE_PATH, JSON.stringify(saved), { mode: 0o600 });\n  }\n\n  forget() {\n    if (this.mode === \"paired\") {\n      try {\n        fs.rmSync(STORE_PATH, { force: true });\n      } catch {}\n    }\n    if (this.mode !== \"agent\") {\n      this.provider = null;\n      this.mode = null;\n      this.pubkey = null;\n    }\n  }\n\n  hasToken() {\n    return !!this.provider?.token;\n  }\n\n  async post(url, body, token, timeoutMs) {\n    if (!isAllowedCredentialUrl(url)) {\n      const err = new Error(`Refusing non-loopback credential service URL: ${url}`);\n      err.code = \"invalid_url\";\n      throw err;\n    }\n    const headers = { \"buzz-credential-provider\": \"1\", \"content-type\": \"application/json\" };\n    if (token) headers.authorization = `Bearer ${token}`;\n    let res;\n    try {\n      res = await fetch(url, {\n        method: \"POST\",\n        headers,\n        body: JSON.stringify(body),\n        signal: AbortSignal.timeout(timeoutMs),\n      });\n    } catch (e) {\n      const err = new Error(`Can't reach Buzz credential service at ${url} (${e.message})`);\n      err.code = \"unreachable\";\n      throw err;\n    }\n    let json;\n    try {\n      json = await res.json();\n    } catch {\n      const err = new Error(`Buzz credential service answered ${res.status} with no JSON`);\n      err.code = \"bad_response\";\n      throw err;\n    }\n    if (json.error) {\n      const err = new Error(json.message || json.error);\n      err.code = json.error;\n      throw err;\n    }\n    return json.result;\n  }\n\n  async pair(relayUrl) {\n    const instances = discoverInstances();\n    if (!instances.length) {\n      const err = new Error(\"No running Buzz credential service found.\");\n      err.code = \"unreachable\";\n      throw err;\n    }\n    let lastErr = null;\n    for (const inst of instances) {\n      try {\n        const result = await this.post(\n          inst.url,\n          { id: String(++this.n), method: \"pair\", params: [CLIENT_NAME, relayUrl] },\n          null,\n          150_000,\n        );\n        const r = JSON.parse(result);\n        this.provider = { url: inst.url, token: r.token, instance: r.instance ?? inst.instance };\n        this.pubkey = r.pubkey ?? null;\n        this.relay = relayUrl;\n        this.mode = \"paired\";\n        this.savePairing({ instance: this.provider.instance, url: inst.url, token: r.token, pubkey: this.pubkey, relay: relayUrl });\n        return r;\n      } catch (e) {\n        lastErr = e;\n        // Only fall through to another instance when the current one cannot be reached.\n        if (e?.code !== \"unreachable\" && e?.code !== \"invalid_url\") {\n          throw e;\n        }\n      }\n    }\n    throw lastErr || Object.assign(new Error(\"No reachable Buzz credential service found.\"), { code: \"unreachable\" });\n  }\n\n  async call(method, params = []) {\n    if (!this.provider?.token) {\n      const err = new Error(\"Not paired with Buzz yet\");\n      err.code = \"unpaired\";\n      throw err;\n    }\n    if (this.mode === \"paired\") {\n      const live = discoverInstances().find((i) => i.instance === this.provider.instance);\n      if (live) this.provider.url = live.url;\n    }\n    try {\n      return await this.post(this.provider.url, { id: String(++this.n), method, params }, this.provider.token, 30_000);\n    } catch (e) {\n      if (e.code === \"revoked\" && this.mode === \"paired\") this.forget();\n      throw e;\n    }\n  }\n}\n\nclass Firehose {\n  constructor() {\n    this.credentials = new Credentials();\n    this.url = this.credentials.relay || null;\n    this.ws = null;\n    this.status = \"idle\";\n    this.error = null;\n    this.pubkey = this.credentials.pubkey;\n    this.subs = new Map();\n    this.seq = 0;\n    this.channels = new Set();\n    this.channelMeta = new Map();\n    this.hasCachedMeta = false;\n    this.channelsLastSync = 0;\n    this.botPubkeys = new Set();\n    this.seen = new Set();\n    this.liveQueue = [];\n    this.flushTimer = null;\n    this.backoff = 1000;\n    this.retryTimer = null;\n    this.stopped = false;\n    this.authId = null;\n    this.activeQueries = new Map();\n  }\n\n  directoryScopeKey() {\n    if (!this.url || !this.pubkey) return null;\n    return `${this.url}::${this.pubkey}`;\n  }\n\n  setStatus(status, error = null) {\n    this.status = status;\n    this.error = error;\n    emit({\n      type: \"status\",\n      status: this.status,\n      error: this.error,\n      relay: this.url,\n      pubkey: this.pubkey,\n      channels: this.channels.size,\n      paired: this.credentials.hasToken(),\n    });\n  }\n\n  async start(relayUrl, viewerPubkey) {\n    const nextUrl = relayUrl || this.url;\n    const relayChanged = Boolean(nextUrl && this.url && nextUrl !== this.url);\n    const viewerChanged = Boolean(viewerPubkey && this.pubkey && viewerPubkey !== this.pubkey);\n    const changed = relayChanged || viewerChanged;\n    if (nextUrl) this.url = nextUrl;\n    if (changed) {\n      this.stop();\n      this.channels.clear();\n      this.channelMeta.clear();\n      this.hasCachedMeta = false;\n      this.channelsLastSync = 0;\n      this.seen.clear();\n      if (viewerChanged) this.pubkey = viewerPubkey;\n    }\n    this.stopped = false;\n    this.backoff = 1000;\n    if (!this.url) {\n      this.setStatus(\"unpaired\");\n      return;\n    }\n    if (!this.credentials.hasToken()) {\n      this.setStatus(\"unpaired\");\n      return;\n    }\n    if (this.credentials.mode === \"paired\" && this.credentials.relay && this.credentials.relay !== this.url) {\n      this.setStatus(\"unpaired\");\n      return;\n    }\n    if (!changed && this.ws && (this.status === \"live\" || this.status === \"connecting\" || this.status === \"authenticating\")) {\n      return;\n    }\n    await this.connect();\n  }\n\n  async pair(relayUrl) {\n    if (relayUrl) this.url = relayUrl;\n    if (!this.url) {\n      this.setStatus(\"unpaired\", \"No active Buzz community relay URL.\");\n      return;\n    }\n    this.stopped = false;\n    this.backoff = 1000;\n    this.channels.clear();\n    this.channelMeta.clear();\n    this.hasCachedMeta = false;\n    this.channelsLastSync = 0;\n    this.seen.clear();\n    this.setStatus(\"pairing\");\n    try {\n      await this.credentials.pair(this.url);\n      if (this.stopped) return;\n      await this.connect();\n    } catch (e) {\n      if (this.stopped) return;\n      this.setStatus(\"unpaired\", `${e.code ?? \"error\"}: ${e.message}`);\n    }\n  }\n\n  unpair() {\n    this.stop();\n    this.credentials.forget();\n    this.channels.clear();\n    this.channelMeta.clear();\n    this.hasCachedMeta = false;\n    this.clearDirectoryCache();\n    this.setStatus(this.credentials.hasToken() ? \"offline\" : \"unpaired\");\n  }\n\n  stop() {\n    this.stopped = true;\n    clearTimeout(this.retryTimer);\n    clearTimeout(this.flushTimer);\n    this.flushTimer = null;\n    if (this.ws) {\n      const ws = this.ws;\n      this.ws = null;\n      try {\n        ws.close();\n      } catch {}\n    }\n    this.failPending(\"stopped\");\n  }\n\n  failPending(reason) {\n    for (const [, q] of this.activeQueries) q.cancel(reason);\n    this.activeQueries.clear();\n    for (const [, s] of this.subs) s.onClosed?.(reason);\n    this.subs.clear();\n  }\n\n  cancelQuery(queryId) {\n    const q = this.activeQueries.get(queryId);\n    if (!q) return;\n    this.activeQueries.delete(queryId);\n    q.cancel(\"Aborted\");\n  }\n\n  scheduleRetry(reason) {\n    if (this.stopped) return;\n    this.setStatus(\"offline\", reason);\n    const wait = this.backoff;\n    this.backoff = Math.min(this.backoff * 2, 30_000);\n    clearTimeout(this.retryTimer);\n    this.retryTimer = setTimeout(() => {\n      void this.connect();\n    }, wait);\n  }\n\n  async connect() {\n    if (this.stopped) return;\n    if (this.ws) {\n      const prev = this.ws;\n      this.ws = null;\n      try {\n        prev.close();\n      } catch {}\n    }\n    this.failPending(\"reconnecting\");\n    if (!isAllowedRelayUrl(this.url)) {\n      this.setStatus(\"error\", `Refusing non-TLS remote relay URL: ${this.url}`);\n      return;\n    }\n    this.setStatus(\"connecting\");\n    let assertion;\n    let authTag;\n    try {\n      this.pubkey = await this.credentials.call(\"get_public_key\");\n      assertion = await this.credentials.call(\"federated_identity\", [this.url]);\n      authTag = await this.credentials.call(\"auth_tag\");\n    } catch (e) {\n      if (this.stopped) return;\n      if (e.code === \"revoked\" || e.code === \"unpaired\") {\n        this.setStatus(\"unpaired\", e.message);\n        return;\n      }\n      this.scheduleRetry(`${e.code ?? \"error\"}: ${e.message}`);\n      return;\n    }\n    if (this.stopped) return;\n\n    const headers = assertion ? { \"Nostr-Federated-Identity\": `Bearer ${assertion}` } : {};\n    let ws;\n    try {\n      ws = new WebSocket(this.url, { headers });\n    } catch (e) {\n      this.scheduleRetry(`WebSocket init failed: ${e.message}`);\n      return;\n    }\n    this.ws = ws;\n    ws.addEventListener(\"open\", () => {\n      if (this.ws !== ws) return;\n      this.setStatus(\"authenticating\");\n    });\n    ws.addEventListener(\"error\", () => {\n      // Close handler schedules retry.\n    });\n    ws.addEventListener(\"close\", (ev) => {\n      if (this.ws !== ws) return;\n      this.ws = null;\n      this.failPending(\"closed\");\n      this.scheduleRetry(`Socket closed ${ev.code ?? \"\"} ${ev.reason ?? \"\"}`.trim());\n    });\n    ws.addEventListener(\"message\", (ev) => {\n      if (this.ws !== ws) return;\n      let msg;\n      try {\n        msg = JSON.parse(typeof ev.data === \"string\" ? ev.data : Buffer.from(ev.data).toString(\"utf8\"));\n      } catch {\n        return;\n      }\n      void this.onMessage(msg, authTag).catch((e) => {\n        this.setStatus(\"error\", e.message);\n      });\n    });\n  }\n\n  send(msg) {\n    if (this.ws && this.ws.readyState === WebSocket.OPEN) {\n      this.ws.send(JSON.stringify(msg));\n    }\n  }\n\n  async onMessage(msg, authTag) {\n    const [type] = msg;\n    if (type === \"AUTH\") {\n      const tags = [\n        [\"relay\", this.url],\n        [\"challenge\", msg[1]],\n      ];\n      if (authTag) tags.push(JSON.parse(authTag));\n      const signed = JSON.parse(\n        await this.credentials.call(\"sign_event\", [\n          JSON.stringify({ kind: 22242, tags, content: \"\", created_at: nowSec() }),\n        ]),\n      );\n      this.authId = signed.id;\n      this.send([\"AUTH\", signed]);\n    } else if (type === \"OK\") {\n      if (msg[1] !== this.authId) return;\n      if (!msg[2]) {\n        this.setStatus(\"error\", `Relay refused sign-in: ${msg[3] ?? \"\"}`);\n        return;\n      }\n      this.backoff = 1000;\n      this.setStatus(\"live\");\n      void this.afterAuth();\n    } else if (type === \"EVENT\") {\n      this.subs.get(msg[1])?.onEvent?.(msg[2]);\n    } else if (type === \"EOSE\") {\n      this.subs.get(msg[1])?.onEose?.();\n    } else if (type === \"CLOSED\") {\n      const s = this.subs.get(msg[1]);\n      this.subs.delete(msg[1]);\n      s?.onClosed?.(msg[2] ?? \"\");\n    }\n  }\n\n  subscribe(prefix, filters, handlers) {\n    const id = `${prefix}-${++this.seq}`;\n    this.subs.set(id, handlers);\n    this.send([\"REQ\", id, ...filters]);\n    return id;\n  }\n\n  unsubscribe(id) {\n    if (this.subs.delete(id)) this.send([\"CLOSE\", id]);\n  }\n\n  setBotPubkeys(pubkeys) {\n    this.botPubkeys.clear();\n    if (!Array.isArray(pubkeys)) return;\n    for (let i = 0; i < pubkeys.length; i++) {\n      const pk = pubkeys[i];\n      if (typeof pk === \"string\" && pk) this.botPubkeys.add(pk);\n    }\n  }\n\n  async query(filter, { max = PAGE, timeoutMs = 25_000, queryId = null, projection = null, onPage = null } = {}) {\n    if (this.status !== \"live\") throw new Error(`Firehose not live (${this.status})`);\n    const streaming = typeof onPage === \"function\";\n    const proj = compileProjection(projection);\n    const out = streaming ? null : new Map();\n    const seenIds = streaming ? new Set() : null;\n    let totalSent = 0;\n    let until = filter.until;\n    const reqLimit = filter.limit ?? PAGE;\n    const pageSize = Math.min(PAGE, Math.max(1, reqLimit));\n    const hardMax = Math.max(1, max);\n    let cancelledReason = null;\n    let cancelCurrentPage = null;\n\n    if (queryId) {\n      this.activeQueries.set(queryId, {\n        cancel: (reason = \"Aborted\") => {\n          cancelledReason = reason;\n          if (cancelCurrentPage) cancelCurrentPage(reason);\n        },\n      });\n    }\n\n    try {\n      while ((streaming ? totalSent : out.size) < hardMax) {\n        if (cancelledReason) throw new Error(cancelledReason);\n        const remaining = hardMax - (streaming ? totalSent : out.size);\n        const pageFilter = { ...filter, limit: Math.min(pageSize, remaining) };\n        if (until !== undefined) pageFilter.until = until;\n        const got = await new Promise((resolve, reject) => {\n          const events = [];\n          let settled = false;\n          const finish = (fn, val) => {\n            if (settled) return;\n            settled = true;\n            clearTimeout(timer);\n            cancelCurrentPage = null;\n            fn(val);\n          };\n          const timer = setTimeout(() => {\n            this.unsubscribe(id);\n            finish(reject, new Error(\"Firehose query timed out\"));\n          }, timeoutMs);\n          const id = this.subscribe(\"q\", [pageFilter], {\n            onEvent: (e) => events.push(projectEventForIpc(e, proj)),\n            onEose: () => {\n              this.unsubscribe(id);\n              finish(resolve, events);\n            },\n            onClosed: (reason) => {\n              finish(reason ? reject : resolve, reason ? new Error(reason) : events);\n            },\n          });\n          cancelCurrentPage = (reason) => {\n            this.unsubscribe(id);\n            finish(reject, new Error(reason));\n          };\n        });\n\n        let oldest = Infinity;\n        let fresh = 0;\n        const pageOut = streaming ? [] : null;\n        for (const e of got) {\n          if (e.created_at < oldest) oldest = e.created_at;\n          if (streaming) {\n            if (!seenIds.has(e.id)) {\n              seenIds.add(e.id);\n              pageOut.push(e);\n              totalSent++;\n              fresh++;\n            }\n          } else if (!out.has(e.id)) {\n            out.set(e.id, e);\n            fresh++;\n          }\n        }\n        if (streaming && pageOut.length > 0) {\n          onPage(pageOut);\n        }\n        const collected = streaming ? totalSent : out.size;\n        if (got.length < pageFilter.limit || fresh === 0 || !Number.isFinite(oldest) || collected >= hardMax) break;\n        until = oldest === until ? oldest - 1 : oldest;\n        if (filter.since !== undefined && until < filter.since) break;\n      }\n      if (streaming) return [];\n      return [...out.values()].sort((a, b) => b.created_at - a.created_at);\n    } finally {\n      cancelCurrentPage = null;\n      if (queryId) this.activeQueries.delete(queryId);\n    }\n  }\n\n  async aggregateDays({ queryId, days, salt = \"\", botPubkeys = null, timeoutMs = 15_000 }) {\n    if (this.status !== \"live\") throw new Error(`Firehose not live (${this.status})`);\n    if (!Array.isArray(days) || days.length === 0) return;\n\n    const botSet =\n      Array.isArray(botPubkeys) && botPubkeys.length > 0\n        ? new Set(botPubkeys)\n        : this.botPubkeys;\n\n    // Normalize newest -> oldest to match reverse-chronological pagination.\n    const sorted = [...days]\n      .filter((d) => d && typeof d.start === \"number\" && typeof d.end === \"number\" && d.end > d.start)\n      .sort((a, b) => b.start - a.start);\n    if (!sorted.length) return;\n\n    const subStart = sorted[sorted.length - 1].start;\n    const subEnd = sorted[0].end;\n    const accs = sorted.map((d) => ({\n      start: d.start,\n      end: d.end,\n      span5m: Math.max(1, (d.end - d.start) / FINE_SLOTS),\n      human5m: new Uint16Array(FINE_SLOTS),\n      agent5m: new Uint16Array(FINE_SLOTS),\n      humans: new Set(),\n      agents: new Set(),\n      total: 0,\n      touched: false,\n      finalized: false,\n    }));\n\n    let until = subEnd - 1;\n    let seen = new Set();\n    let cancelledReason = null;\n    let cancelCurrentPage = null;\n\n    if (queryId) {\n      this.activeQueries.set(queryId, {\n        cancel: (reason = \"Aborted\") => {\n          cancelledReason = reason;\n          if (cancelCurrentPage) cancelCurrentPage(reason);\n        },\n      });\n    }\n\n    try {\n      for (;;) {\n        if (cancelledReason) throw new Error(cancelledReason);\n        const pageFilter = { kinds: [9], since: subStart, until, limit: PAGE };\n        const got = await new Promise((resolve, reject) => {\n          const events = [];\n          let settled = false;\n          const finish = (fn, val) => {\n            if (settled) return;\n            settled = true;\n            clearTimeout(timer);\n            cancelCurrentPage = null;\n            fn(val);\n          };\n          const timer = setTimeout(() => {\n            this.unsubscribe(id);\n            finish(reject, new Error(\"Firehose query timed out\"));\n          }, timeoutMs);\n          const id = this.subscribe(\"agg\", [pageFilter], {\n            onEvent: (e) => events.push(e),\n            onEose: () => {\n              this.unsubscribe(id);\n              finish(resolve, events);\n            },\n            onClosed: (reason) => {\n              finish(reason ? reject : resolve, reason ? new Error(reason) : events);\n            },\n          });\n          cancelCurrentPage = (reason) => {\n            this.unsubscribe(id);\n            finish(reject, new Error(reason));\n          };\n        });\n\n        let oldest = Infinity;\n        let fresh = 0;\n        const pageIds = new Set();\n\n        for (let i = 0; i < got.length; i++) {\n          const e = got[i];\n          if (!e || e.kind !== 9) continue;\n          pageIds.add(e.id);\n          if (e.created_at < oldest) oldest = e.created_at;\n          if (seen.has(e.id)) continue;\n          fresh++;\n          if (e.created_at < subStart || e.created_at >= subEnd) continue;\n          for (let k = 0; k < accs.length; k++) {\n            const d = accs[k];\n            if (e.created_at >= d.start && e.created_at < d.end) {\n              const slot5m = Math.min(FINE_SLOTS - 1, Math.max(0, Math.floor((e.created_at - d.start) / d.span5m)));\n              let isAgent = botSet.has(e.pubkey);\n              if (!isAgent && Array.isArray(e.tags)) {\n                for (let ti = 0; ti < e.tags.length; ti++) {\n                  if (e.tags[ti]?.[0] === \"auth\") {\n                    isAgent = true;\n                    break;\n                  }\n                }\n              }\n              const arr = isAgent ? d.agent5m : d.human5m;\n              arr[slot5m] = Math.min(65535, arr[slot5m] + 1);\n              (isAgent ? d.agents : d.humans).add(fnv1a32(salt + e.pubkey));\n              d.total++;\n              d.touched = true;\n              break;\n            }\n          }\n        }\n\n        const isLastPage = got.length < PAGE || fresh === 0 || !Number.isFinite(oldest);\n        const nextUntil = isLastPage ? subStart - 1 : oldest === until ? oldest - 1 : oldest;\n        const cursorSec = isLastPage ? subStart : Math.max(subStart, nextUntil);\n\n        const updates = [];\n        for (let k = 0; k < accs.length; k++) {\n          const d = accs[k];\n          const completedNow = !d.finalized && (isLastPage || nextUntil < d.start);\n          if (d.touched || completedNow) {\n            d.touched = false;\n            if (completedNow) d.finalized = true;\n            if (d.total === 0) {\n              updates.push({ start: d.start, total: 0, empty: true, completed: completedNow });\n            } else {\n              updates.push({\n                start: d.start,\n                human5m: Array.from(d.human5m),\n                agent5m: Array.from(d.agent5m),\n                total: d.total,\n                humans: [...d.humans],\n                agents: [...d.agents],\n                completed: completedNow,\n              });\n            }\n          }\n        }\n\n        emit({\n          type: \"aggregatePage\",\n          id: queryId,\n          cursorSec,\n          eventsFetched: fresh,\n          days: updates,\n        });\n\n        if (isLastPage || nextUntil < subStart) break;\n        seen = pageIds;\n        until = nextUntil;\n      }\n    } finally {\n      cancelCurrentPage = null;\n      if (queryId) this.activeQueries.delete(queryId);\n    }\n  }\n\n  emitDirectory(entries, replace = false) {\n    if (!Array.isArray(entries)) return;\n    if (!entries.length) {\n      if (replace) emit({ type: \"channelDirectory\", replace: true, channels: [] });\n      return;\n    }\n    for (let i = 0; i < entries.length; i += DIR_EMIT_CHUNK) {\n      emit({\n        type: \"channelDirectory\",\n        replace: replace && i === 0,\n        channels: entries.slice(i, i + DIR_EMIT_CHUNK),\n      });\n    }\n  }\n\n  async afterAuth() {\n    const seeded = this.loadCachedDirectory();\n    if (seeded && this.channels.size > 0) {\n      // Subscribe immediately from local channel cache (<100ms), then refresh incrementally\n      // (or full refresh once if migrating a legacy ID-only cache without metadata).\n      this.goLive();\n      this.setStatus(\"live\");\n      try {\n        await this.loadDirectory(this.hasCachedMeta ? Math.max(0, this.channelsLastSync - 60) : 0);\n      } catch {}\n      if (this.status === \"live\") this.setStatus(\"live\");\n      return;\n    }\n    try {\n      await this.loadDirectory(0);\n    } catch {}\n    if (this.status !== \"live\") return;\n    this.goLive();\n    this.setStatus(\"live\");\n  }\n\n  loadCachedDirectory() {\n    const scopeKey = this.directoryScopeKey();\n    if (!scopeKey || !fs.existsSync(CHANNELS_CACHE_PATH)) return false;\n    try {\n      const raw = JSON.parse(fs.readFileSync(CHANNELS_CACHE_PATH, \"utf8\"));\n      const entry = raw?.byScope?.[scopeKey];\n      if (!entry || !Array.isArray(entry.channels) || !entry.channels.length) return false;\n      for (const id of entry.channels) {\n        if (typeof id === \"string\" && id) this.channels.add(id);\n      }\n      this.hasCachedMeta = false;\n      if (Array.isArray(entry.meta) && entry.meta.length > 0) {\n        for (const m of entry.meta) {\n          if (m && typeof m.id === \"string\" && m.id) {\n            this.channels.add(m.id);\n            this.channelMeta.set(m.id, m);\n          }\n        }\n        this.hasCachedMeta = this.channelMeta.size > 0;\n        if (this.hasCachedMeta) {\n          this.emitDirectory([...this.channelMeta.values()], true);\n        }\n      }\n      this.channelsLastSync = typeof entry.syncedAt === \"number\" ? entry.syncedAt : 0;\n      return true;\n    } catch {\n      return false;\n    }\n  }\n\n  saveCachedDirectory() {\n    const scopeKey = this.directoryScopeKey();\n    if (!scopeKey || !this.channels.size) return;\n    try {\n      let existing = { byScope: {} };\n      if (fs.existsSync(CHANNELS_CACHE_PATH)) {\n        try {\n          const parsed = JSON.parse(fs.readFileSync(CHANNELS_CACHE_PATH, \"utf8\"));\n          if (parsed && typeof parsed === \"object\" && parsed.byScope && typeof parsed.byScope === \"object\") {\n            existing = { byScope: parsed.byScope };\n          }\n        } catch {}\n      }\n      existing.byScope[scopeKey] = {\n        syncedAt: this.channelsLastSync || nowSec(),\n        channels: [...this.channels],\n        meta: [...this.channelMeta.values()],\n      };\n      fs.mkdirSync(STORE_DIR, { recursive: true, mode: 0o700 });\n      fs.writeFileSync(CHANNELS_CACHE_PATH, JSON.stringify(existing), { mode: 0o600 });\n    } catch {}\n  }\n\n  clearDirectoryCache() {\n    this.channelsLastSync = 0;\n    this.hasCachedMeta = false;\n    this.channelMeta.clear();\n    try {\n      fs.rmSync(CHANNELS_CACHE_PATH, { force: true });\n    } catch {}\n  }\n\n  ingestChannel(ev) {\n    const meta = extractChannelMeta(ev);\n    if (!meta) return { isNew: false, metaChanged: false, id: null, meta: null };\n    const isNew = !this.channels.has(meta.id);\n    if (isNew) this.channels.add(meta.id);\n    const prev = this.channelMeta.get(meta.id);\n    const merged = prev ? { ...prev, ...meta } : meta;\n    const metaChanged = !sameChannelMeta(prev, merged);\n    if (metaChanged) this.channelMeta.set(meta.id, merged);\n    return { isNew, metaChanged, id: meta.id, meta: merged };\n  }\n\n  async loadDirectory(sinceSec = 0) {\n    let until;\n    let maxCreated = this.channelsLastSync;\n    const newlyAdded = [];\n    const updatedMeta = [];\n    for (let page = 0; page < 50; page++) {\n      if (this.status !== \"live\") return;\n      const filter = { kinds: [39000], limit: PAGE };\n      if (sinceSec > 0) filter.since = sinceSec;\n      if (until !== undefined) filter.until = until;\n      let evs = await this.query(filter, { max: PAGE, timeoutMs: 20_000 });\n      for (let retry = 0; page === 0 && sinceSec === 0 && evs.length === 0 && retry < 2; retry++) {\n        evs = await this.query({ kinds: [39000], limit: PAGE }, { max: PAGE, timeoutMs: 12_000 });\n      }\n      for (const e of evs) {\n        if (e.created_at > maxCreated) maxCreated = e.created_at;\n        const res = this.ingestChannel(e);\n        if (res.isNew && res.id) newlyAdded.push(res.id);\n        if (res.metaChanged && res.meta) updatedMeta.push(res.meta);\n      }\n      if (evs.length < PAGE) break;\n      const oldest = Math.min(...evs.map((e) => e.created_at));\n      until = oldest === until ? oldest - 1 : oldest;\n    }\n    this.channelsLastSync = Math.max(maxCreated, nowSec());\n    this.hasCachedMeta = this.channelMeta.size > 0;\n    this.saveCachedDirectory();\n    if (updatedMeta.length > 0 && this.status === \"live\") {\n      this.emitDirectory(sinceSec === 0 ? [...this.channelMeta.values()] : updatedMeta, sinceSec === 0);\n    }\n    if (sinceSec > 0 && newlyAdded.length > 0 && this.status === \"live\") {\n      const onEvent = (e) => this.onLive(e);\n      const since = nowSec();\n      for (let i = 0; i < newlyAdded.length; i += H_PER_SUB) {\n        this.subscribe(\"live-ch\", [{ kinds: LIVE_CHANNEL_KINDS, \"#h\": newlyAdded.slice(i, i + H_PER_SUB), since }], { onEvent });\n      }\n    }\n  }\n\n  goLive() {\n    const since = nowSec();\n    const ids = [...this.channels];\n    const onEvent = (e) => this.onLive(e);\n    for (let i = 0; i < ids.length; i += H_PER_SUB) {\n      this.subscribe(\"live-ch\", [{ kinds: LIVE_CHANNEL_KINDS, \"#h\": ids.slice(i, i + H_PER_SUB), since }], { onEvent });\n    }\n    this.subscribe(\"live-global\", [{ kinds: LIVE_GLOBAL_KINDS, since }], { onEvent });\n    if (this.pubkey) {\n      // Kindless #p=[self] subscription with limit: 0 (no historical pull, no `since` cutoff)\n      // catches every live P-gated event addressed to you — including NIP-59 kind:1059 gift wraps\n      // whose created_at timestamps are intentionally fuzzed in the past, plus observer frames\n      // (24200), turn metrics (44200), membership notices (44100/44101), DM visibility (30622),\n      // agent engrams (30174), and any future #p-addressed kind.\n      this.subscribe(\"live-me-p\", [{ \"#p\": [this.pubkey], limit: 0 }], { onEvent });\n      // Author-only & private self-authored kinds (reminders, push leases, private agents, engrams).\n      this.subscribe(\"live-me-author\", [{ kinds: LIVE_AUTHOR_ONLY_KINDS, authors: [this.pubkey], limit: 0 }], { onEvent });\n    }\n  }\n\n  onLive(e) {\n    if (this.seen.has(e.id)) return;\n    this.seen.add(e.id);\n    if (this.seen.size > 50_000) {\n      const oldest = this.seen.values().next().value;\n      if (oldest !== undefined) this.seen.delete(oldest);\n    }\n    if (e.kind === 39000) {\n      const res = this.ingestChannel(e);\n      if (res.isNew && res.id) {\n        this.subscribe(\"live-ch\", [{ kinds: LIVE_CHANNEL_KINDS, \"#h\": [res.id], since: nowSec() }], {\n          onEvent: (ev) => this.onLive(ev),\n        });\n      }\n      if (res.metaChanged && res.meta) {\n        this.emitDirectory([res.meta], false);\n      }\n    }\n    this.liveQueue.push(trimEventForIpc(e));\n    if (this.liveQueue.length >= 200) {\n      this.flushLive();\n    } else if (!this.flushTimer) {\n      this.flushTimer = setTimeout(() => this.flushLive(), 60);\n    }\n  }\n\n  flushLive() {\n    if (this.flushTimer) {\n      clearTimeout(this.flushTimer);\n      this.flushTimer = null;\n    }\n    if (!this.liveQueue.length) return;\n    const batch = this.liveQueue.splice(0, this.liveQueue.length);\n    emit({ type: \"events\", events: batch });\n  }\n}\n\nconst firehose = new Firehose();\n\n// Native desktop export helpers (Finder Save dialog, remembered last folder, chunked atomic writes, reveal in Finder)\nconst activeSaves = new Map();\nlet saveTmpSeq = 0;\n\nfunction isExistingDir(dirPath) {\n  if (!dirPath || typeof dirPath !== \"string\") return false;\n  try {\n    return fs.existsSync(dirPath) && fs.statSync(dirPath).isDirectory();\n  } catch {\n    return false;\n  }\n}\n\nfunction loadLastSaveDir() {\n  try {\n    if (fs.existsSync(EXPORT_PREFS_PATH)) {\n      const parsed = JSON.parse(fs.readFileSync(EXPORT_PREFS_PATH, \"utf8\"));\n      if (isExistingDir(parsed?.lastSaveDir)) {\n        return parsed.lastSaveDir;\n      }\n    }\n  } catch {\n    // ignore corrupt/unreadable prefs\n  }\n  const home = os.homedir();\n  const downloads = path.join(home, \"Downloads\");\n  if (isExistingDir(downloads)) return downloads;\n  const desktop = path.join(home, \"Desktop\");\n  if (isExistingDir(desktop)) return desktop;\n  return home;\n}\n\nfunction saveLastSaveDir(dirPath) {\n  if (!dirPath || typeof dirPath !== \"string\") return;\n  try {\n    fs.mkdirSync(STORE_DIR, { recursive: true, mode: 0o700 });\n    fs.writeFileSync(EXPORT_PREFS_PATH, JSON.stringify({ lastSaveDir: dirPath }), { mode: 0o600 });\n  } catch {\n    // ignore preference write failure\n  }\n}\n\nfunction sanitizeExportFilename(raw) {\n  const base = path.basename(String(raw || \"buzz-vizz-export.mp4\")).replace(/[\\u0000-\\u001f<>:\"/\\\\|?*]+/g, \"-\");\n  return base && base !== \".\" && base !== \"..\" ? base : \"buzz-vizz-export.mp4\";\n}\n\nfunction pickSaveDestination(filename, promptText) {\n  const safeName = sanitizeExportFilename(filename);\n  const defaultDir = loadLastSaveDir();\n  const prompt = typeof promptText === \"string\" && promptText.trim() ? promptText.trim() : \"Save Buzz Vizz export\";\n\n  if (process.platform === \"darwin\") {\n    const { execFile } = require(\"node:child_process\");\n    const script = [\n      \"on run argv\",\n      \"  set defaultName to item 1 of argv\",\n      \"  set defaultDir to item 2 of argv\",\n      \"  set promptText to item 3 of argv\",\n      \"  activate\",\n      '  if defaultDir is not \"\" then',\n      \"    set chosenFile to choose file name with prompt promptText default name defaultName default location (POSIX file defaultDir)\",\n      \"  else\",\n      \"    set chosenFile to choose file name with prompt promptText default name defaultName\",\n      \"  end if\",\n      \"  return POSIX path of chosenFile\",\n      \"end run\",\n    ].join(\"\\n\");\n    return new Promise((resolve, reject) => {\n      execFile(\n        \"osascript\",\n        [\"-e\", script, \"--\", safeName, defaultDir, prompt],\n        { maxBuffer: 1024 * 1024 },\n        (err, stdout, stderr) => {\n          if (err) {\n            const errText = `${stderr || \"\"} ${err.message || \"\"}`;\n            if (errText.includes(\"-128\") || errText.toLowerCase().includes(\"user canceled\")) {\n              resolve({ canceled: true });\n              return;\n            }\n            reject(new Error((stderr || err.message || \"Could not open Finder save dialog\").trim()));\n            return;\n          }\n          let chosenPath = String(stdout || \"\").trim();\n          if (!chosenPath) {\n            resolve({ canceled: true });\n            return;\n          }\n          const wantedExt = path.extname(safeName);\n          if (wantedExt && !path.extname(chosenPath)) {\n            chosenPath += wantedExt;\n          }\n          resolve({ canceled: false, path: chosenPath });\n        },\n      );\n    });\n  }\n\n  // Non-macOS fallback: save into remembered folder with non-colliding filename\n  const ext = path.extname(safeName);\n  const stem = ext ? safeName.slice(0, -ext.length) : safeName;\n  let candidate = path.join(defaultDir, safeName);\n  let suffix = 1;\n  while (fs.existsSync(candidate) && suffix < 1000) {\n    candidate = path.join(defaultDir, `${stem}-${suffix}${ext}`);\n    suffix += 1;\n  }\n  return Promise.resolve({ canceled: false, path: candidate });\n}\n\nfunction cleanupSaveSession(id) {\n  const s = activeSaves.get(id);\n  if (!s) return;\n  activeSaves.delete(id);\n  try {\n    if (s.fd !== null) fs.closeSync(s.fd);\n  } catch {\n    // ignore close error\n  }\n  s.fd = null;\n  try {\n    if (s.tmpPath && fs.existsSync(s.tmpPath)) fs.unlinkSync(s.tmpPath);\n  } catch {\n    // ignore temp unlink error\n  }\n}\n\nfunction revealPathInOs(targetPath) {\n  if (!targetPath || typeof targetPath !== \"string\" || !fs.existsSync(targetPath)) {\n    return Promise.reject(new Error(\"Saved file no longer exists at that location.\"));\n  }\n  const { execFile } = require(\"node:child_process\");\n  let cmd = \"open\";\n  let args = [\"-R\", targetPath];\n  if (process.platform === \"win32\") {\n    cmd = \"explorer\";\n    args = [`/select,${targetPath}`];\n  } else if (process.platform !== \"darwin\") {\n    cmd = \"xdg-open\";\n    args = [path.dirname(targetPath)];\n  }\n  return new Promise((resolve, reject) => {\n    execFile(cmd, args, (err) => {\n      if (err) {\n        reject(new Error(err.message || \"Could not reveal file.\"));\n        return;\n      }\n      resolve();\n    });\n  });\n}\n\nonCommand(async (msg) => {\n  if (!msg || typeof msg !== \"object\") return;\n  if (msg.cmd === \"start\") {\n    await firehose.start(msg.relay, msg.viewer);\n  } else if (msg.cmd === \"pair\") {\n    await firehose.pair(msg.relay);\n  } else if (msg.cmd === \"unpair\") {\n    firehose.unpair();\n  } else if (msg.cmd === \"clearCache\") {\n    firehose.clearDirectoryCache();\n    emit({ type: \"cacheCleared\" });\n  } else if (msg.cmd === \"setBotPubkeys\") {\n    firehose.setBotPubkeys(msg.pubkeys);\n  } else if (msg.cmd === \"cancelQuery\" && typeof msg.id === \"string\") {\n    firehose.cancelQuery(msg.id);\n  } else if (msg.cmd === \"saveFilePick\" && typeof msg.id === \"string\") {\n    try {\n      const picked = await pickSaveDestination(msg.filename, msg.prompt);\n      if (picked.canceled) {\n        emit({ type: \"saveFilePickResult\", id: msg.id, canceled: true });\n      } else {\n        emit({ type: \"saveFilePickResult\", id: msg.id, canceled: false, path: picked.path });\n      }\n    } catch (e) {\n      emit({\n        type: \"saveFilePickError\",\n        id: msg.id,\n        error: e instanceof Error ? e.message : String(e),\n      });\n    }\n  } else if (msg.cmd === \"saveFileStart\" && typeof msg.id === \"string\") {\n    try {\n      const finalPath = typeof msg.path === \"string\" ? msg.path : \"\";\n      if (!finalPath) throw new Error(\"Missing destination file path.\");\n      const dir = path.dirname(finalPath);\n      fs.mkdirSync(dir, { recursive: true });\n      const tmpPath = path.join(dir, `.${path.basename(finalPath)}.bv-tmp-${process.pid}-${Date.now()}-${++saveTmpSeq}`);\n      const fd = fs.openSync(tmpPath, \"w\");\n      activeSaves.set(msg.id, {\n        fd,\n        tmpPath,\n        finalPath,\n        startedAt: typeof msg.startedAt === \"number\" && Number.isFinite(msg.startedAt) ? msg.startedAt : null,\n        endedAt: typeof msg.endedAt === \"number\" && Number.isFinite(msg.endedAt) ? msg.endedAt : null,\n      });\n      emit({ type: \"saveFileAck\", id: msg.id });\n    } catch (e) {\n      cleanupSaveSession(msg.id);\n      emit({\n        type: \"saveFileError\",\n        id: msg.id,\n        error: e instanceof Error ? e.message : String(e),\n      });\n    }\n  } else if (msg.cmd === \"saveFileChunk\" && typeof msg.id === \"string\") {\n    const s = activeSaves.get(msg.id);\n    if (!s || s.fd === null) {\n      emit({ type: \"saveFileError\", id: msg.id, error: \"No active save session.\" });\n      return;\n    }\n    try {\n      const buf = Buffer.from(String(msg.b64 || \"\"), \"base64\");\n      let offset = 0;\n      while (offset < buf.length) {\n        const written = fs.writeSync(s.fd, buf, offset, buf.length - offset);\n        if (written <= 0) throw new Error(\"Short file write.\");\n        offset += written;\n      }\n      emit({ type: \"saveFileAck\", id: msg.id });\n    } catch (e) {\n      cleanupSaveSession(msg.id);\n      emit({\n        type: \"saveFileError\",\n        id: msg.id,\n        error: e instanceof Error ? e.message : String(e),\n      });\n    }\n  } else if (msg.cmd === \"saveFileFinish\" && typeof msg.id === \"string\") {\n    const s = activeSaves.get(msg.id);\n    if (!s || s.fd === null) {\n      emit({ type: \"saveFileError\", id: msg.id, error: \"No active save session.\" });\n      return;\n    }\n    activeSaves.delete(msg.id);\n    try {\n      fs.closeSync(s.fd);\n      s.fd = null;\n      if (s.endedAt !== null) {\n        const mtime = new Date(s.endedAt);\n        const atime = new Date(s.startedAt !== null ? s.startedAt : s.endedAt);\n        try {\n          fs.utimesSync(s.tmpPath, atime, mtime);\n        } catch {\n          // ignore filesystem timestamp restrictions\n        }\n      }\n      fs.renameSync(s.tmpPath, s.finalPath);\n      const dir = path.dirname(s.finalPath);\n      saveLastSaveDir(dir);\n      emit({\n        type: \"saveFileDone\",\n        id: msg.id,\n        path: s.finalPath,\n        dir,\n        name: path.basename(s.finalPath),\n      });\n    } catch (e) {\n      try {\n        if (s.fd !== null) fs.closeSync(s.fd);\n      } catch {\n        // ignore\n      }\n      try {\n        if (s.tmpPath && fs.existsSync(s.tmpPath)) fs.unlinkSync(s.tmpPath);\n      } catch {\n        // ignore\n      }\n      emit({\n        type: \"saveFileError\",\n        id: msg.id,\n        error: e instanceof Error ? e.message : String(e),\n      });\n    }\n  } else if (msg.cmd === \"saveFileAbort\" && typeof msg.id === \"string\") {\n    cleanupSaveSession(msg.id);\n    emit({ type: \"saveFileAck\", id: msg.id });\n  } else if (msg.cmd === \"revealFile\" && typeof msg.id === \"string\") {\n    try {\n      await revealPathInOs(msg.path);\n      emit({ type: \"revealFileResult\", id: msg.id, ok: true });\n    } catch (e) {\n      emit({\n        type: \"revealFileError\",\n        id: msg.id,\n        error: e instanceof Error ? e.message : String(e),\n      });\n    }\n  } else if (msg.cmd === \"query\") {\n    const id = msg.id;\n    try {\n      if (msg.stream === true) {\n        await firehose.query(msg.filter || {}, {\n          max: msg.max,\n          timeoutMs: msg.timeoutMs,\n          queryId: id,\n          projection: msg.projection,\n          onPage: (events) => emit({ type: \"queryPage\", id, events }),\n        });\n        emit({ type: \"queryDone\", id });\n      } else {\n        const events = await firehose.query(msg.filter || {}, {\n          max: msg.max,\n          timeoutMs: msg.timeoutMs,\n          queryId: id,\n          projection: msg.projection,\n        });\n        emit({ type: \"queryResult\", id, events });\n      }\n    } catch (e) {\n      emit({ type: \"queryError\", id, error: e instanceof Error ? e.message : String(e) });\n    }\n  } else if (msg.cmd === \"aggregateDays\") {\n    const id = msg.id;\n    try {\n      await firehose.aggregateDays({\n        queryId: id,\n        days: msg.days,\n        salt: typeof msg.salt === \"string\" ? msg.salt : \"\",\n        botPubkeys: Array.isArray(msg.botPubkeys) ? msg.botPubkeys : null,\n        timeoutMs: typeof msg.timeoutMs === \"number\" ? msg.timeoutMs : 15_000,\n      });\n      emit({ type: \"aggregateDone\", id });\n    } catch (e) {\n      emit({ type: \"aggregateError\", id, error: e instanceof Error ? e.message : String(e) });\n    }\n  }\n});\n\n// Wait for the host to send `{ cmd: \"start\", relay }` with the active community's relay URL.\n";
+var firehose_worker_default = "// Bundled Node firehose worker for Buzz Vizz (zero external dependencies; uses Node's built-in WebSocket + fetch).\n// Executed by the SHA-256 verified stdin bootstrap; receives `onCommand(fn)` and `emit(obj)` from the bootstrap.\nconst fs = require(\"node:fs\");\nconst path = require(\"node:path\");\nconst os = require(\"node:os\");\n\nconst PROVIDERS_DIR = path.join(os.homedir(), \".buzz-foundation\", \"credential-providers\");\nconst STORE_DIR = path.join(os.homedir(), \".buzz-vizz\");\nconst STORE_PATH = path.join(STORE_DIR, \"pairing.json\");\nconst CHANNELS_CACHE_PATH = path.join(STORE_DIR, \"channels-cache.json\");\nconst EXPORT_PREFS_PATH = path.join(STORE_DIR, \"export-prefs.json\");\nconst CLIENT_NAME = \"Buzz Vizz\";\n\n// Channel-scoped kinds requiring a `#h` filter. Strictly disjoint from LIVE_GLOBAL_KINDS\n// so the relay never sends duplicate WebSocket frames across `live-ch` and `live-global`.\nconst LIVE_CHANNEL_KINDS = [\n  // Chat & threads\n  9, 1111,\n  // Ephemeral channel signals (typing, huddle reaction bursts)\n  20002, 24810,\n  // NIP-29 membership, moderation & solo roles\n  9000, 9001, 9002, 9005, 9007, 9008, 9009, 9021, 9022,\n  9040, 9041, 9042, 9043, 9044, 9050,\n  // Stream v2, edits, pins, bookmarks, scheduled, reminders, diffs, system, canvas, pin list\n  40002, 40003, 40004, 40005, 40006, 40007, 40008, 40010, 40011, 40099, 40100, 30623,\n  // DM channel-scoped events (41001 is subscribed globally below)\n  41010, 41011, 41012,\n  // Forum & NIP-AR artifacts (+ removal)\n  45001, 45002, 45003, 45010, 45011,\n  // Channel-scoped workflow events (30620 and 46001..46012 are subscribed globally below)\n  46020, 46030, 46031,\n];\n// Public & shared-gated global kinds (explicitly excludes P-gated, engram, and author-only kinds\n// which are subscribed via dedicated self-scoped subscriptions below).\nconst LIVE_GLOBAL_KINDS = [\n  // Profiles, notes, contacts, deletions, reactions, metadata, files, reports\n  0, 1, 3, 5, 7, 41, 1063, 1984,\n  // NIP-43 membership, identity archival & workspace admin\n  8000, 8001, 8002, 8003, 9030, 9031, 9032, 9033, 9035, 9036, 13534, 13535, 28936,\n  // Lists & agent profiles\n  10000, 10001, 10002, 10003, 10030, 10100,\n  // Ephemeral global (presence, agent presence, pairing, operator listener)\n  20001, 20003, 24134, 24245,\n  // Sets, long-form notes, read state, personas/teams/agents, emojis, status, verified profiles\n  30000, 30003, 30023, 30030, 30078,\n  30175, 30176, 30177, 30178, 30180,\n  30315, 30382,\n  // NIP-34 Git, workflows, projects\n  1617, 1618, 1619, 1621, 1630, 1631, 1632, 1633,\n  30617, 30618, 30620, 30621,\n  // NIP-29 channel directory & group state\n  39000, 39001, 39002, 39003, 39005, 39006, 39007, 39008, 39009,\n  // Relay sidecars, DM creation, feedback, jobs, workflows, audit, huddles\n  40901, 40902, 41001, 42000,\n  43001, 43002, 43003, 43004, 43005, 43006,\n  46001, 46002, 46003, 46004, 46005, 46006, 46007, 46010, 46011, 46012,\n  48001, 48100, 48101, 48102, 48103, 48104, 48106,\n];\n// Author-only & private self-authored kinds (subscribed with authors=[self]).\nconst LIVE_AUTHOR_ONLY_KINDS = [30174, 30179, 30300, 30350];\n// Uniform IPC memory bound: keep short events zero-copy and trim oversized payloads (>2 KiB)\n// while preserving exact original `contentLength` and any trailing `buzz://` links for Trace.\nconst MAX_IPC_CONTENT_CHARS = 2048;\nconst BUZZ_LINK_RE = /buzz:\\/\\/[^\\s<>)\"'`\\]]+/g;\nconst LOOPBACK_HOSTS = new Set([\"127.0.0.1\", \"localhost\", \"::1\", \"[::1]\"]);\nconst H_PER_SUB = 2048;\nconst PAGE = 1000;\nconst FINE_SLOTS = 288;\nconst DIR_EMIT_CHUNK = 1500;\n\nconst nowSec = () => Math.floor(Date.now() / 1000);\n\nfunction fnv1a32(str) {\n  let h = 0x811c9dc5;\n  for (let i = 0; i < str.length; i++) h = Math.imul(h ^ str.charCodeAt(i), 0x01000193);\n  return h >>> 0;\n}\n\nfunction compileProjection(projection) {\n  if (!projection || typeof projection !== \"object\") return null;\n  const stripContent = Boolean(projection.stripContent);\n  const stripSig = Boolean(projection.stripSig);\n  const keepTags =\n    Array.isArray(projection.keepTags) && projection.keepTags.length > 0\n      ? new Set(projection.keepTags.filter((t) => typeof t === \"string\"))\n      : null;\n  if (!stripContent && !stripSig && !keepTags) return null;\n  return { stripContent, stripSig, keepTags };\n}\n\nfunction projectEventForIpc(e, proj) {\n  if (!proj) return trimEventForIpc(e);\n  if (!e || typeof e !== \"object\") return e;\n  let content = typeof e.content === \"string\" ? e.content : \"\";\n  let contentLength;\n  if (proj.stripContent) {\n    if (content.length > 0) contentLength = content.length;\n    content = \"\";\n  } else if (content.length > MAX_IPC_CONTENT_CHARS) {\n    contentLength = content.length;\n    let trimmed = content.slice(0, MAX_IPC_CONTENT_CHARS);\n    if (content.indexOf(\"buzz://\", MAX_IPC_CONTENT_CHARS) !== -1) {\n      const tailLinks = content.slice(MAX_IPC_CONTENT_CHARS).match(BUZZ_LINK_RE);\n      if (tailLinks && tailLinks.length) trimmed = `${trimmed}\\n${tailLinks.join(\" \")}`;\n    }\n    content = trimmed;\n  }\n  const tags =\n    proj.keepTags && Array.isArray(e.tags)\n      ? e.tags.filter((t) => Array.isArray(t) && proj.keepTags.has(t[0]))\n      : e.tags;\n  const out = {\n    id: e.id,\n    pubkey: e.pubkey,\n    created_at: e.created_at,\n    kind: e.kind,\n    tags,\n    content,\n  };\n  if (contentLength !== undefined) out.contentLength = contentLength;\n  if (!proj.stripSig && e.sig !== undefined) out.sig = e.sig;\n  return out;\n}\n\nfunction extractChannelMeta(ev) {\n  if (!ev || !Array.isArray(ev.tags)) return null;\n  let id = \"\";\n  let name;\n  let channelType;\n  let visibility;\n  let archived = false;\n  for (let i = 0; i < ev.tags.length; i++) {\n    const t = ev.tags[i];\n    if (!Array.isArray(t) || !t[0]) continue;\n    if (t[0] === \"d\" && t[1]) id = t[1];\n    else if (t[0] === \"name\" && t[1]) name = t[1];\n    else if ((t[0] === \"channel_type\" || t[0] === \"type\") && t[1]) {\n      if (t[1] === \"stream\" || t[1] === \"forum\" || t[1] === \"dm\" || t[1] === \"solo\" || t[1] === \"system\") {\n        channelType = t[1];\n      }\n    } else if (t[0] === \"private\") visibility = \"private\";\n    else if (t[0] === \"public\" && !visibility) visibility = \"public\";\n    else if (t[0] === \"archived\") archived = true;\n  }\n  if (!id) return null;\n  const meta = { id };\n  if (name) meta.name = name;\n  if (visibility) meta.visibility = visibility;\n  if (channelType) meta.channelType = channelType;\n  if (archived) meta.archived = true;\n  return meta;\n}\n\nfunction sameChannelMeta(a, b) {\n  if (!a && !b) return true;\n  if (!a || !b) return false;\n  return (\n    a.id === b.id &&\n    a.name === b.name &&\n    a.visibility === b.visibility &&\n    a.channelType === b.channelType &&\n    Boolean(a.archived) === Boolean(b.archived)\n  );\n}\n\nfunction isLoopbackHost(hostname) {\n  return LOOPBACK_HOSTS.has(String(hostname || \"\").toLowerCase());\n}\n\nfunction isAllowedCredentialUrl(rawUrl) {\n  try {\n    const u = new URL(rawUrl);\n    return (u.protocol === \"http:\" || u.protocol === \"https:\") && isLoopbackHost(u.hostname);\n  } catch {\n    return false;\n  }\n}\n\nfunction isAllowedRelayUrl(rawUrl) {\n  try {\n    const u = new URL(rawUrl);\n    if (u.protocol === \"wss:\") return true;\n    return u.protocol === \"ws:\" && isLoopbackHost(u.hostname);\n  } catch {\n    return false;\n  }\n}\n\nfunction trimEventForIpc(e) {\n  if (!e || typeof e.content !== \"string\" || e.content.length <= MAX_IPC_CONTENT_CHARS) {\n    return e;\n  }\n  const origLen = e.content.length;\n  let content = e.content.slice(0, MAX_IPC_CONTENT_CHARS);\n  // Fast native substring check before regex so large ciphertext / canvas blobs never scan via regex.\n  if (e.content.indexOf(\"buzz://\", MAX_IPC_CONTENT_CHARS) !== -1) {\n    const tailLinks = e.content.slice(MAX_IPC_CONTENT_CHARS).match(BUZZ_LINK_RE);\n    if (tailLinks && tailLinks.length) {\n      content = `${content}\\n${tailLinks.join(\" \")}`;\n    }\n  }\n  return { ...e, content, contentLength: origLen };\n}\n\nfunction discoverInstances() {\n  if (!fs.existsSync(PROVIDERS_DIR)) return [];\n  return fs\n    .readdirSync(PROVIDERS_DIR)\n    .filter((f) => f.endsWith(\".json\"))\n    .map((f) => {\n      try {\n        return JSON.parse(fs.readFileSync(path.join(PROVIDERS_DIR, f), \"utf8\"));\n      } catch {\n        return null;\n      }\n    })\n    .filter((x) => x && x.url && x.instance)\n    .sort((a, b) => (a.instance.includes(\".dev\") ? 1 : 0) - (b.instance.includes(\".dev\") ? 1 : 0));\n}\n\nclass Credentials {\n  constructor() {\n    this.n = 0;\n    this.mode = null;\n    this.provider = null;\n    this.pubkey = null;\n    this.relay = null;\n    const env = process.env.BUZZ_CREDENTIAL_PROVIDER;\n    if (env) {\n      try {\n        const p = JSON.parse(env);\n        this.provider = { url: p.url, token: p.token, instance: \"agent-env\" };\n        this.mode = \"agent\";\n        return;\n      } catch {}\n    }\n    this.loadPairing();\n  }\n\n  loadPairing() {\n    if (!fs.existsSync(STORE_PATH)) return;\n    try {\n      const saved = JSON.parse(fs.readFileSync(STORE_PATH, \"utf8\"));\n      if (!saved?.token) return;\n      const live = discoverInstances().find((i) => i.instance === saved.instance);\n      this.provider = { url: live?.url ?? saved.url, token: saved.token, instance: saved.instance };\n      this.pubkey = saved.pubkey ?? null;\n      this.relay = saved.relay ?? null;\n      this.mode = \"paired\";\n    } catch {\n      this.provider = null;\n    }\n  }\n\n  savePairing(saved) {\n    fs.mkdirSync(STORE_DIR, { recursive: true, mode: 0o700 });\n    fs.writeFileSync(STORE_PATH, JSON.stringify(saved), { mode: 0o600 });\n  }\n\n  forget() {\n    if (this.mode === \"paired\") {\n      try {\n        fs.rmSync(STORE_PATH, { force: true });\n      } catch {}\n    }\n    if (this.mode !== \"agent\") {\n      this.provider = null;\n      this.mode = null;\n      this.pubkey = null;\n    }\n  }\n\n  hasToken() {\n    return !!this.provider?.token;\n  }\n\n  async post(url, body, token, timeoutMs) {\n    if (!isAllowedCredentialUrl(url)) {\n      const err = new Error(`Refusing non-loopback credential service URL: ${url}`);\n      err.code = \"invalid_url\";\n      throw err;\n    }\n    const headers = { \"buzz-credential-provider\": \"1\", \"content-type\": \"application/json\" };\n    if (token) headers.authorization = `Bearer ${token}`;\n    let res;\n    try {\n      res = await fetch(url, {\n        method: \"POST\",\n        headers,\n        body: JSON.stringify(body),\n        signal: AbortSignal.timeout(timeoutMs),\n      });\n    } catch (e) {\n      const err = new Error(`Can't reach Buzz credential service at ${url} (${e.message})`);\n      err.code = \"unreachable\";\n      throw err;\n    }\n    let json;\n    try {\n      json = await res.json();\n    } catch {\n      const err = new Error(`Buzz credential service answered ${res.status} with no JSON`);\n      err.code = \"bad_response\";\n      throw err;\n    }\n    if (json.error) {\n      const err = new Error(json.message || json.error);\n      err.code = json.error;\n      throw err;\n    }\n    return json.result;\n  }\n\n  async pair(relayUrl) {\n    const instances = discoverInstances();\n    if (!instances.length) {\n      const err = new Error(\"No running Buzz credential service found.\");\n      err.code = \"unreachable\";\n      throw err;\n    }\n    let lastErr = null;\n    for (const inst of instances) {\n      try {\n        const result = await this.post(\n          inst.url,\n          { id: String(++this.n), method: \"pair\", params: [CLIENT_NAME, relayUrl] },\n          null,\n          150_000,\n        );\n        const r = JSON.parse(result);\n        this.provider = { url: inst.url, token: r.token, instance: r.instance ?? inst.instance };\n        this.pubkey = r.pubkey ?? null;\n        this.relay = relayUrl;\n        this.mode = \"paired\";\n        this.savePairing({ instance: this.provider.instance, url: inst.url, token: r.token, pubkey: this.pubkey, relay: relayUrl });\n        return r;\n      } catch (e) {\n        lastErr = e;\n        // Only fall through to another instance when the current one cannot be reached.\n        if (e?.code !== \"unreachable\" && e?.code !== \"invalid_url\") {\n          throw e;\n        }\n      }\n    }\n    throw lastErr || Object.assign(new Error(\"No reachable Buzz credential service found.\"), { code: \"unreachable\" });\n  }\n\n  async call(method, params = []) {\n    if (!this.provider?.token) {\n      const err = new Error(\"Not paired with Buzz yet\");\n      err.code = \"unpaired\";\n      throw err;\n    }\n    if (this.mode === \"paired\") {\n      const live = discoverInstances().find((i) => i.instance === this.provider.instance);\n      if (live) this.provider.url = live.url;\n    }\n    try {\n      return await this.post(this.provider.url, { id: String(++this.n), method, params }, this.provider.token, 30_000);\n    } catch (e) {\n      if (e.code === \"revoked\" && this.mode === \"paired\") this.forget();\n      throw e;\n    }\n  }\n}\n\nconst LIVE_ID_CAP = 50_000;\n\nclass Firehose {\n  constructor() {\n    this.credentials = new Credentials();\n    this.url = this.credentials.relay || null;\n    this.ws = null;\n    this.status = \"idle\";\n    this.error = null;\n    this.pubkey = this.credentials.pubkey;\n    this.subs = new Map();\n    this.seq = 0;\n    this.channels = new Set();\n    this.channelMeta = new Map();\n    this.hasCachedMeta = false;\n    this.channelsLastSync = 0;\n    this.botPubkeys = new Set();\n    this.seen = new Set();\n    this.liveIdRing = [];\n    this.nextLiveId = 0;\n    this.liveQueue = [];\n    this.flushTimer = null;\n    this.backoff = 1000;\n    this.retryTimer = null;\n    this.stopped = false;\n    this.authId = null;\n    this.activeQueries = new Map();\n  }\n\n  directoryScopeKey() {\n    if (!this.url || !this.pubkey) return null;\n    return `${this.url}::${this.pubkey}`;\n  }\n\n  setStatus(status, error = null) {\n    this.status = status;\n    this.error = error;\n    emit({\n      type: \"status\",\n      status: this.status,\n      error: this.error,\n      relay: this.url,\n      pubkey: this.pubkey,\n      channels: this.channels.size,\n      paired: this.credentials.hasToken(),\n    });\n  }\n\n  async start(relayUrl, viewerPubkey) {\n    const nextUrl = relayUrl || this.url;\n    const relayChanged = Boolean(nextUrl && this.url && nextUrl !== this.url);\n    const viewerChanged = Boolean(viewerPubkey && this.pubkey && viewerPubkey !== this.pubkey);\n    const changed = relayChanged || viewerChanged;\n    if (nextUrl) this.url = nextUrl;\n    if (changed) {\n      this.stop();\n      this.channels.clear();\n      this.channelMeta.clear();\n      this.hasCachedMeta = false;\n      this.channelsLastSync = 0;\n      this.resetLiveIds();\n      if (viewerChanged) this.pubkey = viewerPubkey;\n    }\n    this.stopped = false;\n    this.backoff = 1000;\n    if (!this.url) {\n      this.setStatus(\"unpaired\");\n      return;\n    }\n    if (!this.credentials.hasToken()) {\n      this.setStatus(\"unpaired\");\n      return;\n    }\n    if (this.credentials.mode === \"paired\" && this.credentials.relay && this.credentials.relay !== this.url) {\n      this.setStatus(\"unpaired\");\n      return;\n    }\n    if (!changed && this.ws && (this.status === \"live\" || this.status === \"connecting\" || this.status === \"authenticating\")) {\n      return;\n    }\n    await this.connect();\n  }\n\n  async pair(relayUrl) {\n    if (relayUrl) this.url = relayUrl;\n    if (!this.url) {\n      this.setStatus(\"unpaired\", \"No active Buzz community relay URL.\");\n      return;\n    }\n    this.stopped = false;\n    this.backoff = 1000;\n    this.channels.clear();\n    this.channelMeta.clear();\n    this.hasCachedMeta = false;\n    this.channelsLastSync = 0;\n    this.resetLiveIds();\n    this.setStatus(\"pairing\");\n    try {\n      await this.credentials.pair(this.url);\n      if (this.stopped) return;\n      await this.connect();\n    } catch (e) {\n      if (this.stopped) return;\n      this.setStatus(\"unpaired\", `${e.code ?? \"error\"}: ${e.message}`);\n    }\n  }\n\n  unpair() {\n    this.stop();\n    this.credentials.forget();\n    this.channels.clear();\n    this.channelMeta.clear();\n    this.hasCachedMeta = false;\n    this.clearDirectoryCache();\n    this.setStatus(this.credentials.hasToken() ? \"offline\" : \"unpaired\");\n  }\n\n  stop() {\n    this.stopped = true;\n    clearTimeout(this.retryTimer);\n    clearTimeout(this.flushTimer);\n    this.flushTimer = null;\n    if (this.ws) {\n      const ws = this.ws;\n      this.ws = null;\n      try {\n        ws.close();\n      } catch {}\n    }\n    this.failPending(\"stopped\");\n  }\n\n  failPending(reason) {\n    for (const [, q] of this.activeQueries) q.cancel(reason);\n    this.activeQueries.clear();\n    for (const [, s] of this.subs) s.onClosed?.(reason);\n    this.subs.clear();\n  }\n\n  cancelQuery(queryId) {\n    const q = this.activeQueries.get(queryId);\n    if (!q) return;\n    this.activeQueries.delete(queryId);\n    q.cancel(\"Aborted\");\n  }\n\n  scheduleRetry(reason) {\n    if (this.stopped) return;\n    this.setStatus(\"offline\", reason);\n    const wait = this.backoff;\n    this.backoff = Math.min(this.backoff * 2, 30_000);\n    clearTimeout(this.retryTimer);\n    this.retryTimer = setTimeout(() => {\n      void this.connect();\n    }, wait);\n  }\n\n  async connect() {\n    if (this.stopped) return;\n    if (this.ws) {\n      const prev = this.ws;\n      this.ws = null;\n      try {\n        prev.close();\n      } catch {}\n    }\n    this.failPending(\"reconnecting\");\n    if (!isAllowedRelayUrl(this.url)) {\n      this.setStatus(\"error\", `Refusing non-TLS remote relay URL: ${this.url}`);\n      return;\n    }\n    this.setStatus(\"connecting\");\n    let assertion;\n    let authTag;\n    try {\n      this.pubkey = await this.credentials.call(\"get_public_key\");\n      assertion = await this.credentials.call(\"federated_identity\", [this.url]);\n      authTag = await this.credentials.call(\"auth_tag\");\n    } catch (e) {\n      if (this.stopped) return;\n      if (e.code === \"revoked\" || e.code === \"unpaired\") {\n        this.setStatus(\"unpaired\", e.message);\n        return;\n      }\n      this.scheduleRetry(`${e.code ?? \"error\"}: ${e.message}`);\n      return;\n    }\n    if (this.stopped) return;\n\n    const headers = assertion ? { \"Nostr-Federated-Identity\": `Bearer ${assertion}` } : {};\n    let ws;\n    try {\n      ws = new WebSocket(this.url, { headers });\n    } catch (e) {\n      this.scheduleRetry(`WebSocket init failed: ${e.message}`);\n      return;\n    }\n    this.ws = ws;\n    ws.addEventListener(\"open\", () => {\n      if (this.ws !== ws) return;\n      this.setStatus(\"authenticating\");\n    });\n    ws.addEventListener(\"error\", () => {\n      // Close handler schedules retry.\n    });\n    ws.addEventListener(\"close\", (ev) => {\n      if (this.ws !== ws) return;\n      this.ws = null;\n      this.failPending(\"closed\");\n      this.scheduleRetry(`Socket closed ${ev.code ?? \"\"} ${ev.reason ?? \"\"}`.trim());\n    });\n    ws.addEventListener(\"message\", (ev) => {\n      if (this.ws !== ws) return;\n      let msg;\n      try {\n        msg = JSON.parse(typeof ev.data === \"string\" ? ev.data : Buffer.from(ev.data).toString(\"utf8\"));\n      } catch {\n        return;\n      }\n      void this.onMessage(msg, authTag).catch((e) => {\n        this.setStatus(\"error\", e.message);\n      });\n    });\n  }\n\n  send(msg) {\n    if (this.ws && this.ws.readyState === WebSocket.OPEN) {\n      this.ws.send(JSON.stringify(msg));\n    }\n  }\n\n  async onMessage(msg, authTag) {\n    const [type] = msg;\n    if (type === \"AUTH\") {\n      const tags = [\n        [\"relay\", this.url],\n        [\"challenge\", msg[1]],\n      ];\n      if (authTag) tags.push(JSON.parse(authTag));\n      const signed = JSON.parse(\n        await this.credentials.call(\"sign_event\", [\n          JSON.stringify({ kind: 22242, tags, content: \"\", created_at: nowSec() }),\n        ]),\n      );\n      this.authId = signed.id;\n      this.send([\"AUTH\", signed]);\n    } else if (type === \"OK\") {\n      if (msg[1] !== this.authId) return;\n      if (!msg[2]) {\n        this.setStatus(\"error\", `Relay refused sign-in: ${msg[3] ?? \"\"}`);\n        return;\n      }\n      this.backoff = 1000;\n      this.setStatus(\"live\");\n      void this.afterAuth();\n    } else if (type === \"EVENT\") {\n      this.subs.get(msg[1])?.onEvent?.(msg[2]);\n    } else if (type === \"EOSE\") {\n      this.subs.get(msg[1])?.onEose?.();\n    } else if (type === \"CLOSED\") {\n      const s = this.subs.get(msg[1]);\n      this.subs.delete(msg[1]);\n      s?.onClosed?.(msg[2] ?? \"\");\n    }\n  }\n\n  subscribe(prefix, filters, handlers) {\n    const id = `${prefix}-${++this.seq}`;\n    this.subs.set(id, handlers);\n    this.send([\"REQ\", id, ...filters]);\n    return id;\n  }\n\n  unsubscribe(id) {\n    if (this.subs.delete(id)) this.send([\"CLOSE\", id]);\n  }\n\n  setBotPubkeys(pubkeys) {\n    this.botPubkeys.clear();\n    if (!Array.isArray(pubkeys)) return;\n    for (let i = 0; i < pubkeys.length; i++) {\n      const pk = pubkeys[i];\n      if (typeof pk === \"string\" && pk) this.botPubkeys.add(pk);\n    }\n  }\n\n  async query(filter, { max = PAGE, timeoutMs = 25_000, queryId = null, projection = null, onPage = null } = {}) {\n    if (this.status !== \"live\") throw new Error(`Firehose not live (${this.status})`);\n    const streaming = typeof onPage === \"function\";\n    const proj = compileProjection(projection);\n    const out = streaming ? null : new Map();\n    const seenIds = streaming ? new Set() : null;\n    let totalSent = 0;\n    let until = filter.until;\n    const reqLimit = filter.limit ?? PAGE;\n    const pageSize = Math.min(PAGE, Math.max(1, reqLimit));\n    const hardMax = Math.max(1, max);\n    let cancelledReason = null;\n    let cancelCurrentPage = null;\n\n    if (queryId) {\n      this.activeQueries.set(queryId, {\n        cancel: (reason = \"Aborted\") => {\n          cancelledReason = reason;\n          if (cancelCurrentPage) cancelCurrentPage(reason);\n        },\n      });\n    }\n\n    try {\n      while ((streaming ? totalSent : out.size) < hardMax) {\n        if (cancelledReason) throw new Error(cancelledReason);\n        const remaining = hardMax - (streaming ? totalSent : out.size);\n        const pageFilter = { ...filter, limit: Math.min(pageSize, remaining) };\n        if (until !== undefined) pageFilter.until = until;\n        const got = await new Promise((resolve, reject) => {\n          const events = [];\n          let settled = false;\n          const finish = (fn, val) => {\n            if (settled) return;\n            settled = true;\n            clearTimeout(timer);\n            cancelCurrentPage = null;\n            fn(val);\n          };\n          const timer = setTimeout(() => {\n            this.unsubscribe(id);\n            finish(reject, new Error(\"Firehose query timed out\"));\n          }, timeoutMs);\n          const id = this.subscribe(\"q\", [pageFilter], {\n            onEvent: (e) => events.push(projectEventForIpc(e, proj)),\n            onEose: () => {\n              this.unsubscribe(id);\n              finish(resolve, events);\n            },\n            onClosed: (reason) => {\n              finish(reason ? reject : resolve, reason ? new Error(reason) : events);\n            },\n          });\n          cancelCurrentPage = (reason) => {\n            this.unsubscribe(id);\n            finish(reject, new Error(reason));\n          };\n        });\n\n        let oldest = Infinity;\n        let fresh = 0;\n        const pageOut = streaming ? [] : null;\n        for (const e of got) {\n          if (e.created_at < oldest) oldest = e.created_at;\n          if (streaming) {\n            if (!seenIds.has(e.id)) {\n              seenIds.add(e.id);\n              pageOut.push(e);\n              totalSent++;\n              fresh++;\n            }\n          } else if (!out.has(e.id)) {\n            out.set(e.id, e);\n            fresh++;\n          }\n        }\n        if (streaming && pageOut.length > 0) {\n          onPage(pageOut);\n        }\n        const collected = streaming ? totalSent : out.size;\n        if (got.length < pageFilter.limit || fresh === 0 || !Number.isFinite(oldest) || collected >= hardMax) break;\n        until = oldest === until ? oldest - 1 : oldest;\n        if (filter.since !== undefined && until < filter.since) break;\n      }\n      if (streaming) return [];\n      return [...out.values()].sort((a, b) => b.created_at - a.created_at);\n    } finally {\n      cancelCurrentPage = null;\n      if (queryId) this.activeQueries.delete(queryId);\n    }\n  }\n\n  async aggregateDays({ queryId, days, salt = \"\", botPubkeys = null, timeoutMs = 15_000 }) {\n    if (this.status !== \"live\") throw new Error(`Firehose not live (${this.status})`);\n    if (!Array.isArray(days) || days.length === 0) return;\n\n    const botSet =\n      Array.isArray(botPubkeys) && botPubkeys.length > 0\n        ? new Set(botPubkeys)\n        : this.botPubkeys;\n\n    // Normalize newest -> oldest to match reverse-chronological pagination.\n    const sorted = [...days]\n      .filter((d) => d && typeof d.start === \"number\" && typeof d.end === \"number\" && d.end > d.start)\n      .sort((a, b) => b.start - a.start);\n    if (!sorted.length) return;\n\n    const subStart = sorted[sorted.length - 1].start;\n    const subEnd = sorted[0].end;\n    const accs = sorted.map((d) => ({\n      start: d.start,\n      end: d.end,\n      span5m: Math.max(1, (d.end - d.start) / FINE_SLOTS),\n      human5m: new Uint16Array(FINE_SLOTS),\n      agent5m: new Uint16Array(FINE_SLOTS),\n      humans: new Set(),\n      agents: new Set(),\n      total: 0,\n      touched: false,\n      finalized: false,\n    }));\n\n    let until = subEnd - 1;\n    let seen = new Set();\n    let cancelledReason = null;\n    let cancelCurrentPage = null;\n\n    if (queryId) {\n      this.activeQueries.set(queryId, {\n        cancel: (reason = \"Aborted\") => {\n          cancelledReason = reason;\n          if (cancelCurrentPage) cancelCurrentPage(reason);\n        },\n      });\n    }\n\n    try {\n      for (;;) {\n        if (cancelledReason) throw new Error(cancelledReason);\n        const pageFilter = { kinds: [9], since: subStart, until, limit: PAGE };\n        const got = await new Promise((resolve, reject) => {\n          const events = [];\n          let settled = false;\n          const finish = (fn, val) => {\n            if (settled) return;\n            settled = true;\n            clearTimeout(timer);\n            cancelCurrentPage = null;\n            fn(val);\n          };\n          const timer = setTimeout(() => {\n            this.unsubscribe(id);\n            finish(reject, new Error(\"Firehose query timed out\"));\n          }, timeoutMs);\n          const id = this.subscribe(\"agg\", [pageFilter], {\n            onEvent: (e) => events.push(e),\n            onEose: () => {\n              this.unsubscribe(id);\n              finish(resolve, events);\n            },\n            onClosed: (reason) => {\n              finish(reason ? reject : resolve, reason ? new Error(reason) : events);\n            },\n          });\n          cancelCurrentPage = (reason) => {\n            this.unsubscribe(id);\n            finish(reject, new Error(reason));\n          };\n        });\n\n        let oldest = Infinity;\n        let fresh = 0;\n        const pageIds = new Set();\n\n        for (let i = 0; i < got.length; i++) {\n          const e = got[i];\n          if (!e || e.kind !== 9) continue;\n          pageIds.add(e.id);\n          if (e.created_at < oldest) oldest = e.created_at;\n          if (seen.has(e.id)) continue;\n          fresh++;\n          if (e.created_at < subStart || e.created_at >= subEnd) continue;\n          for (let k = 0; k < accs.length; k++) {\n            const d = accs[k];\n            if (e.created_at >= d.start && e.created_at < d.end) {\n              const slot5m = Math.min(FINE_SLOTS - 1, Math.max(0, Math.floor((e.created_at - d.start) / d.span5m)));\n              let isAgent = botSet.has(e.pubkey);\n              if (!isAgent && Array.isArray(e.tags)) {\n                for (let ti = 0; ti < e.tags.length; ti++) {\n                  if (e.tags[ti]?.[0] === \"auth\") {\n                    isAgent = true;\n                    break;\n                  }\n                }\n              }\n              const arr = isAgent ? d.agent5m : d.human5m;\n              arr[slot5m] = Math.min(65535, arr[slot5m] + 1);\n              (isAgent ? d.agents : d.humans).add(fnv1a32(salt + e.pubkey));\n              d.total++;\n              d.touched = true;\n              break;\n            }\n          }\n        }\n\n        const isLastPage = got.length < PAGE || fresh === 0 || !Number.isFinite(oldest);\n        const nextUntil = isLastPage ? subStart - 1 : oldest === until ? oldest - 1 : oldest;\n        const cursorSec = isLastPage ? subStart : Math.max(subStart, nextUntil);\n\n        const updates = [];\n        for (let k = 0; k < accs.length; k++) {\n          const d = accs[k];\n          const completedNow = !d.finalized && (isLastPage || nextUntil < d.start);\n          if (d.touched || completedNow) {\n            d.touched = false;\n            if (completedNow) d.finalized = true;\n            if (d.total === 0) {\n              updates.push({ start: d.start, total: 0, empty: true, completed: completedNow });\n            } else {\n              updates.push({\n                start: d.start,\n                human5m: Array.from(d.human5m),\n                agent5m: Array.from(d.agent5m),\n                total: d.total,\n                humans: [...d.humans],\n                agents: [...d.agents],\n                completed: completedNow,\n              });\n            }\n          }\n        }\n\n        emit({\n          type: \"aggregatePage\",\n          id: queryId,\n          cursorSec,\n          eventsFetched: fresh,\n          days: updates,\n        });\n\n        if (isLastPage || nextUntil < subStart) break;\n        seen = pageIds;\n        until = nextUntil;\n      }\n    } finally {\n      cancelCurrentPage = null;\n      if (queryId) this.activeQueries.delete(queryId);\n    }\n  }\n\n  emitDirectory(entries, replace = false) {\n    if (!Array.isArray(entries)) return;\n    if (!entries.length) {\n      if (replace) emit({ type: \"channelDirectory\", replace: true, channels: [] });\n      return;\n    }\n    for (let i = 0; i < entries.length; i += DIR_EMIT_CHUNK) {\n      emit({\n        type: \"channelDirectory\",\n        replace: replace && i === 0,\n        channels: entries.slice(i, i + DIR_EMIT_CHUNK),\n      });\n    }\n  }\n\n  async afterAuth() {\n    const seeded = this.loadCachedDirectory();\n    if (seeded && this.channels.size > 0) {\n      // Subscribe immediately from local channel cache (<100ms), then refresh incrementally\n      // (or full refresh once if migrating a legacy ID-only cache without metadata).\n      this.goLive();\n      this.setStatus(\"live\");\n      try {\n        await this.loadDirectory(this.hasCachedMeta ? Math.max(0, this.channelsLastSync - 60) : 0);\n      } catch {}\n      if (this.status === \"live\") this.setStatus(\"live\");\n      return;\n    }\n    try {\n      await this.loadDirectory(0);\n    } catch {}\n    if (this.status !== \"live\") return;\n    this.goLive();\n    this.setStatus(\"live\");\n  }\n\n  loadCachedDirectory() {\n    const scopeKey = this.directoryScopeKey();\n    if (!scopeKey || !fs.existsSync(CHANNELS_CACHE_PATH)) return false;\n    try {\n      const raw = JSON.parse(fs.readFileSync(CHANNELS_CACHE_PATH, \"utf8\"));\n      const entry = raw?.byScope?.[scopeKey];\n      if (!entry || !Array.isArray(entry.channels) || !entry.channels.length) return false;\n      for (const id of entry.channels) {\n        if (typeof id === \"string\" && id) this.channels.add(id);\n      }\n      this.hasCachedMeta = false;\n      if (Array.isArray(entry.meta) && entry.meta.length > 0) {\n        for (const m of entry.meta) {\n          if (m && typeof m.id === \"string\" && m.id) {\n            this.channels.add(m.id);\n            this.channelMeta.set(m.id, m);\n          }\n        }\n        this.hasCachedMeta = this.channelMeta.size > 0;\n        if (this.hasCachedMeta) {\n          this.emitDirectory([...this.channelMeta.values()], true);\n        }\n      }\n      this.channelsLastSync = typeof entry.syncedAt === \"number\" ? entry.syncedAt : 0;\n      return true;\n    } catch {\n      return false;\n    }\n  }\n\n  saveCachedDirectory() {\n    const scopeKey = this.directoryScopeKey();\n    if (!scopeKey || !this.channels.size) return;\n    try {\n      let existing = { byScope: {} };\n      if (fs.existsSync(CHANNELS_CACHE_PATH)) {\n        try {\n          const parsed = JSON.parse(fs.readFileSync(CHANNELS_CACHE_PATH, \"utf8\"));\n          if (parsed && typeof parsed === \"object\" && parsed.byScope && typeof parsed.byScope === \"object\") {\n            existing = { byScope: parsed.byScope };\n          }\n        } catch {}\n      }\n      existing.byScope[scopeKey] = {\n        syncedAt: this.channelsLastSync || nowSec(),\n        channels: [...this.channels],\n        meta: [...this.channelMeta.values()],\n      };\n      fs.mkdirSync(STORE_DIR, { recursive: true, mode: 0o700 });\n      fs.writeFileSync(CHANNELS_CACHE_PATH, JSON.stringify(existing), { mode: 0o600 });\n    } catch {}\n  }\n\n  clearDirectoryCache() {\n    this.channelsLastSync = 0;\n    this.hasCachedMeta = false;\n    this.channelMeta.clear();\n    try {\n      fs.rmSync(CHANNELS_CACHE_PATH, { force: true });\n    } catch {}\n  }\n\n  ingestChannel(ev) {\n    const meta = extractChannelMeta(ev);\n    if (!meta) return { isNew: false, metaChanged: false, id: null, meta: null };\n    const isNew = !this.channels.has(meta.id);\n    if (isNew) this.channels.add(meta.id);\n    const prev = this.channelMeta.get(meta.id);\n    const merged = prev ? { ...prev, ...meta } : meta;\n    const metaChanged = !sameChannelMeta(prev, merged);\n    if (metaChanged) this.channelMeta.set(meta.id, merged);\n    return { isNew, metaChanged, id: meta.id, meta: merged };\n  }\n\n  async loadDirectory(sinceSec = 0) {\n    let until;\n    let maxCreated = this.channelsLastSync;\n    const newlyAdded = [];\n    const updatedMeta = [];\n    for (let page = 0; page < 50; page++) {\n      if (this.status !== \"live\") return;\n      const filter = { kinds: [39000], limit: PAGE };\n      if (sinceSec > 0) filter.since = sinceSec;\n      if (until !== undefined) filter.until = until;\n      let evs = await this.query(filter, { max: PAGE, timeoutMs: 20_000 });\n      for (let retry = 0; page === 0 && sinceSec === 0 && evs.length === 0 && retry < 2; retry++) {\n        evs = await this.query({ kinds: [39000], limit: PAGE }, { max: PAGE, timeoutMs: 12_000 });\n      }\n      for (const e of evs) {\n        if (e.created_at > maxCreated) maxCreated = e.created_at;\n        const res = this.ingestChannel(e);\n        if (res.isNew && res.id) newlyAdded.push(res.id);\n        if (res.metaChanged && res.meta) updatedMeta.push(res.meta);\n      }\n      if (evs.length < PAGE) break;\n      const oldest = Math.min(...evs.map((e) => e.created_at));\n      until = oldest === until ? oldest - 1 : oldest;\n    }\n    this.channelsLastSync = Math.max(maxCreated, nowSec());\n    this.hasCachedMeta = this.channelMeta.size > 0;\n    this.saveCachedDirectory();\n    if (updatedMeta.length > 0 && this.status === \"live\") {\n      this.emitDirectory(sinceSec === 0 ? [...this.channelMeta.values()] : updatedMeta, sinceSec === 0);\n    }\n    if (sinceSec > 0 && newlyAdded.length > 0 && this.status === \"live\") {\n      const onEvent = (e) => this.onLive(e);\n      const since = nowSec();\n      for (let i = 0; i < newlyAdded.length; i += H_PER_SUB) {\n        this.subscribe(\"live-ch\", [{ kinds: LIVE_CHANNEL_KINDS, \"#h\": newlyAdded.slice(i, i + H_PER_SUB), since }], { onEvent });\n      }\n    }\n  }\n\n  goLive() {\n    const since = nowSec();\n    const ids = [...this.channels];\n    const onEvent = (e) => this.onLive(e);\n    for (let i = 0; i < ids.length; i += H_PER_SUB) {\n      this.subscribe(\"live-ch\", [{ kinds: LIVE_CHANNEL_KINDS, \"#h\": ids.slice(i, i + H_PER_SUB), since }], { onEvent });\n    }\n    this.subscribe(\"live-global\", [{ kinds: LIVE_GLOBAL_KINDS, since }], { onEvent });\n    if (this.pubkey) {\n      // Kindless #p=[self] subscription with limit: 0 (no historical pull, no `since` cutoff)\n      // catches every live P-gated event addressed to you — including NIP-59 kind:1059 gift wraps\n      // whose created_at timestamps are intentionally fuzzed in the past, plus observer frames\n      // (24200), turn metrics (44200), membership notices (44100/44101), DM visibility (30622),\n      // agent engrams (30174), and any future #p-addressed kind.\n      this.subscribe(\"live-me-p\", [{ \"#p\": [this.pubkey], limit: 0 }], { onEvent });\n      // Author-only & private self-authored kinds (reminders, push leases, private agents, engrams).\n      this.subscribe(\"live-me-author\", [{ kinds: LIVE_AUTHOR_ONLY_KINDS, authors: [this.pubkey], limit: 0 }], { onEvent });\n    }\n  }\n\n  resetLiveIds() {\n    this.seen.clear();\n    this.liveIdRing.length = 0;\n    this.nextLiveId = 0;\n  }\n\n  onLive(e) {\n    if (this.seen.has(e.id)) return;\n    // Match the bridge FIFO without repeatedly iterating past deleted Set entries.\n    if (this.liveIdRing.length === LIVE_ID_CAP) this.seen.delete(this.liveIdRing[this.nextLiveId]);\n    this.liveIdRing[this.nextLiveId] = e.id;\n    this.nextLiveId = (this.nextLiveId + 1) % LIVE_ID_CAP;\n    this.seen.add(e.id);\n    if (e.kind === 39000) {\n      const res = this.ingestChannel(e);\n      if (res.isNew && res.id) {\n        this.subscribe(\"live-ch\", [{ kinds: LIVE_CHANNEL_KINDS, \"#h\": [res.id], since: nowSec() }], {\n          onEvent: (ev) => this.onLive(ev),\n        });\n      }\n      if (res.metaChanged && res.meta) {\n        this.emitDirectory([res.meta], false);\n      }\n    }\n    this.liveQueue.push(trimEventForIpc(e));\n    if (this.liveQueue.length >= 200) {\n      this.flushLive();\n    } else if (!this.flushTimer) {\n      this.flushTimer = setTimeout(() => this.flushLive(), 60);\n    }\n  }\n\n  flushLive() {\n    if (this.flushTimer) {\n      clearTimeout(this.flushTimer);\n      this.flushTimer = null;\n    }\n    if (!this.liveQueue.length) return;\n    const batch = this.liveQueue.splice(0, this.liveQueue.length);\n    emit({ type: \"events\", events: batch });\n  }\n}\n\nconst firehose = new Firehose();\n\n// Native desktop export helpers (Finder Save dialog, remembered last folder, chunked atomic writes, reveal in Finder)\nconst activeSaves = new Map();\nlet saveTmpSeq = 0;\n\nfunction isExistingDir(dirPath) {\n  if (!dirPath || typeof dirPath !== \"string\") return false;\n  try {\n    return fs.existsSync(dirPath) && fs.statSync(dirPath).isDirectory();\n  } catch {\n    return false;\n  }\n}\n\nfunction loadLastSaveDir() {\n  try {\n    if (fs.existsSync(EXPORT_PREFS_PATH)) {\n      const parsed = JSON.parse(fs.readFileSync(EXPORT_PREFS_PATH, \"utf8\"));\n      if (isExistingDir(parsed?.lastSaveDir)) {\n        return parsed.lastSaveDir;\n      }\n    }\n  } catch {\n    // ignore corrupt/unreadable prefs\n  }\n  const home = os.homedir();\n  const downloads = path.join(home, \"Downloads\");\n  if (isExistingDir(downloads)) return downloads;\n  const desktop = path.join(home, \"Desktop\");\n  if (isExistingDir(desktop)) return desktop;\n  return home;\n}\n\nfunction saveLastSaveDir(dirPath) {\n  if (!dirPath || typeof dirPath !== \"string\") return;\n  try {\n    fs.mkdirSync(STORE_DIR, { recursive: true, mode: 0o700 });\n    fs.writeFileSync(EXPORT_PREFS_PATH, JSON.stringify({ lastSaveDir: dirPath }), { mode: 0o600 });\n  } catch {\n    // ignore preference write failure\n  }\n}\n\nfunction sanitizeExportFilename(raw) {\n  const base = path.basename(String(raw || \"buzz-vizz-export.mp4\")).replace(/[\\u0000-\\u001f<>:\"/\\\\|?*]+/g, \"-\");\n  return base && base !== \".\" && base !== \"..\" ? base : \"buzz-vizz-export.mp4\";\n}\n\nfunction pickSaveDestination(filename, promptText) {\n  const safeName = sanitizeExportFilename(filename);\n  const defaultDir = loadLastSaveDir();\n  const prompt = typeof promptText === \"string\" && promptText.trim() ? promptText.trim() : \"Save Buzz Vizz export\";\n\n  if (process.platform === \"darwin\") {\n    const { execFile } = require(\"node:child_process\");\n    const script = [\n      \"on run argv\",\n      \"  set defaultName to item 1 of argv\",\n      \"  set defaultDir to item 2 of argv\",\n      \"  set promptText to item 3 of argv\",\n      \"  activate\",\n      '  if defaultDir is not \"\" then',\n      \"    set chosenFile to choose file name with prompt promptText default name defaultName default location (POSIX file defaultDir)\",\n      \"  else\",\n      \"    set chosenFile to choose file name with prompt promptText default name defaultName\",\n      \"  end if\",\n      \"  return POSIX path of chosenFile\",\n      \"end run\",\n    ].join(\"\\n\");\n    return new Promise((resolve, reject) => {\n      execFile(\n        \"osascript\",\n        [\"-e\", script, \"--\", safeName, defaultDir, prompt],\n        { maxBuffer: 1024 * 1024 },\n        (err, stdout, stderr) => {\n          if (err) {\n            const errText = `${stderr || \"\"} ${err.message || \"\"}`;\n            if (errText.includes(\"-128\") || errText.toLowerCase().includes(\"user canceled\")) {\n              resolve({ canceled: true });\n              return;\n            }\n            reject(new Error((stderr || err.message || \"Could not open Finder save dialog\").trim()));\n            return;\n          }\n          let chosenPath = String(stdout || \"\").trim();\n          if (!chosenPath) {\n            resolve({ canceled: true });\n            return;\n          }\n          const wantedExt = path.extname(safeName);\n          if (wantedExt && !path.extname(chosenPath)) {\n            chosenPath += wantedExt;\n          }\n          resolve({ canceled: false, path: chosenPath });\n        },\n      );\n    });\n  }\n\n  // Non-macOS fallback: save into remembered folder with non-colliding filename\n  const ext = path.extname(safeName);\n  const stem = ext ? safeName.slice(0, -ext.length) : safeName;\n  let candidate = path.join(defaultDir, safeName);\n  let suffix = 1;\n  while (fs.existsSync(candidate) && suffix < 1000) {\n    candidate = path.join(defaultDir, `${stem}-${suffix}${ext}`);\n    suffix += 1;\n  }\n  return Promise.resolve({ canceled: false, path: candidate });\n}\n\nfunction cleanupSaveSession(id) {\n  const s = activeSaves.get(id);\n  if (!s) return;\n  activeSaves.delete(id);\n  try {\n    if (s.fd !== null) fs.closeSync(s.fd);\n  } catch {\n    // ignore close error\n  }\n  s.fd = null;\n  try {\n    if (s.tmpPath && fs.existsSync(s.tmpPath)) fs.unlinkSync(s.tmpPath);\n  } catch {\n    // ignore temp unlink error\n  }\n}\n\nfunction revealPathInOs(targetPath) {\n  if (!targetPath || typeof targetPath !== \"string\" || !fs.existsSync(targetPath)) {\n    return Promise.reject(new Error(\"Saved file no longer exists at that location.\"));\n  }\n  const { execFile } = require(\"node:child_process\");\n  let cmd = \"open\";\n  let args = [\"-R\", targetPath];\n  if (process.platform === \"win32\") {\n    cmd = \"explorer\";\n    args = [`/select,${targetPath}`];\n  } else if (process.platform !== \"darwin\") {\n    cmd = \"xdg-open\";\n    args = [path.dirname(targetPath)];\n  }\n  return new Promise((resolve, reject) => {\n    execFile(cmd, args, (err) => {\n      if (err) {\n        reject(new Error(err.message || \"Could not reveal file.\"));\n        return;\n      }\n      resolve();\n    });\n  });\n}\n\nonCommand(async (msg) => {\n  if (!msg || typeof msg !== \"object\") return;\n  if (msg.cmd === \"start\") {\n    await firehose.start(msg.relay, msg.viewer);\n  } else if (msg.cmd === \"pair\") {\n    await firehose.pair(msg.relay);\n  } else if (msg.cmd === \"unpair\") {\n    firehose.unpair();\n  } else if (msg.cmd === \"clearCache\") {\n    firehose.clearDirectoryCache();\n    emit({ type: \"cacheCleared\" });\n  } else if (msg.cmd === \"setBotPubkeys\") {\n    firehose.setBotPubkeys(msg.pubkeys);\n  } else if (msg.cmd === \"cancelQuery\" && typeof msg.id === \"string\") {\n    firehose.cancelQuery(msg.id);\n  } else if (msg.cmd === \"saveFilePick\" && typeof msg.id === \"string\") {\n    try {\n      const picked = await pickSaveDestination(msg.filename, msg.prompt);\n      if (picked.canceled) {\n        emit({ type: \"saveFilePickResult\", id: msg.id, canceled: true });\n      } else {\n        emit({ type: \"saveFilePickResult\", id: msg.id, canceled: false, path: picked.path });\n      }\n    } catch (e) {\n      emit({\n        type: \"saveFilePickError\",\n        id: msg.id,\n        error: e instanceof Error ? e.message : String(e),\n      });\n    }\n  } else if (msg.cmd === \"saveFileStart\" && typeof msg.id === \"string\") {\n    try {\n      const finalPath = typeof msg.path === \"string\" ? msg.path : \"\";\n      if (!finalPath) throw new Error(\"Missing destination file path.\");\n      const dir = path.dirname(finalPath);\n      fs.mkdirSync(dir, { recursive: true });\n      const tmpPath = path.join(dir, `.${path.basename(finalPath)}.bv-tmp-${process.pid}-${Date.now()}-${++saveTmpSeq}`);\n      const fd = fs.openSync(tmpPath, \"w\");\n      activeSaves.set(msg.id, {\n        fd,\n        tmpPath,\n        finalPath,\n        startedAt: typeof msg.startedAt === \"number\" && Number.isFinite(msg.startedAt) ? msg.startedAt : null,\n        endedAt: typeof msg.endedAt === \"number\" && Number.isFinite(msg.endedAt) ? msg.endedAt : null,\n      });\n      emit({ type: \"saveFileAck\", id: msg.id });\n    } catch (e) {\n      cleanupSaveSession(msg.id);\n      emit({\n        type: \"saveFileError\",\n        id: msg.id,\n        error: e instanceof Error ? e.message : String(e),\n      });\n    }\n  } else if (msg.cmd === \"saveFileChunk\" && typeof msg.id === \"string\") {\n    const s = activeSaves.get(msg.id);\n    if (!s || s.fd === null) {\n      emit({ type: \"saveFileError\", id: msg.id, error: \"No active save session.\" });\n      return;\n    }\n    try {\n      const buf = Buffer.from(String(msg.b64 || \"\"), \"base64\");\n      let offset = 0;\n      while (offset < buf.length) {\n        const written = fs.writeSync(s.fd, buf, offset, buf.length - offset);\n        if (written <= 0) throw new Error(\"Short file write.\");\n        offset += written;\n      }\n      emit({ type: \"saveFileAck\", id: msg.id });\n    } catch (e) {\n      cleanupSaveSession(msg.id);\n      emit({\n        type: \"saveFileError\",\n        id: msg.id,\n        error: e instanceof Error ? e.message : String(e),\n      });\n    }\n  } else if (msg.cmd === \"saveFileFinish\" && typeof msg.id === \"string\") {\n    const s = activeSaves.get(msg.id);\n    if (!s || s.fd === null) {\n      emit({ type: \"saveFileError\", id: msg.id, error: \"No active save session.\" });\n      return;\n    }\n    activeSaves.delete(msg.id);\n    try {\n      fs.closeSync(s.fd);\n      s.fd = null;\n      if (s.endedAt !== null) {\n        const mtime = new Date(s.endedAt);\n        const atime = new Date(s.startedAt !== null ? s.startedAt : s.endedAt);\n        try {\n          fs.utimesSync(s.tmpPath, atime, mtime);\n        } catch {\n          // ignore filesystem timestamp restrictions\n        }\n      }\n      fs.renameSync(s.tmpPath, s.finalPath);\n      const dir = path.dirname(s.finalPath);\n      saveLastSaveDir(dir);\n      emit({\n        type: \"saveFileDone\",\n        id: msg.id,\n        path: s.finalPath,\n        dir,\n        name: path.basename(s.finalPath),\n      });\n    } catch (e) {\n      try {\n        if (s.fd !== null) fs.closeSync(s.fd);\n      } catch {\n        // ignore\n      }\n      try {\n        if (s.tmpPath && fs.existsSync(s.tmpPath)) fs.unlinkSync(s.tmpPath);\n      } catch {\n        // ignore\n      }\n      emit({\n        type: \"saveFileError\",\n        id: msg.id,\n        error: e instanceof Error ? e.message : String(e),\n      });\n    }\n  } else if (msg.cmd === \"saveFileAbort\" && typeof msg.id === \"string\") {\n    cleanupSaveSession(msg.id);\n    emit({ type: \"saveFileAck\", id: msg.id });\n  } else if (msg.cmd === \"revealFile\" && typeof msg.id === \"string\") {\n    try {\n      await revealPathInOs(msg.path);\n      emit({ type: \"revealFileResult\", id: msg.id, ok: true });\n    } catch (e) {\n      emit({\n        type: \"revealFileError\",\n        id: msg.id,\n        error: e instanceof Error ? e.message : String(e),\n      });\n    }\n  } else if (msg.cmd === \"query\") {\n    const id = msg.id;\n    try {\n      if (msg.stream === true) {\n        await firehose.query(msg.filter || {}, {\n          max: msg.max,\n          timeoutMs: msg.timeoutMs,\n          queryId: id,\n          projection: msg.projection,\n          onPage: (events) => emit({ type: \"queryPage\", id, events }),\n        });\n        emit({ type: \"queryDone\", id });\n      } else {\n        const events = await firehose.query(msg.filter || {}, {\n          max: msg.max,\n          timeoutMs: msg.timeoutMs,\n          queryId: id,\n          projection: msg.projection,\n        });\n        emit({ type: \"queryResult\", id, events });\n      }\n    } catch (e) {\n      emit({ type: \"queryError\", id, error: e instanceof Error ? e.message : String(e) });\n    }\n  } else if (msg.cmd === \"aggregateDays\") {\n    const id = msg.id;\n    try {\n      await firehose.aggregateDays({\n        queryId: id,\n        days: msg.days,\n        salt: typeof msg.salt === \"string\" ? msg.salt : \"\",\n        botPubkeys: Array.isArray(msg.botPubkeys) ? msg.botPubkeys : null,\n        timeoutMs: typeof msg.timeoutMs === \"number\" ? msg.timeoutMs : 15_000,\n      });\n      emit({ type: \"aggregateDone\", id });\n    } catch (e) {\n      emit({ type: \"aggregateError\", id, error: e instanceof Error ? e.message : String(e) });\n    }\n  }\n});\n\n// Wait for the host to send `{ cmd: \"start\", relay }` with the active community's relay URL.\n";
 // src/firehose-client.ts
 var FIREHOSE_READY_MIN_EVENTS = 25;
 var INITIAL_STATE = {
@@ -863,12 +863,16 @@ var bridgeController = null;
 var activeBridgeStop = null;
 var DEDUP_CAP = 16384;
 var seenEventIds = /* @__PURE__ */ new Set();
+var liveIdRing = [];
+var nextLiveId = 0;
 var lastFirehosePresenceAt = 0;
 function getLastFirehosePresenceAt() {
 	return lastFirehosePresenceAt;
 }
 function resetLiveDedup() {
 	seenEventIds.clear();
+	liveIdRing.length = 0;
+	nextLiveId = 0;
 }
 function mapStatus(snap) {
 	if (snap.status === "ready") return "live";
@@ -894,10 +898,9 @@ function emitLiveEvents(events) {
 	for (const e of events) {
 		if (e.kind !== 20001 && e.id) {
 			if (seenEventIds.has(e.id)) continue;
-			if (seenEventIds.size >= DEDUP_CAP) {
-				const oldest = seenEventIds.values().next().value;
-				if (oldest !== void 0) seenEventIds.delete(oldest);
-			}
+			if (liveIdRing.length === DEDUP_CAP) seenEventIds.delete(liveIdRing[nextLiveId]);
+			liveIdRing[nextLiveId] = e.id;
+			nextLiveId = (nextLiveId + 1) % DEDUP_CAP;
 			seenEventIds.add(e.id);
 		}
 		fresh.push(e);
@@ -2760,6 +2763,7 @@ var TodayStore = class {
 	rev = 0;
 	liveSeq = 0;
 	listeners = /* @__PURE__ */ new Set();
+	pendingAdditions = [];
 	running = null;
 	runController = null;
 	runEpoch = 0;
@@ -2779,6 +2783,7 @@ var TodayStore = class {
 		this.dayStartSec = start;
 		this.dayEndSec = end;
 		this.events.clear();
+		this.pendingAdditions = [];
 		this.human = /* @__PURE__ */ new Uint16Array(96);
 		this.agent = /* @__PURE__ */ new Uint16Array(96);
 		this.human5m = /* @__PURE__ */ new Uint16Array(288);
@@ -2820,8 +2825,10 @@ var TodayStore = class {
 		this.rev++;
 		this.cachedSnapshot = null;
 		this.lastEmitMs = Date.now();
+		const added = this.status === "ready" && this.pendingAdditions.length ? this.pendingAdditions : void 0;
+		this.pendingAdditions = [];
 		for (const cb of this.listeners) try {
-			cb();
+			cb(added);
 		} catch {}
 	}
 	emitCoalesced() {
@@ -2873,6 +2880,7 @@ var TodayStore = class {
 			if (e.created_at < this.dayStartSec || e.created_at >= this.dayEndSec) continue;
 			if (this.events.has(e.id)) continue;
 			this.events.set(e.id, e);
+			if (this.status === "ready" && this.listeners.size) this.pendingAdditions.push(e);
 			added++;
 			if (e.kind === 9) {
 				const slot = Math.min(95, Math.max(0, Math.floor((e.created_at - this.dayStartSec) / span)));
@@ -2915,6 +2923,7 @@ var TodayStore = class {
 		};
 		return this.cachedSnapshot;
 	}
+	/** After initial sync, ready-state additions are coalesced. Other changes require a full snapshot. */
 	subscribe(cb) {
 		this.listeners.add(cb);
 		this.attachStreams();
@@ -21018,23 +21027,6 @@ function namePrefixScore(a, b) {
 function orderChannelsStationary(channels, bundles, prevOrder) {
 	if (channels.length <= 1) return [...channels];
 	const byId = new Map(channels.map((c) => [c.id, c]));
-	const affinity = /* @__PURE__ */ new Map();
-	const addAff = (a, b, w) => {
-		if (a === b) return;
-		const k = a < b ? `${a}|${b}` : `${b}|${a}`;
-		affinity.set(k, (affinity.get(k) ?? 0) + w);
-	};
-	const getAff = (a, b) => affinity.get(a < b ? `${a}|${b}` : `${b}|${a}`) ?? 0;
-	for (const b of bundles) addAff(b.fromChannelId, b.toChannelId, b.citationCount * 4 + b.bridgeCount * 2 + b.fleetCount * .8);
-	for (let i = 0; i < channels.length; i++) for (let j = i + 1; j < channels.length; j++) {
-		const a = channels[i];
-		const b = channels[j];
-		const pref = namePrefixScore(a.name, b.name);
-		if (pref > 0) addAff(a.id, b.id, pref);
-		let shared = 0;
-		for (const pk of a.actors) if (b.actors.has(pk)) shared++;
-		if (shared >= 2) addAff(a.id, b.id, Math.min(2.5, shared * .45));
-	}
 	const locked = [];
 	const placed = /* @__PURE__ */ new Set();
 	if (prevOrder && prevOrder.length > 0) for (const id of prevOrder) {
@@ -21045,7 +21037,24 @@ function orderChannelsStationary(channels, bundles, prevOrder) {
 		}
 	}
 	const remaining = channels.filter((c) => !placed.has(c.id));
-	if (remaining.length === 0) return locked;
+	if (remaining.length <= 1) return [...locked, ...remaining];
+	const affinity = /* @__PURE__ */ new Map();
+	const addAff = (a, b, w) => {
+		if (a === b) return;
+		const k = a < b ? `${a}|${b}` : `${b}|${a}`;
+		affinity.set(k, (affinity.get(k) ?? 0) + w);
+	};
+	const getAff = (a, b) => affinity.get(a < b ? `${a}|${b}` : `${b}|${a}`) ?? 0;
+	for (const b of bundles) addAff(b.fromChannelId, b.toChannelId, b.citationCount * 4 + b.bridgeCount * 2 + b.fleetCount * .8);
+	for (let i = 0; i < remaining.length; i++) for (let j = i + 1; j < remaining.length; j++) {
+		const a = remaining[i];
+		const b = remaining[j];
+		const pref = namePrefixScore(a.name, b.name);
+		if (pref > 0) addAff(a.id, b.id, pref);
+		let shared = 0;
+		for (const pk of a.actors) if (b.actors.has(pk)) shared++;
+		if (shared >= 2) addAff(a.id, b.id, Math.min(2.5, shared * .45));
+	}
 	remaining.sort((a, b) => {
 		if (a.isCurrent !== b.isCurrent) return a.isCurrent ? -1 : 1;
 		return b.eventCount - a.eventCount || b.crossLinkCount - a.crossLinkCount || a.name.localeCompare(b.name);
@@ -21077,8 +21086,17 @@ function orderChannelsStationary(channels, bundles, prevOrder) {
 var BRIDGE_CROSS_CHANNEL_MAX_MS = 12e5;
 var BRIDGE_SAME_CHANNEL_MAX_MS = 24e4;
 function buildConnectomeGraph(rawEvents, opts) {
-	const { nowMs, currentChannelId, typingSignals, resolveChannelName, resolveProfile, cutoffMs, windowStartMs, prevChannelOrder, maxChannels = 64 } = opts;
+	const { nowMs, currentChannelId, typingSignals, resolveChannelName, resolveProfile: lookupProfile, cutoffMs, windowStartMs, prevChannelOrder, maxChannels = 64 } = opts;
 	const effectiveNowMs = cutoffMs ?? nowMs;
+	const profiles = /* @__PURE__ */ new Map();
+	const resolveProfile = (pk) => {
+		let profile = profiles.get(pk);
+		if (!profile) {
+			profile = lookupProfile(pk);
+			profiles.set(pk, profile);
+		}
+		return profile;
+	};
 	const msgById = /* @__PURE__ */ new Map();
 	const reactionMap = /* @__PURE__ */ new Map();
 	for (const e of rawEvents) {
@@ -21162,30 +21180,43 @@ function buildConnectomeGraph(rawEvents, opts) {
 		eventById.set(node.id, node);
 		if (extraETags.length) extraETagsByEvent.set(node.id, extraETags);
 	}
+	const ancestorRoots = /* @__PURE__ */ new Map();
+	const ancestorRoot = (node) => {
+		if (!node.parentId) return node.id;
+		const cached = ancestorRoots.get(node.id);
+		if (cached !== void 0) return cached;
+		const direct = eventById.get(node.parentId);
+		if (!direct || direct.channelId !== node.channelId) return node.id;
+		const directRoot = direct.rootId ?? ancestorRoots.get(direct.id);
+		if (directRoot !== void 0) {
+			ancestorRoots.set(node.id, directRoot);
+			return directRoot;
+		}
+		const path = /* @__PURE__ */ new Set();
+		let cur = node;
+		let root;
+		for (;;) {
+			path.add(cur.id);
+			const parent = cur.parentId ? eventById.get(cur.parentId) : void 0;
+			if (!parent || parent.channelId !== node.channelId) {
+				root = cur.id;
+				break;
+			}
+			if (path.has(parent.id)) return cur.id;
+			const known = parent.rootId ?? ancestorRoots.get(parent.id);
+			if (known !== void 0) {
+				root = known;
+				break;
+			}
+			cur = parent;
+		}
+		for (const id of path) ancestorRoots.set(id, root);
+		return root;
+	};
 	const events = [];
 	for (const node of eventById.values()) {
 		node.parentLoaded = Boolean(node.parentId && eventById.has(node.parentId));
-		let root = node.rootId;
-		if (!root) {
-			let cur = node;
-			const seen = /* @__PURE__ */ new Set([node.id]);
-			while (cur?.parentId && !seen.has(cur.parentId)) {
-				const parent = eventById.get(cur.parentId);
-				if (!parent || parent.channelId !== node.channelId) break;
-				seen.add(parent.id);
-				if (parent.rootId) {
-					root = parent.rootId;
-					break;
-				}
-				cur = parent;
-			}
-			if (!root) {
-				if (cur && cur.id !== node.id) root = cur.id;
-				else if (node.parentId && !node.parentLoaded) root = node.parentId;
-				else root = node.id;
-			}
-		}
-		node.threadId = root;
+		node.threadId = node.rootId ?? (node.parentId && !node.parentLoaded ? node.parentId : ancestorRoot(node));
 		let cParent = null;
 		if (node.parentId && node.parentId !== node.id) {
 			const p = eventById.get(node.parentId);
@@ -21214,7 +21245,6 @@ function buildConnectomeGraph(rawEvents, opts) {
 		node.causalParentId = cParent;
 		events.push(node);
 	}
-	events.sort((a, b) => a.tsMs - b.tsMs);
 	const childrenByParent = /* @__PURE__ */ new Map();
 	for (const ev of events) if (ev.causalParentId) {
 		let arr = childrenByParent.get(ev.causalParentId);
@@ -21231,24 +21261,29 @@ function buildConnectomeGraph(rawEvents, opts) {
 			ev.cascadeRootId = ev.id;
 			continue;
 		}
-		let depth = 0;
-		let cur = ev;
-		const seen = /* @__PURE__ */ new Set([ev.id]);
-		while (cur?.causalParentId && !seen.has(cur.causalParentId)) {
-			const p = eventById.get(cur.causalParentId);
-			if (!p) break;
-			seen.add(p.id);
-			depth++;
-			cur = p;
-			if (depth >= 48) break;
+		const parent = eventById.get(ev.causalParentId);
+		if (parent.tsMs < ev.tsMs && parent.depth < 48) {
+			ev.depth = parent.depth + 1;
+			ev.cascadeRootId = parent.cascadeRootId;
+		} else {
+			let cur = ev;
+			let ties;
+			while (cur.causalParentId && ev.depth < 48) {
+				const next = eventById.get(cur.causalParentId);
+				if (next.tsMs === cur.tsMs) {
+					ties ??= /* @__PURE__ */ new Set();
+					ties.add(cur.id);
+					if (ties.has(next.id)) break;
+				}
+				cur = next;
+				ev.depth++;
+			}
+			ev.cascadeRootId = cur.id;
 		}
-		ev.depth = depth;
-		ev.cascadeRootId = cur ? cur.id : ev.id;
-		if (depth > maxDepth) maxDepth = depth;
+		if (ev.depth > maxDepth) maxDepth = ev.depth;
 	}
 	for (const [, kids] of childrenByParent) {
 		if (kids.length <= 1) continue;
-		kids.sort((a, b) => a.tsMs - b.tsMs);
 		for (let i = 0; i < kids.length; i++) kids[i].branchOffset = i / (kids.length - 1) - .5;
 	}
 	for (let i = events.length - 1; i >= 0; i--) {
@@ -22179,13 +22214,11 @@ function classifyGraphTraces(graph) {
 	const visited = /* @__PURE__ */ new Set();
 	for (const seed of graph.events) {
 		if (visited.has(seed.id)) continue;
-		const compEvents = [];
+		const compEvents = [seed];
 		const compSynapses = /* @__PURE__ */ new Set();
-		const queue = [seed];
 		visited.add(seed.id);
-		while (queue.length > 0) {
-			const cur = queue.shift();
-			compEvents.push(cur);
+		for (let i = 0; i < compEvents.length; i++) {
+			const cur = compEvents[i];
 			const outs = graph.outByEvent.get(cur.id) ?? [];
 			for (const s of outs) {
 				if (s.kind !== "causal" && s.kind !== "citation") continue;
@@ -22194,7 +22227,7 @@ function classifyGraphTraces(graph) {
 					const next = graph.eventById.get(s.toEventId);
 					if (next) {
 						visited.add(next.id);
-						queue.push(next);
+						compEvents.push(next);
 					}
 				}
 			}
@@ -22206,7 +22239,7 @@ function classifyGraphTraces(graph) {
 					const prev = graph.eventById.get(s.fromEventId);
 					if (prev) {
 						visited.add(prev.id);
-						queue.push(prev);
+						compEvents.push(prev);
 					}
 				}
 			}
@@ -24689,7 +24722,7 @@ function TraceVignette({ observer = relayObserver, channelId, channelName, focus
 			const bucket = getOrCreateBucket(selectedDayStartMs);
 			bucket.lastAccessedMs = Date.now();
 			const sourceKind = isFirehoseLive() ? "firehose" : "http";
-			const syncFromTodayStore = (snap) => {
+			const syncFromTodayStore = (snap, added) => {
 				if (!active || ctrl.signal.aborted || getCurrentCommunityScopeKey() !== loadScopeKey) return;
 				if (snap.status === "loading") {
 					if (bucket.events.size === 0) setLoading(true);
@@ -24720,7 +24753,7 @@ function TraceVignette({ observer = relayObserver, channelId, channelName, focus
 				if (snap.status === "ready" || snap.events.size > 0) {
 					const freshEvents = [];
 					const pks = [];
-					for (const ev of snap.events.values()) {
+					for (const ev of added ?? snap.events.values()) {
 						if (bucket.events.has(ev.id)) continue;
 						bucket.events.set(ev.id, ev);
 						freshEvents.push(ev);
@@ -24734,10 +24767,10 @@ function TraceVignette({ observer = relayObserver, channelId, channelName, focus
 					setLoading(false);
 					setLoadError(null);
 					setLoadProgress(IDLE_LOAD_PROGRESS);
-					if (freshEvents.length > 0 || !bucket.complete || snap.status === "ready") setDataRev((v) => v + 1);
+					if (freshEvents.length > 0 || !added) setDataRev((v) => v + 1);
 				}
 			};
-			const off = todayStore.subscribe(() => syncFromTodayStore(todayStore.getSnapshot()));
+			const off = todayStore.subscribe((added) => syncFromTodayStore(todayStore.getSnapshot(), added));
 			syncFromTodayStore(todayStore.getSnapshot());
 			todayStore.ensure();
 			return () => {
@@ -26208,13 +26241,100 @@ function addLocalDays(midnightSec, deltaDays) {
 	d.setDate(d.getDate() + deltaDays);
 	return Math.floor(d.getTime() / 1e3);
 }
+function buildRidge(start, sources, grain, isCurrent) {
+	const weekly = grain === "week";
+	const dayCount = weekly ? 7 : 1;
+	const slotCount = dayCount * DAY_SLOTS;
+	const weekday = weekly ? 0 : (/* @__PURE__ */ new Date(start * 1e3)).getDay();
+	const dayStarts = Array.from({ length: dayCount }, (_, i) => i === 0 ? start : addLocalDays(start, i));
+	const dayEnds = dayStarts.map((sec) => addLocalDays(sec, 1));
+	const dayLoaded = new Array(dayCount).fill(false);
+	const counts = new Uint32Array(slotCount);
+	const humanCounts = new Uint32Array(slotCount);
+	const agentCounts = new Uint32Array(slotCount);
+	const humans = /* @__PURE__ */ new Set();
+	const agents = /* @__PURE__ */ new Set();
+	const authors = /* @__PURE__ */ new Set();
+	for (const day of sources) {
+		const d = weekly ? (/* @__PURE__ */ new Date(day.start * 1e3)).getDay() : 0;
+		dayStarts[d] = day.start;
+		dayEnds[d] = addLocalDays(day.start, 1);
+		dayLoaded[d] = true;
+		const split = getDaySplit5m(day);
+		for (let s = 0; s < DAY_SLOTS; s++) {
+			const q = d * DAY_SLOTS + s;
+			humanCounts[q] += split.human[s];
+			agentCounts[q] += split.agent[s];
+			counts[q] += split.human[s] + split.agent[s];
+		}
+		for (const h of day.humans) {
+			humans.add(h);
+			authors.add(h);
+		}
+		for (const a of day.agents) {
+			agents.add(a);
+			authors.add(a);
+		}
+	}
+	const dayTotals = new Array(dayCount).fill(0);
+	const dayPeaks = Array.from({ length: dayCount }, (_, d) => ({
+		slot: d * DAY_SLOTS,
+		count: 0
+	}));
+	let total = 0;
+	let humanTotal = 0;
+	let agentTotal = 0;
+	let peakSlot = 0;
+	for (let q = 0; q < slotCount; q++) {
+		const count = counts[q];
+		total += count;
+		humanTotal += humanCounts[q];
+		agentTotal += agentCounts[q];
+		const d = Math.floor(q / DAY_SLOTS);
+		dayTotals[d] += count;
+		if (count > dayPeaks[d].count) {
+			dayPeaks[d].count = count;
+			dayPeaks[d].slot = q;
+		}
+		if (count > counts[peakSlot]) peakSlot = q;
+	}
+	return {
+		start,
+		slotCount,
+		isCurrent,
+		isWeekend: !weekly && (weekday === 0 || weekday === 6),
+		isPending: sources.length === 0,
+		dayStarts,
+		dayEnds,
+		dayLoaded,
+		dayTotals,
+		dayPeaks,
+		weekday,
+		counts,
+		humanCounts,
+		agentCounts,
+		total,
+		humanTotal,
+		agentTotal,
+		authors: authors.size,
+		humanAuthors: humans.size,
+		agentAuthors: agents.size,
+		profile: sampleRidgeProfile(counts, 0),
+		peakSlot,
+		peakCount: counts[peakSlot],
+		rank: 0,
+		vsAvgPct: null,
+		labelShort: formatShortDate(start, isCurrent, grain),
+		labelFull: formatFullRowLabel(start, isCurrent, grain)
+	};
+}
 /**
 * Merge historical `dayHistory` rows with an optional live Today row, aggregate into either
 * Sunday-anchored calendar weeks (2,016 five-minute buckets) or individual days (288 five-minute buckets),
 * optionally scaffold flat pending baselines back to `earliestStartSec`, preserve raw jagged 5-minute peaks
 * across all messages, slice to the chosen window, and compute ceiling, ranks & summary.
 */
-function buildPulsarSeries(params) {
+function buildPulsarSeries(params, cache) {
 	const grain = params.grain ?? "week";
 	const nowSec = params.nowSec ?? Math.floor(Date.now() / 1e3);
 	const todayStart = midnight(nowSec);
@@ -26229,212 +26349,52 @@ function buildPulsarSeries(params) {
 		while (firstNonEmpty < sortedDays.length - 1 && sortedDays[firstNonEmpty].total === 0) firstNonEmpty++;
 		if (firstNonEmpty > 0) sortedDays = sortedDays.slice(firstNonEmpty);
 	}
-	let rawRows;
-	if (grain === "week") {
-		const weeks = /* @__PURE__ */ new Map();
-		const ensureWeek = (ws) => {
-			let wk = weeks.get(ws);
-			if (!wk) {
-				const dayStarts = Array.from({ length: 7 }, (_, d) => addLocalDays(ws, d));
-				const dayEnds = Array.from({ length: 7 }, (_, d) => addLocalDays(ws, d + 1));
-				wk = {
-					start: ws,
-					counts: new Uint32Array(WEEK_SLOTS),
-					humanCounts: new Uint32Array(WEEK_SLOTS),
-					agentCounts: new Uint32Array(WEEK_SLOTS),
-					humanSet: /* @__PURE__ */ new Set(),
-					agentSet: /* @__PURE__ */ new Set(),
-					authorSet: /* @__PURE__ */ new Set(),
-					dayStarts,
-					dayEnds,
-					dayLoaded: [
-						false,
-						false,
-						false,
-						false,
-						false,
-						false,
-						false
-					]
-				};
-				weeks.set(ws, wk);
-			}
-			return wk;
-		};
-		if (typeof params.earliestStartSec === "number" && Number.isFinite(params.earliestStartSec)) {
-			const startWs = weekStartSunday(Math.min(params.earliestStartSec, todayStart));
-			for (let ws = startWs; ws <= thisWeekStart; ws = addLocalDays(ws, 7)) ensureWeek(ws);
-		}
-		for (const dRow of sortedDays) {
-			const wk = ensureWeek(weekStartSunday(dRow.start));
-			const dow = (/* @__PURE__ */ new Date(dRow.start * 1e3)).getDay();
-			wk.dayStarts[dow] = dRow.start;
-			wk.dayEnds[dow] = addLocalDays(dRow.start, 1);
-			wk.dayLoaded[dow] = true;
-			const split = getDaySplit5m(dRow);
-			const offset = dow * DAY_SLOTS;
-			for (let s = 0; s < DAY_SLOTS; s++) {
-				wk.humanCounts[offset + s] += split.human[s];
-				wk.agentCounts[offset + s] += split.agent[s];
-				wk.counts[offset + s] += split.human[s] + split.agent[s];
-			}
-			for (const h of dRow.humans) {
-				wk.humanSet.add(h);
-				wk.authorSet.add(h);
-			}
-			for (const a of dRow.agents) {
-				wk.agentSet.add(a);
-				wk.authorSet.add(a);
-			}
-		}
-		rawRows = [...weeks.values()].sort((a, b) => a.start - b.start).map((wk) => {
-			const anyLoaded = wk.dayLoaded.some(Boolean);
-			return {
-				start: wk.start,
-				slotCount: WEEK_SLOTS,
-				isCurrent: wk.start === thisWeekStart,
-				isWeekend: false,
-				isPending: !anyLoaded,
-				dayStarts: wk.dayStarts,
-				dayEnds: wk.dayEnds,
-				dayLoaded: wk.dayLoaded,
-				weekday: 0,
-				counts: wk.counts,
-				humanCounts: wk.humanCounts,
-				agentCounts: wk.agentCounts,
-				authors: wk.authorSet.size,
-				humanAuthors: wk.humanSet.size,
-				agentAuthors: wk.agentSet.size
-			};
-		});
-	} else {
-		const dayMap = /* @__PURE__ */ new Map();
-		if (typeof params.earliestStartSec === "number" && Number.isFinite(params.earliestStartSec)) {
-			const firstDay = midnight(Math.min(params.earliestStartSec, todayStart));
-			for (let d = firstDay; d <= todayStart; d = addLocalDays(d, 1)) {
-				const weekday = (/* @__PURE__ */ new Date(d * 1e3)).getDay();
-				dayMap.set(d, {
-					start: d,
-					slotCount: DAY_SLOTS,
-					isCurrent: d === todayStart,
-					isWeekend: weekday === 0 || weekday === 6,
-					isPending: true,
-					dayStarts: [d],
-					dayEnds: [addLocalDays(d, 1)],
-					dayLoaded: [false],
-					weekday,
-					counts: new Uint32Array(DAY_SLOTS),
-					humanCounts: new Uint32Array(DAY_SLOTS),
-					agentCounts: new Uint32Array(DAY_SLOTS),
-					authors: 0,
-					humanAuthors: 0,
-					agentAuthors: 0
-				});
-			}
-		}
-		for (const row of sortedDays) {
-			const weekday = (/* @__PURE__ */ new Date(row.start * 1e3)).getDay();
-			const humanSet = new Set(row.humans);
-			const agentSet = new Set(row.agents);
-			const authorSet = /* @__PURE__ */ new Set([...row.humans, ...row.agents]);
-			const split = getDaySplit5m(row);
-			const counts = new Uint32Array(DAY_SLOTS);
-			for (let s = 0; s < DAY_SLOTS; s++) counts[s] = split.human[s] + split.agent[s];
-			dayMap.set(row.start, {
-				start: row.start,
-				slotCount: DAY_SLOTS,
-				isCurrent: row.start === todayStart,
-				isWeekend: weekday === 0 || weekday === 6,
-				isPending: false,
-				dayStarts: [row.start],
-				dayEnds: [addLocalDays(row.start, 1)],
-				dayLoaded: [true],
-				weekday,
-				counts,
-				humanCounts: split.human,
-				agentCounts: split.agent,
-				authors: authorSet.size,
-				humanAuthors: humanSet.size,
-				agentAuthors: agentSet.size
-			});
-		}
-		rawRows = [...dayMap.values()].sort((a, b) => a.start - b.start);
+	const weekly = grain === "week";
+	const currentStart = weekly ? thisWeekStart : todayStart;
+	const groups = /* @__PURE__ */ new Map();
+	if (typeof params.earliestStartSec === "number" && Number.isFinite(params.earliestStartSec)) {
+		const first = Math.min(params.earliestStartSec, todayStart);
+		const start = weekly ? weekStartSunday(first) : midnight(first);
+		for (let t = start; t <= currentStart; t = addLocalDays(t, weekly ? 7 : 1)) groups.set(t, []);
 	}
-	if (maxRows > 0 && rawRows.length > maxRows) rawRows = rawRows.slice(rawRows.length - maxRows);
+	for (const day of sortedDays) {
+		const start = weekly ? weekStartSunday(day.start) : day.start;
+		const group = groups.get(start);
+		if (group) group.push(day);
+		else groups.set(start, [day]);
+	}
+	let starts = [...groups.keys()].sort((a, b) => a - b);
+	if (maxRows > 0 && starts.length > maxRows) starts = starts.slice(starts.length - maxRows);
+	if (cache) {
+		const visible = new Set(starts);
+		for (const start of cache.keys()) if (!visible.has(start)) cache.delete(start);
+	}
+	const built = starts.map((start) => {
+		const sources = groups.get(start);
+		const isCurrent = start === currentStart;
+		const prev = cache?.get(start);
+		if (prev && prev.row.slotCount === (weekly ? WEEK_SLOTS : DAY_SLOTS) && prev.row.isCurrent === isCurrent && prev.sources.length === sources.length && sources.every((day, i) => day === prev.sources[i])) return { ...prev.row };
+		const row = buildRidge(start, sources, grain, isCurrent);
+		cache?.set(start, {
+			sources,
+			row
+		});
+		return cache ? { ...row } : row;
+	});
 	let ceiling = 1;
 	let totalMessages = 0;
 	let busiestRow = null;
 	let peakSlotOverall = 0;
 	let peakSlotValue = 0;
-	const built = rawRows.map((row) => {
-		const profile = sampleRidgeProfile(row.counts, 0);
-		let total = 0;
-		let humanTotal = 0;
-		let agentTotal = 0;
-		let peakSlot = 0;
-		let peakCount = 0;
-		const dayCount = row.dayStarts.length;
-		const dayTotals = new Array(dayCount).fill(0);
-		const dayPeaks = Array.from({ length: dayCount }, (_, d) => ({
-			slot: d * DAY_SLOTS,
-			count: 0
-		}));
-		for (let q = 0; q < row.slotCount; q++) {
-			const c = row.counts[q];
-			const h = row.humanCounts[q];
-			const a = row.agentCounts[q];
-			total += c;
-			humanTotal += h;
-			agentTotal += a;
-			const dIdx = dayCount > 1 ? Math.min(dayCount - 1, Math.floor(q / DAY_SLOTS)) : 0;
-			dayTotals[dIdx] += c;
-			if (c > dayPeaks[dIdx].count) {
-				dayPeaks[dIdx].count = c;
-				dayPeaks[dIdx].slot = q;
-			}
-			if (c > peakCount) {
-				peakCount = c;
-				peakSlot = q;
-			}
-			if (profile[q] > ceiling) ceiling = profile[q];
+	for (const row of built) {
+		totalMessages += row.total;
+		if (!busiestRow || row.total > busiestRow.total) busiestRow = row;
+		if (row.peakCount > peakSlotValue) {
+			peakSlotValue = row.peakCount;
+			peakSlotOverall = row.peakSlot;
 		}
-		if (peakCount > peakSlotValue) {
-			peakSlotValue = peakCount;
-			peakSlotOverall = peakSlot;
-		}
-		totalMessages += total;
-		const item = {
-			start: row.start,
-			slotCount: row.slotCount,
-			isCurrent: row.isCurrent,
-			isWeekend: row.isWeekend,
-			isPending: row.isPending,
-			dayStarts: row.dayStarts,
-			dayEnds: row.dayEnds,
-			dayLoaded: row.dayLoaded,
-			dayTotals,
-			dayPeaks,
-			weekday: row.weekday,
-			counts: row.counts,
-			humanCounts: row.humanCounts,
-			agentCounts: row.agentCounts,
-			total,
-			humanTotal,
-			agentTotal,
-			authors: row.authors,
-			humanAuthors: row.humanAuthors,
-			agentAuthors: row.agentAuthors,
-			profile,
-			peakSlot,
-			peakCount,
-			rank: 0,
-			vsAvgPct: null,
-			labelShort: formatShortDate(row.start, row.isCurrent, grain),
-			labelFull: formatFullRowLabel(row.start, row.isCurrent, grain)
-		};
-		if (!busiestRow || item.total > busiestRow.total) busiestRow = item;
-		return item;
-	});
+		ceiling = Math.max(ceiling, row.profile[row.peakSlot]);
+	}
 	const loadedRows = built.filter((r) => !r.isPending && r.total > 0);
 	const loadedAvg = loadedRows.length > 0 ? loadedRows.reduce((acc, r) => acc + r.total, 0) / loadedRows.length : 0;
 	[...loadedRows].sort((a, b) => b.total - a.total).forEach((r, idx) => {
@@ -27503,53 +27463,37 @@ function hitTestPulsar(x, y, rows, ceiling, scale, layout) {
 	};
 	return null;
 }
-/** Render the pure 2D Unknown Pleasures stacked ridgeline frame. */
-function renderPulsarCanvas(params) {
-	const { ctx, width, height, dpr, days, ceiling, scale, relief, light, compact, focusIndex, focusSlot, nowSlot, livePulse } = params;
-	const grain = params.grain ?? (days[0] && days[0].slotCount > 288 ? "week" : "day");
-	const axisSpec = getAxisSpec(grain);
-	const slotCount = days[0]?.slotCount ?? axisSpec.slotCount;
-	const cursorSec = typeof params.cursorSec === "number" && Number.isFinite(params.cursorSec) ? params.cursorSec : null;
-	const trailSpanSec = params.cursorTrailSec ?? (grain === "week" ? 32400 : 2.2 * 3600);
-	const cursorAlpha = Math.max(0, Math.min(1, params.cursorAlpha ?? (cursorSec !== null ? 1 : 0)));
-	const cursorBreath = Math.max(0, Math.min(1, params.cursorBreath ?? 0));
-	const todayStartSec = params.todayStartSec ?? Number.POSITIVE_INFINITY;
+function paintRidges(ctx, params, layout, grain, cursorSec, cursorAlpha, firstRow = 0, endRow = params.days.length) {
+	const { days, width, height, ceiling, scale, focusIndex, light } = params;
 	const palette = light ? LIGHT_PALETTE : DARK_PALETTE;
-	const layout = params.layoutOverride ?? computePulsarLayout(width, height, days.length, relief, compact, {
-		days,
-		ceiling,
-		scale
-	});
-	const offsetX = params.offsetX ?? 0;
-	const offsetY = params.offsetY ?? 0;
-	ctx.save();
-	ctx.setTransform(dpr, 0, 0, dpr, offsetX * dpr, offsetY * dpr);
-	if (!params.skipBackground) {
-		ctx.fillStyle = palette.bg;
-		ctx.fillRect(0, 0, width, height);
-	}
-	if (days.length === 0) {
-		ctx.restore();
-		return layout;
-	}
-	ctx.save();
-	ctx.strokeStyle = palette.grid;
-	ctx.lineWidth = 1;
-	ctx.setLineDash([2, 4]);
-	for (const q of axisSpec.guideSlots) {
-		const gx = Math.round(slotToX(q, layout, slotCount)) + .5;
-		ctx.beginPath();
-		ctx.moveTo(gx, layout.topY - Math.min(28, layout.peakHeight * .45));
-		ctx.lineTo(gx, layout.bottomY + 12);
-		ctx.stroke();
-	}
-	ctx.restore();
-	const labelIndices = pickMarginLabelIndices(days, layout.rowStep, layout.compact ? 20 : 22);
+	const axisSpec = getAxisSpec(grain);
+	const slotCount = days[0].slotCount;
+	const trailSpanSec = params.cursorTrailSec ?? (grain === "week" ? 32400 : 2.2 * 3600);
+	const todayStartSec = params.todayStartSec ?? Number.POSITIVE_INFINITY;
 	let focusedRow = null;
 	let penHead = null;
 	const monoFont = "ui-monospace, \"SF Mono\", Menlo, monospace";
 	const labelFontSize = layout.compact ? 9 : 10;
-	for (let i = 0; i < days.length; i++) {
+	if (firstRow === 0) {
+		if (!params.skipBackground) {
+			ctx.fillStyle = palette.bg;
+			ctx.fillRect(0, 0, width, height);
+		}
+		ctx.save();
+		ctx.strokeStyle = palette.grid;
+		ctx.lineWidth = 1;
+		ctx.setLineDash([2, 4]);
+		for (const q of axisSpec.guideSlots) {
+			const gx = Math.round(slotToX(q, layout, slotCount)) + .5;
+			ctx.beginPath();
+			ctx.moveTo(gx, layout.topY - Math.min(28, layout.peakHeight * .45));
+			ctx.lineTo(gx, layout.bottomY + 12);
+			ctx.stroke();
+		}
+		ctx.restore();
+	}
+	const labelIndices = pickMarginLabelIndices(days, layout.rowStep, layout.compact ? 20 : 22);
+	for (let i = firstRow; i < endRow; i++) {
 		const day = days[i];
 		const isFocused = focusIndex === i;
 		const baseY = layout.topY + i * layout.rowStep;
@@ -27579,7 +27523,6 @@ function renderPulsarCanvas(params) {
 		const geom = buildRidgePoints(day, i, ceiling, scale, layout, cursorSec, trailSpanSec, todayStartSec);
 		if (isFocused) focusedRow = {
 			geom,
-			rowIdx: i,
 			day
 		};
 		const cursorInsideRow = cursorSec !== null && cursorSec >= rowStart && cursorSec < rowEnd && cursorSec < todayStartSec;
@@ -27657,9 +27600,8 @@ function renderPulsarCanvas(params) {
 			ctx.restore();
 		}
 	}
-	let focusedAxisReadout = null;
 	if (focusedRow) {
-		const { geom, day } = focusedRow;
+		const { geom } = focusedRow;
 		ctx.save();
 		traceRidgePolyline(ctx, geom.xs, geom.ys, geom.len);
 		ctx.strokeStyle = palette.accent;
@@ -27668,6 +27610,91 @@ function renderPulsarCanvas(params) {
 		ctx.setLineDash([2, 3]);
 		ctx.stroke();
 		ctx.restore();
+	}
+	return {
+		focusedRow,
+		penHead
+	};
+}
+/** Render the pure 2D Unknown Pleasures stacked ridgeline frame. */
+function renderPulsarCanvas(params, cache) {
+	const { ctx, width, height, dpr, days, ceiling, scale, relief, light, compact, focusIndex, focusSlot, nowSlot, livePulse } = params;
+	const grain = params.grain ?? (days[0] && days[0].slotCount > 288 ? "week" : "day");
+	const axisSpec = getAxisSpec(grain);
+	const slotCount = days[0]?.slotCount ?? axisSpec.slotCount;
+	const cursorSec = typeof params.cursorSec === "number" && Number.isFinite(params.cursorSec) ? params.cursorSec : null;
+	const cursorAlpha = Math.max(0, Math.min(1, params.cursorAlpha ?? (cursorSec !== null ? 1 : 0)));
+	const cursorBreath = Math.max(0, Math.min(1, params.cursorBreath ?? 0));
+	const palette = light ? LIGHT_PALETTE : DARK_PALETTE;
+	const layout = params.layoutOverride ?? computePulsarLayout(width, height, days.length, relief, compact, {
+		days,
+		ceiling,
+		scale
+	});
+	const offsetX = params.offsetX ?? 0;
+	const offsetY = params.offsetY ?? 0;
+	ctx.save();
+	ctx.setTransform(dpr, 0, 0, dpr, offsetX * dpr, offsetY * dpr);
+	if (!days.length) {
+		if (!params.skipBackground) {
+			ctx.fillStyle = palette.bg;
+			ctx.fillRect(0, 0, width, height);
+		}
+		ctx.restore();
+		return layout;
+	}
+	let layer;
+	if (cache && cursorSec === null && !params.skipBackground && !offsetX && !offsetY && !params.layoutOverride) {
+		const liveFront = days.length > 1 && days[days.length - 1].isCurrent && focusIndex === null;
+		const endRow = liveFront ? days.length - 1 : days.length;
+		const inputs = [
+			width,
+			height,
+			dpr,
+			grain,
+			scale,
+			relief,
+			compact,
+			ceiling,
+			light,
+			focusIndex,
+			layout.topY,
+			layout.rowStep,
+			liveFront,
+			days.length
+		];
+		if (liveFront) for (let i = 0; i < endRow; i++) inputs.push(days[i].profile);
+		else inputs.push(days);
+		const canvas = cache.canvas ??= document.createElement("canvas");
+		if (cache.layer && inputs.every((v, i) => v === cache.inputs?.[i])) layer = cache.layer;
+		else {
+			const pw = Math.max(1, Math.round(width * dpr));
+			const ph = Math.max(1, Math.round(height * dpr));
+			if (canvas.width !== pw) canvas.width = pw;
+			if (canvas.height !== ph) canvas.height = ph;
+			const base = canvas.getContext("2d");
+			if (base) {
+				base.save();
+				base.setTransform(dpr, 0, 0, dpr, 0, 0);
+				layer = paintRidges(base, params, layout, grain, cursorSec, cursorAlpha, 0, endRow);
+				base.restore();
+				cache.inputs = inputs;
+				cache.layer = layer;
+			}
+		}
+		if (layer) {
+			ctx.setTransform(1, 0, 0, 1, 0, 0);
+			ctx.drawImage(canvas, 0, 0);
+			ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+			if (liveFront) layer = paintRidges(ctx, params, layout, grain, cursorSec, cursorAlpha, endRow);
+		}
+	}
+	const { focusedRow, penHead } = layer ?? paintRidges(ctx, params, layout, grain, cursorSec, cursorAlpha);
+	const monoFont = "ui-monospace, \"SF Mono\", Menlo, monospace";
+	const labelFontSize = layout.compact ? 9 : 10;
+	let focusedAxisReadout = null;
+	if (focusedRow) {
+		const { geom, day } = focusedRow;
 		const slot = focusSlot !== null ? Math.max(0, Math.min(day.slotCount - 1, focusSlot)) : day.peakSlot;
 		const x = slotToX(slot, layout, day.slotCount);
 		const amp = normalizeAmplitude(day.profile[slot], ceiling, scale);
@@ -28520,6 +28547,7 @@ function PulsarVignette({ observer, compact = false, publicMode, onControls }) {
 	const wrapRef = React.useRef(null);
 	const mainRef = React.useRef(null);
 	const canvasRef = React.useRef(null);
+	const frameCache = React.useRef({});
 	const layoutRef = React.useRef(null);
 	const [historyDays, setHistoryDays] = React.useState(() => dayHistory.list());
 	const [progress, setProgress] = React.useState(() => ({ ...dayHistory.progress }));
@@ -28668,6 +28696,7 @@ function PulsarVignette({ observer, compact = false, publicMode, onControls }) {
 			ro.disconnect();
 		};
 	}, []);
+	const seriesCache = React.useMemo(() => /* @__PURE__ */ new Map(), []);
 	const series = React.useMemo(() => buildPulsarSeries({
 		historyDays,
 		todayRow,
@@ -28675,13 +28704,14 @@ function PulsarVignette({ observer, compact = false, publicMode, onControls }) {
 		grain,
 		windowCount,
 		order
-	}), [
+	}, seriesCache), [
 		historyDays,
 		todayRow,
 		progress.first,
 		grain,
 		windowCount,
-		order
+		order,
+		seriesCache
 	]);
 	targetCeilingRef.current = series.summary.ceiling;
 	if (displayCeilingRef.current <= 0 || reducedMotionRef.current) displayCeilingRef.current = series.summary.ceiling;
@@ -28735,7 +28765,7 @@ function PulsarVignette({ observer, compact = false, publicMode, onControls }) {
 			cursorAlpha: cursorAlphaRef.current,
 			cursorBreath: cursorBreathRef.current,
 			todayStartSec: todayStartSecRef.current
-		});
+		}, frameCache.current);
 	}, [
 		size.w,
 		size.h,
@@ -36452,6 +36482,24 @@ function ExportMenu({ disabled, busyKind, reelProgress, canRecordReel, onExportP
 		}
 	}, /* @__PURE__ */ React.createElement("span", { className: "bv-mult-range-opt-lbl" }, "Flipbook Reel (MP4)"), /* @__PURE__ */ React.createElement("span", { className: "bv-mult-range-opt-meta" }, "1:1 · Split-flap"))));
 }
+function DayButton({ day, dataset, renderer, defsId, selected, dayNum, onSelect }) {
+	const date = formatWeekdayShortDate(day.start);
+	const count = day.totalCount.toLocaleString();
+	return /* @__PURE__ */ React.createElement("button", {
+		type: "button",
+		className: `bv-mult-cell ${dayNum == null ? "wall" : "cal"}${selected ? " selected" : ""}`,
+		"aria-label": `${date}, ${count} messages`,
+		"aria-pressed": selected,
+		"data-day-key": day.dayKey,
+		onClick: () => onSelect(day.dayKey),
+		title: `${date}${day.isToday ? " (Today)" : ""} · ${count} messages`
+	}, renderer.renderCell({
+		day,
+		dataset,
+		scaleMode: "shared",
+		defsId
+	}), dayNum != null && /* @__PURE__ */ React.createElement("span", { className: "bv-mult-cal-day" }, dayNum));
+}
 function SmallMultiplesVignette({ compact = false, onControls }) {
 	const rootRef = React.useRef(null);
 	const reelAbortRef = React.useRef(null);
@@ -36497,6 +36545,10 @@ function SmallMultiplesVignette({ compact = false, onControls }) {
 		for (const d of dataset.days) map.set(d.dayKey, d.index);
 		return map;
 	}, [dataset.days]);
+	const Cell = React.useMemo(() => React.memo(DayButton), []);
+	const toggleDay = React.useCallback((key) => {
+		setSelectedKey((cur) => cur === key ? null : key);
+	}, []);
 	const selectedIdx = selectedKey != null ? indexByKey.get(selectedKey) ?? null : null;
 	const selectedDay = selectedIdx != null ? dataset.days[selectedIdx] ?? null : null;
 	const updateLayout = React.useCallback((next) => {
@@ -36880,24 +36932,15 @@ function SmallMultiplesVignette({ compact = false, onControls }) {
 		"data-zoom": gridZoom,
 		role: "grid",
 		"aria-label": `${renderer.title} small multiples grid`
-	}, dataset.days.map((d) => {
-		const isSelected = selectedIdx === d.index;
-		return /* @__PURE__ */ React.createElement("button", {
-			key: d.dayKey,
-			type: "button",
-			className: `bv-mult-cell wall${isSelected ? " selected" : ""}`,
-			"aria-label": `${formatWeekdayShortDate(d.start)}, ${d.totalCount.toLocaleString()} messages`,
-			"aria-pressed": isSelected,
-			"data-day-key": d.dayKey,
-			onClick: () => setSelectedKey((cur) => cur === d.dayKey ? null : d.dayKey),
-			title: `${formatWeekdayShortDate(d.start)}${d.isToday ? " (Today)" : ""} · ${d.totalCount.toLocaleString()} messages`
-		}, renderer.renderCell({
-			day: d,
-			dataset,
-			scaleMode: "shared",
-			defsId
-		}));
-	})) : /* @__PURE__ */ React.createElement("div", {
+	}, dataset.days.map((day) => /* @__PURE__ */ React.createElement(Cell, {
+		key: day.dayKey,
+		day,
+		dataset,
+		renderer,
+		defsId,
+		selected: selectedIdx === day.index,
+		onSelect: toggleDay
+	}))) : /* @__PURE__ */ React.createElement("div", {
 		className: `bv-mult-cal cols-${calCols}`,
 		"data-cols": calCols,
 		"aria-label": `${renderer.title} minimal calendar`
@@ -36920,23 +36963,16 @@ function SmallMultiplesVignette({ compact = false, onControls }) {
 			className: "bv-mult-cell cal none",
 			"aria-hidden": true
 		}, /* @__PURE__ */ React.createElement("span", { className: "bv-mult-cal-day" }, cell.dayNum));
-		const d = cell.day;
-		const isSelected = selectedIdx === d.index;
-		return /* @__PURE__ */ React.createElement("button", {
+		return /* @__PURE__ */ React.createElement(Cell, {
 			key: cell.key,
-			type: "button",
-			className: `bv-mult-cell cal${isSelected ? " selected" : ""}`,
-			"aria-label": `${formatWeekdayShortDate(d.start)}, ${d.totalCount.toLocaleString()} messages`,
-			"aria-pressed": isSelected,
-			"data-day-key": d.dayKey,
-			onClick: () => setSelectedKey((cur) => cur === d.dayKey ? null : d.dayKey),
-			title: `${formatWeekdayShortDate(d.start)}${d.isToday ? " (Today)" : ""} · ${d.totalCount.toLocaleString()} messages`
-		}, renderer.renderCell({
-			day: d,
+			day: cell.day,
+			dayNum: cell.dayNum,
 			dataset,
-			scaleMode: "shared",
-			defsId
-		}), /* @__PURE__ */ React.createElement("span", { className: "bv-mult-cal-day" }, cell.dayNum));
+			renderer,
+			defsId,
+			selected: selectedIdx === cell.day.index,
+			onSelect: toggleDay
+		});
 	})))))), layout !== "flipbook" && selectedDay && /* @__PURE__ */ React.createElement(MultiplesInspector, {
 		day: selectedDay,
 		dataset,

@@ -127,9 +127,12 @@ let activeBridgeStop: (() => void) | null = null;
 
 // Bounded FIFO of recently emitted event IDs so joined channels don't double-fire
 // when both ctx.relay.subscribeLive and the direct Firehose WebSocket are live.
-// Uses Set insertion order for O(1) eviction instead of Array.shift().
+// A fresh Set iterator can scan thousands of deleted slots to reach the oldest ID.
+// Keep the eviction order in a circular buffer instead.
 const DEDUP_CAP = 16_384;
 const seenEventIds = new Set<string>();
+const liveIdRing: string[] = [];
+let nextLiveId = 0;
 let lastFirehosePresenceAt = 0;
 
 export function getLastFirehosePresenceAt(): number {
@@ -138,6 +141,8 @@ export function getLastFirehosePresenceAt(): number {
 
 export function resetLiveDedup(): void {
   seenEventIds.clear();
+  liveIdRing.length = 0;
+  nextLiveId = 0;
 }
 
 function mapStatus(snap: RelaySnapshot): BridgeState["status"] {
@@ -163,10 +168,9 @@ export function emitLiveEvents(events: readonly NostrEvent[]) {
     // Allow periodic presence refreshes (kind 20001) through so TTLs stay current.
     if (e.kind !== 20001 && e.id) {
       if (seenEventIds.has(e.id)) continue;
-      if (seenEventIds.size >= DEDUP_CAP) {
-        const oldest = seenEventIds.values().next().value;
-        if (oldest !== undefined) seenEventIds.delete(oldest);
-      }
+      if (liveIdRing.length === DEDUP_CAP) seenEventIds.delete(liveIdRing[nextLiveId]);
+      liveIdRing[nextLiveId] = e.id;
+      nextLiveId = (nextLiveId + 1) % DEDUP_CAP;
       seenEventIds.add(e.id);
     }
     fresh.push(e);

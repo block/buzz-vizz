@@ -22,12 +22,14 @@ import {
   formatWeekdayShortDate,
   sliceDatasetToCustomRange,
   sliceDatasetToRange,
+  type MultiplesDataset,
+  type MultiplesDay,
   type MultiplesDateRange,
   type MultiplesLayout,
 } from "./art-multiples-model";
 import { MultiplesFlipbook } from "./art-multiples-flipbook";
 import { MultiplesInspector } from "./art-multiples-inspector";
-import { getMultiplesRenderer, MULTIPLES_RENDERERS } from "./art-multiples-renderers";
+import { getMultiplesRenderer, MULTIPLES_RENDERERS, type DayCellRenderer } from "./art-multiples-renderers";
 import { isRecordingSupported } from "./art-recorder";
 import type { VizComponentProps } from "./gallery";
 import { isEditableTarget, isEventInPluginScope } from "./keyboard-scope";
@@ -369,6 +371,33 @@ function ExportMenu({
   );
 }
 
+function DayButton({ day, dataset, renderer, defsId, selected, dayNum, onSelect }: {
+  day: MultiplesDay;
+  dataset: MultiplesDataset;
+  renderer: DayCellRenderer;
+  defsId: string;
+  selected: boolean;
+  dayNum?: number;
+  onSelect: (key: string) => void;
+}) {
+  const date = formatWeekdayShortDate(day.start);
+  const count = day.totalCount.toLocaleString();
+  return (
+    <button
+      type="button"
+      className={`bv-mult-cell ${dayNum == null ? "wall" : "cal"}${selected ? " selected" : ""}`}
+      aria-label={`${date}, ${count} messages`}
+      aria-pressed={selected}
+      data-day-key={day.dayKey}
+      onClick={() => onSelect(day.dayKey)}
+      title={`${date}${day.isToday ? " (Today)" : ""} · ${count} messages`}
+    >
+      {renderer.renderCell({ day, dataset, scaleMode: "shared", defsId })}
+      {dayNum != null && <span className="bv-mult-cal-day">{dayNum}</span>}
+    </button>
+  );
+}
+
 export function SmallMultiplesVignette({ compact = false, onControls }: VizComponentProps) {
   const rootRef = React.useRef<HTMLDivElement>(null);
   const reelAbortRef = React.useRef<AbortController | null>(null);
@@ -438,6 +467,11 @@ export function SmallMultiplesVignette({ compact = false, onControls }: VizCompo
     return map;
   }, [dataset.days]);
 
+  // Buzz binds React at plugin activation, after module evaluation.
+  const Cell = React.useMemo(() => React.memo(DayButton), []);
+  const toggleDay = React.useCallback((key: string) => {
+    setSelectedKey((cur) => (cur === key ? null : key));
+  }, []);
   const selectedIdx = selectedKey != null ? indexByKey.get(selectedKey) ?? null : null;
   const selectedDay = selectedIdx != null ? dataset.days[selectedIdx] ?? null : null;
 
@@ -869,23 +903,17 @@ export function SmallMultiplesVignette({ compact = false, onControls }: VizCompo
                   role="grid"
                   aria-label={`${renderer.title} small multiples grid`}
                 >
-                  {dataset.days.map((d) => {
-                    const isSelected = selectedIdx === d.index;
-                    return (
-                      <button
-                        key={d.dayKey}
-                        type="button"
-                        className={`bv-mult-cell wall${isSelected ? " selected" : ""}`}
-                        aria-label={`${formatWeekdayShortDate(d.start)}, ${d.totalCount.toLocaleString()} messages`}
-                        aria-pressed={isSelected}
-                        data-day-key={d.dayKey}
-                        onClick={() => setSelectedKey((cur) => (cur === d.dayKey ? null : d.dayKey))}
-                        title={`${formatWeekdayShortDate(d.start)}${d.isToday ? " (Today)" : ""} · ${d.totalCount.toLocaleString()} messages`}
-                      >
-                        {renderer.renderCell({ day: d, dataset, scaleMode: "shared", defsId })}
-                      </button>
-                    );
-                  })}
+                  {dataset.days.map((day) => (
+                    <Cell
+                      key={day.dayKey}
+                      day={day}
+                      dataset={dataset}
+                      renderer={renderer}
+                      defsId={defsId}
+                      selected={selectedIdx === day.index}
+                      onSelect={toggleDay}
+                    />
+                  ))}
                 </div>
               ) : (
                 <div
@@ -913,22 +941,17 @@ export function SmallMultiplesVignette({ compact = false, onControls }: VizCompo
                               </span>
                             );
                           }
-                          const d = cell.day;
-                          const isSelected = selectedIdx === d.index;
                           return (
-                            <button
+                            <Cell
                               key={cell.key}
-                              type="button"
-                              className={`bv-mult-cell cal${isSelected ? " selected" : ""}`}
-                              aria-label={`${formatWeekdayShortDate(d.start)}, ${d.totalCount.toLocaleString()} messages`}
-                              aria-pressed={isSelected}
-                              data-day-key={d.dayKey}
-                              onClick={() => setSelectedKey((cur) => (cur === d.dayKey ? null : d.dayKey))}
-                              title={`${formatWeekdayShortDate(d.start)}${d.isToday ? " (Today)" : ""} · ${d.totalCount.toLocaleString()} messages`}
-                            >
-                              {renderer.renderCell({ day: d, dataset, scaleMode: "shared", defsId })}
-                              <span className="bv-mult-cal-day">{cell.dayNum}</span>
-                            </button>
+                              day={cell.day}
+                              dayNum={cell.dayNum}
+                              dataset={dataset}
+                              renderer={renderer}
+                              defsId={defsId}
+                              selected={selectedIdx === cell.day.index}
+                              onSelect={toggleDay}
+                            />
                           );
                         })}
                       </div>

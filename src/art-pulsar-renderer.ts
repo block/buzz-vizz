@@ -474,94 +474,67 @@ export function hitTestPulsar(
   return null;
 }
 
-/** Render the pure 2D Unknown Pleasures stacked ridgeline frame. */
-export function renderPulsarCanvas(params: PulsarRenderParams): PulsarLayout {
-  const {
-    ctx,
-    width,
-    height,
-    dpr,
-    days,
-    ceiling,
-    scale,
-    relief,
-    light,
-    compact,
-    focusIndex,
-    focusSlot,
-    nowSlot,
-    livePulse,
-  } = params;
+type RidgeLayer = {
+  focusedRow: { geom: RidgeGeometry; day: PulsarRow } | null;
+  penHead: { x: number; y: number; baseY: number } | null;
+};
 
-  const grain: PulsarGrain = params.grain ?? (days[0] && days[0].slotCount > 288 ? "week" : "day");
-  const axisSpec = getAxisSpec(grain);
-  const slotCount = days[0]?.slotCount ?? axisSpec.slotCount;
+/** One backing surface per mounted Pulse view. Export always renders directly. */
+export type PulsarFrameCache = {
+  canvas?: HTMLCanvasElement;
+  inputs?: readonly unknown[];
+  layer?: RidgeLayer;
+};
 
-  const cursorSec = typeof params.cursorSec === "number" && Number.isFinite(params.cursorSec) ? params.cursorSec : null;
-  const trailSpanSec = params.cursorTrailSec ?? (grain === "week" ? 9 * 3600 : 2.2 * 3600);
-  const cursorAlpha = Math.max(0, Math.min(1, params.cursorAlpha ?? (cursorSec !== null ? 1 : 0)));
-  const cursorBreath = Math.max(0, Math.min(1, params.cursorBreath ?? 0));
-  const todayStartSec = params.todayStartSec ?? Number.POSITIVE_INFINITY;
-
+function paintRidges(
+  ctx: CanvasRenderingContext2D,
+  params: PulsarRenderParams,
+  layout: PulsarLayout,
+  grain: PulsarGrain,
+  cursorSec: number | null,
+  cursorAlpha: number,
+  firstRow = 0,
+  endRow = params.days.length,
+): RidgeLayer {
+  const { days, width, height, ceiling, scale, focusIndex, light } = params;
   const palette = light ? LIGHT_PALETTE : DARK_PALETTE;
-  const layout =
-    params.layoutOverride ??
-    computePulsarLayout(width, height, days.length, relief, compact, {
-      days,
-      ceiling,
-      scale,
-    });
-  const offsetX = params.offsetX ?? 0;
-  const offsetY = params.offsetY ?? 0;
-
-  ctx.save();
-  ctx.setTransform(dpr, 0, 0, dpr, offsetX * dpr, offsetY * dpr);
-
-  // 1. Matte background.
-  if (!params.skipBackground) {
-    ctx.fillStyle = palette.bg;
-    ctx.fillRect(0, 0, width, height);
-  }
-
-  if (days.length === 0) {
-    ctx.restore();
-    return layout;
-  }
-
-  // 2. Whisper-quiet vertical boundary guides (midnight boundaries in Week mode; 06/12/18 in Day mode).
-  ctx.save();
-  ctx.strokeStyle = palette.grid;
-  ctx.lineWidth = 1;
-  ctx.setLineDash([2, 4]);
-  for (const q of axisSpec.guideSlots) {
-    const gx = Math.round(slotToX(q, layout, slotCount)) + 0.5;
-    ctx.beginPath();
-    ctx.moveTo(gx, layout.topY - Math.min(28, layout.peakHeight * 0.45));
-    ctx.lineTo(gx, layout.bottomY + 12);
-    ctx.stroke();
-  }
-  ctx.restore();
-
-  const labelIndices = pickMarginLabelIndices(days, layout.rowStep, layout.compact ? 20 : 22);
-
-  let focusedRow: {
-    geom: RidgeGeometry;
-    rowIdx: number;
-    day: PulsarRow;
-  } | null = null;
-
-  let penHead: {
-    x: number;
-    y: number;
-    baseY: number;
-  } | null = null;
+  const axisSpec = getAxisSpec(grain);
+  const slotCount = days[0].slotCount;
+  const trailSpanSec = params.cursorTrailSec ?? (grain === "week" ? 9 * 3600 : 2.2 * 3600);
+  const todayStartSec = params.todayStartSec ?? Number.POSITIVE_INFINITY;
+  let focusedRow: RidgeLayer["focusedRow"] = null;
+  let penHead: RidgeLayer["penHead"] = null;
 
   const monoFont = 'ui-monospace, "SF Mono", Menlo, monospace';
   const labelFontSize = layout.compact ? 9 : 10;
 
+  if (firstRow === 0) {
+    // 1. Matte background.
+    if (!params.skipBackground) {
+      ctx.fillStyle = palette.bg;
+      ctx.fillRect(0, 0, width, height);
+    }
+
+    // 2. Whisper-quiet vertical boundary guides (midnight boundaries in Week mode; 06/12/18 in Day mode).
+    ctx.save();
+    ctx.strokeStyle = palette.grid;
+    ctx.lineWidth = 1;
+    ctx.setLineDash([2, 4]);
+    for (const q of axisSpec.guideSlots) {
+      const gx = Math.round(slotToX(q, layout, slotCount)) + 0.5;
+      ctx.beginPath();
+      ctx.moveTo(gx, layout.topY - Math.min(28, layout.peakHeight * 0.45));
+      ctx.lineTo(gx, layout.bottomY + 12);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  const labelIndices = pickMarginLabelIndices(days, layout.rowStep, layout.compact ? 20 : 22);
+
   // 3. Painter's algorithm: draw back-to-front (row 0 -> row N-1).
   // Non-focused lines are never dimmed — only the active hovered/clicked row is highlighted.
-  for (let i = 0; i < days.length; i++) {
+  for (let i = firstRow; i < endRow; i++) {
     const day = days[i];
     const isFocused = focusIndex === i;
     const baseY = layout.topY + i * layout.rowStep;
@@ -596,7 +569,7 @@ export function renderPulsarCanvas(params: PulsarRenderParams): PulsarLayout {
     const geom = buildRidgePoints(day, i, ceiling, scale, layout, cursorSec, trailSpanSec, todayStartSec);
 
     if (isFocused) {
-      focusedRow = { geom, rowIdx: i, day };
+      focusedRow = { geom, day };
     }
 
     const cursorInsideRow = cursorSec !== null && cursorSec >= rowStart && cursorSec < rowEnd && cursorSec < todayStartSec;
@@ -710,11 +683,9 @@ export function renderPulsarCanvas(params: PulsarRenderParams): PulsarLayout {
     }
   }
 
-  // 4. X-ray contour pass & crosshair for the highlighted ridge so it stays legible behind front peaks.
-  let focusedAxisReadout: { x: number; label: string } | null = null;
+  // The X-ray contour stays fixed as the crosshair moves along a ridge.
   if (focusedRow) {
-    const { geom, day } = focusedRow;
-
+    const { geom } = focusedRow;
     ctx.save();
     traceRidgePolyline(ctx, geom.xs, geom.ys, geom.len);
     ctx.strokeStyle = palette.accent;
@@ -723,7 +694,112 @@ export function renderPulsarCanvas(params: PulsarRenderParams): PulsarLayout {
     ctx.setLineDash([2, 3]);
     ctx.stroke();
     ctx.restore();
+  }
+  return { focusedRow, penHead };
+}
 
+/** Render the pure 2D Unknown Pleasures stacked ridgeline frame. */
+export function renderPulsarCanvas(params: PulsarRenderParams, cache?: PulsarFrameCache): PulsarLayout {
+  const {
+    ctx,
+    width,
+    height,
+    dpr,
+    days,
+    ceiling,
+    scale,
+    relief,
+    light,
+    compact,
+    focusIndex,
+    focusSlot,
+    nowSlot,
+    livePulse,
+  } = params;
+
+  const grain: PulsarGrain = params.grain ?? (days[0] && days[0].slotCount > 288 ? "week" : "day");
+  const axisSpec = getAxisSpec(grain);
+  const slotCount = days[0]?.slotCount ?? axisSpec.slotCount;
+
+  const cursorSec = typeof params.cursorSec === "number" && Number.isFinite(params.cursorSec) ? params.cursorSec : null;
+  const cursorAlpha = Math.max(0, Math.min(1, params.cursorAlpha ?? (cursorSec !== null ? 1 : 0)));
+  const cursorBreath = Math.max(0, Math.min(1, params.cursorBreath ?? 0));
+
+  const palette = light ? LIGHT_PALETTE : DARK_PALETTE;
+  const layout =
+    params.layoutOverride ??
+    computePulsarLayout(width, height, days.length, relief, compact, {
+      days,
+      ceiling,
+      scale,
+    });
+  const offsetX = params.offsetX ?? 0;
+  const offsetY = params.offsetY ?? 0;
+
+  ctx.save();
+  ctx.setTransform(dpr, 0, 0, dpr, offsetX * dpr, offsetY * dpr);
+
+  if (!days.length) {
+    if (!params.skipBackground) {
+      ctx.fillStyle = palette.bg;
+      ctx.fillRect(0, 0, width, height);
+    }
+    ctx.restore();
+    return layout;
+  }
+
+  // In newest-front order, cache everything behind the current ridge. A live
+  // message then repaints only that ridge. A focused contour must be painted
+  // above all ridges, so cache the whole stack while inspecting a row.
+  let layer: RidgeLayer | undefined;
+  if (cache && cursorSec === null && !params.skipBackground && !offsetX && !offsetY && !params.layoutOverride) {
+    const liveFront = days.length > 1 && days[days.length - 1].isCurrent && focusIndex === null;
+    const endRow = liveFront ? days.length - 1 : days.length;
+    const inputs: unknown[] = [
+      width, height, dpr, grain, scale, relief, compact, ceiling, light, focusIndex,
+      layout.topY, layout.rowStep,
+      liveFront, days.length,
+    ];
+    // The model shares immutable profiles across revisions, but recomputes ranks.
+    if (liveFront) {
+      for (let i = 0; i < endRow; i++) inputs.push(days[i].profile);
+    } else {
+      inputs.push(days);
+    }
+    const canvas = (cache.canvas ??= document.createElement("canvas"));
+    if (cache.layer && inputs.every((v, i) => v === cache.inputs?.[i])) {
+      layer = cache.layer;
+    } else {
+      const pw = Math.max(1, Math.round(width * dpr));
+      const ph = Math.max(1, Math.round(height * dpr));
+      if (canvas.width !== pw) canvas.width = pw;
+      if (canvas.height !== ph) canvas.height = ph;
+      const base = canvas.getContext("2d");
+      if (base) {
+        base.save();
+        base.setTransform(dpr, 0, 0, dpr, 0, 0);
+        layer = paintRidges(base, params, layout, grain, cursorSec, cursorAlpha, 0, endRow);
+        base.restore();
+        cache.inputs = inputs;
+        cache.layer = layer;
+      }
+    }
+    if (layer) {
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.drawImage(canvas, 0, 0);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      if (liveFront) layer = paintRidges(ctx, params, layout, grain, cursorSec, cursorAlpha, endRow);
+    }
+  }
+  const { focusedRow, penHead } = layer ?? paintRidges(ctx, params, layout, grain, cursorSec, cursorAlpha);
+
+  const monoFont = 'ui-monospace, "SF Mono", Menlo, monospace';
+  const labelFontSize = layout.compact ? 9 : 10;
+
+  // 4. Crosshair for the highlighted ridge.
+  let focusedAxisReadout: { x: number; label: string } | null = null;
+  if (focusedRow) {
+    const { geom, day } = focusedRow;
     const slot = focusSlot !== null ? Math.max(0, Math.min(day.slotCount - 1, focusSlot)) : day.peakSlot;
     const x = slotToX(slot, layout, day.slotCount);
     const amp = normalizeAmplitude(day.profile[slot], ceiling, scale);

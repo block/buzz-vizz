@@ -13,6 +13,7 @@ import {
   type PulsarGrain,
   type PulsarOrder,
   type PulsarScale,
+  type PulsarSeriesCache,
 } from "./art-pulsar-model";
 import { PulsarInspector } from "./art-pulsar-inspector";
 import {
@@ -20,6 +21,7 @@ import {
   hitTestPulsar,
   renderPulsarCanvas,
   type PulsarLayout,
+  type PulsarFrameCache,
 } from "./art-pulsar-renderer";
 import { exportPulsePoster, formatExportBytes, triggerBlobDownload } from "./art-pulsar-poster";
 import type { VizComponentProps } from "./gallery";
@@ -57,6 +59,7 @@ export function PulsarVignette({ observer, compact = false, publicMode, onContro
   const wrapRef = React.useRef<HTMLDivElement>(null);
   const mainRef = React.useRef<HTMLDivElement>(null);
   const canvasRef = React.useRef<HTMLCanvasElement>(null);
+  const frameCache = React.useRef<PulsarFrameCache>({});
   const layoutRef = React.useRef<PulsarLayout | null>(null);
 
   const [historyDays, setHistoryDays] = React.useState<DayRow[]>(() => dayHistory.list());
@@ -236,6 +239,7 @@ export function PulsarVignette({ observer, compact = false, publicMode, onContro
   }, []);
 
   // Build sorted, windowed Pulsar series (all messages), scaffolding flat baselines back to earliest probed day.
+  const seriesCache = React.useMemo<PulsarSeriesCache>(() => new Map(), []);
   const series = React.useMemo(
     () =>
       buildPulsarSeries({
@@ -245,8 +249,8 @@ export function PulsarVignette({ observer, compact = false, publicMode, onContro
         grain,
         windowCount,
         order,
-      }),
-    [historyDays, todayRow, progress.first, grain, windowCount, order],
+      }, seriesCache),
+    [historyDays, todayRow, progress.first, grain, windowCount, order, seriesCache],
   );
 
   // Keep target ceiling & backfill refs synced for the 60fps RAF loop.
@@ -328,7 +332,7 @@ export function PulsarVignette({ observer, compact = false, publicMode, onContro
       cursorAlpha: cursorAlphaRef.current,
       cursorBreath: cursorBreathRef.current,
       todayStartSec: todayStartSecRef.current,
-    });
+    }, frameCache.current);
   }, [
     size.w,
     size.h,
