@@ -7091,6 +7091,9 @@ const MULTIPLES_CSS = `
   color: var(--soft);
   opacity: 0.68;
   margin: 0 0 6px 2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .buzz-vizz .bv-mult-cal-grid {
   display: grid;
@@ -7510,6 +7513,228 @@ const MULTIPLES_CSS = `
   color: var(--soft);
 }
 
+/* Borderless 15-Minute Chat Heatmap Quilt Small Multiples renderer — Dark & Light palettes */
+.buzz-vizz {
+  --bv-heat-0: #0b0d14;
+  --bv-heat-1: #161830;
+  --bv-heat-2: #281d48;
+  --bv-heat-3: #432259;
+  --bv-heat-4: #65275d;
+  --bv-heat-5: #8a2e58;
+  --bv-heat-6: #af3c4b;
+  --bv-heat-7: #cf543c;
+  --bv-heat-8: #e57633;
+  --bv-heat-9: #f19b36;
+  --bv-heat-10: #f7bf4b;
+  --bv-heat-11: #fce077;
+  --bv-heat-12: #fff5c0;
+  --bv-heat-tick: rgba(245, 240, 230, 0.24);
+  --bv-heat-peak: #ffffff;
+  --bv-heat-cal-badge: rgba(11, 13, 20, 0.72);
+}
+.buzz-vizz[data-bv-theme="light"] {
+  --bv-heat-0: #f4f0e6;
+  --bv-heat-1: #efe3c8;
+  --bv-heat-2: #edd19e;
+  --bv-heat-3: #ebb874;
+  --bv-heat-4: #e69952;
+  --bv-heat-5: #dc763f;
+  --bv-heat-6: #cb533b;
+  --bv-heat-7: #b13946;
+  --bv-heat-8: #8f2852;
+  --bv-heat-9: #6a2059;
+  --bv-heat-10: #471d55;
+  --bv-heat-11: #2b1947;
+  --bv-heat-12: #161230;
+  --bv-heat-tick: rgba(24, 20, 14, 0.24);
+  --bv-heat-peak: #161230;
+  --bv-heat-cal-badge: rgba(244, 240, 230, 0.80);
+}
+
+.buzz-vizz .bv-mult-swatch.is-heat-scale {
+  width: 52px;
+  height: 10px;
+}
+.buzz-vizz .bv-mult-key-res {
+  font-family: var(--mono);
+  font-size: 9.5px;
+  letter-spacing: 0.04em;
+  color: var(--ink);
+  opacity: 0.78;
+  padding: 1px 4px;
+  border: 1px solid var(--faint);
+  border-radius: 3px;
+}
+
+.buzz-vizz .bv-heat-0 { fill: var(--bv-heat-0); }
+.buzz-vizz .bv-heat-1 { fill: var(--bv-heat-1); }
+.buzz-vizz .bv-heat-2 { fill: var(--bv-heat-2); }
+.buzz-vizz .bv-heat-3 { fill: var(--bv-heat-3); }
+.buzz-vizz .bv-heat-4 { fill: var(--bv-heat-4); }
+.buzz-vizz .bv-heat-5 { fill: var(--bv-heat-5); }
+.buzz-vizz .bv-heat-6 { fill: var(--bv-heat-6); }
+.buzz-vizz .bv-heat-7 { fill: var(--bv-heat-7); }
+.buzz-vizz .bv-heat-8 { fill: var(--bv-heat-8); }
+.buzz-vizz .bv-heat-9 { fill: var(--bv-heat-9); }
+.buzz-vizz .bv-heat-10 { fill: var(--bv-heat-10); }
+.buzz-vizz .bv-heat-11 { fill: var(--bv-heat-11); }
+.buzz-vizz .bv-heat-12 { fill: var(--bv-heat-12); }
+
+.buzz-vizz .bv-heat-detail-tick {
+  stroke: var(--bv-heat-tick);
+  stroke-width: 1;
+}
+.buzz-vizz .bv-heat-detail-peak {
+  fill: none;
+  stroke: var(--bv-heat-peak);
+  stroke-width: 1.5;
+  pointer-events: none;
+}
+
+/* Full-bleed & borderless quilt cells: flush edge-to-edge touching squares with zero borders or gaps */
+.buzz-vizz .bv-mult-root.is-full-bleed .bv-mult-wall .bv-mult-cell-svg,
+.buzz-vizz .bv-mult-root.is-full-bleed .bv-mult-cal .bv-mult-cell-svg {
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+.buzz-vizz .bv-mult-root.is-borderless .bv-mult-wall {
+  border-top: none;
+  border-left: none;
+  gap: 0;
+}
+.buzz-vizz .bv-mult-root.is-borderless .bv-mult-cell.wall {
+  border-right: none;
+  border-bottom: none;
+  border-radius: 0;
+}
+.buzz-vizz .bv-mult-root.is-borderless .bv-mult-cal-grid,
+.buzz-vizz .bv-mult-root.is-borderless .bv-mult-cal.cols-2 .bv-mult-cal-grid,
+.buzz-vizz .bv-mult-root.is-borderless .bv-mult-cal.cols-3 .bv-mult-cal-grid,
+.buzz-vizz .bv-mult-root.is-borderless .bv-mult-cal.cols-4 .bv-mult-cal-grid {
+  gap: 0;
+}
+.buzz-vizz .bv-mult-root.is-borderless .bv-mult-cell.cal,
+.buzz-vizz .bv-mult-root.is-borderless .bv-mult-cell.cal .bv-mult-cell-svg {
+  border-radius: 0;
+}
+.buzz-vizz .bv-mult-root.is-full-bleed .bv-mult-cell.cal:not(.none) .bv-mult-cal-day {
+  background: var(--bv-heat-cal-badge);
+  padding: 0 3px;
+  border-radius: 2px;
+  opacity: 0.85;
+  z-index: 2;
+}
+.buzz-vizz .bv-mult-root.is-full-bleed .bv-mult-cal.cols-3 .bv-mult-cell.cal:not(.none) .bv-mult-cal-day,
+.buzz-vizz .bv-mult-root.is-full-bleed .bv-mult-cal.cols-4 .bv-mult-cell.cal:not(.none) .bv-mult-cal-day {
+  padding: 0 2px;
+}
+/* Hover-only calendar day numbers (Heatmap): unobstructed quilt at rest, crisp date badge on hover/select */
+.buzz-vizz .bv-mult-root.is-hover-cal-days .bv-mult-cal .bv-mult-cell.cal .bv-mult-cal-day {
+  opacity: 0;
+}
+.buzz-vizz .bv-mult-root.is-hover-cal-days .bv-mult-cal .bv-mult-cell.cal:not(.none):is(:hover, :focus-visible, .selected) .bv-mult-cal-day {
+  opacity: 0.92;
+}
+/* Borderless quilt cells keep hover and selection unobstructed (no clunky cell border or wash) */
+.buzz-vizz .bv-mult-root.is-borderless .bv-mult-cell:not(.none):hover,
+.buzz-vizz .bv-mult-root.is-borderless .bv-mult-cell.selected {
+  background: transparent;
+  box-shadow: none;
+}
+
+/* Pixel-exact Retina <canvas> quilt wall & calendar month overlays (zero CSS-grid subpixel seams) */
+.buzz-vizz .bv-mult-wall.bv-mult-wall-canvas {
+  display: block;
+  position: relative;
+  width: 100%;
+  border: none;
+  line-height: 0;
+  font-size: 0;
+}
+.buzz-vizz .bv-mult-stack-axis {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  height: 20px;
+  width: 100%;
+  background: var(--paper);
+  border-bottom: 1px solid var(--mult-grid-line);
+  pointer-events: none;
+}
+.buzz-vizz .bv-mult-stack-tick {
+  position: absolute;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 8.5px;
+  line-height: 1;
+  letter-spacing: 0.06em;
+  color: var(--soft);
+  opacity: 0.56;
+}
+.buzz-vizz .bv-mult-stack-tick.at-start {
+  left: 6px;
+  transform: translateY(-50%);
+}
+.buzz-vizz .bv-mult-stack-tick.at-end {
+  right: 6px;
+  transform: translateY(-50%);
+}
+.buzz-vizz .bv-mult-stack-body {
+  position: relative;
+  width: 100%;
+  line-height: 0;
+  font-size: 0;
+}
+.buzz-vizz .bv-mult-quilt-bands {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  width: 100%;
+  line-height: 0;
+  font-size: 0;
+}
+.buzz-vizz .bv-mult-quilt-canvas {
+  display: block;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  pointer-events: none;
+}
+.buzz-vizz .bv-mult-wall-hit,
+.buzz-vizz .bv-mult-cal-hit {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  gap: 0;
+  z-index: 2;
+}
+.buzz-vizz .bv-mult-wall-hit .bv-mult-cell,
+.buzz-vizz .bv-mult-cal-hit .bv-mult-cell {
+  aspect-ratio: auto;
+  width: 100%;
+  height: 100%;
+  background: transparent;
+}
+.buzz-vizz .bv-mult-cal-dows {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 0;
+}
+.buzz-vizz .bv-mult-cal.cols-4 .bv-mult-cal-dows {
+  display: none;
+}
+.buzz-vizz .bv-mult-cal-canvas-wrap {
+  position: relative;
+  width: 100%;
+  line-height: 0;
+  font-size: 0;
+}
+
 /* Subtle hover/focus thumbnail motion for MultiplesThumbnail */
 .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-mult-a {
   animation: bv-gal-mult-kf 2.1s ease-in-out infinite;
@@ -7726,13 +7951,7 @@ const MULTIPLES_CSS = `
   margin-right: 4px;
 }
 
-/* Responsive layout for narrow side panels */
-@container bv-shell (max-width: 820px) {
-  .buzz-vizz .bv-mult-cal.cols-3,
-  .buzz-vizz .bv-mult-cal.cols-4 {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
+/* Responsive layout for narrow side panels (preserve user-chosen calendar zoom columns; tighten spacing) */
 @container bv-shell (max-width: 720px) {
   .buzz-vizz .bv-mult-workspace {
     flex-direction: column;
@@ -7746,6 +7965,18 @@ const MULTIPLES_CSS = `
   .buzz-vizz .bv-mult-scroll.mode-calendar {
     padding: 14px 14px 28px;
   }
+  .buzz-vizz .bv-mult-cal {
+    gap: 22px;
+  }
+  .buzz-vizz .bv-mult-cal.cols-2 {
+    gap: 18px 14px;
+  }
+  .buzz-vizz .bv-mult-cal.cols-3 {
+    gap: 14px 10px;
+  }
+  .buzz-vizz .bv-mult-cal.cols-4 {
+    gap: 12px 8px;
+  }
   .buzz-vizz .bv-mult-cal-grid {
     gap: 4px;
   }
@@ -7757,10 +7988,19 @@ const MULTIPLES_CSS = `
   }
 }
 @container bv-shell (max-width: 520px) {
-  .buzz-vizz .bv-mult-cal.cols-2,
-  .buzz-vizz .bv-mult-cal.cols-3,
+  .buzz-vizz .bv-mult-cal.cols-2 {
+    gap: 16px 12px;
+  }
+  .buzz-vizz .bv-mult-cal.cols-3 {
+    gap: 12px 8px;
+  }
   .buzz-vizz .bv-mult-cal.cols-4 {
-    grid-template-columns: repeat(1, minmax(0, 1fr));
+    gap: 10px 6px;
+  }
+  .buzz-vizz .bv-mult-cal.cols-4 .bv-mult-cal-month-lbl {
+    font-size: 8px;
+    letter-spacing: 0.08em;
+    margin: 0 0 3px 0;
   }
 }
 `;

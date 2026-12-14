@@ -1,6 +1,6 @@
 // Data model, calendar layout, notable-day detector, and polar geometry helpers
 // for Buzz Vizz Small Multiples (time-grid calendar with pluggable daily cell renderers).
-import { SLOTS, type DayRow } from "./art-drafting-history";
+import { FINE_SLOTS, SLOTS, type DayRow } from "./art-drafting-history";
 import { midnight, sum } from "./art-drafting-lib";
 
 export type MultiplesScaleMode = "shared" | "per-day";
@@ -8,6 +8,8 @@ export type MultiplesOrder = "newest" | "oldest";
 export type MultiplesColumns = "auto" | 1 | 2 | 3;
 export type MultiplesLayout = "grid" | "calendar" | "flipbook";
 export type MultiplesDateRange = "14d" | "30d" | "60d" | "90d" | "all";
+/** Spatial density tier (0 = tightest overview, 3 = largest close-up) for zoom-adaptive renderers. */
+export type MultiplesDetailTier = 0 | 1 | 2 | 3;
 
 export const MULTIPLES_DATE_RANGE_DAYS: Record<MultiplesDateRange, number | null> = {
   "14d": 14,
@@ -32,6 +34,18 @@ export type MultiplesDay = {
   smoothedTotal: number[];
   /** Circularly smoothed 96 quarter-hour agent counts. */
   smoothedAgent: number[];
+  /** Raw 96 quarter-hour (15-minute) kind: 9 chat message counts (all authors combined). */
+  rawSlotTotal: number[];
+  /** Raw 48 half-hour (30-minute) kind: 9 chat message counts (always derived from 15m slots). */
+  raw30mTotal: number[];
+  /** Raw 144 ten-minute kind: 9 chat message counts when 5-minute data is available. */
+  raw10mTotal: number[] | null;
+  /** Raw 288 five-minute kind: 9 chat message counts when `row.human5m` + `row.agent5m` are present. */
+  raw5mTotal: number[] | null;
+  /** Number of 15-minute slots (0..96) with at least one kind: 9 chat message. */
+  activeSlotCount: number;
+  /** Number of 5-minute slots (0..288) with at least one kind: 9 chat message when 5m data is present. */
+  active5mCount: number;
   totalCount: number;
   agentCount: number;
   humanCount: number;
@@ -42,6 +56,12 @@ export type MultiplesDay = {
   /** Quarter-hour index (0..95) with the largest raw message count. */
   busiestSlot: number;
   busiestSlotRaw: number;
+  /** Peak raw 30m, 10m, and 5m counts within this day. */
+  peak30mRaw: number;
+  peak10mRaw: number;
+  peak5mRaw: number;
+  /** Five-minute index (0..287) with the largest raw message count. */
+  busiest5mSlot: number;
   /** Index into `dataset.days` for the same weekday 7 days earlier, if present. */
   prevWeekIdx: number | null;
   notables: NotableNote[];
@@ -49,8 +69,18 @@ export type MultiplesDay = {
 
 export type MultiplesDataset = {
   days: MultiplesDay[];
+  /** True when at least one day in this dataset includes exact 5-minute (288-slot) kind: 9 counts. */
+  hasFineSlots: boolean;
   /** Shared ceiling across all days (maximum smoothed quarter-hour total, >= 1). */
   globalScale: number;
+  /** Shared raw 30-minute ceiling across all loaded days (95th percentile of active blocks, >= 1). */
+  globalRaw30mScale: number;
+  /** Shared raw 15-minute ceiling across all loaded days (95th percentile of active blocks, >= 1). */
+  globalRawSlotScale: number;
+  /** Shared raw 10-minute ceiling across all loaded days (95th percentile of active blocks, >= 1). */
+  globalRaw10mScale: number;
+  /** Shared raw 5-minute ceiling across all loaded days (95th percentile of active blocks, >= 1). */
+  globalRaw5mScale: number;
   /** Map of day index -> automatically detected notable findings. */
   notesByIndex: Map<number, NotableNote[]>;
   totalMessages: number;
@@ -281,7 +311,12 @@ export function buildMultiplesDataset(
   if (orderedRows.length === 0) {
     return {
       days: [],
+      hasFineSlots: false,
       globalScale: 1,
+      globalRaw30mScale: 1,
+      globalRawSlotScale: 1,
+      globalRaw10mScale: 1,
+      globalRaw5mScale: 1,
       notesByIndex: new Map(),
       totalMessages: 0,
       totalAgentMessages: 0,
@@ -314,24 +349,69 @@ export function buildMultiplesDataset(
   );
 
   let globalScale = 1;
+  let hasFineSlots = false;
   let totalMessages = 0;
   let totalAgentMessages = 0;
   let totalHumanMessages = 0;
 
   const days: MultiplesDay[] = orderedRows.map((row, index) => {
-    const rawTotal = new Array<number>(SLOTS);
+    const rawSlotTotal = new Array<number>(SLOTS);
+    const raw30mTotal = new Array<number>(SLOTS >> 1);
+    let activeSlotCount = 0;
     let busiestSlot = 0;
     let busiestSlotRaw = 0;
+    let peak30mRaw = 0;
     for (let q = 0; q < SLOTS; q++) {
       const v = (row.human[q] ?? 0) + (row.agent[q] ?? 0);
-      rawTotal[q] = v;
+      rawSlotTotal[q] = v;
+      if (v > 0) activeSlotCount++;
       if (v > busiestSlotRaw) {
         busiestSlotRaw = v;
         busiestSlot = q;
       }
     }
+    for (let h = 0; h < raw30mTotal.length; h++) {
+      const v30 = rawSlotTotal[h * 2] + rawSlotTotal[h * 2 + 1];
+      raw30mTotal[h] = v30;
+      if (v30 > peak30mRaw) peak30mRaw = v30;
+    }
 
-    const smoothedTotal = smoothSlots(rawTotal);
+    const rowHasFine =
+      row.human5m != null &&
+      row.agent5m != null &&
+      row.human5m.length === FINE_SLOTS &&
+      row.agent5m.length === FINE_SLOTS;
+    if (rowHasFine) hasFineSlots = true;
+
+    let raw5mTotal: number[] | null = null;
+    let raw10mTotal: number[] | null = null;
+    let peak5mRaw = 0;
+    let peak10mRaw = 0;
+    let busiest5mSlot = busiestSlot * 3;
+    let active5mCount = activeSlotCount * 3;
+
+    if (rowHasFine && row.human5m && row.agent5m) {
+      raw5mTotal = new Array<number>(FINE_SLOTS);
+      raw10mTotal = new Array<number>(FINE_SLOTS >> 1);
+      active5mCount = 0;
+      busiest5mSlot = 0;
+      for (let i = 0; i < FINE_SLOTS; i++) {
+        const v5 = (row.human5m[i] ?? 0) + (row.agent5m[i] ?? 0);
+        raw5mTotal[i] = v5;
+        if (v5 > 0) active5mCount++;
+        if (v5 > peak5mRaw) {
+          peak5mRaw = v5;
+          busiest5mSlot = i;
+        }
+      }
+      for (let j = 0; j < raw10mTotal.length; j++) {
+        const v10 = raw5mTotal[j * 2] + raw5mTotal[j * 2 + 1];
+        raw10mTotal[j] = v10;
+        if (v10 > peak10mRaw) peak10mRaw = v10;
+      }
+    }
+
+    const smoothedTotal = smoothSlots(rawSlotTotal);
     const smoothedAgent = smoothSlots(row.agent);
 
     let peakSlotCount = 1;
@@ -362,6 +442,12 @@ export function buildMultiplesDataset(
       row,
       smoothedTotal,
       smoothedAgent,
+      rawSlotTotal,
+      raw30mTotal,
+      raw10mTotal,
+      raw5mTotal,
+      activeSlotCount,
+      active5mCount,
       totalCount,
       agentCount,
       humanCount,
@@ -370,14 +456,22 @@ export function buildMultiplesDataset(
       peakSlotCount,
       busiestSlot,
       busiestSlotRaw,
+      peak30mRaw,
+      peak10mRaw,
+      peak5mRaw,
+      busiest5mSlot,
       prevWeekIdx,
       notables: notesByIndex.get(index) ?? [],
     };
   });
 
+  const rawScales = computeRawScalesP95(days);
+
   return {
     days,
+    hasFineSlots,
     globalScale,
+    ...rawScales,
     notesByIndex,
     totalMessages,
     totalAgentMessages,
@@ -514,21 +608,86 @@ export function formatWeekdayShortDate(startSec: number): string {
   return `${WEEKDAY_SHORT[d.getDay()]} ${d.toLocaleDateString([], { month: "short", day: "numeric" })}`;
 }
 
-export function formatSlotClock(slot: number): string {
-  const clamped = ((slot % SLOTS) + SLOTS) % SLOTS;
-  const totalMin = clamped * 15;
-  const h24 = Math.floor(totalMin / 60);
-  const m = totalMin % 60;
+export function formatMinuteClock(totalMin: number): string {
+  const clamped = ((Math.floor(totalMin) % 1440) + 1440) % 1440;
+  const h24 = Math.floor(clamped / 60);
+  const m = clamped % 60;
   const suffix = h24 < 12 ? "am" : "pm";
   const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
   return `${h12}:${String(m).padStart(2, "0")} ${suffix}`;
 }
 
-function reindexDatasetDays(kept: MultiplesDay[]): MultiplesDataset {
+export function formatSlotClock(slot: number): string {
+  const clamped = ((slot % SLOTS) + SLOTS) % SLOTS;
+  return formatMinuteClock(clamped * 15);
+}
+
+type RawScaleAnchor = {
+  globalRaw30mScale: number;
+  globalRawSlotScale: number;
+  globalRaw10mScale: number;
+  globalRaw5mScale: number;
+};
+
+/**
+ * Compute an interpolated percentile over active (`> 0`) raw time-block counts so outlier
+ * bursts clamp cleanly at the top color stop instead of washing out the rest of the quilt.
+ */
+export function computeActivePercentile(activeCounts: number[], q = 0.95): number {
+  const n = activeCounts.length;
+  if (n === 0) return 1;
+  activeCounts.sort((a, b) => a - b);
+  const pos = (n - 1) * Math.max(0, Math.min(1, q));
+  const lo = Math.floor(pos);
+  const hi = Math.min(n - 1, Math.ceil(pos));
+  const frac = pos - lo;
+  const val = activeCounts[lo] + (activeCounts[hi] - activeCounts[lo]) * frac;
+  return Math.max(1, val);
+}
+
+function computeRawScalesP95(days: readonly MultiplesDay[]): RawScaleAnchor {
+  const active30m: number[] = [];
+  const active15m: number[] = [];
+  const active10m: number[] = [];
+  const active5m: number[] = [];
+
+  for (const d of days) {
+    for (let i = 0; i < d.raw30mTotal.length; i++) {
+      const v = d.raw30mTotal[i];
+      if (v > 0) active30m.push(v);
+    }
+    for (let i = 0; i < d.rawSlotTotal.length; i++) {
+      const v = d.rawSlotTotal[i];
+      if (v > 0) active15m.push(v);
+    }
+    if (d.raw10mTotal) {
+      for (let i = 0; i < d.raw10mTotal.length; i++) {
+        const v = d.raw10mTotal[i];
+        if (v > 0) active10m.push(v);
+      }
+    }
+    if (d.raw5mTotal) {
+      for (let i = 0; i < d.raw5mTotal.length; i++) {
+        const v = d.raw5mTotal[i];
+        if (v > 0) active5m.push(v);
+      }
+    }
+  }
+
+  return {
+    globalRaw30mScale: computeActivePercentile(active30m, 0.95),
+    globalRawSlotScale: computeActivePercentile(active15m, 0.95),
+    globalRaw10mScale: computeActivePercentile(active10m, 0.95),
+    globalRaw5mScale: computeActivePercentile(active5m, 0.95),
+  };
+}
+
+function reindexDatasetDays(kept: MultiplesDay[], anchorScales?: RawScaleAnchor): MultiplesDataset {
   const indexByKey = new Map<string, number>();
   kept.forEach((d, idx) => indexByKey.set(d.dayKey, idx));
 
   let globalScale = 1;
+  let hasFineSlots = false;
   let totalMessages = 0;
   let totalAgentMessages = 0;
   let totalHumanMessages = 0;
@@ -536,6 +695,7 @@ function reindexDatasetDays(kept: MultiplesDay[]): MultiplesDataset {
 
   const reindexed: MultiplesDay[] = kept.map((d, idx) => {
     if (d.peakSlotCount > globalScale) globalScale = d.peakSlotCount;
+    if (d.raw5mTotal !== null) hasFineSlots = true;
     totalMessages += d.totalCount;
     totalAgentMessages += d.agentCount;
     totalHumanMessages += d.humanCount;
@@ -551,9 +711,15 @@ function reindexDatasetDays(kept: MultiplesDay[]): MultiplesDataset {
     };
   });
 
+  // Preserve the all-days P95 raw ceiling when slicing to a shorter date range so changing
+  // date range acts as a pure crop without shifting any day's color intensity.
+  const rawScales = anchorScales ?? computeRawScalesP95(reindexed);
+
   return {
     days: reindexed,
+    hasFineSlots,
     globalScale,
+    ...rawScales,
     notesByIndex,
     totalMessages,
     totalAgentMessages,
@@ -562,8 +728,9 @@ function reindexDatasetDays(kept: MultiplesDay[]): MultiplesDataset {
 }
 
 /**
- * Slice a `MultiplesDataset` to the trailing `range` window (by calendar date from the latest day)
- * and recompute `globalScale` strictly across the visible slice so cells fill their frames honestly.
+ * Slice a `MultiplesDataset` to the trailing `range` window (by calendar date from the latest day).
+ * Recomputes smoothed `globalScale` for the visible slice while anchoring raw Heatmap P95 ceilings
+ * to the full dataset so colors never shift when changing date ranges.
  */
 export function sliceDatasetToRange(dataset: MultiplesDataset, range: MultiplesDateRange): MultiplesDataset {
   const maxDays = MULTIPLES_DATE_RANGE_DAYS[range];
@@ -577,12 +744,17 @@ export function sliceDatasetToRange(dataset: MultiplesDataset, range: MultiplesD
 
   const kept = dataset.days.filter((d) => d.start >= cutoffSec);
   if (kept.length === dataset.days.length) return dataset;
-  return reindexDatasetDays(kept);
+  return reindexDatasetDays(kept, {
+    globalRaw30mScale: dataset.globalRaw30mScale,
+    globalRawSlotScale: dataset.globalRawSlotScale,
+    globalRaw10mScale: dataset.globalRaw10mScale,
+    globalRaw5mScale: dataset.globalRaw5mScale,
+  });
 }
 
 /**
- * Slice a `MultiplesDataset` to an inclusive `[fromKey, toKey]` (YYYY-MM-DD) custom window
- * and recompute `globalScale` strictly across the visible slice.
+ * Slice a `MultiplesDataset` to an inclusive `[fromKey, toKey]` (YYYY-MM-DD) custom window,
+ * anchoring raw Heatmap P95 ceilings to the full dataset.
  */
 export function sliceDatasetToCustomRange(
   dataset: MultiplesDataset,
@@ -594,7 +766,12 @@ export function sliceDatasetToCustomRange(
   const hi = fromKey <= toKey ? toKey : fromKey;
   const kept = dataset.days.filter((d) => d.dayKey >= lo && d.dayKey <= hi);
   if (kept.length === dataset.days.length) return dataset;
-  return reindexDatasetDays(kept);
+  return reindexDatasetDays(kept, {
+    globalRaw30mScale: dataset.globalRaw30mScale,
+    globalRawSlotScale: dataset.globalRawSlotScale,
+    globalRaw10mScale: dataset.globalRaw10mScale,
+    globalRaw5mScale: dataset.globalRaw5mScale,
+  });
 }
 
 export type TimeGridSlot =

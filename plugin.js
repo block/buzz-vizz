@@ -11405,6 +11405,9 @@ var MULTIPLES_CSS = `
   color: var(--soft);
   opacity: 0.68;
   margin: 0 0 6px 2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .buzz-vizz .bv-mult-cal-grid {
   display: grid;
@@ -11824,6 +11827,228 @@ var MULTIPLES_CSS = `
   color: var(--soft);
 }
 
+/* Borderless 15-Minute Chat Heatmap Quilt Small Multiples renderer — Dark & Light palettes */
+.buzz-vizz {
+  --bv-heat-0: #0b0d14;
+  --bv-heat-1: #161830;
+  --bv-heat-2: #281d48;
+  --bv-heat-3: #432259;
+  --bv-heat-4: #65275d;
+  --bv-heat-5: #8a2e58;
+  --bv-heat-6: #af3c4b;
+  --bv-heat-7: #cf543c;
+  --bv-heat-8: #e57633;
+  --bv-heat-9: #f19b36;
+  --bv-heat-10: #f7bf4b;
+  --bv-heat-11: #fce077;
+  --bv-heat-12: #fff5c0;
+  --bv-heat-tick: rgba(245, 240, 230, 0.24);
+  --bv-heat-peak: #ffffff;
+  --bv-heat-cal-badge: rgba(11, 13, 20, 0.72);
+}
+.buzz-vizz[data-bv-theme="light"] {
+  --bv-heat-0: #f4f0e6;
+  --bv-heat-1: #efe3c8;
+  --bv-heat-2: #edd19e;
+  --bv-heat-3: #ebb874;
+  --bv-heat-4: #e69952;
+  --bv-heat-5: #dc763f;
+  --bv-heat-6: #cb533b;
+  --bv-heat-7: #b13946;
+  --bv-heat-8: #8f2852;
+  --bv-heat-9: #6a2059;
+  --bv-heat-10: #471d55;
+  --bv-heat-11: #2b1947;
+  --bv-heat-12: #161230;
+  --bv-heat-tick: rgba(24, 20, 14, 0.24);
+  --bv-heat-peak: #161230;
+  --bv-heat-cal-badge: rgba(244, 240, 230, 0.80);
+}
+
+.buzz-vizz .bv-mult-swatch.is-heat-scale {
+  width: 52px;
+  height: 10px;
+}
+.buzz-vizz .bv-mult-key-res {
+  font-family: var(--mono);
+  font-size: 9.5px;
+  letter-spacing: 0.04em;
+  color: var(--ink);
+  opacity: 0.78;
+  padding: 1px 4px;
+  border: 1px solid var(--faint);
+  border-radius: 3px;
+}
+
+.buzz-vizz .bv-heat-0 { fill: var(--bv-heat-0); }
+.buzz-vizz .bv-heat-1 { fill: var(--bv-heat-1); }
+.buzz-vizz .bv-heat-2 { fill: var(--bv-heat-2); }
+.buzz-vizz .bv-heat-3 { fill: var(--bv-heat-3); }
+.buzz-vizz .bv-heat-4 { fill: var(--bv-heat-4); }
+.buzz-vizz .bv-heat-5 { fill: var(--bv-heat-5); }
+.buzz-vizz .bv-heat-6 { fill: var(--bv-heat-6); }
+.buzz-vizz .bv-heat-7 { fill: var(--bv-heat-7); }
+.buzz-vizz .bv-heat-8 { fill: var(--bv-heat-8); }
+.buzz-vizz .bv-heat-9 { fill: var(--bv-heat-9); }
+.buzz-vizz .bv-heat-10 { fill: var(--bv-heat-10); }
+.buzz-vizz .bv-heat-11 { fill: var(--bv-heat-11); }
+.buzz-vizz .bv-heat-12 { fill: var(--bv-heat-12); }
+
+.buzz-vizz .bv-heat-detail-tick {
+  stroke: var(--bv-heat-tick);
+  stroke-width: 1;
+}
+.buzz-vizz .bv-heat-detail-peak {
+  fill: none;
+  stroke: var(--bv-heat-peak);
+  stroke-width: 1.5;
+  pointer-events: none;
+}
+
+/* Full-bleed & borderless quilt cells: flush edge-to-edge touching squares with zero borders or gaps */
+.buzz-vizz .bv-mult-root.is-full-bleed .bv-mult-wall .bv-mult-cell-svg,
+.buzz-vizz .bv-mult-root.is-full-bleed .bv-mult-cal .bv-mult-cell-svg {
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+.buzz-vizz .bv-mult-root.is-borderless .bv-mult-wall {
+  border-top: none;
+  border-left: none;
+  gap: 0;
+}
+.buzz-vizz .bv-mult-root.is-borderless .bv-mult-cell.wall {
+  border-right: none;
+  border-bottom: none;
+  border-radius: 0;
+}
+.buzz-vizz .bv-mult-root.is-borderless .bv-mult-cal-grid,
+.buzz-vizz .bv-mult-root.is-borderless .bv-mult-cal.cols-2 .bv-mult-cal-grid,
+.buzz-vizz .bv-mult-root.is-borderless .bv-mult-cal.cols-3 .bv-mult-cal-grid,
+.buzz-vizz .bv-mult-root.is-borderless .bv-mult-cal.cols-4 .bv-mult-cal-grid {
+  gap: 0;
+}
+.buzz-vizz .bv-mult-root.is-borderless .bv-mult-cell.cal,
+.buzz-vizz .bv-mult-root.is-borderless .bv-mult-cell.cal .bv-mult-cell-svg {
+  border-radius: 0;
+}
+.buzz-vizz .bv-mult-root.is-full-bleed .bv-mult-cell.cal:not(.none) .bv-mult-cal-day {
+  background: var(--bv-heat-cal-badge);
+  padding: 0 3px;
+  border-radius: 2px;
+  opacity: 0.85;
+  z-index: 2;
+}
+.buzz-vizz .bv-mult-root.is-full-bleed .bv-mult-cal.cols-3 .bv-mult-cell.cal:not(.none) .bv-mult-cal-day,
+.buzz-vizz .bv-mult-root.is-full-bleed .bv-mult-cal.cols-4 .bv-mult-cell.cal:not(.none) .bv-mult-cal-day {
+  padding: 0 2px;
+}
+/* Hover-only calendar day numbers (Heatmap): unobstructed quilt at rest, crisp date badge on hover/select */
+.buzz-vizz .bv-mult-root.is-hover-cal-days .bv-mult-cal .bv-mult-cell.cal .bv-mult-cal-day {
+  opacity: 0;
+}
+.buzz-vizz .bv-mult-root.is-hover-cal-days .bv-mult-cal .bv-mult-cell.cal:not(.none):is(:hover, :focus-visible, .selected) .bv-mult-cal-day {
+  opacity: 0.92;
+}
+/* Borderless quilt cells keep hover and selection unobstructed (no clunky cell border or wash) */
+.buzz-vizz .bv-mult-root.is-borderless .bv-mult-cell:not(.none):hover,
+.buzz-vizz .bv-mult-root.is-borderless .bv-mult-cell.selected {
+  background: transparent;
+  box-shadow: none;
+}
+
+/* Pixel-exact Retina <canvas> quilt wall & calendar month overlays (zero CSS-grid subpixel seams) */
+.buzz-vizz .bv-mult-wall.bv-mult-wall-canvas {
+  display: block;
+  position: relative;
+  width: 100%;
+  border: none;
+  line-height: 0;
+  font-size: 0;
+}
+.buzz-vizz .bv-mult-stack-axis {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  height: 20px;
+  width: 100%;
+  background: var(--paper);
+  border-bottom: 1px solid var(--mult-grid-line);
+  pointer-events: none;
+}
+.buzz-vizz .bv-mult-stack-tick {
+  position: absolute;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  font-size: 8.5px;
+  line-height: 1;
+  letter-spacing: 0.06em;
+  color: var(--soft);
+  opacity: 0.56;
+}
+.buzz-vizz .bv-mult-stack-tick.at-start {
+  left: 6px;
+  transform: translateY(-50%);
+}
+.buzz-vizz .bv-mult-stack-tick.at-end {
+  right: 6px;
+  transform: translateY(-50%);
+}
+.buzz-vizz .bv-mult-stack-body {
+  position: relative;
+  width: 100%;
+  line-height: 0;
+  font-size: 0;
+}
+.buzz-vizz .bv-mult-quilt-bands {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  width: 100%;
+  line-height: 0;
+  font-size: 0;
+}
+.buzz-vizz .bv-mult-quilt-canvas {
+  display: block;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  pointer-events: none;
+}
+.buzz-vizz .bv-mult-wall-hit,
+.buzz-vizz .bv-mult-cal-hit {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  gap: 0;
+  z-index: 2;
+}
+.buzz-vizz .bv-mult-wall-hit .bv-mult-cell,
+.buzz-vizz .bv-mult-cal-hit .bv-mult-cell {
+  aspect-ratio: auto;
+  width: 100%;
+  height: 100%;
+  background: transparent;
+}
+.buzz-vizz .bv-mult-cal-dows {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 0;
+}
+.buzz-vizz .bv-mult-cal.cols-4 .bv-mult-cal-dows {
+  display: none;
+}
+.buzz-vizz .bv-mult-cal-canvas-wrap {
+  position: relative;
+  width: 100%;
+  line-height: 0;
+  font-size: 0;
+}
+
 /* Subtle hover/focus thumbnail motion for MultiplesThumbnail */
 .buzz-vizz .bv-gal-tile:is(:hover, :focus-visible) .bv-gal-mult-a {
   animation: bv-gal-mult-kf 2.1s ease-in-out infinite;
@@ -12040,13 +12265,7 @@ var MULTIPLES_CSS = `
   margin-right: 4px;
 }
 
-/* Responsive layout for narrow side panels */
-@container bv-shell (max-width: 820px) {
-  .buzz-vizz .bv-mult-cal.cols-3,
-  .buzz-vizz .bv-mult-cal.cols-4 {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
+/* Responsive layout for narrow side panels (preserve user-chosen calendar zoom columns; tighten spacing) */
 @container bv-shell (max-width: 720px) {
   .buzz-vizz .bv-mult-workspace {
     flex-direction: column;
@@ -12060,6 +12279,18 @@ var MULTIPLES_CSS = `
   .buzz-vizz .bv-mult-scroll.mode-calendar {
     padding: 14px 14px 28px;
   }
+  .buzz-vizz .bv-mult-cal {
+    gap: 22px;
+  }
+  .buzz-vizz .bv-mult-cal.cols-2 {
+    gap: 18px 14px;
+  }
+  .buzz-vizz .bv-mult-cal.cols-3 {
+    gap: 14px 10px;
+  }
+  .buzz-vizz .bv-mult-cal.cols-4 {
+    gap: 12px 8px;
+  }
   .buzz-vizz .bv-mult-cal-grid {
     gap: 4px;
   }
@@ -12071,10 +12302,19 @@ var MULTIPLES_CSS = `
   }
 }
 @container bv-shell (max-width: 520px) {
-  .buzz-vizz .bv-mult-cal.cols-2,
-  .buzz-vizz .bv-mult-cal.cols-3,
+  .buzz-vizz .bv-mult-cal.cols-2 {
+    gap: 16px 12px;
+  }
+  .buzz-vizz .bv-mult-cal.cols-3 {
+    gap: 12px 8px;
+  }
   .buzz-vizz .bv-mult-cal.cols-4 {
-    grid-template-columns: repeat(1, minmax(0, 1fr));
+    gap: 10px 6px;
+  }
+  .buzz-vizz .bv-mult-cal.cols-4 .bv-mult-cal-month-lbl {
+    font-size: 8px;
+    letter-spacing: 0.08em;
+    margin: 0 0 3px 0;
   }
 }
 `;
@@ -16762,7 +17002,12 @@ function buildMultiplesDataset(historyDays, todayRow = null, options) {
 	while (orderedRows.length > 0 && orderedRows[0].total === 0) orderedRows.shift();
 	if (orderedRows.length === 0) return {
 		days: [],
+		hasFineSlots: false,
 		globalScale: 1,
+		globalRaw30mScale: 1,
+		globalRawSlotScale: 1,
+		globalRaw10mScale: 1,
+		globalRaw5mScale: 1,
 		notesByIndex: /* @__PURE__ */ new Map(),
 		totalMessages: 0,
 		totalAgentMessages: 0,
@@ -16790,59 +17035,111 @@ function buildMultiplesDataset(historyDays, todayRow = null, options) {
 		human: humanSums
 	}, { ignoreTodayIndex: ignoreTodayIdx });
 	let globalScale = 1;
+	let hasFineSlots = false;
 	let totalMessages = 0;
 	let totalAgentMessages = 0;
 	let totalHumanMessages = 0;
-	return {
-		days: orderedRows.map((row, index) => {
-			const rawTotal = new Array(96);
-			let busiestSlot = 0;
-			let busiestSlotRaw = 0;
-			for (let q = 0; q < 96; q++) {
-				const v = (row.human[q] ?? 0) + (row.agent[q] ?? 0);
-				rawTotal[q] = v;
-				if (v > busiestSlotRaw) {
-					busiestSlotRaw = v;
-					busiestSlot = q;
+	const days = orderedRows.map((row, index) => {
+		const rawSlotTotal = new Array(96);
+		const raw30mTotal = new Array(48);
+		let activeSlotCount = 0;
+		let busiestSlot = 0;
+		let busiestSlotRaw = 0;
+		let peak30mRaw = 0;
+		for (let q = 0; q < 96; q++) {
+			const v = (row.human[q] ?? 0) + (row.agent[q] ?? 0);
+			rawSlotTotal[q] = v;
+			if (v > 0) activeSlotCount++;
+			if (v > busiestSlotRaw) {
+				busiestSlotRaw = v;
+				busiestSlot = q;
+			}
+		}
+		for (let h = 0; h < raw30mTotal.length; h++) {
+			const v30 = rawSlotTotal[h * 2] + rawSlotTotal[h * 2 + 1];
+			raw30mTotal[h] = v30;
+			if (v30 > peak30mRaw) peak30mRaw = v30;
+		}
+		const rowHasFine = row.human5m != null && row.agent5m != null && row.human5m.length === 288 && row.agent5m.length === 288;
+		if (rowHasFine) hasFineSlots = true;
+		let raw5mTotal = null;
+		let raw10mTotal = null;
+		let peak5mRaw = 0;
+		let peak10mRaw = 0;
+		let busiest5mSlot = busiestSlot * 3;
+		let active5mCount = activeSlotCount * 3;
+		if (rowHasFine && row.human5m && row.agent5m) {
+			raw5mTotal = new Array(288);
+			raw10mTotal = new Array(144);
+			active5mCount = 0;
+			busiest5mSlot = 0;
+			for (let i = 0; i < 288; i++) {
+				const v5 = (row.human5m[i] ?? 0) + (row.agent5m[i] ?? 0);
+				raw5mTotal[i] = v5;
+				if (v5 > 0) active5mCount++;
+				if (v5 > peak5mRaw) {
+					peak5mRaw = v5;
+					busiest5mSlot = i;
 				}
 			}
-			const smoothedTotal = smoothSlots(rawTotal);
-			const smoothedAgent = smoothSlots(row.agent);
-			let peakSlotCount = 1;
-			for (let q = 0; q < 96; q++) if (smoothedTotal[q] > peakSlotCount) peakSlotCount = smoothedTotal[q];
-			if (peakSlotCount > globalScale) globalScale = peakSlotCount;
-			const dt = /* @__PURE__ */ new Date(row.start * 1e3);
-			dt.setDate(dt.getDate() - 7);
-			const prevWeekKey = localDayKey$1(Math.floor(dt.getTime() / 1e3));
-			const prevWeekIdx = indexByKey.get(prevWeekKey) ?? null;
-			const totalCount = allSums[index];
-			const agentCount = agentSums[index];
-			const humanCount = humanSums[index];
-			totalMessages += totalCount;
-			totalAgentMessages += agentCount;
-			totalHumanMessages += humanCount;
-			const key = localDayKey$1(row.start);
-			return {
-				index,
-				start: row.start,
-				dayKey: key,
-				isToday: key === todayKey,
-				row,
-				smoothedTotal,
-				smoothedAgent,
-				totalCount,
-				agentCount,
-				humanCount,
-				distinctHumans: row.humans.length,
-				distinctAgents: row.agents.length,
-				peakSlotCount,
-				busiestSlot,
-				busiestSlotRaw,
-				prevWeekIdx,
-				notables: notesByIndex.get(index) ?? []
-			};
-		}),
+			for (let j = 0; j < raw10mTotal.length; j++) {
+				const v10 = raw5mTotal[j * 2] + raw5mTotal[j * 2 + 1];
+				raw10mTotal[j] = v10;
+				if (v10 > peak10mRaw) peak10mRaw = v10;
+			}
+		}
+		const smoothedTotal = smoothSlots(rawSlotTotal);
+		const smoothedAgent = smoothSlots(row.agent);
+		let peakSlotCount = 1;
+		for (let q = 0; q < 96; q++) if (smoothedTotal[q] > peakSlotCount) peakSlotCount = smoothedTotal[q];
+		if (peakSlotCount > globalScale) globalScale = peakSlotCount;
+		const dt = /* @__PURE__ */ new Date(row.start * 1e3);
+		dt.setDate(dt.getDate() - 7);
+		const prevWeekKey = localDayKey$1(Math.floor(dt.getTime() / 1e3));
+		const prevWeekIdx = indexByKey.get(prevWeekKey) ?? null;
+		const totalCount = allSums[index];
+		const agentCount = agentSums[index];
+		const humanCount = humanSums[index];
+		totalMessages += totalCount;
+		totalAgentMessages += agentCount;
+		totalHumanMessages += humanCount;
+		const key = localDayKey$1(row.start);
+		return {
+			index,
+			start: row.start,
+			dayKey: key,
+			isToday: key === todayKey,
+			row,
+			smoothedTotal,
+			smoothedAgent,
+			rawSlotTotal,
+			raw30mTotal,
+			raw10mTotal,
+			raw5mTotal,
+			activeSlotCount,
+			active5mCount,
+			totalCount,
+			agentCount,
+			humanCount,
+			distinctHumans: row.humans.length,
+			distinctAgents: row.agents.length,
+			peakSlotCount,
+			busiestSlot,
+			busiestSlotRaw,
+			peak30mRaw,
+			peak10mRaw,
+			peak5mRaw,
+			busiest5mSlot,
+			prevWeekIdx,
+			notables: notesByIndex.get(index) ?? []
+		};
+	});
+	const rawScales = computeRawScalesP95(days);
+	return {
+		days,
+		hasFineSlots,
 		globalScale,
+		...rawScales,
 		notesByIndex,
 		totalMessages,
 		totalAgentMessages,
@@ -16870,38 +17167,92 @@ function formatWeekdayShortDate(startSec) {
 		day: "numeric"
 	})}`;
 }
-function formatSlotClock(slot) {
-	const totalMin = (slot % 96 + 96) % 96 * 15;
-	const h24 = Math.floor(totalMin / 60);
-	const m = totalMin % 60;
+function formatMinuteClock(totalMin) {
+	const clamped = (Math.floor(totalMin) % 1440 + 1440) % 1440;
+	const h24 = Math.floor(clamped / 60);
+	const m = clamped % 60;
 	const suffix = h24 < 12 ? "am" : "pm";
 	return `${h24 % 12 === 0 ? 12 : h24 % 12}:${String(m).padStart(2, "0")} ${suffix}`;
 }
-function reindexDatasetDays(kept) {
+function formatSlotClock(slot) {
+	return formatMinuteClock((slot % 96 + 96) % 96 * 15);
+}
+/**
+* Compute an interpolated percentile over active (`> 0`) raw time-block counts so outlier
+* bursts clamp cleanly at the top color stop instead of washing out the rest of the quilt.
+*/
+function computeActivePercentile(activeCounts, q = .95) {
+	const n = activeCounts.length;
+	if (n === 0) return 1;
+	activeCounts.sort((a, b) => a - b);
+	const pos = (n - 1) * Math.max(0, Math.min(1, q));
+	const lo = Math.floor(pos);
+	const hi = Math.min(n - 1, Math.ceil(pos));
+	const frac = pos - lo;
+	const val = activeCounts[lo] + (activeCounts[hi] - activeCounts[lo]) * frac;
+	return Math.max(1, val);
+}
+function computeRawScalesP95(days) {
+	const active30m = [];
+	const active15m = [];
+	const active10m = [];
+	const active5m = [];
+	for (const d of days) {
+		for (let i = 0; i < d.raw30mTotal.length; i++) {
+			const v = d.raw30mTotal[i];
+			if (v > 0) active30m.push(v);
+		}
+		for (let i = 0; i < d.rawSlotTotal.length; i++) {
+			const v = d.rawSlotTotal[i];
+			if (v > 0) active15m.push(v);
+		}
+		if (d.raw10mTotal) for (let i = 0; i < d.raw10mTotal.length; i++) {
+			const v = d.raw10mTotal[i];
+			if (v > 0) active10m.push(v);
+		}
+		if (d.raw5mTotal) for (let i = 0; i < d.raw5mTotal.length; i++) {
+			const v = d.raw5mTotal[i];
+			if (v > 0) active5m.push(v);
+		}
+	}
+	return {
+		globalRaw30mScale: computeActivePercentile(active30m, .95),
+		globalRawSlotScale: computeActivePercentile(active15m, .95),
+		globalRaw10mScale: computeActivePercentile(active10m, .95),
+		globalRaw5mScale: computeActivePercentile(active5m, .95)
+	};
+}
+function reindexDatasetDays(kept, anchorScales) {
 	const indexByKey = /* @__PURE__ */ new Map();
 	kept.forEach((d, idx) => indexByKey.set(d.dayKey, idx));
 	let globalScale = 1;
+	let hasFineSlots = false;
 	let totalMessages = 0;
 	let totalAgentMessages = 0;
 	let totalHumanMessages = 0;
 	const notesByIndex = /* @__PURE__ */ new Map();
+	const reindexed = kept.map((d, idx) => {
+		if (d.peakSlotCount > globalScale) globalScale = d.peakSlotCount;
+		if (d.raw5mTotal !== null) hasFineSlots = true;
+		totalMessages += d.totalCount;
+		totalAgentMessages += d.agentCount;
+		totalHumanMessages += d.humanCount;
+		if (d.notables.length > 0) notesByIndex.set(idx, d.notables);
+		const dt = /* @__PURE__ */ new Date(d.start * 1e3);
+		dt.setDate(dt.getDate() - 7);
+		const prevKey = localDayKey$1(Math.floor(dt.getTime() / 1e3));
+		return {
+			...d,
+			index: idx,
+			prevWeekIdx: indexByKey.get(prevKey) ?? null
+		};
+	});
+	const rawScales = anchorScales ?? computeRawScalesP95(reindexed);
 	return {
-		days: kept.map((d, idx) => {
-			if (d.peakSlotCount > globalScale) globalScale = d.peakSlotCount;
-			totalMessages += d.totalCount;
-			totalAgentMessages += d.agentCount;
-			totalHumanMessages += d.humanCount;
-			if (d.notables.length > 0) notesByIndex.set(idx, d.notables);
-			const dt = /* @__PURE__ */ new Date(d.start * 1e3);
-			dt.setDate(dt.getDate() - 7);
-			const prevKey = localDayKey$1(Math.floor(dt.getTime() / 1e3));
-			return {
-				...d,
-				index: idx,
-				prevWeekIdx: indexByKey.get(prevKey) ?? null
-			};
-		}),
+		days: reindexed,
+		hasFineSlots,
 		globalScale,
+		...rawScales,
 		notesByIndex,
 		totalMessages,
 		totalAgentMessages,
@@ -16909,8 +17260,9 @@ function reindexDatasetDays(kept) {
 	};
 }
 /**
-* Slice a `MultiplesDataset` to the trailing `range` window (by calendar date from the latest day)
-* and recompute `globalScale` strictly across the visible slice so cells fill their frames honestly.
+* Slice a `MultiplesDataset` to the trailing `range` window (by calendar date from the latest day).
+* Recomputes smoothed `globalScale` for the visible slice while anchoring raw Heatmap P95 ceilings
+* to the full dataset so colors never shift when changing date ranges.
 */
 function sliceDatasetToRange(dataset, range) {
 	const maxDays = MULTIPLES_DATE_RANGE_DAYS[range];
@@ -16922,11 +17274,16 @@ function sliceDatasetToRange(dataset, range) {
 	const cutoffSec = Math.floor(cutoffDate.getTime() / 1e3);
 	const kept = dataset.days.filter((d) => d.start >= cutoffSec);
 	if (kept.length === dataset.days.length) return dataset;
-	return reindexDatasetDays(kept);
+	return reindexDatasetDays(kept, {
+		globalRaw30mScale: dataset.globalRaw30mScale,
+		globalRawSlotScale: dataset.globalRawSlotScale,
+		globalRaw10mScale: dataset.globalRaw10mScale,
+		globalRaw5mScale: dataset.globalRaw5mScale
+	});
 }
 /**
-* Slice a `MultiplesDataset` to an inclusive `[fromKey, toKey]` (YYYY-MM-DD) custom window
-* and recompute `globalScale` strictly across the visible slice.
+* Slice a `MultiplesDataset` to an inclusive `[fromKey, toKey]` (YYYY-MM-DD) custom window,
+* anchoring raw Heatmap P95 ceilings to the full dataset.
 */
 function sliceDatasetToCustomRange(dataset, fromKey, toKey) {
 	if (dataset.days.length === 0) return dataset;
@@ -16934,7 +17291,12 @@ function sliceDatasetToCustomRange(dataset, fromKey, toKey) {
 	const hi = fromKey <= toKey ? toKey : fromKey;
 	const kept = dataset.days.filter((d) => d.dayKey >= lo && d.dayKey <= hi);
 	if (kept.length === dataset.days.length) return dataset;
-	return reindexDatasetDays(kept);
+	return reindexDatasetDays(kept, {
+		globalRaw30mScale: dataset.globalRaw30mScale,
+		globalRawSlotScale: dataset.globalRawSlotScale,
+		globalRaw10mScale: dataset.globalRaw10mScale,
+		globalRaw5mScale: dataset.globalRaw5mScale
+	});
 }
 /**
 * Group `days` into minimal Monday-first calendar months, trimming empty weeks
@@ -33958,6 +34320,1409 @@ function ResonatorVignette({ observer, compact, publicMode = false, onControls }
 		style: { ["--lane-col"]: isLight ? spec.lightColor : spec.color }
 	}, /* @__PURE__ */ React.createElement("span", { className: "bv-about-swatch" }), /* @__PURE__ */ React.createElement("span", { className: "bv-about-lane-name" }, spec.name), /* @__PURE__ */ React.createElement("span", { className: "bv-about-lane-desc" }, spec.brief))))))));
 }
+// src/art-mp4-muxer.ts
+var VIDEO_TIMESCALE = 9e4;
+var MOVIE_TIMESCALE = 1e3;
+var AAC_FRAME_SAMPLES = 1024;
+var AAC_SAMPLE_RATES = [
+	96e3,
+	88200,
+	64e3,
+	48e3,
+	44100,
+	32e3,
+	24e3,
+	22050,
+	16e3,
+	12e3,
+	11025,
+	8e3,
+	7350
+];
+function u16(v) {
+	return new Uint8Array([v >>> 8 & 255, v & 255]);
+}
+function u32(v) {
+	return new Uint8Array([
+		v >>> 24 & 255,
+		v >>> 16 & 255,
+		v >>> 8 & 255,
+		v & 255
+	]);
+}
+function i32(v) {
+	return u32(v | 0);
+}
+function fourcc(s) {
+	return new Uint8Array([
+		s.charCodeAt(0),
+		s.charCodeAt(1),
+		s.charCodeAt(2),
+		s.charCodeAt(3)
+	]);
+}
+function concatBytes(parts) {
+	let total = 0;
+	for (const p of parts) total += p.byteLength;
+	const out = new Uint8Array(total);
+	let off = 0;
+	for (const p of parts) {
+		out.set(p, off);
+		off += p.byteLength;
+	}
+	return out;
+}
+function box(type, ...payloads) {
+	const body = concatBytes(payloads);
+	return concatBytes([
+		u32(8 + body.byteLength),
+		fourcc(type),
+		body
+	]);
+}
+function fullBox(type, version, flags, ...payloads) {
+	return box(type, new Uint8Array([
+		version & 255,
+		flags >>> 16 & 255,
+		flags >>> 8 & 255,
+		flags & 255
+	]), ...payloads);
+}
+function identityMatrix() {
+	return concatBytes([
+		u32(65536),
+		u32(0),
+		u32(0),
+		u32(0),
+		u32(65536),
+		u32(0),
+		u32(0),
+		u32(0),
+		u32(0x40000000)
+	]);
+}
+/** Build a 2-byte AAC-LC AudioSpecificConfig when a runtime omits or wraps it. */
+function buildAacAudioSpecificConfig(sampleRate, channels) {
+	const idx = AAC_SAMPLE_RATES.indexOf(sampleRate);
+	const freqIdx = idx >= 0 ? idx : 3;
+	const ch = Math.max(1, Math.min(7, channels));
+	const b0 = 16 | freqIdx >>> 1 & 7;
+	const b1 = (freqIdx & 1) << 7 | (ch & 15) << 3;
+	return new Uint8Array([b0, b1]);
+}
+/**
+* Extract the raw AudioSpecificConfig bytes from a WebCodecs `AudioEncoder` decoderConfig
+* description. Chromium provides the raw 2-byte AudioSpecificConfig directly, whereas Safari /
+* WKWebView provides a full ISO 14496-1 ES_Descriptor (`0x03 ... 0x05 <len> <asc>`).
+*/
+function extractAudioSpecificConfig(description, sampleRate, channels) {
+	if (!description || description.byteLength === 0) return buildAacAudioSpecificConfig(sampleRate, channels);
+	if (description[0] !== 3 || description.byteLength < 12) return description;
+	const readSize = (buf, pos) => {
+		let size = 0;
+		let p = pos;
+		for (let k = 0; k < 4 && p < buf.byteLength; k++) {
+			const b = buf[p++];
+			size = size << 7 | b & 127;
+			if ((b & 128) === 0) break;
+		}
+		return {
+			size,
+			next: p
+		};
+	};
+	let pos = 1;
+	pos = readSize(description, pos).next;
+	if (pos + 3 > description.byteLength) return buildAacAudioSpecificConfig(sampleRate, channels);
+	const esFlags = description[pos + 2];
+	pos += 3;
+	if (esFlags & 128) pos += 2;
+	if (esFlags & 64) pos += 1 + (description[pos] ?? 0);
+	if (esFlags & 32) pos += 2;
+	while (pos + 2 <= description.byteLength) {
+		const tag = description[pos++];
+		const sz = readSize(description, pos);
+		pos = sz.next;
+		if (tag === 4 && pos + 13 <= description.byteLength) {
+			let inner = pos + 13;
+			const end = Math.min(description.byteLength, pos + sz.size);
+			while (inner + 2 <= end) {
+				const subTag = description[inner++];
+				const subSz = readSize(description, inner);
+				inner = subSz.next;
+				if (subTag === 5 && subSz.size > 0 && inner + subSz.size <= end) return description.slice(inner, inner + subSz.size);
+				inner += subSz.size;
+			}
+			break;
+		}
+		pos += sz.size;
+	}
+	return buildAacAudioSpecificConfig(sampleRate, channels);
+}
+function mp4Descriptor(tag, payload) {
+	const len = payload.byteLength;
+	const sizeBytes = len < 128 ? new Uint8Array([len]) : new Uint8Array([128 | len >>> 7 & 127, len & 127]);
+	return concatBytes([
+		new Uint8Array([tag]),
+		sizeBytes,
+		payload
+	]);
+}
+function buildEsdsBox(asc, bitrate) {
+	const decSpecificInfo = mp4Descriptor(5, asc);
+	const decConfig = mp4Descriptor(4, concatBytes([
+		new Uint8Array([
+			64,
+			21,
+			0,
+			24,
+			0
+		]),
+		u32(Math.max(bitrate, 128e3)),
+		u32(Math.max(bitrate, 64e3)),
+		decSpecificInfo
+	]));
+	const slConfig = mp4Descriptor(6, new Uint8Array([2]));
+	return fullBox("esds", 0, 0, mp4Descriptor(3, concatBytes([
+		u16(2),
+		new Uint8Array([0]),
+		decConfig,
+		slConfig
+	])));
+}
+function buildSttsBox(samples) {
+	const runs = [];
+	for (const s of samples) {
+		const delta = Math.max(1, Math.round(s.durationTicks));
+		const last = runs[runs.length - 1];
+		if (last && last.delta === delta) last.count += 1;
+		else runs.push({
+			count: 1,
+			delta
+		});
+	}
+	const parts = [u32(runs.length)];
+	for (const r of runs) parts.push(u32(r.count), u32(r.delta));
+	return fullBox("stts", 0, 0, ...parts);
+}
+function buildStssBox(samples) {
+	const keys = [];
+	for (let i = 0; i < samples.length; i++) if (samples[i].isKey) keys.push(i + 1);
+	if (keys.length === 0 || keys.length === samples.length) return null;
+	const parts = [u32(keys.length)];
+	for (const k of keys) parts.push(u32(k));
+	return fullBox("stss", 0, 0, ...parts);
+}
+function buildStscBox() {
+	return fullBox("stsc", 0, 0, u32(1), u32(1), u32(1), u32(1));
+}
+function buildStszBox(samples) {
+	const parts = [u32(0), u32(samples.length)];
+	for (const s of samples) parts.push(u32(s.data.byteLength));
+	return fullBox("stsz", 0, 0, ...parts);
+}
+function buildStcoBox(offsets) {
+	const parts = [u32(offsets.length)];
+	for (const off of offsets) parts.push(u32(off));
+	return fullBox("stco", 0, 0, ...parts);
+}
+function buildDinfBox() {
+	const urlBox = fullBox("url ", 0, 1);
+	return box("dinf", fullBox("dref", 0, 0, u32(1), urlBox));
+}
+function buildHdlrBox(handlerType, name) {
+	const nameBytes = new Uint8Array(name.length + 1);
+	for (let i = 0; i < name.length; i++) nameBytes[i] = name.charCodeAt(i);
+	return fullBox("hdlr", 0, 0, u32(0), fourcc(handlerType), u32(0), u32(0), u32(0), nameBytes);
+}
+function buildEdtsBox(segmentDurationMovieTicks, mediaTimeTrackTicks) {
+	return box("edts", fullBox("elst", 0, 0, u32(1), u32(Math.max(1, Math.round(segmentDurationMovieTicks))), i32(Math.max(0, Math.round(mediaTimeTrackTicks))), u16(1), u16(0)));
+}
+function buildVideoTrackBox(opts) {
+	const tkhd = fullBox("tkhd", 0, 3, u32(0), u32(0), u32(1), u32(0), u32(Math.max(1, Math.round(opts.movieDurationMs))), u32(0), u32(0), u16(0), u16(0), u16(0), u16(0), identityMatrix(), u32((opts.width & 65535) << 16), u32((opts.height & 65535) << 16));
+	const mdhd = fullBox("mdhd", 0, 0, u32(0), u32(0), u32(opts.timescale), u32(Math.max(1, Math.round(opts.mediaDurationTicks))), u16(21956), u16(0));
+	const avcC = box("avcC", opts.description);
+	const colr = box("colr", fourcc("nclx"), u16(1), u16(1), u16(1), new Uint8Array([0]));
+	const avc1 = box("avc1", /* @__PURE__ */ new Uint8Array(6), u16(1), u16(0), u16(0), u32(0), u32(0), u32(0), u16(opts.width), u16(opts.height), u32(4718592), u32(4718592), u32(0), u16(1), /* @__PURE__ */ new Uint8Array(32), u16(24), u16(65535), avcC, colr);
+	const stblChildren = [fullBox("stsd", 0, 0, u32(1), avc1), buildSttsBox(opts.samples)];
+	const stss = buildStssBox(opts.samples);
+	if (stss) stblChildren.push(stss);
+	stblChildren.push(buildStscBox(), buildStszBox(opts.samples), buildStcoBox(opts.offsets));
+	const minf = box("minf", fullBox("vmhd", 0, 1, u16(0), u16(0), u16(0), u16(0)), buildDinfBox(), box("stbl", ...stblChildren));
+	return box("trak", tkhd, box("mdia", mdhd, buildHdlrBox("vide", "VideoHandler"), minf));
+}
+function buildAudioTrackBox(opts) {
+	const tkhd = fullBox("tkhd", 0, 3, u32(0), u32(0), u32(2), u32(0), u32(Math.max(1, Math.round(opts.movieDurationMs))), u32(0), u32(0), u16(0), u16(1), u16(256), u16(0), identityMatrix(), u32(0), u32(0));
+	const mdhd = fullBox("mdhd", 0, 0, u32(0), u32(0), u32(opts.sampleRate), u32(Math.max(1, Math.round(opts.mediaDurationTicks))), u16(21956), u16(0));
+	const mp4a = box("mp4a", /* @__PURE__ */ new Uint8Array(6), u16(1), u32(0), u32(0), u16(opts.channels), u16(16), u16(0), u16(0), u32((opts.sampleRate & 65535) << 16), buildEsdsBox(opts.asc, opts.bitrate));
+	const stbl = box("stbl", fullBox("stsd", 0, 0, u32(1), mp4a), buildSttsBox(opts.samples), buildStscBox(), buildStszBox(opts.samples), buildStcoBox(opts.offsets));
+	const minf = box("minf", fullBox("smhd", 0, 0, u16(0), u16(0)), buildDinfBox(), stbl);
+	const mdia = box("mdia", mdhd, buildHdlrBox("soun", "SoundHandler"), minf);
+	const trakChildren = [tkhd];
+	if (opts.primingSamples > 0) trakChildren.push(buildEdtsBox(opts.movieDurationMs, opts.primingSamples));
+	trakChildren.push(mdia);
+	return box("trak", ...trakChildren);
+}
+/**
+* Mux pre-encoded H.264 (AVCC) video samples and optional AAC-LC audio samples into a
+* fast-start (`ftyp` + `moov` + `mdat`) ISO-BMFF MP4 byte buffer.
+*/
+function muxMp4(input) {
+	if (input.videoSamples.length === 0) throw new Error("Cannot mux MP4 without video samples");
+	const ftyp = box("ftyp", fourcc("isom"), u32(512), fourcc("isom"), fourcc("iso2"), fourcc("avc1"), fourcc("mp41"));
+	const videoDurationTicks = input.videoSamples.reduce((sum, s) => sum + Math.max(1, Math.round(s.durationTicks)), 0);
+	const videoDurationMs = Math.round(videoDurationTicks / input.videoTimescale * MOVIE_TIMESCALE);
+	const hasAudio = Boolean(input.audioSamples && input.audioSamples.length > 0 && input.audioSampleRate);
+	const audioSamples = hasAudio ? input.audioSamples : [];
+	const audioSampleRate = input.audioSampleRate ?? 48e3;
+	const audioChannels = input.audioChannels ?? 2;
+	const audioBitrate = input.audioBitrate ?? 128e3;
+	const audioPriming = Math.max(0, Math.round(input.audioPrimingSamples ?? 0));
+	const audioDurationTicks = audioSamples.reduce((sum, s) => sum + Math.max(1, Math.round(s.durationTicks)), 0);
+	const effectiveAudioTicks = Math.max(0, audioDurationTicks - audioPriming);
+	const audioDurationMs = hasAudio ? Math.min(videoDurationMs, Math.round(effectiveAudioTicks / audioSampleRate * MOVIE_TIMESCALE)) : 0;
+	const movieDurationMs = Math.max(1, videoDurationMs, audioDurationMs);
+	const asc = hasAudio ? extractAudioSpecificConfig(input.audioDescription, audioSampleRate, audioChannels) : /* @__PURE__ */ new Uint8Array(0);
+	const mdatParts = [];
+	const relVideoOffsets = [];
+	const relAudioOffsets = [];
+	let relPos = 0;
+	for (const s of input.videoSamples) {
+		relVideoOffsets.push(relPos);
+		mdatParts.push(s.data);
+		relPos += s.data.byteLength;
+	}
+	for (const s of audioSamples) {
+		relAudioOffsets.push(relPos);
+		mdatParts.push(s.data);
+		relPos += s.data.byteLength;
+	}
+	const mdatBody = concatBytes(mdatParts);
+	const buildMoov = (mdatDataStart) => {
+		const moovChildren = [fullBox("mvhd", 0, 0, u32(0), u32(0), u32(MOVIE_TIMESCALE), u32(movieDurationMs), u32(65536), u16(256), u16(0), u32(0), u32(0), identityMatrix(), /* @__PURE__ */ new Uint8Array(24), u32(hasAudio ? 3 : 2)), buildVideoTrackBox({
+			width: input.width,
+			height: input.height,
+			timescale: input.videoTimescale,
+			mediaDurationTicks: videoDurationTicks,
+			movieDurationMs: videoDurationMs,
+			description: input.videoDescription,
+			samples: input.videoSamples,
+			offsets: relVideoOffsets.map((r) => mdatDataStart + r)
+		})];
+		if (hasAudio) moovChildren.push(buildAudioTrackBox({
+			sampleRate: audioSampleRate,
+			channels: audioChannels,
+			bitrate: audioBitrate,
+			mediaDurationTicks: audioDurationTicks,
+			movieDurationMs: audioDurationMs || videoDurationMs,
+			primingSamples: audioPriming,
+			asc,
+			samples: audioSamples,
+			offsets: relAudioOffsets.map((r) => mdatDataStart + r)
+		}));
+		return box("moov", ...moovChildren);
+	};
+	const moovSize = buildMoov(0).byteLength;
+	return concatBytes([
+		ftyp,
+		buildMoov(ftyp.byteLength + moovSize + 8),
+		box("mdat", mdatBody)
+	]);
+}
+var H264_CODEC_CANDIDATES = [
+	"avc1.640028",
+	"avc1.4d0028",
+	"avc1.42001f",
+	"avc1.42E01E"
+];
+/** Check whether WebCodecs H.264 (+ AAC when audio is needed) offline encoding is available. */
+async function probeOfflineMp4Support(opts) {
+	if (typeof VideoEncoder !== "function" || typeof VideoFrame !== "function" || typeof VideoEncoder.isConfigSupported !== "function") return null;
+	let videoCodec = null;
+	for (const codec of H264_CODEC_CANDIDATES) try {
+		if ((await VideoEncoder.isConfigSupported({
+			codec,
+			width: opts.width,
+			height: opts.height,
+			bitrate: opts.videoBitrate,
+			framerate: opts.fps,
+			latencyMode: "realtime",
+			avc: { format: "avc" }
+		})).supported) {
+			videoCodec = codec;
+			break;
+		}
+	} catch {}
+	if (!videoCodec) return null;
+	let supportsAudio = false;
+	if (typeof AudioEncoder === "function" && typeof AudioData === "function" && typeof AudioEncoder.isConfigSupported === "function") try {
+		const aSupport = await AudioEncoder.isConfigSupported({
+			codec: "mp4a.40.2",
+			sampleRate: opts.audioSampleRate ?? 48e3,
+			numberOfChannels: opts.audioChannels ?? 2,
+			bitrate: opts.audioBitrate ?? 128e3
+		});
+		supportsAudio = Boolean(aSupport.supported);
+	} catch {
+		supportsAudio = false;
+	}
+	return {
+		videoCodec,
+		supportsAudio
+	};
+}
+function toUint8Array(buf) {
+	if (buf instanceof Uint8Array) return buf.slice();
+	if (ArrayBuffer.isView(buf)) return new Uint8Array(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength));
+	return new Uint8Array(buf.slice(0));
+}
+/**
+* Deterministically encode an entire Flipbook Reel offline via WebCodecs (`VideoEncoder` H.264 +
+* `AudioEncoder` AAC-LC) and mux into a fast-start MP4 Blob. Every frame gets an exact constant
+* frame duration (`90000 / fps` ticks) — completely immune to rAF jitter, GC pauses, or live
+* MediaRecorder drops.
+*/
+async function encodeFlipbookMp4Offline(plan) {
+	const sampleRate = plan.soundtrack?.sampleRate ?? 48e3;
+	const channels = Math.min(2, Math.max(1, plan.soundtrack?.numberOfChannels ?? 2));
+	const probe = await probeOfflineMp4Support({
+		width: plan.width,
+		height: plan.height,
+		fps: plan.fps,
+		videoBitrate: plan.videoBitrate,
+		audioSampleRate: sampleRate,
+		audioChannels: channels,
+		audioBitrate: plan.audioBitrate
+	});
+	if (!probe) return null;
+	if (plan.soundtrack && !probe.supportsAudio) return null;
+	let totalFrames = 0;
+	for (let s = 0; s < plan.sceneCount; s++) totalFrames += Math.max(1, plan.getSceneFrames(s));
+	if (totalFrames <= 0) return null;
+	const frameDurationTicks = Math.round(VIDEO_TIMESCALE / plan.fps);
+	const frameDurationUs = Math.round(1e6 / plan.fps);
+	const keyIntervalFrames = Math.max(1, Math.round(plan.fps * 2));
+	const videoSamples = [];
+	let videoDescription = null;
+	let encodeError = null;
+	const videoEncoder = new VideoEncoder({
+		output: (chunk, meta) => {
+			if (!videoDescription && meta?.decoderConfig?.description) videoDescription = toUint8Array(meta.decoderConfig.description);
+			const data = new Uint8Array(chunk.byteLength);
+			chunk.copyTo(data);
+			videoSamples.push({
+				data,
+				isKey: chunk.type === "key",
+				durationTicks: frameDurationTicks
+			});
+		},
+		error: (err) => {
+			encodeError = err instanceof Error ? err : new Error(String(err));
+		}
+	});
+	try {
+		videoEncoder.configure({
+			codec: probe.videoCodec,
+			width: plan.width,
+			height: plan.height,
+			bitrate: plan.videoBitrate,
+			framerate: plan.fps,
+			latencyMode: "realtime",
+			avc: { format: "avc" }
+		});
+		let frameIdx = 0;
+		let lastReportedStep = -1;
+		for (let s = 0; s < plan.sceneCount; s++) {
+			if (plan.signal?.aborted) throw new Error("Reel recording canceled");
+			if (encodeError) throw encodeError;
+			plan.paintScene(s);
+			const count = Math.max(1, plan.getSceneFrames(s));
+			for (let f = 0; f < count; f++) {
+				if (plan.signal?.aborted) throw new Error("Reel recording canceled");
+				if (encodeError) throw encodeError;
+				while (videoEncoder.encodeQueueSize > 8) {
+					await new Promise((resolve) => setTimeout(resolve, 4));
+					if (plan.signal?.aborted) throw new Error("Reel recording canceled");
+					if (encodeError) throw encodeError;
+				}
+				const timestampUs = Math.round(frameIdx * 1e6 / plan.fps);
+				const frame = new VideoFrame(plan.canvas, {
+					timestamp: timestampUs,
+					duration: frameDurationUs
+				});
+				try {
+					videoEncoder.encode(frame, { keyFrame: frameIdx === 0 || frameIdx % keyIntervalFrames === 0 });
+				} finally {
+					frame.close();
+				}
+				frameIdx += 1;
+				if (frameIdx % 12 === 0) {
+					const step = Math.floor(frameIdx / totalFrames * 40);
+					if (step > lastReportedStep) {
+						lastReportedStep = step;
+						plan.onProgress?.(Math.min(.85, frameIdx / totalFrames * .85));
+					}
+					await new Promise((resolve) => setTimeout(resolve, 0));
+				}
+			}
+		}
+		await videoEncoder.flush();
+		if (encodeError) throw encodeError;
+	} finally {
+		try {
+			videoEncoder.close();
+		} catch {}
+	}
+	if (!videoDescription || videoSamples.length === 0) return null;
+	const audioSamples = [];
+	let audioDescription;
+	let audioPrimingSamples = 0;
+	if (plan.soundtrack && probe.supportsAudio) {
+		let audioErr = null;
+		const audioEncoder = new AudioEncoder({
+			output: (chunk, meta) => {
+				if (!audioDescription && meta?.decoderConfig?.description) audioDescription = toUint8Array(meta.decoderConfig.description);
+				const data = new Uint8Array(chunk.byteLength);
+				chunk.copyTo(data);
+				audioSamples.push({
+					data,
+					isKey: true,
+					durationTicks: AAC_FRAME_SAMPLES
+				});
+			},
+			error: (err) => {
+				audioErr = err instanceof Error ? err : new Error(String(err));
+			}
+		});
+		const targetAudioSamples = Math.min(plan.soundtrack.length, Math.ceil(totalFrames / plan.fps * sampleRate));
+		try {
+			audioEncoder.configure({
+				codec: "mp4a.40.2",
+				sampleRate,
+				numberOfChannels: channels,
+				bitrate: plan.audioBitrate
+			});
+			const chData = [];
+			for (let c = 0; c < channels; c++) chData.push(plan.soundtrack.getChannelData(Math.min(c, plan.soundtrack.numberOfChannels - 1)));
+			const chunkFrames = 4096;
+			for (let offset = 0; offset < targetAudioSamples; offset += chunkFrames) {
+				if (plan.signal?.aborted) throw new Error("Reel recording canceled");
+				if (audioErr) throw audioErr;
+				const n = Math.min(chunkFrames, targetAudioSamples - offset);
+				const planar = new Float32Array(n * channels);
+				for (let c = 0; c < channels; c++) planar.set(chData[c].subarray(offset, offset + n), c * n);
+				const audioData = new AudioData({
+					format: "f32-planar",
+					sampleRate,
+					numberOfFrames: n,
+					numberOfChannels: channels,
+					timestamp: Math.round(offset / sampleRate * 1e6),
+					data: planar
+				});
+				try {
+					audioEncoder.encode(audioData);
+				} finally {
+					audioData.close();
+				}
+			}
+			await audioEncoder.flush();
+			if (audioErr) throw audioErr;
+		} finally {
+			try {
+				audioEncoder.close();
+			} catch {}
+		}
+		const expectedAacFrames = Math.ceil(targetAudioSamples / AAC_FRAME_SAMPLES);
+		if (audioSamples.length >= expectedAacFrames + 2) audioPrimingSamples = 2112;
+		else if (audioSamples.length === expectedAacFrames + 1) audioPrimingSamples = 1024;
+	}
+	plan.onProgress?.(.95);
+	const mp4Bytes = muxMp4({
+		width: plan.width,
+		height: plan.height,
+		videoTimescale: VIDEO_TIMESCALE,
+		videoDescription,
+		videoSamples,
+		audioSampleRate: audioSamples.length > 0 ? sampleRate : void 0,
+		audioChannels: audioSamples.length > 0 ? channels : void 0,
+		audioBitrate: plan.audioBitrate,
+		audioDescription,
+		audioSamples: audioSamples.length > 0 ? audioSamples : void 0,
+		audioPrimingSamples
+	});
+	plan.onProgress?.(1);
+	return {
+		blob: new Blob([mp4Bytes.buffer], { type: "video/mp4" }),
+		hasAudio: audioSamples.length > 0
+	};
+}
+// src/art-multiples-heatmap.tsx
+var HEAT_RESOLUTIONS = {
+	"30m": {
+		id: "30m",
+		minutes: 30,
+		cols: 6,
+		rows: 8,
+		slots: 48,
+		label: "30m",
+		colTicks: [
+			{
+				col: 0,
+				label: "+0h"
+			},
+			{
+				col: 2,
+				label: "+1h"
+			},
+			{
+				col: 4,
+				label: "+2h"
+			},
+			{
+				col: 6,
+				label: "+3h"
+			}
+		]
+	},
+	"15m": {
+		id: "15m",
+		minutes: 15,
+		cols: 12,
+		rows: 8,
+		slots: 96,
+		label: "15m",
+		colTicks: [
+			{
+				col: 0,
+				label: "+0h"
+			},
+			{
+				col: 4,
+				label: "+1h"
+			},
+			{
+				col: 8,
+				label: "+2h"
+			},
+			{
+				col: 12,
+				label: "+3h"
+			}
+		]
+	},
+	"10m": {
+		id: "10m",
+		minutes: 10,
+		cols: 12,
+		rows: 12,
+		slots: 144,
+		label: "10m",
+		colTicks: [
+			{
+				col: 0,
+				label: "+0m"
+			},
+			{
+				col: 6,
+				label: "+1h"
+			},
+			{
+				col: 12,
+				label: "+2h"
+			}
+		]
+	},
+	"5m": {
+		id: "5m",
+		minutes: 5,
+		cols: 18,
+		rows: 16,
+		slots: 288,
+		label: "5m",
+		colTicks: [
+			{
+				col: 0,
+				label: "+0m"
+			},
+			{
+				col: 6,
+				label: "+30m"
+			},
+			{
+				col: 12,
+				label: "+60m"
+			},
+			{
+				col: 18,
+				label: "+90m"
+			}
+		]
+	}
+};
+var VIEW_SIZE = 288;
+var HEAT_RAMP_DARK = [
+	"#0b0d14",
+	"#161830",
+	"#281d48",
+	"#432259",
+	"#65275d",
+	"#8a2e58",
+	"#af3c4b",
+	"#cf543c",
+	"#e57633",
+	"#f19b36",
+	"#f7bf4b",
+	"#fce077",
+	"#fff5c0"
+];
+var HEAT_RAMP_LIGHT = [
+	"#f4f0e6",
+	"#efe3c8",
+	"#edd19e",
+	"#ebb874",
+	"#e69952",
+	"#dc763f",
+	"#cb533b",
+	"#b13946",
+	"#8f2852",
+	"#6a2059",
+	"#471d55",
+	"#2b1947",
+	"#161230"
+];
+function getHeatRamp(isLight) {
+	return isLight ? HEAT_RAMP_LIGHT : HEAT_RAMP_DARK;
+}
+/** Pick the honest time-block resolution for a zoom tier given whether 5-minute data is available. */
+function resolveHeatResolution(detailTier = 3, hasFineSlots = true) {
+	if (detailTier <= 0) return HEAT_RESOLUTIONS["30m"];
+	if (detailTier === 1) return HEAT_RESOLUTIONS["15m"];
+	if (!hasFineSlots) return HEAT_RESOLUTIONS["15m"];
+	return detailTier === 2 ? HEAT_RESOLUTIONS["10m"] : HEAT_RESOLUTIONS["5m"];
+}
+/**
+* Map a raw kind: 9 message count onto stop `0..12`:
+* - `0` strictly means zero chat messages in that time block
+* - `1..12` maps `sqrt(clamp(count / ceiling, 0, 1))` evenly across 12 active chromatic stops
+*/
+function heatLevelForCount(count, ceiling) {
+	if (count <= 0) return 0;
+	const t = reach$1(count, Math.max(1, ceiling));
+	return 1 + Math.min(11, Math.floor(t * (12 - 1e-6)));
+}
+function buildHeatmapGrid(day, dataset, scaleMode, detailTier = 3) {
+	const spec = resolveHeatResolution(detailTier, day.raw5mTotal != null && day.raw10mTotal != null);
+	let counts;
+	let globalCeiling;
+	let dayCeiling;
+	if (spec.id === "5m" && day.raw5mTotal) {
+		counts = day.raw5mTotal;
+		globalCeiling = dataset.globalRaw5mScale;
+		dayCeiling = day.peak5mRaw;
+	} else if (spec.id === "10m" && day.raw10mTotal) {
+		counts = day.raw10mTotal;
+		globalCeiling = dataset.globalRaw10mScale;
+		dayCeiling = day.peak10mRaw;
+	} else if (spec.id === "30m") {
+		counts = day.raw30mTotal;
+		globalCeiling = dataset.globalRaw30mScale;
+		dayCeiling = day.peak30mRaw;
+	} else {
+		counts = day.rawSlotTotal;
+		globalCeiling = dataset.globalRawSlotScale;
+		dayCeiling = day.busiestSlotRaw;
+	}
+	const ceiling = Math.max(1, scaleMode === "per-day" ? dayCeiling : globalCeiling);
+	const levels = new Uint8Array(spec.slots);
+	let busiestIndex = 0;
+	let busiestCount = 0;
+	for (let i = 0; i < spec.slots; i++) {
+		const c = counts[i] ?? 0;
+		levels[i] = heatLevelForCount(c, ceiling);
+		if (c > busiestCount) {
+			busiestCount = c;
+			busiestIndex = i;
+		}
+	}
+	return {
+		spec,
+		ceiling,
+		levels,
+		counts,
+		busiestIndex,
+		busiestCount
+	};
+}
+/** Batch non-zero cells by stop level into single SVG paths (`<= 12` paths per day). */
+function batchHeatLevelPaths(levels, spec) {
+	const cellW = VIEW_SIZE / spec.cols;
+	const cellH = VIEW_SIZE / spec.rows;
+	const byLevel = new Array(13).fill("");
+	for (let i = 0; i < spec.slots; i++) {
+		const lvl = levels[i];
+		if (lvl <= 0) continue;
+		const row = Math.floor(i / spec.cols);
+		const col = i % spec.cols;
+		byLevel[lvl] += `M${col * cellW} ${row * cellH}h${cellW}v${cellH}h${-cellW}Z`;
+	}
+	return byLevel;
+}
+var HEATMAP_LEGEND_ITEMS = [{
+	label: "Quiet",
+	trailingLabel: "Peak",
+	swatch: "heat-scale",
+	stopsDark: HEAT_RAMP_DARK,
+	stopsLight: HEAT_RAMP_LIGHT
+}];
+var DETAIL_SIZE$1 = 390;
+var DETAIL_PLATE_X = 56;
+var DETAIL_PLATE_Y = 46;
+var DETAIL_PLATE_SIZE = VIEW_SIZE;
+var DETAIL_ROW_LABELS = [
+	"00",
+	"03",
+	"06",
+	"09",
+	"12",
+	"15",
+	"18",
+	"21"
+];
+var HEATMAP_STACK_ROW_HEIGHT_PX = {
+	0: 4,
+	1: 8,
+	2: 14,
+	3: 24
+};
+var heatmapCellRenderer = {
+	id: "heatmap",
+	title: "Heatmap",
+	subtitle: "24h 5-minute kind: 9 chat heatmap quilt (18×16 blocks/day)",
+	legendSummary: "Chat messages (kind: 9) per 5-minute block · 18×16 grid/day",
+	legendItems: HEATMAP_LEGEND_ITEMS,
+	fullBleed: true,
+	borderless: true,
+	canvasQuilt: true,
+	stackedGrid: true,
+	stackedRowHeightPx: HEATMAP_STACK_ROW_HEIGHT_PX,
+	hoverOnlyCalDays: true,
+	hideAuthorSplit: true,
+	renderKey(_defsId, opts) {
+		const item = HEATMAP_LEGEND_ITEMS[0];
+		const spec = resolveHeatResolution(opts?.detailTier ?? 3, opts?.dataset?.hasFineSlots ?? true);
+		return /* @__PURE__ */ React.createElement("span", {
+			className: "bv-mult-key",
+			"aria-label": `Legend: ${spec.label} chat message blocks from quiet to peak`
+		}, /* @__PURE__ */ React.createElement("span", {
+			className: "bv-mult-key-res",
+			title: `${spec.cols} × ${spec.rows} grid (${spec.label} blocks)`
+		}, spec.label), /* @__PURE__ */ React.createElement("span", { className: "bv-mult-key-item" }, /* @__PURE__ */ React.createElement("span", null, item.label), /* @__PURE__ */ React.createElement(MultiplesLegendSwatch, {
+			swatch: "heat-scale",
+			item
+		}), /* @__PURE__ */ React.createElement("span", null, item.trailingLabel)));
+	},
+	renderCell({ day, dataset, scaleMode, detailTier = 3 }) {
+		const { spec, levels } = buildHeatmapGrid(day, dataset, scaleMode, detailTier);
+		const byLevel = batchHeatLevelPaths(levels, spec);
+		return /* @__PURE__ */ React.createElement("svg", {
+			className: "bv-mult-cell-svg",
+			viewBox: `0 0 ${VIEW_SIZE} ${VIEW_SIZE}`,
+			preserveAspectRatio: "none",
+			shapeRendering: "crispEdges",
+			"data-heat-res": spec.id,
+			"aria-hidden": true
+		}, /* @__PURE__ */ React.createElement("rect", {
+			className: "bv-heat-0",
+			x: 0,
+			y: 0,
+			width: VIEW_SIZE,
+			height: VIEW_SIZE
+		}), byLevel.map((d, lvl) => lvl > 0 && d ? /* @__PURE__ */ React.createElement("path", {
+			key: lvl,
+			className: `bv-heat-${lvl}`,
+			d
+		}) : null));
+	},
+	renderDetail({ day, dataset, scaleMode }) {
+		const { spec, levels, counts, busiestIndex, busiestCount } = buildHeatmapGrid(day, dataset, scaleMode, 3);
+		const cellW = DETAIL_PLATE_SIZE / spec.cols;
+		const cellH = DETAIL_PLATE_SIZE / spec.rows;
+		const peakRow = Math.floor(busiestIndex / spec.cols);
+		const peakCol = busiestIndex % spec.cols;
+		return /* @__PURE__ */ React.createElement("svg", {
+			className: "bv-mult-detail-svg",
+			viewBox: `0 0 ${DETAIL_SIZE$1} ${DETAIL_SIZE$1}`,
+			"data-heat-res": spec.id,
+			role: "img",
+			"aria-label": `24-hour ${spec.label} chat message heatmap for ${day.dayKey}: ${day.totalCount.toLocaleString()} messages`
+		}, spec.colTicks.map(({ col, label }) => {
+			const tx = DETAIL_PLATE_X + col * cellW;
+			return /* @__PURE__ */ React.createElement("g", { key: col }, /* @__PURE__ */ React.createElement("line", {
+				className: "bv-heat-detail-tick",
+				x1: tx,
+				y1: 38,
+				x2: tx,
+				y2: 44
+			}), /* @__PURE__ */ React.createElement("text", {
+				className: "bv-mult-detail-hour",
+				x: tx,
+				y: 33,
+				textAnchor: col === 0 ? "start" : col === spec.cols ? "end" : "middle"
+			}, label));
+		}), DETAIL_ROW_LABELS.map((label, bandIdx) => /* @__PURE__ */ React.createElement("text", {
+			key: label,
+			className: "bv-mult-detail-hour",
+			x: 46,
+			y: DETAIL_PLATE_Y + bandIdx * (DETAIL_PLATE_SIZE / 8) + 10,
+			textAnchor: "end"
+		}, label)), /* @__PURE__ */ React.createElement("g", {
+			transform: `translate(${DETAIL_PLATE_X} ${DETAIL_PLATE_Y})`,
+			shapeRendering: "crispEdges"
+		}, /* @__PURE__ */ React.createElement("rect", {
+			className: "bv-heat-0",
+			x: 0,
+			y: 0,
+			width: DETAIL_PLATE_SIZE,
+			height: DETAIL_PLATE_SIZE
+		}), Array.from({ length: spec.slots }, (_, idx) => {
+			const row = Math.floor(idx / spec.cols);
+			const col = idx % spec.cols;
+			const lvl = levels[idx];
+			const count = counts[idx] ?? 0;
+			const startLabel = formatMinuteClock(idx * spec.minutes);
+			const endLabel = formatMinuteClock((idx + 1) * spec.minutes);
+			return /* @__PURE__ */ React.createElement("rect", {
+				key: idx,
+				className: `bv-heat-${lvl}`,
+				x: col * cellW,
+				y: row * cellH,
+				width: cellW,
+				height: cellH
+			}, /* @__PURE__ */ React.createElement("title", null, `${startLabel} – ${endLabel} · ${count.toLocaleString()} chat ${count === 1 ? "msg" : "msgs"}`));
+		})), busiestCount > 0 && /* @__PURE__ */ React.createElement("rect", {
+			className: "bv-heat-detail-peak",
+			x: DETAIL_PLATE_X + peakCol * cellW + 1,
+			y: DETAIL_PLATE_Y + peakRow * cellH + 1,
+			width: Math.max(2, cellW - 2),
+			height: Math.max(2, cellH - 2)
+		}), /* @__PURE__ */ React.createElement("text", {
+			className: "bv-mult-detail-hour",
+			x: 200,
+			y: 358,
+			textAnchor: "middle"
+		}, `${spec.cols} × ${spec.rows} · ${spec.label} chat blocks · left → right, top → bottom`));
+	},
+	drawCanvasCell({ ctx, x, y, size, day, dataset, scaleMode, palette, detail = false, detailTier }) {
+		const ramp = getHeatRamp(palette.isLight);
+		const { spec, levels } = buildHeatmapGrid(day, dataset, scaleMode, detail ? 3 : detailTier ?? 3);
+		const inset = detail ? Math.round(size * .075) : 0;
+		const ox = x + inset;
+		const oy = y + inset;
+		const plateSize = size - inset * 2;
+		const tScale = typeof ctx.getTransform === "function" ? Math.max(1, Math.abs(ctx.getTransform().a) || 1) : 1;
+		const snap = (v) => Math.round(v * tScale) / tScale;
+		const colEdges = new Float64Array(spec.cols + 1);
+		for (let c = 0; c <= spec.cols; c++) colEdges[c] = snap(ox + c / spec.cols * plateSize);
+		const rowEdges = new Float64Array(spec.rows + 1);
+		for (let r = 0; r <= spec.rows; r++) rowEdges[r] = snap(oy + r / spec.rows * plateSize);
+		ctx.save();
+		ctx.fillStyle = ramp[0];
+		ctx.fillRect(colEdges[0], rowEdges[0], colEdges[spec.cols] - colEdges[0], rowEdges[spec.rows] - rowEdges[0]);
+		for (let i = 0; i < spec.slots; i++) {
+			const lvl = levels[i];
+			if (lvl <= 0) continue;
+			const row = Math.floor(i / spec.cols);
+			const col = i % spec.cols;
+			ctx.fillStyle = ramp[lvl];
+			ctx.fillRect(colEdges[col], rowEdges[row], colEdges[col + 1] - colEdges[col], rowEdges[row + 1] - rowEdges[row]);
+		}
+		if (detail) {
+			ctx.font = `400 ${Math.round(Math.max(10, size * .017))}px ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace`;
+			ctx.fillStyle = palette.soft;
+			ctx.globalAlpha = .45;
+			ctx.textAlign = "right";
+			ctx.textBaseline = "middle";
+			const quarterRow = spec.rows / 4;
+			const rowMarks = [
+				[0, "00"],
+				[quarterRow, "06"],
+				[quarterRow * 2, "12"],
+				[quarterRow * 3, "18"]
+			];
+			for (const [r, label] of rowMarks) {
+				const ri = Math.round(r);
+				const my = rowEdges[ri] + (rowEdges[Math.min(spec.rows, ri + 1)] - rowEdges[ri]) * .5;
+				ctx.fillText(label, colEdges[0] - Math.round(size * .016), my);
+			}
+			ctx.textAlign = "center";
+			ctx.textBaseline = "bottom";
+			ctx.fillText(`${spec.label.toUpperCase()} CHAT BLOCKS (KIND 9)`, (colEdges[0] + colEdges[spec.cols]) * .5, rowEdges[0] - Math.round(size * .016));
+		}
+		ctx.restore();
+	},
+	renderSvgExportCell({ x, y, size, day, dataset, scaleMode, palette, detailTier = 3 }) {
+		const ramp = getHeatRamp(palette.isLight);
+		const { spec, levels } = buildHeatmapGrid(day, dataset, scaleMode, detailTier);
+		const colEdges = new Array(spec.cols + 1);
+		for (let c = 0; c <= spec.cols; c++) colEdges[c] = x + c / spec.cols * size;
+		const rowEdges = new Array(spec.rows + 1);
+		for (let r = 0; r <= spec.rows; r++) rowEdges[r] = y + r / spec.rows * size;
+		const byLevel = new Array(13).fill("");
+		for (let i = 0; i < spec.slots; i++) {
+			const lvl = levels[i];
+			if (lvl <= 0) continue;
+			const row = Math.floor(i / spec.cols);
+			const col = i % spec.cols;
+			const x0 = colEdges[col];
+			const y0 = rowEdges[row];
+			const w = colEdges[col + 1] - x0;
+			const h = rowEdges[row + 1] - y0;
+			byLevel[lvl] += `M${x0.toFixed(2)} ${y0.toFixed(2)}h${w.toFixed(2)}v${h.toFixed(2)}h${(-w).toFixed(2)}Z`;
+		}
+		const out = [`<g shape-rendering="crispEdges">`, `<rect x="${x.toFixed(2)}" y="${y.toFixed(2)}" width="${size.toFixed(2)}" height="${size.toFixed(2)}" fill="${ramp[0]}"/>`];
+		for (let lvl = 1; lvl < 13; lvl++) if (byLevel[lvl]) out.push(`<path fill="${ramp[lvl]}" d="${byLevel[lvl]}"/>`);
+		out.push(`</g>`);
+		return out.join("");
+	},
+	drawCanvasRow({ ctx, x, y, width, height, day, dataset, scaleMode, palette, detailTier = 3 }) {
+		const ramp = getHeatRamp(palette.isLight);
+		const { spec, levels } = buildHeatmapGrid(day, dataset, scaleMode, detailTier);
+		const slots = spec.slots;
+		const tScale = typeof ctx.getTransform === "function" ? Math.max(1, Math.abs(ctx.getTransform().a) || 1) : 1;
+		const snap = (v) => Math.round(v * tScale) / tScale;
+		const y0 = snap(y);
+		const rowH = snap(y + height) - y0;
+		if (rowH <= 0) return;
+		const colEdges = new Float64Array(slots + 1);
+		for (let c = 0; c <= slots; c++) colEdges[c] = snap(x + c / slots * width);
+		ctx.save();
+		ctx.fillStyle = ramp[0];
+		ctx.fillRect(colEdges[0], y0, colEdges[slots] - colEdges[0], rowH);
+		for (let i = 0; i < slots; i++) {
+			const lvl = levels[i];
+			if (lvl <= 0) continue;
+			const rx = colEdges[i];
+			const rw = colEdges[i + 1] - rx;
+			if (rw > 0) {
+				ctx.fillStyle = ramp[lvl];
+				ctx.fillRect(rx, y0, rw, rowH);
+			}
+		}
+		ctx.restore();
+	},
+	renderSvgExportRow({ x, y, width, height, day, dataset, scaleMode, palette, detailTier = 3 }) {
+		const ramp = getHeatRamp(palette.isLight);
+		const { spec, levels } = buildHeatmapGrid(day, dataset, scaleMode, detailTier);
+		const slots = spec.slots;
+		const colEdges = new Array(slots + 1);
+		for (let c = 0; c <= slots; c++) colEdges[c] = x + c / slots * width;
+		const byLevel = new Array(13).fill("");
+		let i = 0;
+		while (i < slots) {
+			const lvl = levels[i];
+			if (lvl <= 0) {
+				i++;
+				continue;
+			}
+			let end = i + 1;
+			while (end < slots && levels[end] === lvl) end++;
+			const x0 = colEdges[i];
+			const w = colEdges[end] - x0;
+			byLevel[lvl] += `M${x0.toFixed(2)} ${y.toFixed(2)}h${w.toFixed(2)}v${height.toFixed(2)}h${(-w).toFixed(2)}Z`;
+			i = end;
+		}
+		const out = [`<g shape-rendering="crispEdges">`, `<rect x="${x.toFixed(2)}" y="${y.toFixed(2)}" width="${width.toFixed(2)}" height="${height.toFixed(2)}" fill="${ramp[0]}"/>`];
+		for (let lvl = 1; lvl < 13; lvl++) if (byLevel[lvl]) out.push(`<path fill="${ramp[lvl]}" d="${byLevel[lvl]}"/>`);
+		out.push(`</g>`);
+		return out.join("");
+	}
+};
+var STACK_ROWS_PER_BAND = 128;
+/**
+* Paint one day as a single horizontal 24-hour strip (`00:00 → 24:00`) of consecutive time blocks
+* inside exact integer device-pixel bounds `[x0, x1) × [y0, y1)`.
+*/
+function drawHeatmapDayRowDeviceRect(ctx, x0, y0, x1, y1, day, dataset, scaleMode, detailTier, ramp, colEdgesCache) {
+	const w = x1 - x0;
+	const h = y1 - y0;
+	if (w <= 0 || h <= 0) return;
+	const { spec, levels } = buildHeatmapGrid(day, dataset, scaleMode, detailTier);
+	const slots = spec.slots;
+	if (w < slots) {
+		const scratch = getScratchMicroSurface(slots, 1);
+		if (scratch) {
+			scratch.ctx.fillStyle = ramp[0];
+			scratch.ctx.fillRect(0, 0, slots, 1);
+			for (let i = 0; i < slots; i++) {
+				const lvl = levels[i];
+				if (lvl <= 0) continue;
+				scratch.ctx.fillStyle = ramp[lvl];
+				scratch.ctx.fillRect(i, 0, 1, 1);
+			}
+			ctx.save();
+			ctx.imageSmoothingEnabled = true;
+			if ("imageSmoothingQuality" in ctx) ctx.imageSmoothingQuality = "high";
+			ctx.drawImage(scratch.canvas, 0, 0, slots, 1, x0, y0, w, h);
+			ctx.restore();
+			return;
+		}
+	}
+	let colEdges = colEdgesCache?.get(slots);
+	if (!colEdges) {
+		colEdges = new Int32Array(slots + 1);
+		for (let c = 0; c <= slots; c++) colEdges[c] = Math.round(x0 + c / slots * w);
+		colEdgesCache?.set(slots, colEdges);
+	}
+	ctx.fillStyle = ramp[0];
+	ctx.fillRect(x0, y0, w, h);
+	for (let i = 0; i < slots; i++) {
+		const lvl = levels[i];
+		if (lvl <= 0) continue;
+		const rx = colEdges[i];
+		const rw = colEdges[i + 1] - rx;
+		if (rw > 0) {
+			ctx.fillStyle = ramp[lvl];
+			ctx.fillRect(rx, y0, rw, h);
+		}
+	}
+}
+var scratchMicroCanvas = null;
+var scratchMicroCtx = null;
+function getScratchMicroSurface(cols, rows) {
+	if (typeof document === "undefined") return null;
+	if (!scratchMicroCanvas) {
+		scratchMicroCanvas = document.createElement("canvas");
+		scratchMicroCtx = scratchMicroCanvas.getContext("2d");
+	}
+	if (!scratchMicroCanvas || !scratchMicroCtx) return null;
+	if (scratchMicroCanvas.width !== cols || scratchMicroCanvas.height !== rows) {
+		scratchMicroCanvas.width = cols;
+		scratchMicroCanvas.height = rows;
+	}
+	return {
+		canvas: scratchMicroCanvas,
+		ctx: scratchMicroCtx
+	};
+}
+/** Paint one day's borderless heatmap quilt inside exact integer device-pixel bounds `[x0, x1) × [y0, y1)`. */
+function drawHeatmapDayDeviceRect(ctx, x0, y0, x1, y1, day, dataset, scaleMode, detailTier, ramp) {
+	const w = x1 - x0;
+	const h = y1 - y0;
+	if (w <= 0 || h <= 0) return;
+	const { spec, levels } = buildHeatmapGrid(day, dataset, scaleMode, detailTier);
+	if (w < spec.cols || h < spec.rows) {
+		const scratch = getScratchMicroSurface(spec.cols, spec.rows);
+		if (scratch) {
+			scratch.ctx.fillStyle = ramp[0];
+			scratch.ctx.fillRect(0, 0, spec.cols, spec.rows);
+			for (let i = 0; i < spec.slots; i++) {
+				const lvl = levels[i];
+				if (lvl <= 0) continue;
+				scratch.ctx.fillStyle = ramp[lvl];
+				scratch.ctx.fillRect(i % spec.cols, Math.floor(i / spec.cols), 1, 1);
+			}
+			ctx.save();
+			ctx.imageSmoothingEnabled = true;
+			if ("imageSmoothingQuality" in ctx) ctx.imageSmoothingQuality = "high";
+			ctx.drawImage(scratch.canvas, 0, 0, spec.cols, spec.rows, x0, y0, w, h);
+			ctx.restore();
+			return;
+		}
+	}
+	const microColEdges = new Int32Array(spec.cols + 1);
+	for (let c = 0; c <= spec.cols; c++) microColEdges[c] = Math.round(x0 + c / spec.cols * w);
+	const microRowEdges = new Int32Array(spec.rows + 1);
+	for (let r = 0; r <= spec.rows; r++) microRowEdges[r] = Math.round(y0 + r / spec.rows * h);
+	ctx.fillStyle = ramp[0];
+	ctx.fillRect(x0, y0, w, h);
+	for (let i = 0; i < spec.slots; i++) {
+		const lvl = levels[i];
+		if (lvl <= 0) continue;
+		const row = Math.floor(i / spec.cols);
+		const col = i % spec.cols;
+		const rx = microColEdges[col];
+		const ry = microRowEdges[row];
+		const rw = microColEdges[col + 1] - rx;
+		const rh = microRowEdges[row + 1] - ry;
+		if (rw > 0 && rh > 0) {
+			ctx.fillStyle = ramp[lvl];
+			ctx.fillRect(rx, ry, rw, rh);
+		}
+	}
+}
+function useContainerWidth(ref, fallbackPx) {
+	const [width, setWidth] = React.useState(fallbackPx);
+	React.useEffect(() => {
+		const el = ref.current;
+		if (!el) return;
+		const measure = () => {
+			const w = el.getBoundingClientRect().width;
+			if (w > 0) setWidth(w);
+		};
+		measure();
+		if (typeof ResizeObserver === "function") {
+			const ro = new ResizeObserver(measure);
+			ro.observe(el);
+			return () => ro.disconnect();
+		}
+		window.addEventListener("resize", measure);
+		return () => window.removeEventListener("resize", measure);
+	}, [ref]);
+	return width > 0 ? width : fallbackPx;
+}
+function useHostLightTheme(ref) {
+	const [isLight, setIsLight] = React.useState(false);
+	React.useEffect(() => {
+		const host = ref.current?.closest("[data-bv-theme]");
+		if (!host) return;
+		const sync = () => setIsLight(host.getAttribute("data-bv-theme") === "light");
+		sync();
+		const mo = new MutationObserver(sync);
+		mo.observe(host, {
+			attributes: true,
+			attributeFilter: ["data-bv-theme"]
+		});
+		return () => mo.disconnect();
+	}, [ref]);
+	return isLight;
+}
+function useCurrentDpr() {
+	const readDpr = () => typeof window !== "undefined" ? Math.max(1, Math.min(3, window.devicePixelRatio || 1)) : 1;
+	const [dpr, setDpr] = React.useState(readDpr);
+	React.useEffect(() => {
+		const sync = () => setDpr(readDpr());
+		window.addEventListener("resize", sync);
+		return () => window.removeEventListener("resize", sync);
+	}, []);
+	return dpr;
+}
+function HeatmapWallBand({ days, dataset, startRow, bandRows, widthCss, rowHeightPx, dpr, isLight, detailTier }) {
+	const canvasRef = React.useRef(null);
+	const cssHeight = bandRows * rowHeightPx;
+	React.useEffect(() => {
+		const canvas = canvasRef.current;
+		if (!canvas) return;
+		const ctx = canvas.getContext("2d");
+		if (!ctx) return;
+		const pxW = Math.max(1, Math.round(widthCss * dpr));
+		const pxH = Math.max(1, Math.round(cssHeight * dpr));
+		if (canvas.width !== pxW || canvas.height !== pxH) {
+			canvas.width = pxW;
+			canvas.height = pxH;
+		}
+		const ramp = getHeatRamp(isLight);
+		const dayRowEdges = new Int32Array(bandRows + 1);
+		for (let dr = 0; dr <= bandRows; dr++) dayRowEdges[dr] = Math.round(dr / bandRows * pxH);
+		const colEdgesCache = /* @__PURE__ */ new Map();
+		ctx.save();
+		ctx.setTransform(1, 0, 0, 1, 0, 0);
+		ctx.clearRect(0, 0, pxW, pxH);
+		for (let dr = 0; dr < bandRows; dr++) {
+			const idx = startRow + dr;
+			if (idx >= days.length) break;
+			drawHeatmapDayRowDeviceRect(ctx, 0, dayRowEdges[dr], pxW, dayRowEdges[dr + 1], days[idx], dataset, "shared", detailTier, ramp, colEdgesCache);
+		}
+		ctx.restore();
+	}, [
+		days,
+		dataset,
+		startRow,
+		bandRows,
+		widthCss,
+		cssHeight,
+		dpr,
+		isLight,
+		detailTier
+	]);
+	return /* @__PURE__ */ React.createElement("canvas", {
+		ref: canvasRef,
+		className: "bv-mult-quilt-canvas",
+		style: {
+			width: "100%",
+			height: `${cssHeight}px`
+		},
+		"aria-hidden": true
+	});
+}
+function HeatmapDayButton({ day, dayNum, detailTier, selected, onToggleDay }) {
+	const date = formatWeekdayShortDate(day.start);
+	const count = day.totalCount.toLocaleString();
+	const spec = resolveHeatResolution(detailTier, day.raw5mTotal != null && day.raw10mTotal != null);
+	return /* @__PURE__ */ React.createElement("button", {
+		type: "button",
+		className: `bv-mult-cell ${dayNum == null ? "wall" : "cal"}${selected ? " selected" : ""}`,
+		"aria-label": `${date}, ${count} messages`,
+		"aria-pressed": selected,
+		"data-day-key": day.dayKey,
+		"data-heat-res": spec.id,
+		onClick: () => onToggleDay(day.dayKey),
+		title: `${date}${day.isToday ? " (Today)" : ""} · ${count} messages`
+	}, dayNum != null && /* @__PURE__ */ React.createElement("span", { className: "bv-mult-cal-day" }, dayNum));
+}
+function HeatmapCanvasWall({ dataset, rendererTitle, gridZoom, detailTier, selectedIdx, onToggleDay }) {
+	const wallRef = React.useRef(null);
+	const widthCss = useContainerWidth(wallRef, 576);
+	const isLight = useHostLightTheme(wallRef);
+	const dpr = useCurrentDpr();
+	const rowHeightPx = HEATMAP_STACK_ROW_HEIGHT_PX[gridZoom];
+	const totalRows = dataset.days.length;
+	const totalHeightPx = totalRows * rowHeightPx;
+	const spec = resolveHeatResolution(detailTier, dataset.hasFineSlots);
+	const Cell = React.useMemo(() => React.memo(HeatmapDayButton), []);
+	const bands = [];
+	for (let startRow = 0; startRow < totalRows; startRow += STACK_ROWS_PER_BAND) bands.push({
+		startRow,
+		bandRows: Math.min(STACK_ROWS_PER_BAND, totalRows - startRow)
+	});
+	return /* @__PURE__ */ React.createElement("div", {
+		ref: wallRef,
+		className: `bv-mult-wall bv-mult-wall-canvas is-stacked zoom-${gridZoom}`,
+		"data-zoom": gridZoom,
+		"data-heat-res": spec.id,
+		"data-stack-rows": totalRows,
+		role: "grid",
+		"aria-label": `${rendererTitle} daily stacked rows`
+	}, /* @__PURE__ */ React.createElement("div", {
+		className: "bv-mult-stack-axis",
+		"aria-hidden": true
+	}, /* @__PURE__ */ React.createElement("span", { className: "bv-mult-stack-tick at-start" }, "00"), /* @__PURE__ */ React.createElement("span", {
+		className: "bv-mult-stack-tick",
+		style: { left: "25%" }
+	}, "06"), /* @__PURE__ */ React.createElement("span", {
+		className: "bv-mult-stack-tick",
+		style: { left: "50%" }
+	}, "12"), /* @__PURE__ */ React.createElement("span", {
+		className: "bv-mult-stack-tick",
+		style: { left: "75%" }
+	}, "18"), /* @__PURE__ */ React.createElement("span", { className: "bv-mult-stack-tick at-end" }, "24")), /* @__PURE__ */ React.createElement("div", {
+		className: "bv-mult-stack-body",
+		style: { height: `${totalHeightPx}px` }
+	}, /* @__PURE__ */ React.createElement("div", {
+		className: "bv-mult-quilt-bands",
+		"aria-hidden": true
+	}, bands.map((b) => /* @__PURE__ */ React.createElement(HeatmapWallBand, {
+		key: b.startRow,
+		days: dataset.days,
+		dataset,
+		startRow: b.startRow,
+		bandRows: b.bandRows,
+		widthCss,
+		rowHeightPx,
+		dpr,
+		isLight,
+		detailTier
+	}))), /* @__PURE__ */ React.createElement("div", {
+		className: "bv-mult-wall-hit is-stacked",
+		style: {
+			gridTemplateColumns: "minmax(0, 1fr)",
+			gridAutoRows: `${rowHeightPx}px`
+		}
+	}, dataset.days.map((day) => /* @__PURE__ */ React.createElement(Cell, {
+		key: day.dayKey,
+		day,
+		detailTier,
+		selected: selectedIdx === day.index,
+		onToggleDay
+	})))));
+}
+function HeatmapCanvasCalendarMonth({ month, dowLabels, dataset, detailTier, selectedIdx, onToggleDay }) {
+	const wrapRef = React.useRef(null);
+	const canvasRef = React.useRef(null);
+	const widthCss = useContainerWidth(wrapRef, 448);
+	const isLight = useHostLightTheme(wrapRef);
+	const dpr = useCurrentDpr();
+	const cols = 7;
+	const rows = Math.max(1, Math.ceil(month.cells.length / cols));
+	const rowHeightPx = Math.max(1, Math.round(widthCss / cols));
+	const totalHeightPx = rows * rowHeightPx;
+	const spec = resolveHeatResolution(detailTier, dataset.hasFineSlots);
+	const Cell = React.useMemo(() => React.memo(HeatmapDayButton), []);
+	React.useEffect(() => {
+		const canvas = canvasRef.current;
+		if (!canvas) return;
+		const ctx = canvas.getContext("2d");
+		if (!ctx) return;
+		const pxW = Math.max(1, Math.round(widthCss * dpr));
+		const pxH = Math.max(1, Math.round(totalHeightPx * dpr));
+		if (canvas.width !== pxW || canvas.height !== pxH) {
+			canvas.width = pxW;
+			canvas.height = pxH;
+		}
+		const ramp = getHeatRamp(isLight);
+		const dayColEdges = /* @__PURE__ */ new Int32Array(8);
+		for (let dc = 0; dc <= cols; dc++) dayColEdges[dc] = Math.round(dc / cols * pxW);
+		const dayRowEdges = new Int32Array(rows + 1);
+		for (let dr = 0; dr <= rows; dr++) dayRowEdges[dr] = Math.round(dr / rows * pxH);
+		ctx.save();
+		ctx.setTransform(1, 0, 0, 1, 0, 0);
+		ctx.clearRect(0, 0, pxW, pxH);
+		for (let i = 0; i < month.cells.length; i++) {
+			const cell = month.cells[i];
+			if (cell.kind !== "day") continue;
+			const dr = Math.floor(i / cols);
+			const dc = i % cols;
+			drawHeatmapDayDeviceRect(ctx, dayColEdges[dc], dayRowEdges[dr], dayColEdges[dc + 1], dayRowEdges[dr + 1], cell.day, dataset, "shared", detailTier, ramp);
+		}
+		ctx.restore();
+	}, [
+		month.cells,
+		dataset,
+		rows,
+		widthCss,
+		totalHeightPx,
+		dpr,
+		isLight,
+		detailTier
+	]);
+	return /* @__PURE__ */ React.createElement("section", {
+		className: "bv-mult-cal-month",
+		"aria-label": month.label
+	}, /* @__PURE__ */ React.createElement("div", { className: "bv-mult-cal-month-lbl" }, month.label), /* @__PURE__ */ React.createElement("div", {
+		className: "bv-mult-cal-dows",
+		"aria-hidden": true
+	}, dowLabels.map((dow, k) => /* @__PURE__ */ React.createElement("span", {
+		key: k,
+		className: "bv-mult-cal-dow"
+	}, dow))), /* @__PURE__ */ React.createElement("div", {
+		ref: wrapRef,
+		className: "bv-mult-cal-canvas-wrap",
+		style: { height: `${totalHeightPx}px` },
+		"data-heat-res": spec.id
+	}, /* @__PURE__ */ React.createElement("canvas", {
+		ref: canvasRef,
+		className: "bv-mult-quilt-canvas",
+		style: {
+			width: "100%",
+			height: `${totalHeightPx}px`
+		},
+		"aria-hidden": true
+	}), /* @__PURE__ */ React.createElement("div", {
+		className: "bv-mult-cal-hit",
+		style: {
+			gridTemplateColumns: "repeat(7, minmax(0, 1fr))",
+			gridAutoRows: `${rowHeightPx}px`
+		}
+	}, month.cells.map((cell) => {
+		if (cell.kind === "lead") return /* @__PURE__ */ React.createElement("span", {
+			key: cell.key,
+			className: "bv-mult-cell cal none",
+			"aria-hidden": true
+		});
+		if (cell.kind === "empty") return /* @__PURE__ */ React.createElement("span", {
+			key: cell.key,
+			className: "bv-mult-cell cal none",
+			"aria-hidden": true
+		}, /* @__PURE__ */ React.createElement("span", { className: "bv-mult-cal-day" }, cell.dayNum));
+		return /* @__PURE__ */ React.createElement(Cell, {
+			key: cell.key,
+			day: cell.day,
+			dayNum: cell.dayNum,
+			detailTier,
+			selected: selectedIdx === cell.day.index,
+			onToggleDay
+		});
+	}))));
+}
 // src/art-multiples-renderers.tsx
 function getMultiplesExportPalette(isLight) {
 	if (isLight) return {
@@ -33981,8 +35746,28 @@ function getMultiplesExportPalette(isLight) {
 		hatchOpacity: .58
 	};
 }
-/** Minimal self-contained monochrome SVG swatch for live toolbar & inspector keys. */
-function MultiplesLegendSwatch({ swatch }) {
+/** Minimal self-contained SVG swatch for live toolbar & inspector keys. */
+function MultiplesLegendSwatch({ swatch, item }) {
+	if (swatch === "heat-scale") {
+		const count = Math.max(2, item?.stopsDark?.length ?? 13);
+		const stepW = 4;
+		const totalW = count * stepW;
+		return /* @__PURE__ */ React.createElement("svg", {
+			className: "bv-mult-swatch is-heat-scale",
+			viewBox: `0 0 ${totalW} 10`,
+			width: totalW,
+			height: "10",
+			shapeRendering: "crispEdges",
+			"aria-hidden": true
+		}, Array.from({ length: count }, (_, idx) => /* @__PURE__ */ React.createElement("rect", {
+			key: idx,
+			className: `bv-heat-${idx}`,
+			x: idx * stepW,
+			y: 1,
+			width: stepW,
+			height: 8
+		})));
+	}
 	return /* @__PURE__ */ React.createElement("svg", {
 		className: `bv-mult-swatch is-${swatch}`,
 		viewBox: "0 0 10 10",
@@ -34108,6 +35893,7 @@ var MULTIPLES_RENDERERS = [{
 		label: "Humans",
 		swatch: "shade"
 	}],
+	supportsPrevWeekOverlay: true,
 	renderDefs(defsId) {
 		return /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("pattern", {
 			id: `${defsId}-cor-cell-hatch`,
@@ -34390,7 +36176,7 @@ var MULTIPLES_RENDERERS = [{
 		const strokeBore = (.75 / scale).toFixed(2);
 		return `<g transform="translate(${cx.toFixed(2)} ${cy.toFixed(2)}) scale(${scale.toFixed(5)})"><clipPath id="${clipId}"><path clip-rule="evenodd" d="${outer}${split}"/></clipPath><path fill="${palette.markFill}" fill-rule="evenodd" d="${split}${bore}"/><rect x="-118" y="-118" width="236" height="236" fill="url(#${defsId}-cor-hatch)" clip-path="url(#${clipId})"/><path fill="none" stroke="${palette.ink}" stroke-opacity="0.72" stroke-width="${strokeBore}" d="${bore}"/><path fill="none" stroke="${palette.ink}" stroke-opacity="0.48" stroke-width="${strokeBore}" d="${split}"/><path fill="none" stroke="${palette.ink}" stroke-width="${strokeOuter}" stroke-linejoin="round" d="${outer}"/></g>`;
 	}
-}];
+}, heatmapCellRenderer];
 function getMultiplesRenderer(id) {
 	return MULTIPLES_RENDERERS.find((r) => r.id === id) ?? MULTIPLES_RENDERERS[0];
 }
@@ -34405,19 +36191,26 @@ var DOW_LABELS$1 = [
 	"S"
 ];
 var FLIPBOOK_VIDEO_BPS = 45e5;
+/** Exact duration (ms) of one 30fps video frame. */
+var FLIPBOOK_FRAME_MS = 1e3 / 30;
+Math.round(3 * FLIPBOOK_FRAME_MS);
 var FLIPBOOK_INTRO_BEATS_MS = [
-	220,
-	540,
-	860,
-	1180
+	900,
+	1233,
+	1567,
+	1900
 ];
-var FLIPBOOK_INTRO_MS = 2210;
-/** Calibrated WebAudio lookahead (s) matching captureStream video frame-commit latency after canvas paint. */
+var FLIPBOOK_INTRO_MS = 2233;
+/** Half-frame visual commit lead (ms) so 30fps captureStream commits align right onto each CoreAudio thump. */
+var FLIPBOOK_VIDEO_LEAD_MS = 16;
+/** Calibrated WebAudio lookahead (s) matching captureStream(30) video frame-commit latency in live fallback mode. */
 var FLIPBOOK_AUDIO_SYNC_LOOKAHEAD_SEC = .018;
-/** 30fps keeps hard-cut Flipbook cards crisp (>=95ms each) while halving WKWebView H.264 encode load. */
-var FLIPBOOK_EXPORT_FPS = 30;
-/** Gentle static-hold keepalive interval (ms) to keep WebKit's captureStream clocked without GPU readback stalls. */
-var FLIPBOOK_KEEPALIVE_MS = 120;
+/** Startup lead (s) before starting the pre-rendered CoreAudio soundtrack so sample 0 is never clipped. */
+var FLIPBOOK_SOUNDTRACK_START_LEAD_SEC = .024;
+/** Minimum onset separation (s) between overlapping polyphonic thump voices in live fallback mode. */
+var FLIPBOOK_AUDIO_MIN_GAP_SEC = .065;
+/** Throttle UI progress callbacks during recording to avoid 30Hz React re-renders and GC pauses. */
+var FLIPBOOK_PROGRESS_MIN_INTERVAL_MS = 250;
 function escapeXml(text) {
 	return text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
@@ -34444,11 +36237,16 @@ function formatFlipbookDate(startSec) {
 	const d = /* @__PURE__ */ new Date(startSec * 1e3);
 	return `${formatWeekdayShortDate(startSec).toUpperCase().replace(", ", " · ")}, ${d.getFullYear()}`;
 }
+function quantizeCardDurationMs(ms) {
+	const frames = Math.max(3, Math.round(ms / FLIPBOOK_FRAME_MS));
+	return Math.round(frames * FLIPBOOK_FRAME_MS);
+}
 /**
-* Compute a slow -> fast -> slow split-flap timing schedule across `count` days.
-* Starts deliberate so the viewer reads the glyph, accelerates into a steady throttled
-* middle cruise (>= FLIPBOOK_MIN_CARD_MS so every card and its rounded thump land cleanly),
-* then decelerates smoothly onto the final card with a crisp closing hold.
+* Compute a snappy trapezoid split-flap timing schedule across `count` days:
+*   1. Crisp ramp-up (~4 cards) from opening poise straight into full cruise speed
+*   2. Sustained flat high-speed cruise (`FLIPBOOK_MIN_CARD_MS` = 100ms / 10 cards/s) for the middle run
+*   3. Smooth monotonic ramp-down (~5 cards) landing onto the final card with a clean closing hold
+* Every duration is quantized to exact 30fps frame counts so zero frames or audio beats ever drop.
 */
 function computeFlipSchedule(count) {
 	if (count <= 0) return {
@@ -34461,17 +36259,23 @@ function computeFlipSchedule(count) {
 		durationsMs: [1800],
 		totalDurationMs: 1800
 	};
-	const slowMs = 380;
-	const fastMs = Math.max(95, Math.min(135, Math.round(3600 / Math.max(12, count))));
-	const edgePower = count > 45 ? 3.2 : 2.4;
+	const fastMs = 100;
+	const rampIn = Math.min(4, Math.max(1, Math.floor((count - 2) / 3)));
+	const rampOut = Math.min(5, Math.max(1, Math.floor((count - 1) / 3)));
 	const durationsMs = [];
 	for (let i = 0; i < count; i++) {
-		const u = i / (count - 1);
-		const edge = Math.pow(Math.abs(2 * u - 1), edgePower);
-		durationsMs.push(Math.max(95, Math.round(fastMs + (slowMs - fastMs) * edge)));
+		let rawMs = fastMs;
+		if (i < rampIn) {
+			const t = 1 - i / rampIn;
+			rawMs = fastMs + 267 * Math.pow(t, 1.85);
+		} else if (i >= count - rampOut) {
+			const t = (i - (count - rampOut) + 1) / rampOut;
+			rawMs = fastMs + 267 * Math.pow(t, 1.6);
+		}
+		durationsMs.push(quantizeCardDurationMs(rawMs));
 	}
-	durationsMs[0] += 160;
-	durationsMs[count - 1] += 1050;
+	durationsMs[0] = quantizeCardDurationMs(durationsMs[0] + 167);
+	durationsMs[count - 1] = quantizeCardDurationMs(durationsMs[count - 1] + 1033);
 	const startTimesMs = [];
 	let cursor = 0;
 	for (let i = 0; i < count; i++) {
@@ -34522,6 +36326,89 @@ function computeExportScene(opts) {
 	const effectiveLayout = layout === "calendar" ? "calendar" : "grid";
 	if (effectiveLayout === "grid") {
 		const n = dataset.days.length;
+		if (renderer.stackedGrid) {
+			const baseRowPx = renderer.stackedRowHeightPx?.[gridZoom] ?? {
+				0: 4,
+				1: 8,
+				2: 14,
+				3: 24
+			}[gridZoom];
+			let rowH = Math.max(2, Math.round(baseRowPx * scale));
+			const maxStackedGridPx = 14e3;
+			if (n > 0 && n * rowH > maxStackedGridPx) rowH = Math.max(2, Math.floor(maxStackedGridPx / n));
+			const axisLabelY = marginTop + Math.round(9 * scale);
+			const axisRuleY = axisLabelY + Math.round(8 * scale);
+			const originX = marginX;
+			const originY = axisRuleY + Math.max(1, Math.round(scale));
+			const gridW = innerW;
+			const gridH = Math.max(1, n) * rowH;
+			for (let i = 0; i < n; i++) cells.push({
+				day: dataset.days[i],
+				x: originX,
+				y: originY + i * rowH,
+				size: rowH,
+				width: gridW,
+				height: rowH
+			});
+			const stackedAxis = {
+				x: originX,
+				y: axisLabelY,
+				width: gridW,
+				ruleY: axisRuleY,
+				ticks: [
+					{
+						label: "00",
+						x: originX,
+						align: "left"
+					},
+					{
+						label: "06",
+						x: originX + gridW * .25,
+						align: "center"
+					},
+					{
+						label: "12",
+						x: originX + gridW * .5,
+						align: "center"
+					},
+					{
+						label: "18",
+						x: originX + gridW * .75,
+						align: "center"
+					},
+					{
+						label: "24",
+						x: originX + gridW,
+						align: "right"
+					}
+				]
+			};
+			const totalH = Math.round(originY + gridH + footerH + marginBottom);
+			const footerY = totalH - marginBottom - Math.round(footerH * .35);
+			return {
+				width,
+				height: totalH,
+				layout: effectiveLayout,
+				effectiveCols: 1,
+				detailTier: 3,
+				cellSize: rowH,
+				gridBounds: {
+					x: originX,
+					y: originY,
+					width: gridW,
+					height: gridH,
+					cols: 1,
+					rows: Math.max(1, n)
+				},
+				stackedAxis,
+				cells,
+				monthHeaders,
+				footerY,
+				marginX,
+				titleLeft,
+				metaRight
+			};
+		}
 		const cols = chooseGridColumns(n, gridZoom);
 		const rows = Math.max(1, Math.ceil(n / cols));
 		const cellSize = innerW / cols;
@@ -34546,6 +36433,7 @@ function computeExportScene(opts) {
 			height: totalH,
 			layout: effectiveLayout,
 			effectiveCols: cols,
+			detailTier: 3,
 			cellSize,
 			gridBounds: {
 				x: originX,
@@ -34569,8 +36457,8 @@ function computeExportScene(opts) {
 	const colGap = Math.round((chosenCols >= 4 ? 18 : chosenCols === 3 ? 22 : 28) * scale);
 	const rowGap = Math.round((chosenCols >= 4 ? 20 : chosenCols === 3 ? 24 : 32) * scale);
 	const showDow = chosenCols < 4;
-	const showDayNums = chosenCols < 3;
-	const cellGap = Math.max(1, Math.round((chosenCols >= 4 ? 1.5 : chosenCols === 3 ? 2.5 : chosenCols === 2 ? 4 : 6) * scale));
+	const showDayNums = !renderer.hoverOnlyCalDays && chosenCols < 3;
+	const cellGap = renderer.borderless ? 0 : Math.max(1, Math.round((chosenCols >= 4 ? 1.5 : chosenCols === 3 ? 2.5 : chosenCols === 2 ? 4 : 6) * scale));
 	const monthW = (innerW - colGap * (chosenCols - 1)) / chosenCols;
 	const cellSize = (monthW - cellGap * 6) / 7;
 	const lblH = Math.round((chosenCols >= 4 ? 15 : 19) * scale);
@@ -34638,6 +36526,7 @@ function computeExportScene(opts) {
 		height: totalH,
 		layout,
 		effectiveCols: chosenCols,
+		detailTier: 3,
 		cellSize,
 		cells,
 		monthHeaders,
@@ -34687,12 +36576,22 @@ function drawCanvasLegend(ctx, items, opts) {
 	const { centerX, baselineY, fontPx, palette, maxWidth } = opts;
 	const monoFont = "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace";
 	const sw = Math.max(8, Math.round(fontPx * .85));
+	const swatchWidthFor = (it) => it.swatch === "heat-scale" ? Math.round(sw * 6.5) : sw;
 	const swatchTextGap = Math.max(5, Math.round(fontPx * .52));
 	const itemGap = Math.max(14, Math.round(fontPx * 1.65));
 	ctx.save();
 	ctx.font = `500 ${fontPx}px ${monoFont}`;
 	const labels = items.map((it) => it.label.toUpperCase());
-	const widths = labels.map((lbl) => sw + swatchTextGap + ctx.measureText(lbl).width);
+	const trailingLabels = items.map((it) => it.trailingLabel ? it.trailingLabel.toUpperCase() : "");
+	const widths = items.map((it, idx) => {
+		const swW = swatchWidthFor(it);
+		if (it.swatch === "heat-scale") {
+			const leadW = ctx.measureText(labels[idx]).width;
+			const trailW = trailingLabels[idx] ? swatchTextGap + ctx.measureText(trailingLabels[idx]).width : 0;
+			return leadW + swatchTextGap + swW + trailW;
+		}
+		return swW + swatchTextGap + ctx.measureText(labels[idx]).width;
+	});
 	const totalW = widths.reduce((a, b) => a + b, 0) + itemGap * Math.max(0, items.length - 1);
 	if (maxWidth != null && totalW > maxWidth) {
 		ctx.restore();
@@ -34703,8 +36602,35 @@ function drawCanvasLegend(ctx, items, opts) {
 	const shadeFill = palette.markFill;
 	for (let i = 0; i < items.length; i++) {
 		const item = items[i];
+		const itemW = swatchWidthFor(item);
 		const sx = curX;
 		const sy = swatchY;
+		if (item.swatch === "heat-scale") {
+			const stops = (palette.isLight ? item.stopsLight : item.stopsDark) ?? [palette.paper, palette.ink];
+			ctx.fillStyle = palette.soft;
+			ctx.globalAlpha = .82;
+			ctx.textAlign = "left";
+			ctx.textBaseline = "alphabetic";
+			ctx.fillText(labels[i], curX, baselineY);
+			const barX = curX + ctx.measureText(labels[i]).width + swatchTextGap;
+			const n = Math.max(1, stops.length);
+			ctx.save();
+			ctx.globalAlpha = 1;
+			for (let k = 0; k < n; k++) {
+				const x0 = Math.round(barX + k / n * itemW);
+				const x1 = Math.round(barX + (k + 1) / n * itemW);
+				ctx.fillStyle = stops[k] ?? stops[0];
+				ctx.fillRect(x0, sy + .5, Math.max(1, x1 - x0), sw - 1);
+			}
+			ctx.restore();
+			if (trailingLabels[i]) {
+				ctx.fillStyle = palette.soft;
+				ctx.globalAlpha = .82;
+				ctx.fillText(trailingLabels[i], barX + itemW + swatchTextGap, baselineY);
+			}
+			curX += Math.round(widths[i] + itemGap);
+			continue;
+		}
 		ctx.save();
 		if (item.swatch === "hatch") {
 			ctx.save();
@@ -34749,7 +36675,7 @@ function drawCanvasLegend(ctx, items, opts) {
 		ctx.globalAlpha = .82;
 		ctx.textAlign = "left";
 		ctx.textBaseline = "alphabetic";
-		ctx.fillText(labels[i], curX + sw + swatchTextGap, baselineY);
+		ctx.fillText(labels[i], curX + itemW + swatchTextGap, baselineY);
 		curX += Math.round(widths[i] + itemGap);
 	}
 	ctx.restore();
@@ -34760,19 +36686,47 @@ function buildSvgLegendMarkup(items, opts) {
 	const { centerX, baselineY, fontPx, palette, defsId } = opts;
 	const monoFont = "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace";
 	const sw = Math.max(8, Math.round(fontPx * .85));
+	const swatchWidthFor = (it) => it.swatch === "heat-scale" ? Math.round(sw * 6.5) : sw;
 	const swatchTextGap = Math.max(5, Math.round(fontPx * .52));
 	const itemGap = Math.max(14, Math.round(fontPx * 1.65));
 	const charAdv = fontPx * .62 + 1;
 	const labels = items.map((it) => it.label.toUpperCase());
-	const widths = labels.map((lbl) => sw + swatchTextGap + lbl.length * charAdv);
+	const trailingLabels = items.map((it) => it.trailingLabel ? it.trailingLabel.toUpperCase() : "");
+	const widths = items.map((it, idx) => {
+		const swW = swatchWidthFor(it);
+		if (it.swatch === "heat-scale") {
+			const leadW = labels[idx].length * charAdv;
+			const trailW = trailingLabels[idx] ? swatchTextGap + trailingLabels[idx].length * charAdv : 0;
+			return leadW + swatchTextGap + swW + trailW;
+		}
+		return swW + swatchTextGap + labels[idx].length * charAdv;
+	});
 	let curX = centerX - (widths.reduce((a, b) => a + b, 0) + itemGap * Math.max(0, items.length - 1)) * .5;
 	const swatchY = baselineY - fontPx * .36 - sw * .5;
 	const shadeFill = palette.markFill;
 	const out = [`<g class="bv-mult-export-legend">`];
 	for (let i = 0; i < items.length; i++) {
 		const item = items[i];
+		const itemW = swatchWidthFor(item);
 		const sx = curX.toFixed(2);
 		const sy = swatchY.toFixed(2);
+		if (item.swatch === "heat-scale") {
+			const stops = (palette.isLight ? item.stopsLight : item.stopsDark) ?? [palette.paper, palette.ink];
+			const leadW = labels[i].length * charAdv;
+			out.push(`<text x="${sx}" y="${baselineY.toFixed(2)}" fill="${palette.soft}" fill-opacity="0.82" font-family="${monoFont}" font-size="${fontPx}" font-weight="500" letter-spacing="1.0">${escapeXml(labels[i])}</text>`);
+			const barX = curX + leadW + swatchTextGap;
+			const n = Math.max(1, stops.length);
+			out.push(`<g shape-rendering="crispEdges">`);
+			for (let k = 0; k < n; k++) {
+				const x0 = barX + k / n * itemW;
+				const x1 = barX + (k + 1) / n * itemW;
+				out.push(`<rect x="${x0.toFixed(2)}" y="${sy}" width="${(x1 - x0).toFixed(2)}" height="${sw}" fill="${stops[k] ?? stops[0]}"/>`);
+			}
+			out.push(`</g>`);
+			if (trailingLabels[i]) out.push(`<text x="${(barX + itemW + swatchTextGap).toFixed(2)}" y="${baselineY.toFixed(2)}" fill="${palette.soft}" fill-opacity="0.82" font-family="${monoFont}" font-size="${fontPx}" font-weight="500" letter-spacing="1.0">${escapeXml(trailingLabels[i])}</text>`);
+			curX += widths[i] + itemGap;
+			continue;
+		}
 		if (item.swatch === "hatch") {
 			const clipId = `${defsId}-leg-h-${i}`;
 			const step = Math.max(2.6, sw * .29);
@@ -34784,7 +36738,7 @@ function buildSvgLegendMarkup(items, opts) {
 		} else if (item.swatch === "shade") out.push(`<rect x="${sx}" y="${sy}" width="${sw}" height="${sw}" fill="${shadeFill}" stroke="${palette.ink}" stroke-opacity="0.82" stroke-width="1"/>`);
 		else if (item.swatch === "solid") out.push(`<rect x="${sx}" y="${sy}" width="${sw}" height="${sw}" fill="${palette.ink}" fill-opacity="0.85"/>`);
 		else out.push(`<rect x="${sx}" y="${sy}" width="${sw}" height="${sw}" fill="none" stroke="${palette.ink}" stroke-opacity="0.82" stroke-width="1"/>`);
-		out.push(`<text x="${(curX + sw + swatchTextGap).toFixed(2)}" y="${baselineY.toFixed(2)}" fill="${palette.soft}" fill-opacity="0.82" font-family="${monoFont}" font-size="${fontPx}" font-weight="500" letter-spacing="1.0">${escapeXml(labels[i])}</text>`);
+		out.push(`<text x="${(curX + itemW + swatchTextGap).toFixed(2)}" y="${baselineY.toFixed(2)}" fill="${palette.soft}" fill-opacity="0.82" font-family="${monoFont}" font-size="${fontPx}" font-weight="500" letter-spacing="1.0">${escapeXml(labels[i])}</text>`);
 		curX += widths[i] + itemGap;
 	}
 	out.push(`</g>`);
@@ -34798,7 +36752,8 @@ function drawExportSceneToCanvas(ctx, scene, opts) {
 	ctx.save();
 	ctx.fillStyle = palette.paper;
 	ctx.fillRect(0, 0, scene.width, scene.height);
-	if (scene.layout === "grid" && scene.gridBounds) {
+	const drawGridHairlines = () => {
+		if (renderer.borderless || scene.layout !== "grid" || !scene.gridBounds) return;
 		const { x, y, width, height, cols, rows } = scene.gridBounds;
 		ctx.save();
 		ctx.strokeStyle = palette.gridLine;
@@ -34816,8 +36771,30 @@ function drawExportSceneToCanvas(ctx, scene, opts) {
 		}
 		ctx.stroke();
 		ctx.restore();
-	}
+	};
+	if (!renderer.fullBleed) drawGridHairlines();
 	const monoFont = "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace";
+	if (scene.stackedAxis) {
+		const axis = scene.stackedAxis;
+		ctx.save();
+		ctx.font = `500 ${Math.max(8, Math.round(9 * scale))}px ${monoFont}`;
+		ctx.fillStyle = palette.soft;
+		ctx.globalAlpha = .56;
+		ctx.textBaseline = "alphabetic";
+		for (const tick of axis.ticks) {
+			ctx.textAlign = tick.align;
+			ctx.fillText(tick.label, tick.x, axis.y);
+		}
+		ctx.globalAlpha = 1;
+		ctx.strokeStyle = palette.gridLine;
+		ctx.lineWidth = Math.max(1, Math.round(scale));
+		ctx.beginPath();
+		const ry = Math.round(axis.ruleY) + .5;
+		ctx.moveTo(axis.x, ry);
+		ctx.lineTo(axis.x + axis.width, ry);
+		ctx.stroke();
+		ctx.restore();
+	}
 	if (scene.layout === "calendar") for (const mh of scene.monthHeaders) {
 		ctx.save();
 		ctx.fillStyle = palette.soft;
@@ -34846,7 +36823,19 @@ function drawExportSceneToCanvas(ctx, scene, opts) {
 		ctx.restore();
 	}
 	for (const cell of scene.cells) {
-		renderer.drawCanvasCell({
+		if (cell.width != null && cell.height != null && renderer.drawCanvasRow) renderer.drawCanvasRow({
+			ctx,
+			x: cell.x,
+			y: cell.y,
+			width: cell.width,
+			height: cell.height,
+			day: cell.day,
+			dataset,
+			scaleMode: "shared",
+			palette,
+			detailTier: scene.detailTier
+		});
+		else renderer.drawCanvasCell({
 			ctx,
 			x: cell.x,
 			y: cell.y,
@@ -34855,19 +36844,32 @@ function drawExportSceneToCanvas(ctx, scene, opts) {
 			dataset,
 			scaleMode: "shared",
 			palette,
-			hatchPattern: hatch
+			hatchPattern: hatch,
+			detailTier: scene.detailTier
 		});
 		if (cell.showDayNum && cell.dayNum != null) {
 			ctx.save();
-			ctx.fillStyle = palette.ink;
-			ctx.globalAlpha = .34;
-			ctx.font = `400 ${Math.max(6.5, Math.round((scene.effectiveCols >= 2 ? 7 : 8) * scale))}px ${monoFont}`;
+			const numPx = Math.max(6.5, Math.round((scene.effectiveCols >= 2 ? 7 : 8) * scale));
+			ctx.font = `${renderer.fullBleed ? "600" : "400"} ${numPx}px ${monoFont}`;
 			ctx.textAlign = "left";
 			ctx.textBaseline = "top";
-			ctx.fillText(String(cell.dayNum), cell.x + 3 * scale, cell.y + 2.5 * scale);
+			if (renderer.fullBleed) {
+				const label = String(cell.dayNum);
+				const tw = ctx.measureText(label).width;
+				ctx.fillStyle = palette.isLight ? "rgba(248, 244, 236, 0.78)" : "rgba(9, 11, 16, 0.72)";
+				ctx.fillRect(cell.x + 1.5 * scale, cell.y + 1.5 * scale, tw + 3.5 * scale, numPx + 2.5 * scale);
+				ctx.fillStyle = palette.ink;
+				ctx.globalAlpha = .85;
+				ctx.fillText(label, cell.x + 3 * scale, cell.y + 2.5 * scale);
+			} else {
+				ctx.fillStyle = palette.ink;
+				ctx.globalAlpha = .34;
+				ctx.fillText(String(cell.dayNum), cell.x + 3 * scale, cell.y + 2.5 * scale);
+			}
 			ctx.restore();
 		}
 	}
+	if (renderer.fullBleed) drawGridHairlines();
 	ctx.save();
 	const ruleY = scene.footerY - Math.round(16 * scale);
 	ctx.strokeStyle = palette.gridLine;
@@ -34923,7 +36925,8 @@ function buildPosterSvgString(opts) {
 	parts.push(`<svg xmlns="http://www.w3.org/2000/svg" width="${scene.width}" height="${scene.height}" viewBox="0 0 ${scene.width} ${scene.height}">`);
 	if (defsMarkup) parts.push(`<defs>${defsMarkup}</defs>`);
 	parts.push(`<rect width="${scene.width}" height="${scene.height}" fill="${palette.paper}"/>`);
-	if (scene.layout === "grid" && scene.gridBounds) {
+	let gridHairlinesSvg = "";
+	if (!opts.renderer.borderless && scene.layout === "grid" && scene.gridBounds) {
 		const { x, y, width: gw, height: gh, cols, rows } = scene.gridBounds;
 		const sw = Math.max(1, Math.round(scale));
 		const lines = [];
@@ -34935,9 +36938,22 @@ function buildPosterSvgString(opts) {
 			const ly = (y + r * scene.cellSize).toFixed(2);
 			lines.push(`M${x.toFixed(2)} ${ly}H${(x + gw).toFixed(2)}`);
 		}
-		parts.push(`<path d="${lines.join("")}" fill="none" stroke="${palette.gridLine}" stroke-width="${sw}"/>`);
+		gridHairlinesSvg = `<path d="${lines.join("")}" fill="none" stroke="${palette.gridLine}" stroke-width="${sw}"/>`;
+		if (!opts.renderer.fullBleed) parts.push(gridHairlinesSvg);
 	}
 	const monoFont = "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace";
+	if (scene.stackedAxis) {
+		const axis = scene.stackedAxis;
+		const tickPx = Math.max(8, Math.round(9 * scale));
+		const sw = Math.max(1, Math.round(scale));
+		parts.push(`<g class="bv-mult-export-stack-axis">`);
+		for (const tick of axis.ticks) {
+			const anchor = tick.align === "right" ? "end" : tick.align === "center" ? "middle" : "start";
+			parts.push(`<text x="${tick.x.toFixed(2)}" y="${axis.y.toFixed(2)}" text-anchor="${anchor}" fill="${palette.soft}" fill-opacity="0.56" font-family="${monoFont}" font-size="${tickPx}" font-weight="500" letter-spacing="0.8">${escapeXml(tick.label)}</text>`);
+		}
+		parts.push(`<line x1="${axis.x.toFixed(2)}" y1="${axis.ruleY.toFixed(2)}" x2="${(axis.x + axis.width).toFixed(2)}" y2="${axis.ruleY.toFixed(2)}" stroke="${palette.gridLine}" stroke-width="${sw}"/>`);
+		parts.push(`</g>`);
+	}
 	if (scene.layout === "calendar") for (const mh of scene.monthHeaders) {
 		const lblPx = Math.max(8, Math.round((scene.effectiveCols >= 4 ? 9 : 10.5) * scale));
 		parts.push(`<text x="${(mh.x + 1).toFixed(2)}" y="${mh.y.toFixed(2)}" fill="${palette.soft}" fill-opacity="0.72" font-family="${monoFont}" font-size="${lblPx}" font-weight="500" letter-spacing="1.4">${escapeXml(mh.label)}</text>`);
@@ -34955,7 +36971,19 @@ function buildPosterSvgString(opts) {
 		}
 	}
 	for (const cell of scene.cells) {
-		parts.push(opts.renderer.renderSvgExportCell({
+		if (cell.width != null && cell.height != null && opts.renderer.renderSvgExportRow) parts.push(opts.renderer.renderSvgExportRow({
+			x: cell.x,
+			y: cell.y,
+			width: cell.width,
+			height: cell.height,
+			day: cell.day,
+			dataset: opts.dataset,
+			scaleMode: "shared",
+			defsId,
+			palette,
+			detailTier: scene.detailTier
+		}));
+		else parts.push(opts.renderer.renderSvgExportCell({
 			x: cell.x,
 			y: cell.y,
 			size: cell.size,
@@ -34963,13 +36991,22 @@ function buildPosterSvgString(opts) {
 			dataset: opts.dataset,
 			scaleMode: "shared",
 			defsId,
-			palette
+			palette,
+			detailTier: scene.detailTier
 		}));
 		if (cell.showDayNum && cell.dayNum != null) {
 			const numPx = Math.max(6.5, Math.round((scene.effectiveCols >= 2 ? 7 : 8) * scale));
-			parts.push(`<text x="${(cell.x + 3 * scale).toFixed(2)}" y="${(cell.y + (numPx + 2.5 * scale)).toFixed(2)}" fill="${palette.ink}" fill-opacity="0.34" font-family="${monoFont}" font-size="${numPx}">${cell.dayNum}</text>`);
+			if (opts.renderer.fullBleed) {
+				const label = String(cell.dayNum);
+				const bw = label.length * numPx * .65 + 4 * scale;
+				const bh = numPx + 2.5 * scale;
+				const bg = palette.isLight ? "rgba(248,244,236,0.78)" : "rgba(9,11,16,0.72)";
+				parts.push(`<rect x="${(cell.x + 1.5 * scale).toFixed(2)}" y="${(cell.y + 1.5 * scale).toFixed(2)}" width="${bw.toFixed(2)}" height="${bh.toFixed(2)}" fill="${bg}"/>`);
+				parts.push(`<text x="${(cell.x + 3 * scale).toFixed(2)}" y="${(cell.y + (numPx + 2.2 * scale)).toFixed(2)}" fill="${palette.ink}" fill-opacity="0.85" font-family="${monoFont}" font-size="${numPx}" font-weight="600">${label}</text>`);
+			} else parts.push(`<text x="${(cell.x + 3 * scale).toFixed(2)}" y="${(cell.y + (numPx + 2.5 * scale)).toFixed(2)}" fill="${palette.ink}" fill-opacity="0.34" font-family="${monoFont}" font-size="${numPx}">${cell.dayNum}</text>`);
 		}
 	}
+	if (opts.renderer.fullBleed && gridHairlinesSvg) parts.push(gridHairlinesSvg);
 	const ruleY = (scene.footerY - Math.round(16 * scale)).toFixed(2);
 	const colPx = Math.max(9.5, Math.round(10.5 * scale));
 	parts.push(`<line x1="${scene.marginX}" y1="${ruleY}" x2="${scene.width - scene.marginX}" y2="${ruleY}" stroke="${palette.gridLine}" stroke-width="${Math.max(1, Math.round(scale))}"/>`);
@@ -35014,24 +37051,89 @@ async function renderPosterPngBlob(opts) {
 	});
 }
 /**
-* Build the complete deterministic cue sheet (4 intro stamp beats + every day card)
-* so the entire Flipbook soundtrack can be pre-rendered sample-accurately in one offline pass
-* with zero dropped beats or skipped cards during H.264 recording.
+* Build the strict sequential scene plan (Frame 0 poster hold + 4 intro peel beats + every day card)
+* with exact cumulative `startMs`/`endMs` timestamps aligned 1:1 with `buildFlipbookAudioCues`.
+*/
+function buildFlipbookScenePlan(days, schedule) {
+	const scenes = [];
+	const peakDayTotal = Math.max(1, ...days.map((d) => d.totalCount));
+	const leadFrames = Math.max(1, Math.round(900 / FLIPBOOK_FRAME_MS));
+	scenes.push({
+		kind: "intro",
+		phase: -1,
+		startMs: 0,
+		endMs: 900,
+		elapsedMs: 0,
+		durationMs: 900,
+		targetFrames: leadFrames,
+		minFrames: Math.max(12, Math.floor(leadFrames * .75)),
+		hasSound: false,
+		soundIndex: -1,
+		intensity: 0
+	});
+	for (let b = 0; b < FLIPBOOK_INTRO_BEATS_MS.length; b++) {
+		const startMs = FLIPBOOK_INTRO_BEATS_MS[b];
+		const endMs = b < FLIPBOOK_INTRO_BEATS_MS.length - 1 ? FLIPBOOK_INTRO_BEATS_MS[b + 1] : FLIPBOOK_INTRO_MS;
+		const durationMs = Math.max(100, endMs - startMs);
+		const targetFrames = Math.max(3, Math.round(durationMs / FLIPBOOK_FRAME_MS));
+		scenes.push({
+			kind: "intro",
+			phase: b,
+			startMs,
+			endMs: startMs + durationMs,
+			elapsedMs: startMs,
+			durationMs,
+			targetFrames,
+			minFrames: Math.max(3, Math.floor(targetFrames * .8)),
+			hasSound: true,
+			soundIndex: b,
+			intensity: .45 + b * .12
+		});
+	}
+	let cursorMs = FLIPBOOK_INTRO_MS;
+	for (let i = 0; i < days.length; i++) {
+		const startMs = FLIPBOOK_INTRO_MS + (schedule.startTimesMs[i] ?? cursorMs - 2233);
+		const durationMs = Math.max(100, schedule.durationsMs[i] ?? 100);
+		const targetFrames = Math.max(3, Math.round(durationMs / FLIPBOOK_FRAME_MS));
+		const isLast = i === days.length - 1;
+		scenes.push({
+			kind: "card",
+			dayIndex: i,
+			startMs,
+			endMs: startMs + durationMs,
+			durationMs,
+			targetFrames,
+			minFrames: isLast ? Math.max(3, Math.floor(targetFrames * .8)) : Math.min(targetFrames, 3),
+			hasSound: true,
+			soundIndex: i + FLIPBOOK_INTRO_BEATS_MS.length,
+			intensity: days[i].totalCount / peakDayTotal
+		});
+		cursorMs = startMs + durationMs;
+	}
+	return scenes;
+}
+/**
+* Build the deterministic audio cue sheet (4 intro peel beats + every day card)
+* aligned with `FLIPBOOK_INTRO_BEATS_MS`, `FLIPBOOK_INTRO_MS`, and `computeFlipSchedule`.
 */
 function buildFlipbookAudioCues(days, schedule) {
 	const cues = [];
 	const peakDayTotal = Math.max(1, ...days.map((d) => d.totalCount));
-	for (let b = 0; b < FLIPBOOK_INTRO_BEATS_MS.length; b++) cues.push({
-		timeMs: FLIPBOOK_INTRO_BEATS_MS[b],
-		index: b,
-		intensity: .45 + b * .12,
-		durationMs: 320
-	});
+	for (let b = 0; b < FLIPBOOK_INTRO_BEATS_MS.length; b++) {
+		const startMs = FLIPBOOK_INTRO_BEATS_MS[b];
+		const endMs = b < FLIPBOOK_INTRO_BEATS_MS.length - 1 ? FLIPBOOK_INTRO_BEATS_MS[b + 1] : FLIPBOOK_INTRO_MS;
+		cues.push({
+			timeMs: startMs,
+			index: b,
+			intensity: .45 + b * .12,
+			durationMs: Math.max(100, endMs - startMs)
+		});
+	}
 	for (let i = 0; i < days.length; i++) cues.push({
 		timeMs: FLIPBOOK_INTRO_MS + (schedule.startTimesMs[i] ?? 0),
 		index: i + FLIPBOOK_INTRO_BEATS_MS.length,
 		intensity: days[i].totalCount / peakDayTotal,
-		durationMs: schedule.durationsMs[i] ?? 95
+		durationMs: Math.max(100, schedule.durationsMs[i] ?? 100)
 	});
 	return cues;
 }
@@ -35088,40 +37190,57 @@ function scheduleDampedThump(ctx, master, noiseBuf, whenSec, opts) {
 	noiseSrc.stop(whenSec + sealDecay + .008);
 }
 /**
-* Pre-render the entire Flipbook soundtrack into one continuous, sample-accurate stereo PCM
-* AudioBuffer via OfflineAudioContext. Eliminates live node allocation, GC jitter, and dropped
-* audio transients when MediaRecorder encodes H.264 + AAC in real time.
+* Pre-render the ENTIRE Flipbook Reel stereo soundtrack in a single OfflineAudioContext pass
+* with sample-accurate cue placement, warm low-pass shelf, and soft-knee polyphonic bus limiting.
+* Playing this single AudioBuffer via one AudioBufferSourceNode runs 100% on the native real-time
+* CoreAudio thread — completely immune to rAF jitter, GC pauses, or main-thread stalls.
 */
-async function renderSoundtrackOffline(cues, totalReelMs, sampleRate) {
+async function renderFlipbookSoundtrackOffline(cues, totalDurationMs, sampleRate) {
 	if (typeof window === "undefined") return null;
 	const OfflineCtx = window.OfflineAudioContext || window.webkitOfflineAudioContext;
 	if (typeof OfflineCtx !== "function") return null;
 	try {
-		const totalSec = (totalReelMs + 350) / 1e3;
+		const totalSec = Math.max(.5, (totalDurationMs + 300) / 1e3);
 		const offline = new OfflineCtx(2, Math.max(1, Math.ceil(totalSec * sampleRate)), sampleRate);
+		let outBus = offline.destination;
+		if (typeof offline.createDynamicsCompressor === "function") {
+			const comp = offline.createDynamicsCompressor();
+			comp.threshold.value = -10;
+			comp.knee.value = 12;
+			comp.ratio.value = 4;
+			comp.attack.value = .002;
+			comp.release.value = .06;
+			comp.connect(offline.destination);
+			outBus = comp;
+		}
 		const masterFilter = offline.createBiquadFilter();
 		masterFilter.type = "lowpass";
 		masterFilter.frequency.value = 1050;
 		masterFilter.Q.value = .65;
+		masterFilter.connect(outBus);
 		const master = offline.createGain();
 		master.gain.value = .34;
 		master.connect(masterFilter);
-		masterFilter.connect(offline.destination);
 		const noiseBuf = createSeededNoiseBuffer(offline, sampleRate);
-		for (const cue of cues) scheduleDampedThump(offline, master, noiseBuf, Math.max(.002, cue.timeMs / 1e3 + FLIPBOOK_AUDIO_SYNC_LOOKAHEAD_SEC), cue);
+		for (const cue of cues) scheduleDampedThump(offline, master, noiseBuf, Math.max(.002, cue.timeMs / 1e3), {
+			index: cue.index,
+			intensity: cue.intensity,
+			durationMs: cue.durationMs
+		});
+		const timeoutMs = Math.max(4e3, Math.ceil(totalDurationMs * .5));
 		const maybePromise = offline.startRendering();
-		if (maybePromise && typeof maybePromise.then === "function") return await maybePromise;
-		return await new Promise((resolve, reject) => {
+		return maybePromise && typeof maybePromise.then === "function" ? await maybePromise : await new Promise((resolve, reject) => {
 			offline.oncomplete = (ev) => resolve(ev.renderedBuffer);
-			setTimeout(() => reject(/* @__PURE__ */ new Error("Offline audio render timed out")), 4e3);
+			setTimeout(() => reject(/* @__PURE__ */ new Error("Offline soundtrack render timed out")), timeoutMs);
 		});
 	} catch {
 		return null;
 	}
 }
 /**
-* Pure Web Audio engine routing either a pre-rendered sample-accurate stereo AudioBuffer
-* (preferred) or live damped thumps (fallback) into a MediaStream for MP4 muxing.
+* Pure Web Audio engine routing a pre-rendered sample-accurate stereo soundtrack (preferred,
+* runs on the real-time CoreAudio hardware thread with zero JS jitter) or live synthesized thumps
+* (fallback) into a MediaStream for MP4 muxing.
 */
 function createSplitFlapAudioEngine() {
 	if (typeof window === "undefined") return null;
@@ -35135,6 +37254,17 @@ function createSplitFlapAudioEngine() {
 		}
 		const dest = ctx.createMediaStreamDestination();
 		const sampleRate = ctx.sampleRate || 48e3;
+		let outBus = dest;
+		if (typeof ctx.createDynamicsCompressor === "function") {
+			const comp = ctx.createDynamicsCompressor();
+			comp.threshold.value = -10;
+			comp.knee.value = 12;
+			comp.ratio.value = 4;
+			comp.attack.value = .002;
+			comp.release.value = .06;
+			comp.connect(dest);
+			outBus = comp;
+		}
 		const masterFilter = ctx.createBiquadFilter();
 		masterFilter.type = "lowpass";
 		masterFilter.frequency.value = 1050;
@@ -35142,7 +37272,7 @@ function createSplitFlapAudioEngine() {
 		const master = ctx.createGain();
 		master.gain.value = .34;
 		master.connect(masterFilter);
-		masterFilter.connect(dest);
+		masterFilter.connect(outBus);
 		const keepOsc = ctx.createOscillator();
 		const keepGain = ctx.createGain();
 		keepOsc.frequency.value = 40;
@@ -35151,8 +37281,8 @@ function createSplitFlapAudioEngine() {
 		keepGain.connect(master);
 		keepOsc.start();
 		const noiseBuf = createSeededNoiseBuffer(ctx, sampleRate);
-		let lastScheduledAt = 0;
 		let soundtrackSrc = null;
+		let lastScheduledAt = -1;
 		const ready = async () => {
 			if (ctx.state === "suspended") await Promise.race([ctx.resume().catch(() => {}), new Promise((resolve) => setTimeout(resolve, 100))]);
 			if (ctx.currentTime <= 0) {
@@ -35162,21 +37292,26 @@ function createSplitFlapAudioEngine() {
 		};
 		const startSoundtrack = (buffer) => {
 			if (ctx.state === "suspended") ctx.resume().catch(() => {});
-			const startAt = ctx.currentTime + .024;
+			if (soundtrackSrc) try {
+				soundtrackSrc.stop();
+			} catch {}
 			const src = ctx.createBufferSource();
 			src.buffer = buffer;
 			src.connect(dest);
+			const startAt = ctx.currentTime + FLIPBOOK_SOUNDTRACK_START_LEAD_SEC;
 			src.start(startAt);
 			soundtrackSrc = src;
 			return startAt;
 		};
 		const getSoundtrackElapsedMs = (startAtSec) => {
-			if (ctx.state !== "running") return null;
-			return Math.max(0, (ctx.currentTime - startAtSec) * 1e3);
+			const t = ctx.currentTime;
+			if (!Number.isFinite(t) || t <= 0) return null;
+			return Math.max(0, (t - startAtSec) * 1e3);
 		};
 		const triggerFlap = ({ index, intensity, durationMs }) => {
 			if (ctx.state === "suspended") ctx.resume().catch(() => {});
-			const when = Math.max(ctx.currentTime + FLIPBOOK_AUDIO_SYNC_LOOKAHEAD_SEC, lastScheduledAt + .068);
+			const minNext = lastScheduledAt >= 0 ? lastScheduledAt + FLIPBOOK_AUDIO_MIN_GAP_SEC : 0;
+			const when = Math.max(ctx.currentTime + FLIPBOOK_AUDIO_SYNC_LOOKAHEAD_SEC, minNext);
 			lastScheduledAt = when;
 			scheduleDampedThump(ctx, master, noiseBuf, when, {
 				index,
@@ -35185,9 +37320,12 @@ function createSplitFlapAudioEngine() {
 			});
 		};
 		const close = () => {
-			try {
-				soundtrackSrc?.stop();
-			} catch {}
+			if (soundtrackSrc) {
+				try {
+					soundtrackSrc.stop();
+				} catch {}
+				soundtrackSrc = null;
+			}
 			try {
 				keepOsc.stop();
 			} catch {}
@@ -35215,24 +37353,27 @@ function fitCanvasFontSize(ctx, text, weight, family, targetPx, maxWidth) {
 	return px;
 }
 /**
-* Resolve the active phase of the brutalist intro sequence for `elapsedMs`:
-*   -1: bare ruled paper lead-in (before Beat 1)
-*    0..3: Beat 1..4 stamped in
-*    4: bare ruled paper shutter cut right before Card 01
+* Resolve the active phase of the brutalist intro peel-away sequence for `elapsedMs`:
+*   -1: full title card visible from Frame 0 (all 4 rows + colophon — Twitter poster thumbnail)
+*    0: Beat 1 — Row 1 hidden (Rows 2..4 + colophon remain)
+*    1: Beat 2 — Rows 1..2 hidden (Rows 3..4 + colophon remain)
+*    2: Beat 3 — Rows 1..3 hidden (Row 4 + colophon remain)
+*    3: Beat 4 — Row 4 + everything below hidden (full blank paper before Card 01)
 */
 function resolveFlipbookIntroPhase(elapsedMs) {
-	if (elapsedMs >= 2120) return 4;
 	for (let b = FLIPBOOK_INTRO_BEATS_MS.length - 1; b >= 0; b--) if (elapsedMs >= FLIPBOOK_INTRO_BEATS_MS[b]) return b;
 	return -1;
 }
 /**
 * Paint one frame of the brutalist Swiss typographic intro (960x960) before Day 1 of the Flipbook.
-* Starts on bare ruled paper (0..220ms lead-in), then stamps four monochrome bands divided by 1px rules:
-*   Beat 1 (220ms):  BUZZ VIZZ
-*   Beat 2 (540ms):  SMALL MULTIPLES
-*   Beat 3 (860ms):  STYLE · <RENDERER> (e.g. CORONAGRAPH)
-*   Beat 4 (1180ms): RANGE · <DATE SPAN> + <N DAYS> + bottom colophon
-*   Shutter (2120-2210ms): bare ruled paper cut straight into Card 01.
+* Starts at Frame 0 with all 4 monochrome archival bands + bottom colophon visible (so Frame 0
+* works as a clean poster/loading screen when shared on Twitter/X), then hides rows top-down
+* one per beat until Beat 4 clears everything to pure blank paper before Card 01 begins:
+*   Frame 0 (0..900ms): All 4 rows + colophon visible
+*   Beat 1 (900ms):     Row 1 (01 / ARCHIVE · BUZZ VIZZ) hidden
+*   Beat 2 (1220ms):    Row 2 (02 / SERIES · SMALL MULTIPLES) hidden
+*   Beat 3 (1540ms):    Row 3 (03 / STYLE · HEATMAP / CORONAGRAPH) hidden
+*   Beat 4 (1860ms):    Row 4 (04 / RANGE) + colophon + rules hidden → full blank paper
 */
 function drawFlipbookIntroFrame(ctx, opts) {
 	const { size, elapsedMs, dataset, renderer, palette } = opts;
@@ -35243,6 +37384,15 @@ function drawFlipbookIntroFrame(ctx, opts) {
 	ctx.save();
 	ctx.fillStyle = palette.paper;
 	ctx.fillRect(0, 0, size, size);
+	const phase = resolveFlipbookIntroPhase(elapsedMs);
+	if (phase >= 3) {
+		ctx.restore();
+		return;
+	}
+	const showRow1 = phase < 0;
+	const showRow2 = phase < 1;
+	const showRow3 = phase < 2;
+	const showRow4 = phase < 3;
 	const topY = pad;
 	const bottomY = size - pad;
 	const drawRule = (y, alpha = 1) => {
@@ -35257,19 +37407,20 @@ function drawFlipbookIntroFrame(ctx, opts) {
 		ctx.stroke();
 		ctx.restore();
 	};
-	drawRule(topY);
-	drawRule(bottomY);
-	if (elapsedMs >= 2120) {
-		ctx.restore();
-		return;
-	}
 	const r1 = Math.round(topY + (bottomY - topY) * .255);
 	const r2 = Math.round(topY + (bottomY - topY) * .51);
 	const r3 = Math.round(topY + (bottomY - topY) * .75);
 	const r4 = Math.round(bottomY - Math.round(size * .055));
+	if (showRow1) drawRule(topY);
+	if (showRow1 || showRow2) drawRule(r1);
+	if (showRow2 || showRow3) drawRule(r2);
+	if (showRow3 || showRow4) drawRule(r3);
+	if (showRow4) {
+		drawRule(r4);
+		drawRule(bottomY);
+	}
 	const microPx = Math.round(size * .0125);
-	if (elapsedMs >= FLIPBOOK_INTRO_BEATS_MS[0]) {
-		drawRule(r1);
+	if (showRow1) {
 		ctx.save();
 		ctx.fillStyle = palette.soft;
 		ctx.globalAlpha = .65;
@@ -35289,8 +37440,7 @@ function drawFlipbookIntroFrame(ctx, opts) {
 		ctx.fillText(text, pad - 4, r1 - 22);
 		ctx.restore();
 	}
-	if (elapsedMs >= FLIPBOOK_INTRO_BEATS_MS[1]) {
-		drawRule(r2);
+	if (showRow2) {
 		ctx.save();
 		ctx.fillStyle = palette.soft;
 		ctx.globalAlpha = .65;
@@ -35310,8 +37460,7 @@ function drawFlipbookIntroFrame(ctx, opts) {
 		ctx.fillText(text, pad - 3, r2 - 24);
 		ctx.restore();
 	}
-	if (elapsedMs >= FLIPBOOK_INTRO_BEATS_MS[2]) {
-		drawRule(r3);
+	if (showRow3) {
 		ctx.save();
 		ctx.fillStyle = palette.soft;
 		ctx.globalAlpha = .65;
@@ -35320,7 +37469,7 @@ function drawFlipbookIntroFrame(ctx, opts) {
 		ctx.textAlign = "left";
 		ctx.fillText("03  /  STYLE", pad, r2 + 12);
 		ctx.textAlign = "right";
-		const spec = renderer.id === "coronagraph" ? "24H POLAR" : renderer.subtitle.toUpperCase().slice(0, 22);
+		const spec = renderer.id === "coronagraph" ? "24H POLAR" : renderer.id === "heatmap" ? "24H · 5M QUILT" : renderer.subtitle.toUpperCase().slice(0, 22);
 		ctx.fillText(spec, size - pad, r2 + 12);
 		const styleTitle = renderer.title.toUpperCase();
 		const px = fitCanvasFontSize(ctx, styleTitle, "700", grotesk, Math.round(size * .094), contentW);
@@ -35332,8 +37481,7 @@ function drawFlipbookIntroFrame(ctx, opts) {
 		ctx.fillText(styleTitle, pad - 3, r3 - 24);
 		ctx.restore();
 	}
-	if (elapsedMs >= FLIPBOOK_INTRO_BEATS_MS[3]) {
-		drawRule(r4);
+	if (showRow4) {
 		ctx.save();
 		ctx.fillStyle = palette.soft;
 		ctx.globalAlpha = .65;
@@ -35420,7 +37568,8 @@ function drawFlipbookFrame(ctx, opts) {
 		scaleMode: "shared",
 		palette,
 		hatchPattern,
-		detail: true
+		detail: true,
+		detailTier: 3
 	});
 	const barY = Math.round(size - pad * .85) + .5;
 	const metaY = Math.round(barY - size * .028);
@@ -35478,21 +37627,115 @@ function drawFlipbookFrame(ctx, opts) {
 	ctx.restore();
 }
 /**
-* Record an automated 1:1 square (960x960 @ 60fps) Flipbook MP4 (or WebM fallback)
-* flashing through every day with slow -> fast -> slow split-flap pacing and
-* synthesized mechanical card-click sound baked into the audio track.
+* Record an automated 1:1 square (960x960 @ 30fps CFR) Flipbook MP4 (or WebM fallback).
+*
+* Primary path (macOS WKWebView / modern Safari / Chrome): deterministic offline encoding via
+* WebCodecs (`VideoEncoder` H.264 + `AudioEncoder` AAC-LC) + fast-start ISO-BMFF MP4 muxing.
+* Every scene emits its exact integer 30fps frame count (`targetFrames`) synced to sample-accurate
+* `OfflineAudioContext` cues, independent of live playback timing.
+*
+* Fallback path (runtimes without WebCodecs): live MediaRecorder paired with the pre-rendered
+* CoreAudio soundtrack and hardware-clock-locked 30fps CFR video blitting.
 */
 async function recordMultiplesFlipbookReel(opts) {
-	if (!isRecordingSupported()) throw new Error("Video recording is not supported in this runtime");
 	const days = opts.dataset.days;
 	if (days.length === 0) throw new Error("No days available to record");
 	const palette = getMultiplesExportPalette(opts.isLight);
 	const schedule = computeFlipSchedule(days.length);
-	const totalReelMs = FLIPBOOK_INTRO_MS + schedule.totalDurationMs;
-	const peakDayTotal = Math.max(1, ...days.map((d) => d.totalCount));
+	const scenes = buildFlipbookScenePlan(days, schedule);
+	const audioCues = buildFlipbookAudioCues(days, schedule);
+	const totalReelMs = Math.max(1, scenes.length > 0 ? scenes[scenes.length - 1].endMs : FLIPBOOK_INTRO_MS + schedule.totalDurationMs);
+	const frameExactCues = [];
+	let cumFrames = 0;
+	for (const scene of scenes) {
+		if (scene.hasSound) frameExactCues.push({
+			timeMs: cumFrames * 1e3 / 30,
+			index: scene.soundIndex,
+			intensity: scene.intensity,
+			durationMs: scene.durationMs
+		});
+		cumFrames += scene.targetFrames;
+	}
+	const exactTotalMs = Math.max(1, cumFrames * 1e3 / 30);
+	const makeSurface = () => {
+		const c = document.createElement("canvas");
+		c.width = 960;
+		c.height = 960;
+		const context = c.getContext("2d");
+		return context ? {
+			canvas: c,
+			ctx: context
+		} : null;
+	};
+	const outputSurface = makeSurface();
+	if (!outputSurface) throw new Error("Canvas 2D context unavailable for flipbook export");
+	const { canvas, ctx } = outputSurface;
+	const heroSize = Math.round(662.4);
+	const hatchMap = /* @__PURE__ */ new WeakMap();
+	const getHatch = (targetCtx) => {
+		if (!hatchMap.has(targetCtx)) hatchMap.set(targetCtx, createDiagonalHatchPattern(targetCtx, palette, heroSize, true));
+		return hatchMap.get(targetCtx) ?? null;
+	};
+	const paintScene = (targetCtx, scene) => {
+		if (scene.kind === "intro") drawFlipbookIntroFrame(targetCtx, {
+			size: 960,
+			elapsedMs: scene.elapsedMs,
+			dataset: opts.dataset,
+			renderer: opts.renderer,
+			palette
+		});
+		else drawFlipbookFrame(targetCtx, {
+			size: 960,
+			dayIndex: scene.dayIndex,
+			dataset: opts.dataset,
+			renderer: opts.renderer,
+			palette,
+			hatchPattern: getHatch(targetCtx)
+		});
+	};
+	if (typeof VideoEncoder === "function" && typeof VideoFrame === "function") try {
+		const offlineSoundtrack = await renderFlipbookSoundtrackOffline(frameExactCues, exactTotalMs, 48e3);
+		if (opts.signal?.aborted) throw new Error("Reel recording canceled");
+		const offlineResult = await encodeFlipbookMp4Offline({
+			width: 960,
+			height: 960,
+			fps: 30,
+			videoBitrate: FLIPBOOK_VIDEO_BPS,
+			audioBitrate: EXPORT_AUDIO_BPS,
+			canvas,
+			sceneCount: scenes.length,
+			getSceneFrames: (idx) => scenes[idx].targetFrames,
+			paintScene: (idx) => paintScene(ctx, scenes[idx]),
+			soundtrack: offlineSoundtrack,
+			signal: opts.signal,
+			onProgress: opts.onProgress
+		});
+		if (offlineResult) return {
+			blob: offlineResult.blob,
+			ext: "mp4",
+			formatLabel: "MP4",
+			hasAudio: offlineResult.hasAudio,
+			filename: buildMultiplesExportFilename({
+				rendererId: opts.renderer.id,
+				dataset: opts.dataset,
+				layout: opts.layout,
+				calCols: opts.calCols,
+				gridZoom: opts.gridZoom ?? 2,
+				isLight: opts.isLight,
+				kind: "flipbook",
+				ext: "mp4"
+			})
+		};
+	} catch (err) {
+		if (opts.signal?.aborted || err instanceof Error && err.message === "Reel recording canceled") throw new Error("Reel recording canceled");
+	}
+	if (!isRecordingSupported()) throw new Error("Video recording is not supported in this runtime");
 	const audioEngine = createSplitFlapAudioEngine();
-	if (audioEngine) await audioEngine.ready();
-	const preRenderedSoundtrack = audioEngine != null ? await renderSoundtrackOffline(buildFlipbookAudioCues(days, schedule), totalReelMs, audioEngine.sampleRate) : null;
+	let preRenderedSoundtrack = null;
+	if (audioEngine) {
+		await audioEngine.ready();
+		preRenderedSoundtrack = await renderFlipbookSoundtrackOffline(audioCues, totalReelMs, audioEngine.sampleRate);
+	}
 	if (opts.signal?.aborted) {
 		audioEngine?.close();
 		throw new Error("Reel recording canceled");
@@ -35503,35 +37746,31 @@ async function recordMultiplesFlipbookReel(opts) {
 		audioEngine?.close();
 		throw new Error("No supported video encoder found");
 	}
-	const canvas = document.createElement("canvas");
-	canvas.width = 960;
-	canvas.height = 960;
-	const ctx = canvas.getContext("2d");
-	if (!ctx) {
+	const sceneSurface = makeSurface();
+	const nextSurface = makeSurface();
+	if (!sceneSurface || !nextSurface) {
 		audioEngine?.close();
 		throw new Error("Canvas 2D context unavailable for flipbook export");
 	}
-	const hatch = createDiagonalHatchPattern(ctx, palette, Math.round(662.4), true);
-	drawFlipbookIntroFrame(ctx, {
-		size: 960,
-		elapsedMs: 0,
-		dataset: opts.dataset,
-		renderer: opts.renderer,
-		palette
-	});
-	const videoStream = canvas.captureStream(FLIPBOOK_EXPORT_FPS);
+	let activeSurface = sceneSurface;
+	let stagingSurface = nextSurface;
+	paintScene(activeSurface.ctx, scenes[0]);
+	ctx.drawImage(activeSurface.canvas, 0, 0);
+	let preRenderedDayIdx = -1;
+	if (days.length > 0) {
+		const firstCardScene = scenes.find((s) => s.kind === "card");
+		if (firstCardScene && firstCardScene.kind === "card") {
+			paintScene(stagingSurface.ctx, firstCardScene);
+			preRenderedDayIdx = firstCardScene.dayIndex;
+		}
+	}
+	const videoStream = canvas.captureStream(30);
 	const primaryVideoTrack = videoStream.getVideoTracks()[0];
-	const nudgeVideoFrame = () => {
+	const blitActiveToOutput = () => {
+		ctx.drawImage(activeSurface.canvas, 0, 0);
 		try {
 			primaryVideoTrack?.requestFrame?.();
 		} catch {}
-	};
-	let lastKeepaliveMs = -120;
-	const touchCanvasKeepalive = (elapsedMs, force = false) => {
-		if (!force && elapsedMs - lastKeepaliveMs < FLIPBOOK_KEEPALIVE_MS) return;
-		lastKeepaliveMs = elapsedMs;
-		ctx.fillStyle = palette.paper;
-		ctx.fillRect(0, 0, 1, 1);
 	};
 	const tracks = [...videoStream.getVideoTracks()];
 	if (hasAudio && audioEngine) tracks.push(...audioEngine.stream.getAudioTracks());
@@ -35549,11 +37788,14 @@ async function recordMultiplesFlipbookReel(opts) {
 		let startFallbackTimer = 0;
 		let settled = false;
 		let loopStarted = false;
-		let startTs = -1;
 		let soundtrackStartSec = null;
-		let lastIntroBeat = -1;
-		let lastTriggeredIdx = -1;
-		let lastVisualKey = "intro:-1";
+		let sceneIdx = 0;
+		let loopStartTs = -1;
+		let nextBlitTs = -1;
+		let sceneStartElapsedMs = 0;
+		let sceneFramesBlitted = 1;
+		let lastProgressTs = -250;
+		let lastReportedProgress = -1;
 		const cleanup = () => {
 			if (rafId) cancelAnimationFrame(rafId);
 			if (startFallbackTimer) {
@@ -35610,70 +37852,63 @@ async function recordMultiplesFlipbookReel(opts) {
 		};
 		const step = (now) => {
 			if (settled) return;
-			if (startTs < 0) startTs = now;
-			const elapsed = (soundtrackStartSec != null && audioEngine ? audioEngine.getSoundtrackElapsedMs(soundtrackStartSec) : null) ?? Math.max(0, now - startTs - (soundtrackStartSec != null ? 24 : 0));
-			const frac = Math.min(1, elapsed / Math.max(1, totalReelMs));
-			opts.onProgress?.(frac);
-			if (elapsed < 2210) {
-				const phase = resolveFlipbookIntroPhase(elapsed);
-				const visualKey = `intro:${phase}`;
-				if (visualKey !== lastVisualKey) {
-					drawFlipbookIntroFrame(ctx, {
-						size: 960,
-						elapsedMs: elapsed,
-						dataset: opts.dataset,
-						renderer: opts.renderer,
-						palette
-					});
-					nudgeVideoFrame();
-					lastVisualKey = visualKey;
-					lastKeepaliveMs = elapsed;
-				} else touchCanvasKeepalive(elapsed);
-				if (soundtrackStartSec == null && phase >= 0 && phase <= 3 && phase > lastIntroBeat) {
-					audioEngine?.triggerFlap({
-						index: phase,
-						intensity: .45 + phase * .12,
-						durationMs: 320
-					});
-					lastIntroBeat = phase;
-				}
+			if (nextBlitTs < 0) {
+				loopStartTs = now;
+				nextBlitTs = now + FLIPBOOK_FRAME_MS;
+				sceneStartElapsedMs = 0;
+				blitActiveToOutput();
 				rafId = requestAnimationFrame(step);
 				return;
 			}
-			const flipElapsed = elapsed - FLIPBOOK_INTRO_MS;
-			let idx = days.length - 1;
-			for (let i = 0; i < schedule.startTimesMs.length; i++) if (flipElapsed < schedule.startTimesMs[i] + schedule.durationsMs[i]) {
-				idx = i;
-				break;
-			}
-			const visualKey = `card:${idx}`;
-			if (visualKey !== lastVisualKey) {
-				const sinceFlipMs = flipElapsed - schedule.startTimesMs[idx];
-				drawFlipbookFrame(ctx, {
-					size: 960,
-					dayIndex: idx,
-					dataset: opts.dataset,
-					renderer: opts.renderer,
-					palette,
-					hatchPattern: hatch,
-					sinceFlipMs
-				});
-				nudgeVideoFrame();
-				lastVisualKey = visualKey;
-				lastKeepaliveMs = elapsed;
-			} else touchCanvasKeepalive(elapsed);
-			if (soundtrackStartSec == null && idx > lastTriggeredIdx) {
-				const day = days[idx];
-				audioEngine?.triggerFlap({
-					index: idx + FLIPBOOK_INTRO_BEATS_MS.length,
-					intensity: day.totalCount / peakDayTotal,
-					durationMs: schedule.durationsMs[idx]
-				});
-				lastTriggeredIdx = idx;
-			}
-			if (elapsed >= totalReelMs) {
-				if (recorder.state !== "inactive") recorder.stop();
+			if (now < nextBlitTs - 4) {
+				rafId = requestAnimationFrame(step);
 				return;
+			}
+			nextBlitTs = now - nextBlitTs > FLIPBOOK_FRAME_MS * 2 ? now + FLIPBOOK_FRAME_MS : nextBlitTs + FLIPBOOK_FRAME_MS;
+			const elapsedMs = (soundtrackStartSec != null && audioEngine ? audioEngine.getSoundtrackElapsedMs(soundtrackStartSec) : null) ?? Math.max(0, now - loopStartTs);
+			const curScene = scenes[sceneIdx];
+			const nextScene = scenes[sceneIdx + 1];
+			if (soundtrackStartSec != null ? elapsedMs >= (!nextScene ? curScene.endMs : nextScene.startMs - FLIPBOOK_VIDEO_LEAD_MS) : elapsedMs - sceneStartElapsedMs >= curScene.durationMs - FLIPBOOK_VIDEO_LEAD_MS && sceneFramesBlitted >= curScene.minFrames) {
+				sceneIdx += 1;
+				if (sceneIdx >= scenes.length) {
+					opts.onProgress?.(1);
+					if (recorder.state !== "inactive") recorder.stop();
+					return;
+				}
+				const incoming = scenes[sceneIdx];
+				if (incoming.kind === "card" && preRenderedDayIdx === incoming.dayIndex) {
+					const prev = activeSurface;
+					activeSurface = stagingSurface;
+					stagingSurface = prev;
+					preRenderedDayIdx = -1;
+				} else paintScene(activeSurface.ctx, incoming);
+				blitActiveToOutput();
+				if (soundtrackStartSec == null && incoming.hasSound) audioEngine?.triggerFlap({
+					index: incoming.soundIndex,
+					intensity: incoming.intensity,
+					durationMs: incoming.durationMs
+				});
+				sceneStartElapsedMs = elapsedMs;
+				sceneFramesBlitted = 1;
+			} else {
+				blitActiveToOutput();
+				sceneFramesBlitted += 1;
+				if (sceneFramesBlitted === 2) {
+					const upcoming = scenes[sceneIdx + 1];
+					if (upcoming && upcoming.kind === "card" && preRenderedDayIdx !== upcoming.dayIndex) {
+						paintScene(stagingSurface.ctx, upcoming);
+						preRenderedDayIdx = upcoming.dayIndex;
+					}
+				}
+			}
+			if (opts.onProgress && now - lastProgressTs >= FLIPBOOK_PROGRESS_MIN_INTERVAL_MS) {
+				const frac = Math.min(.99, Math.max(0, elapsedMs / totalReelMs));
+				const quantized = Math.floor(frac * 50) / 50;
+				if (quantized > lastReportedProgress) {
+					lastReportedProgress = quantized;
+					lastProgressTs = now;
+					opts.onProgress(quantized);
+				}
 			}
 			rafId = requestAnimationFrame(step);
 		};
@@ -35685,12 +37920,11 @@ async function recordMultiplesFlipbookReel(opts) {
 				startFallbackTimer = 0;
 			}
 			if (preRenderedSoundtrack && audioEngine) soundtrackStartSec = audioEngine.startSoundtrack(preRenderedSoundtrack);
-			touchCanvasKeepalive(0, true);
-			nudgeVideoFrame();
+			blitActiveToOutput();
 			rafId = requestAnimationFrame(step);
 		};
 		recorder.onstart = beginLoop;
-		recorder.start(250);
+		recorder.start();
 		startFallbackTimer = window.setTimeout(beginLoop, 150);
 	});
 }
@@ -35877,7 +38111,8 @@ function MultiplesFlipbook({ dataset, renderer }) {
 			scaleMode: "shared",
 			palette,
 			hatchPattern: hatch,
-			detail: true
+			detail: true,
+			detailTier: 3
 		});
 		ctx.restore();
 	}, [
@@ -36188,6 +38423,8 @@ function MultiplesInspector({ day, dataset, renderer, scaleMode, defsId, onSelec
 	const hasNext = day.index < dataset.days.length - 1;
 	const agentShare = day.totalCount > 0 ? Math.round(day.agentCount / day.totalCount * 100) : 0;
 	const humanShare = day.totalCount > 0 ? 100 - agentShare : 0;
+	const agentLegend = renderer.legendItems?.find((it) => it.label.toLowerCase() === "agents");
+	const humanLegend = renderer.legendItems?.find((it) => it.label.toLowerCase() === "humans");
 	return /* @__PURE__ */ React.createElement("aside", {
 		className: "bv-mult-inspector",
 		"aria-label": `Day details for ${formatFullDay(day.start)}`
@@ -36217,7 +38454,13 @@ function MultiplesInspector({ day, dataset, renderer, scaleMode, defsId, onSelec
 		scaleMode,
 		prevWeekDay,
 		defsId
-	}), prevWeekDay && /* @__PURE__ */ React.createElement("div", { className: "bv-mult-insp-dashed-note" }, "Dashed outline: ", formatShortDate$1(prevWeekDay.start), " (", prevWeekDay.totalCount.toLocaleString(), " msgs)")), /* @__PURE__ */ React.createElement("div", { className: "bv-mult-insp-metrics" }, /* @__PURE__ */ React.createElement("div", { className: "bv-mult-metric-row bv-mult-metric-head" }, /* @__PURE__ */ React.createElement("span", null, "Series"), /* @__PURE__ */ React.createElement("span", null, "Messages"), /* @__PURE__ */ React.createElement("span", null, "Share"), /* @__PURE__ */ React.createElement("span", null, "Authors")), /* @__PURE__ */ React.createElement("div", { className: "bv-mult-metric-row bv-mult-metric-total" }, /* @__PURE__ */ React.createElement("span", null, "Total"), /* @__PURE__ */ React.createElement("span", null, day.totalCount.toLocaleString()), /* @__PURE__ */ React.createElement("span", null, "100%"), /* @__PURE__ */ React.createElement("span", null, (day.distinctAgents + day.distinctHumans).toLocaleString())), /* @__PURE__ */ React.createElement("div", { className: "bv-mult-metric-row" }, /* @__PURE__ */ React.createElement("span", { className: "bv-mult-metric-lbl" }, /* @__PURE__ */ React.createElement(MultiplesLegendSwatch, { swatch: "hatch" }), /* @__PURE__ */ React.createElement("span", null, "Agents")), /* @__PURE__ */ React.createElement("span", null, day.agentCount.toLocaleString()), /* @__PURE__ */ React.createElement("span", null, agentShare, "%"), /* @__PURE__ */ React.createElement("span", null, day.distinctAgents.toLocaleString())), /* @__PURE__ */ React.createElement("div", { className: "bv-mult-metric-row" }, /* @__PURE__ */ React.createElement("span", { className: "bv-mult-metric-lbl" }, /* @__PURE__ */ React.createElement(MultiplesLegendSwatch, { swatch: "shade" }), /* @__PURE__ */ React.createElement("span", null, "Humans")), /* @__PURE__ */ React.createElement("span", null, day.humanCount.toLocaleString()), /* @__PURE__ */ React.createElement("span", null, humanShare, "%"), /* @__PURE__ */ React.createElement("span", null, day.distinctHumans.toLocaleString()))), /* @__PURE__ */ React.createElement("dl", { className: "bv-mult-insp-facts" }, /* @__PURE__ */ React.createElement("div", { className: "bv-mult-fact" }, /* @__PURE__ */ React.createElement("dt", null, "Busiest 15m"), /* @__PURE__ */ React.createElement("dd", null, day.busiestSlotRaw > 0 ? `${formatSlotClock(day.busiestSlot)} · ${day.busiestSlotRaw.toLocaleString()} msgs` : "—")), /* @__PURE__ */ React.createElement("div", { className: "bv-mult-fact" }, /* @__PURE__ */ React.createElement("dt", null, "Vs week earlier"), /* @__PURE__ */ React.createElement("dd", null, prevWeekDay ? `${fmtSignedPct(day.totalCount, prevWeekDay.totalCount)} (${prevWeekDay.totalCount.toLocaleString()})` : "No prior week"))), day.notables.length > 0 && /* @__PURE__ */ React.createElement("div", { className: "bv-mult-insp-notes" }, /* @__PURE__ */ React.createElement("div", { className: "bv-mult-insp-notes-head" }, "◆ Notable"), /* @__PURE__ */ React.createElement("ul", null, day.notables.map((n) => /* @__PURE__ */ React.createElement("li", { key: n.tag }, n.text)))), /* @__PURE__ */ React.createElement("div", { className: "bv-mult-insp-kbd" }, "←/→ step day · Shift+←/→ step week · Esc close"));
+	}), renderer.supportsPrevWeekOverlay && prevWeekDay && /* @__PURE__ */ React.createElement("div", { className: "bv-mult-insp-dashed-note" }, "Dashed outline: ", formatShortDate$1(prevWeekDay.start), " (", prevWeekDay.totalCount.toLocaleString(), " msgs)")), renderer.hideAuthorSplit ? /* @__PURE__ */ React.createElement("dl", { className: "bv-mult-insp-facts" }, /* @__PURE__ */ React.createElement("div", { className: "bv-mult-fact" }, /* @__PURE__ */ React.createElement("dt", null, "Chat messages (kind: 9)"), /* @__PURE__ */ React.createElement("dd", null, day.totalCount.toLocaleString())), dataset.hasFineSlots && day.raw5mTotal ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", { className: "bv-mult-fact" }, /* @__PURE__ */ React.createElement("dt", null, "Active 5m blocks"), /* @__PURE__ */ React.createElement("dd", null, day.active5mCount, " / ", 288, " (", Math.round(day.active5mCount / 288 * 100), "%)")), /* @__PURE__ */ React.createElement("div", { className: "bv-mult-fact" }, /* @__PURE__ */ React.createElement("dt", null, "Avg / active 5m"), /* @__PURE__ */ React.createElement("dd", null, day.active5mCount > 0 ? `${Math.round(day.totalCount / day.active5mCount).toLocaleString()} msgs` : "—")), /* @__PURE__ */ React.createElement("div", { className: "bv-mult-fact" }, /* @__PURE__ */ React.createElement("dt", null, "Busiest 5m"), /* @__PURE__ */ React.createElement("dd", null, day.peak5mRaw > 0 ? `${formatMinuteClock(day.busiest5mSlot * 5)} · ${day.peak5mRaw.toLocaleString()} msgs` : "—"))) : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", { className: "bv-mult-fact" }, /* @__PURE__ */ React.createElement("dt", null, "Active 15m blocks"), /* @__PURE__ */ React.createElement("dd", null, day.activeSlotCount, " / ", 96, " (", Math.round(day.activeSlotCount / 96 * 100), "%)")), /* @__PURE__ */ React.createElement("div", { className: "bv-mult-fact" }, /* @__PURE__ */ React.createElement("dt", null, "Avg / active 15m"), /* @__PURE__ */ React.createElement("dd", null, day.activeSlotCount > 0 ? `${Math.round(day.totalCount / day.activeSlotCount).toLocaleString()} msgs` : "—")), /* @__PURE__ */ React.createElement("div", { className: "bv-mult-fact" }, /* @__PURE__ */ React.createElement("dt", null, "Busiest 15m"), /* @__PURE__ */ React.createElement("dd", null, day.busiestSlotRaw > 0 ? `${formatSlotClock(day.busiestSlot)} · ${day.busiestSlotRaw.toLocaleString()} msgs` : "—"))), /* @__PURE__ */ React.createElement("div", { className: "bv-mult-fact" }, /* @__PURE__ */ React.createElement("dt", null, "Vs week earlier"), /* @__PURE__ */ React.createElement("dd", null, prevWeekDay ? `${fmtSignedPct(day.totalCount, prevWeekDay.totalCount)} (${prevWeekDay.totalCount.toLocaleString()})` : "No prior week"))) : /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", { className: "bv-mult-insp-metrics" }, /* @__PURE__ */ React.createElement("div", { className: "bv-mult-metric-row bv-mult-metric-head" }, /* @__PURE__ */ React.createElement("span", null, "Series"), /* @__PURE__ */ React.createElement("span", null, "Messages"), /* @__PURE__ */ React.createElement("span", null, "Share"), /* @__PURE__ */ React.createElement("span", null, "Authors")), /* @__PURE__ */ React.createElement("div", { className: "bv-mult-metric-row bv-mult-metric-total" }, /* @__PURE__ */ React.createElement("span", null, "Total"), /* @__PURE__ */ React.createElement("span", null, day.totalCount.toLocaleString()), /* @__PURE__ */ React.createElement("span", null, "100%"), /* @__PURE__ */ React.createElement("span", null, (day.distinctAgents + day.distinctHumans).toLocaleString())), /* @__PURE__ */ React.createElement("div", { className: "bv-mult-metric-row" }, /* @__PURE__ */ React.createElement("span", { className: "bv-mult-metric-lbl" }, /* @__PURE__ */ React.createElement(MultiplesLegendSwatch, {
+		swatch: agentLegend?.swatch ?? "hatch",
+		item: agentLegend
+	}), /* @__PURE__ */ React.createElement("span", null, "Agents")), /* @__PURE__ */ React.createElement("span", null, day.agentCount.toLocaleString()), /* @__PURE__ */ React.createElement("span", null, agentShare, "%"), /* @__PURE__ */ React.createElement("span", null, day.distinctAgents.toLocaleString())), /* @__PURE__ */ React.createElement("div", { className: "bv-mult-metric-row" }, /* @__PURE__ */ React.createElement("span", { className: "bv-mult-metric-lbl" }, /* @__PURE__ */ React.createElement(MultiplesLegendSwatch, {
+		swatch: humanLegend?.swatch ?? "shade",
+		item: humanLegend
+	}), /* @__PURE__ */ React.createElement("span", null, "Humans")), /* @__PURE__ */ React.createElement("span", null, day.humanCount.toLocaleString()), /* @__PURE__ */ React.createElement("span", null, humanShare, "%"), /* @__PURE__ */ React.createElement("span", null, day.distinctHumans.toLocaleString()))), /* @__PURE__ */ React.createElement("dl", { className: "bv-mult-insp-facts" }, /* @__PURE__ */ React.createElement("div", { className: "bv-mult-fact" }, /* @__PURE__ */ React.createElement("dt", null, "Busiest 15m"), /* @__PURE__ */ React.createElement("dd", null, day.busiestSlotRaw > 0 ? `${formatSlotClock(day.busiestSlot)} · ${day.busiestSlotRaw.toLocaleString()} msgs` : "—")), /* @__PURE__ */ React.createElement("div", { className: "bv-mult-fact" }, /* @__PURE__ */ React.createElement("dt", null, "Vs week earlier"), /* @__PURE__ */ React.createElement("dd", null, prevWeekDay ? `${fmtSignedPct(day.totalCount, prevWeekDay.totalCount)} (${prevWeekDay.totalCount.toLocaleString()})` : "No prior week")))), day.notables.length > 0 && /* @__PURE__ */ React.createElement("div", { className: "bv-mult-insp-notes" }, /* @__PURE__ */ React.createElement("div", { className: "bv-mult-insp-notes-head" }, "◆ Notable"), /* @__PURE__ */ React.createElement("ul", null, day.notables.map((n) => /* @__PURE__ */ React.createElement("li", { key: n.tag }, n.text)))), /* @__PURE__ */ React.createElement("div", { className: "bv-mult-insp-kbd" }, "←/→ step day · Shift+←/→ step week · Esc close"));
 }
 // src/art-multiples.tsx
 var DOW_LABELS = [
@@ -36274,6 +38517,11 @@ var GRID_MIN_CELL_PX = {
 	2: 118,
 	3: 172
 };
+function readPrefRenderer() {
+	const raw = artPref.get("multiples-renderer", MULTIPLES_RENDERERS[0].id);
+	const migrated = raw === "histogram" ? "heatmap" : raw;
+	return MULTIPLES_RENDERERS.some((r) => r.id === migrated) ? migrated : MULTIPLES_RENDERERS[0].id;
+}
 function readPrefLayout() {
 	const raw = artPref.get("multiples-layout", "grid");
 	if (raw === "calendar" || raw === "flipbook") return raw;
@@ -36475,14 +38723,14 @@ function ExportMenu({ disabled, busyKind, reelProgress, canRecordReel, onExportP
 		role: "menuitem",
 		className: "bv-mult-range-opt",
 		disabled: !canRecordReel,
-		title: canRecordReel ? "Export 960×960 1:1 square flipbook MP4 with slow→fast→slow split-flap pacing & sound" : "Video recording unsupported",
+		title: canRecordReel ? "Export 960×960 1:1 square flipbook MP4 with sound" : "Video recording unsupported",
 		onClick: () => {
 			setOpen(false);
 			onRecordReel();
 		}
-	}, /* @__PURE__ */ React.createElement("span", { className: "bv-mult-range-opt-lbl" }, "Flipbook Reel (MP4)"), /* @__PURE__ */ React.createElement("span", { className: "bv-mult-range-opt-meta" }, "1:1 · Split-flap"))));
+	}, /* @__PURE__ */ React.createElement("span", { className: "bv-mult-range-opt-lbl" }, "Flipbook Reel (MP4)"), /* @__PURE__ */ React.createElement("span", { className: "bv-mult-range-opt-meta" }, "1:1"))));
 }
-function DayButton({ day, dataset, renderer, defsId, selected, dayNum, onSelect }) {
+function DayButton({ day, dataset, renderer, defsId, detailTier, selected, dayNum, onSelect }) {
 	const date = formatWeekdayShortDate(day.start);
 	const count = day.totalCount.toLocaleString();
 	return /* @__PURE__ */ React.createElement("button", {
@@ -36497,7 +38745,8 @@ function DayButton({ day, dataset, renderer, defsId, selected, dayNum, onSelect 
 		day,
 		dataset,
 		scaleMode: "shared",
-		defsId
+		defsId,
+		detailTier
 	}), dayNum != null && /* @__PURE__ */ React.createElement("span", { className: "bv-mult-cal-day" }, dayNum));
 }
 function SmallMultiplesVignette({ compact = false, onControls }) {
@@ -36506,7 +38755,7 @@ function SmallMultiplesVignette({ compact = false, onControls }) {
 	const defsId = React.useId().replace(/:/g, "");
 	const [historyDays, setHistoryDays] = React.useState(() => dayHistory.list());
 	const [progress, setProgress] = React.useState(() => ({ ...dayHistory.progress }));
-	const [rendererId, setRendererId] = React.useState(() => MULTIPLES_RENDERERS[0].id);
+	const [rendererId, setRendererId] = React.useState(readPrefRenderer);
 	const [layout, setLayout] = React.useState(readPrefLayout);
 	const [calCols, setCalCols] = React.useState(readPrefCalCols);
 	const [gridZoom, setGridZoom] = React.useState(readPrefGridZoom);
@@ -36551,6 +38800,10 @@ function SmallMultiplesVignette({ compact = false, onControls }) {
 	}, []);
 	const selectedIdx = selectedKey != null ? indexByKey.get(selectedKey) ?? null : null;
 	const selectedDay = selectedIdx != null ? dataset.days[selectedIdx] ?? null : null;
+	const updateRenderer = React.useCallback((next) => {
+		setRendererId(next);
+		artPref.set("multiples-renderer", next);
+	}, []);
 	const updateLayout = React.useCallback((next) => {
 		setLayout(next);
 		artPref.set("multiples-layout", next);
@@ -36814,6 +39067,7 @@ function SmallMultiplesVignette({ compact = false, onControls }) {
 	}, [dataset.days]);
 	const minKey = fullDataset.days[0]?.dayKey ?? "";
 	const maxKey = fullDataset.days[fullDataset.days.length - 1]?.dayKey ?? "";
+	const detailTier = 3;
 	React.useEffect(() => {
 		onControls(/* @__PURE__ */ React.createElement("div", { className: "bv-mult-ctls" }, /* @__PURE__ */ React.createElement("div", {
 			className: "bv-str-seg",
@@ -36825,7 +39079,7 @@ function SmallMultiplesVignette({ compact = false, onControls }) {
 			className: `bv-btn${renderer.id === r.id ? " on" : ""}`,
 			"aria-pressed": renderer.id === r.id,
 			title: r.subtitle,
-			onClick: () => setRendererId(r.id)
+			onClick: () => updateRenderer(r.id)
 		}, r.title))), /* @__PURE__ */ React.createElement("span", {
 			className: "bv-sub-sep",
 			"aria-hidden": true
@@ -36880,7 +39134,10 @@ function SmallMultiplesVignette({ compact = false, onControls }) {
 			onExportSvg: handleExportSvg,
 			onRecordReel: handleRecordReel,
 			onCancelReel: handleCancelReel
-		}), renderer.renderKey && /* @__PURE__ */ React.createElement("div", { className: "bv-mult-ctls-key" }, renderer.renderKey(defsId))));
+		}), renderer.renderKey && /* @__PURE__ */ React.createElement("div", { className: "bv-mult-ctls-key" }, renderer.renderKey(defsId, {
+			detailTier,
+			dataset
+		}))));
 		return () => onControls(null);
 	}, [
 		onControls,
@@ -36888,6 +39145,7 @@ function SmallMultiplesVignette({ compact = false, onControls }) {
 		renderer,
 		layout,
 		calCols,
+		detailTier,
 		canZoomOut,
 		canZoomIn,
 		handleZoomOut,
@@ -36895,10 +39153,11 @@ function SmallMultiplesVignette({ compact = false, onControls }) {
 		dateRange,
 		customRange,
 		dateSpanLabel,
-		dataset.days.length,
+		dataset,
 		fullDataset.days.length,
 		minKey,
 		maxKey,
+		updateRenderer,
 		updateLayout,
 		updateDateRange,
 		hasDays,
@@ -36911,9 +39170,104 @@ function SmallMultiplesVignette({ compact = false, onControls }) {
 		handleCancelReel
 	]);
 	const isLoading = progress.phase === "loading" || progress.probing;
+	const workspaceNode = React.useMemo(() => {
+		if (dataset.days.length === 0) return null;
+		return /* @__PURE__ */ React.createElement("div", { className: "bv-mult-workspace" }, layout === "flipbook" ? /* @__PURE__ */ React.createElement(MultiplesFlipbook, {
+			dataset,
+			renderer
+		}) : /* @__PURE__ */ React.createElement("div", { className: `bv-mult-scroll mode-${layout}` }, layout === "grid" ? renderer.canvasQuilt ? /* @__PURE__ */ React.createElement(HeatmapCanvasWall, {
+			dataset,
+			rendererTitle: renderer.title,
+			gridZoom,
+			minCellPx: GRID_MIN_CELL_PX[gridZoom],
+			detailTier,
+			selectedIdx,
+			onToggleDay: toggleDay
+		}) : /* @__PURE__ */ React.createElement("div", {
+			className: `bv-mult-wall zoom-${gridZoom}`,
+			style: { "--mult-wall-min": `${GRID_MIN_CELL_PX[gridZoom]}px` },
+			"data-zoom": gridZoom,
+			role: "grid",
+			"aria-label": `${renderer.title} small multiples grid`
+		}, dataset.days.map((day) => /* @__PURE__ */ React.createElement(Cell, {
+			key: day.dayKey,
+			day,
+			dataset,
+			renderer,
+			defsId,
+			detailTier,
+			selected: selectedIdx === day.index,
+			onSelect: toggleDay
+		}))) : /* @__PURE__ */ React.createElement("div", {
+			className: `bv-mult-cal cols-${calCols}`,
+			"data-cols": calCols,
+			"aria-label": `${renderer.title} minimal calendar`
+		}, calendarMonths.map((m) => renderer.canvasQuilt ? /* @__PURE__ */ React.createElement(HeatmapCanvasCalendarMonth, {
+			key: m.key,
+			month: m,
+			dowLabels: DOW_LABELS,
+			dataset,
+			detailTier,
+			selectedIdx,
+			onToggleDay: toggleDay
+		}) : /* @__PURE__ */ React.createElement("section", {
+			key: m.key,
+			className: "bv-mult-cal-month",
+			"aria-label": m.label
+		}, /* @__PURE__ */ React.createElement("div", { className: "bv-mult-cal-month-lbl" }, m.label), /* @__PURE__ */ React.createElement("div", { className: "bv-mult-cal-grid" }, DOW_LABELS.map((dow, k) => /* @__PURE__ */ React.createElement("span", {
+			key: k,
+			className: "bv-mult-cal-dow",
+			"aria-hidden": true
+		}, dow)), m.cells.map((cell) => {
+			if (cell.kind === "lead") return /* @__PURE__ */ React.createElement("span", {
+				key: cell.key,
+				className: "bv-mult-cell cal none",
+				"aria-hidden": true
+			});
+			if (cell.kind === "empty") return /* @__PURE__ */ React.createElement("span", {
+				key: cell.key,
+				className: "bv-mult-cell cal none",
+				"aria-hidden": true
+			}, /* @__PURE__ */ React.createElement("span", { className: "bv-mult-cal-day" }, cell.dayNum));
+			return /* @__PURE__ */ React.createElement(Cell, {
+				key: cell.key,
+				day: cell.day,
+				dayNum: cell.dayNum,
+				dataset,
+				renderer,
+				defsId,
+				detailTier,
+				selected: selectedIdx === cell.day.index,
+				onSelect: toggleDay
+			});
+		})))))), layout !== "flipbook" && selectedDay && /* @__PURE__ */ React.createElement(MultiplesInspector, {
+			day: selectedDay,
+			dataset,
+			renderer,
+			scaleMode: "shared",
+			defsId,
+			onSelectIndex: selectIndex,
+			onClose: () => setSelectedKey(null)
+		}));
+	}, [
+		dataset,
+		layout,
+		renderer,
+		gridZoom,
+		detailTier,
+		selectedIdx,
+		toggleDay,
+		Cell,
+		defsId,
+		calCols,
+		calendarMonths,
+		selectedDay,
+		selectIndex
+	]);
 	return /* @__PURE__ */ React.createElement("div", {
 		ref: rootRef,
-		className: `bv-mult-root${compact ? " compact" : ""}`,
+		className: `bv-mult-root${compact ? " compact" : ""}${renderer.fullBleed ? " is-full-bleed" : ""}${renderer.borderless ? " is-borderless" : ""}${renderer.hoverOnlyCalDays ? " is-hover-cal-days" : ""}`,
+		"data-renderer": renderer.id,
 		tabIndex: -1
 	}, renderer.renderDefs && /* @__PURE__ */ React.createElement("svg", {
 		className: "bv-mult-defs",
@@ -36923,65 +39277,7 @@ function SmallMultiplesVignette({ compact = false, onControls }) {
 	}, /* @__PURE__ */ React.createElement("defs", null, renderer.renderDefs(defsId))), dataset.days.length === 0 ? /* @__PURE__ */ React.createElement("div", { className: "bv-mult-empty" }, /* @__PURE__ */ React.createElement("div", {
 		className: "bv-mult-empty-line",
 		"aria-hidden": true
-	}), /* @__PURE__ */ React.createElement("div", { className: "bv-mult-empty-title" }, isLoading ? "Loading relay history…" : "No day history yet")) : /* @__PURE__ */ React.createElement("div", { className: "bv-mult-workspace" }, layout === "flipbook" ? /* @__PURE__ */ React.createElement(MultiplesFlipbook, {
-		dataset,
-		renderer
-	}) : /* @__PURE__ */ React.createElement("div", { className: `bv-mult-scroll mode-${layout}` }, layout === "grid" ? /* @__PURE__ */ React.createElement("div", {
-		className: `bv-mult-wall zoom-${gridZoom}`,
-		style: { "--mult-wall-min": `${GRID_MIN_CELL_PX[gridZoom]}px` },
-		"data-zoom": gridZoom,
-		role: "grid",
-		"aria-label": `${renderer.title} small multiples grid`
-	}, dataset.days.map((day) => /* @__PURE__ */ React.createElement(Cell, {
-		key: day.dayKey,
-		day,
-		dataset,
-		renderer,
-		defsId,
-		selected: selectedIdx === day.index,
-		onSelect: toggleDay
-	}))) : /* @__PURE__ */ React.createElement("div", {
-		className: `bv-mult-cal cols-${calCols}`,
-		"data-cols": calCols,
-		"aria-label": `${renderer.title} minimal calendar`
-	}, calendarMonths.map((m) => /* @__PURE__ */ React.createElement("section", {
-		key: m.key,
-		className: "bv-mult-cal-month",
-		"aria-label": m.label
-	}, /* @__PURE__ */ React.createElement("div", { className: "bv-mult-cal-month-lbl" }, m.label), /* @__PURE__ */ React.createElement("div", { className: "bv-mult-cal-grid" }, DOW_LABELS.map((dow, k) => /* @__PURE__ */ React.createElement("span", {
-		key: k,
-		className: "bv-mult-cal-dow",
-		"aria-hidden": true
-	}, dow)), m.cells.map((cell) => {
-		if (cell.kind === "lead") return /* @__PURE__ */ React.createElement("span", {
-			key: cell.key,
-			className: "bv-mult-cell cal none",
-			"aria-hidden": true
-		});
-		if (cell.kind === "empty") return /* @__PURE__ */ React.createElement("span", {
-			key: cell.key,
-			className: "bv-mult-cell cal none",
-			"aria-hidden": true
-		}, /* @__PURE__ */ React.createElement("span", { className: "bv-mult-cal-day" }, cell.dayNum));
-		return /* @__PURE__ */ React.createElement(Cell, {
-			key: cell.key,
-			day: cell.day,
-			dayNum: cell.dayNum,
-			dataset,
-			renderer,
-			defsId,
-			selected: selectedIdx === cell.day.index,
-			onSelect: toggleDay
-		});
-	})))))), layout !== "flipbook" && selectedDay && /* @__PURE__ */ React.createElement(MultiplesInspector, {
-		day: selectedDay,
-		dataset,
-		renderer,
-		scaleMode: "shared",
-		defsId,
-		onSelectIndex: selectIndex,
-		onClose: () => setSelectedKey(null)
-	})), exportNotice && /* @__PURE__ */ React.createElement("div", {
+	}), /* @__PURE__ */ React.createElement("div", { className: "bv-mult-empty-title" }, isLoading ? "Loading relay history…" : "No day history yet")) : workspaceNode, exportNotice && /* @__PURE__ */ React.createElement("div", {
 		className: `bv-mult-export-toast${exportNotice.kind === "error" ? " is-err" : ""}`,
 		role: "status"
 	}, /* @__PURE__ */ React.createElement("span", { className: "bv-mult-export-toast-text" }, exportNotice.kind === "saved" ? `Saved ${exportNotice.label}` : exportNotice.message), exportNotice.kind === "saved" && exportNotice.path && /* @__PURE__ */ React.createElement("button", {
