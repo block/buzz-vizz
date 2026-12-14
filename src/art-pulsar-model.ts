@@ -331,23 +331,8 @@ function getDaySplit5m(row: DayRow): { human: Uint32Array; agent: Uint32Array } 
   return { human, agent };
 }
 
-type RawBucketRow = {
-  start: number;
-  slotCount: number;
-  isCurrent: boolean;
-  isWeekend: boolean;
-  isPending: boolean;
-  dayStarts: number[];
-  dayEnds: number[];
-  dayLoaded: boolean[];
-  weekday: number;
-  counts: Uint32Array;
-  humanCounts: Uint32Array;
-  agentCounts: Uint32Array;
-  authors: number;
-  humanAuthors: number;
-  agentAuthors: number;
-};
+/** Scoped to a single view. History and Today publish replacement DayRow snapshots. */
+export type PulsarSeriesCache = Map<number, { sources: DayRow[]; row: PulsarRow }>;
 
 /** Advance a local midnight Unix timestamp by `deltaDays` calendar days (DST-safe). */
 function addLocalDays(midnightSec: number, deltaDays: number): number {
@@ -355,6 +340,82 @@ function addLocalDays(midnightSec: number, deltaDays: number): number {
   d.setHours(0, 0, 0, 0);
   d.setDate(d.getDate() + deltaDays);
   return Math.floor(d.getTime() / 1000);
+}
+
+function buildRidge(start: number, sources: DayRow[], grain: PulsarGrain, isCurrent: boolean): PulsarRow {
+  const weekly = grain === "week";
+  const dayCount = weekly ? 7 : 1;
+  const slotCount = dayCount * DAY_SLOTS;
+  const weekday = weekly ? 0 : new Date(start * 1000).getDay();
+  const dayStarts = Array.from({ length: dayCount }, (_, i) => i === 0 ? start : addLocalDays(start, i));
+  const dayEnds = dayStarts.map((sec) => addLocalDays(sec, 1));
+  const dayLoaded = new Array<boolean>(dayCount).fill(false);
+  const counts = new Uint32Array(slotCount);
+  const humanCounts = new Uint32Array(slotCount);
+  const agentCounts = new Uint32Array(slotCount);
+  const humans = new Set<number>();
+  const agents = new Set<number>();
+  const authors = new Set<number>();
+
+  for (const day of sources) {
+    const d = weekly ? new Date(day.start * 1000).getDay() : 0;
+    dayStarts[d] = day.start;
+    dayEnds[d] = addLocalDays(day.start, 1);
+    dayLoaded[d] = true;
+    const split = getDaySplit5m(day);
+    for (let s = 0; s < DAY_SLOTS; s++) {
+      const q = d * DAY_SLOTS + s;
+      humanCounts[q] += split.human[s];
+      agentCounts[q] += split.agent[s];
+      counts[q] += split.human[s] + split.agent[s];
+    }
+    for (const h of day.humans) {
+      humans.add(h);
+      authors.add(h);
+    }
+    for (const a of day.agents) {
+      agents.add(a);
+      authors.add(a);
+    }
+  }
+
+  const dayTotals = new Array<number>(dayCount).fill(0);
+  const dayPeaks = Array.from({ length: dayCount }, (_, d) => ({ slot: d * DAY_SLOTS, count: 0 }));
+  let total = 0;
+  let humanTotal = 0;
+  let agentTotal = 0;
+  let peakSlot = 0;
+  for (let q = 0; q < slotCount; q++) {
+    const count = counts[q];
+    total += count;
+    humanTotal += humanCounts[q];
+    agentTotal += agentCounts[q];
+    const d = Math.floor(q / DAY_SLOTS);
+    dayTotals[d] += count;
+    if (count > dayPeaks[d].count) {
+      dayPeaks[d].count = count;
+      dayPeaks[d].slot = q;
+    }
+    if (count > counts[peakSlot]) peakSlot = q;
+  }
+
+  return {
+    start, slotCount, isCurrent,
+    isWeekend: !weekly && (weekday === 0 || weekday === 6),
+    isPending: sources.length === 0,
+    dayStarts, dayEnds, dayLoaded, dayTotals, dayPeaks, weekday,
+    counts, humanCounts, agentCounts, total, humanTotal, agentTotal,
+    authors: authors.size,
+    humanAuthors: humans.size,
+    agentAuthors: agents.size,
+    profile: sampleRidgeProfile(counts, 0),
+    peakSlot,
+    peakCount: counts[peakSlot],
+    rank: 0,
+    vsAvgPct: null,
+    labelShort: formatShortDate(start, isCurrent, grain),
+    labelFull: formatFullRowLabel(start, isCurrent, grain),
+  };
 }
 
 /**
@@ -375,7 +436,7 @@ export function buildPulsarSeries(params: {
   /** Alias for windowCount (kept for compatibility). */
   windowDays?: number;
   order: PulsarOrder;
-}): { days: PulsarRow[]; rows: PulsarRow[]; summary: PulsarSummary } {
+}, cache?: PulsarSeriesCache): { days: PulsarRow[]; rows: PulsarRow[]; summary: PulsarSummary } {
   const grain: PulsarGrain = params.grain ?? "week";
   const nowSec = params.nowSec ?? Math.floor(Date.now() / 1000);
   const todayStart = midnight(nowSec);
@@ -403,243 +464,63 @@ export function buildPulsarSeries(params: {
     }
   }
 
-  let rawRows: RawBucketRow[];
-
-  if (grain === "week") {
-    const weeks = new Map<
-      number,
-      {
-        start: number;
-        counts: Uint32Array;
-        humanCounts: Uint32Array;
-        agentCounts: Uint32Array;
-        humanSet: Set<number>;
-        agentSet: Set<number>;
-        authorSet: Set<number>;
-        dayStarts: number[];
-        dayEnds: number[];
-        dayLoaded: boolean[];
-      }
-    >();
-
-    const ensureWeek = (ws: number) => {
-      let wk = weeks.get(ws);
-      if (!wk) {
-        const dayStarts = Array.from({ length: 7 }, (_, d) => addLocalDays(ws, d));
-        const dayEnds = Array.from({ length: 7 }, (_, d) => addLocalDays(ws, d + 1));
-        wk = {
-          start: ws,
-          counts: new Uint32Array(WEEK_SLOTS),
-          humanCounts: new Uint32Array(WEEK_SLOTS),
-          agentCounts: new Uint32Array(WEEK_SLOTS),
-          humanSet: new Set<number>(),
-          agentSet: new Set<number>(),
-          authorSet: new Set<number>(),
-          dayStarts,
-          dayEnds,
-          dayLoaded: [false, false, false, false, false, false, false],
-        };
-        weeks.set(ws, wk);
-      }
-      return wk;
-    };
-
-    // If earliestStartSec is known, scaffold every calendar week from earliest -> This Week
-    // so the full stack of flat baselines renders immediately while history backfills.
-    if (typeof params.earliestStartSec === "number" && Number.isFinite(params.earliestStartSec)) {
-      const startWs = weekStartSunday(Math.min(params.earliestStartSec, todayStart));
-      for (let ws = startWs; ws <= thisWeekStart; ws = addLocalDays(ws, 7)) {
-        ensureWeek(ws);
-      }
-    }
-
-    for (const dRow of sortedDays) {
-      const ws = weekStartSunday(dRow.start);
-      const wk = ensureWeek(ws);
-      const dow = new Date(dRow.start * 1000).getDay(); // 0=Sun .. 6=Sat
-      wk.dayStarts[dow] = dRow.start;
-      wk.dayEnds[dow] = addLocalDays(dRow.start, 1);
-      wk.dayLoaded[dow] = true;
-      const split = getDaySplit5m(dRow);
-      const offset = dow * DAY_SLOTS;
-      for (let s = 0; s < DAY_SLOTS; s++) {
-        wk.humanCounts[offset + s] += split.human[s];
-        wk.agentCounts[offset + s] += split.agent[s];
-        wk.counts[offset + s] += split.human[s] + split.agent[s];
-      }
-      for (const h of dRow.humans) {
-        wk.humanSet.add(h);
-        wk.authorSet.add(h);
-      }
-      for (const a of dRow.agents) {
-        wk.agentSet.add(a);
-        wk.authorSet.add(a);
-      }
-    }
-
-    rawRows = [...weeks.values()]
-      .sort((a, b) => a.start - b.start)
-      .map((wk) => {
-        const anyLoaded = wk.dayLoaded.some(Boolean);
-        return {
-          start: wk.start,
-          slotCount: WEEK_SLOTS,
-          isCurrent: wk.start === thisWeekStart,
-          isWeekend: false,
-          isPending: !anyLoaded,
-          dayStarts: wk.dayStarts,
-          dayEnds: wk.dayEnds,
-          dayLoaded: wk.dayLoaded,
-          weekday: 0,
-          counts: wk.counts,
-          humanCounts: wk.humanCounts,
-          agentCounts: wk.agentCounts,
-          authors: wk.authorSet.size,
-          humanAuthors: wk.humanSet.size,
-          agentAuthors: wk.agentSet.size,
-        };
-      });
-  } else {
-    const dayMap = new Map<number, RawBucketRow>();
-
-    if (typeof params.earliestStartSec === "number" && Number.isFinite(params.earliestStartSec)) {
-      const firstDay = midnight(Math.min(params.earliestStartSec, todayStart));
-      for (let d = firstDay; d <= todayStart; d = addLocalDays(d, 1)) {
-        const weekday = new Date(d * 1000).getDay();
-        dayMap.set(d, {
-          start: d,
-          slotCount: DAY_SLOTS,
-          isCurrent: d === todayStart,
-          isWeekend: weekday === 0 || weekday === 6,
-          isPending: true,
-          dayStarts: [d],
-          dayEnds: [addLocalDays(d, 1)],
-          dayLoaded: [false],
-          weekday,
-          counts: new Uint32Array(DAY_SLOTS),
-          humanCounts: new Uint32Array(DAY_SLOTS),
-          agentCounts: new Uint32Array(DAY_SLOTS),
-          authors: 0,
-          humanAuthors: 0,
-          agentAuthors: 0,
-        });
-      }
-    }
-
-    for (const row of sortedDays) {
-      const weekday = new Date(row.start * 1000).getDay();
-      const humanSet = new Set<number>(row.humans);
-      const agentSet = new Set<number>(row.agents);
-      const authorSet = new Set<number>([...row.humans, ...row.agents]);
-      const split = getDaySplit5m(row);
-      const counts = new Uint32Array(DAY_SLOTS);
-      for (let s = 0; s < DAY_SLOTS; s++) counts[s] = split.human[s] + split.agent[s];
-      dayMap.set(row.start, {
-        start: row.start,
-        slotCount: DAY_SLOTS,
-        isCurrent: row.start === todayStart,
-        isWeekend: weekday === 0 || weekday === 6,
-        isPending: false,
-        dayStarts: [row.start],
-        dayEnds: [addLocalDays(row.start, 1)],
-        dayLoaded: [true],
-        weekday,
-        counts,
-        humanCounts: split.human,
-        agentCounts: split.agent,
-        authors: authorSet.size,
-        humanAuthors: humanSet.size,
-        agentAuthors: agentSet.size,
-      });
-    }
-
-    rawRows = [...dayMap.values()].sort((a, b) => a.start - b.start);
+  // Group lightweight references first so hidden rows never allocate buckets.
+  const weekly = grain === "week";
+  const currentStart = weekly ? thisWeekStart : todayStart;
+  const groups = new Map<number, DayRow[]>();
+  if (typeof params.earliestStartSec === "number" && Number.isFinite(params.earliestStartSec)) {
+    const first = Math.min(params.earliestStartSec, todayStart);
+    const start = weekly ? weekStartSunday(first) : midnight(first);
+    for (let t = start; t <= currentStart; t = addLocalDays(t, weekly ? 7 : 1)) groups.set(t, []);
+  }
+  for (const day of sortedDays) {
+    const start = weekly ? weekStartSunday(day.start) : day.start;
+    const group = groups.get(start);
+    if (group) group.push(day);
+    else groups.set(start, [day]);
   }
 
-  if (maxRows > 0 && rawRows.length > maxRows) {
-    rawRows = rawRows.slice(rawRows.length - maxRows);
+  let starts = [...groups.keys()].sort((a, b) => a - b);
+  if (maxRows > 0 && starts.length > maxRows) starts = starts.slice(starts.length - maxRows);
+
+  // Only keep the visible window. A live update normally changes just one group.
+  if (cache) {
+    const visible = new Set(starts);
+    for (const start of cache.keys()) if (!visible.has(start)) cache.delete(start);
   }
+  const built = starts.map((start) => {
+    const sources = groups.get(start)!;
+    const isCurrent = start === currentStart;
+    const prev = cache?.get(start);
+    if (
+      prev &&
+      prev.row.slotCount === (weekly ? WEEK_SLOTS : DAY_SLOTS) &&
+      prev.row.isCurrent === isCurrent &&
+      prev.sources.length === sources.length &&
+      sources.every((day, i) => day === prev.sources[i])
+    ) {
+      // Ranks and averages change across the entire window. Never mutate an earlier result.
+      return { ...prev.row };
+    }
+    const row = buildRidge(start, sources, grain, isCurrent);
+    cache?.set(start, { sources, row });
+    return cache ? { ...row } : row;
+  });
 
   let ceiling = 1;
   let totalMessages = 0;
   let busiestRow: PulsarRow | null = null;
   let peakSlotOverall = 0;
   let peakSlotValue = 0;
-
-  const built: PulsarRow[] = rawRows.map((row) => {
-    const profile = sampleRidgeProfile(row.counts, 0);
-
-    let total = 0;
-    let humanTotal = 0;
-    let agentTotal = 0;
-    let peakSlot = 0;
-    let peakCount = 0;
-    const dayCount = row.dayStarts.length;
-    const dayTotals = new Array<number>(dayCount).fill(0);
-    const dayPeaks = Array.from({ length: dayCount }, (_, d) => ({ slot: d * DAY_SLOTS, count: 0 }));
-
-    for (let q = 0; q < row.slotCount; q++) {
-      const c = row.counts[q];
-      const h = row.humanCounts[q];
-      const a = row.agentCounts[q];
-      total += c;
-      humanTotal += h;
-      agentTotal += a;
-      const dIdx = dayCount > 1 ? Math.min(dayCount - 1, Math.floor(q / DAY_SLOTS)) : 0;
-      dayTotals[dIdx] += c;
-      if (c > dayPeaks[dIdx].count) {
-        dayPeaks[dIdx].count = c;
-        dayPeaks[dIdx].slot = q;
-      }
-      if (c > peakCount) {
-        peakCount = c;
-        peakSlot = q;
-      }
-      if (profile[q] > ceiling) ceiling = profile[q];
+  for (const row of built) {
+    totalMessages += row.total;
+    if (!busiestRow || row.total > busiestRow.total) busiestRow = row;
+    if (row.peakCount > peakSlotValue) {
+      peakSlotValue = row.peakCount;
+      peakSlotOverall = row.peakSlot;
     }
-
-    if (peakCount > peakSlotValue) {
-      peakSlotValue = peakCount;
-      peakSlotOverall = peakSlot;
-    }
-
-    totalMessages += total;
-
-    const item: PulsarRow = {
-      start: row.start,
-      slotCount: row.slotCount,
-      isCurrent: row.isCurrent,
-      isWeekend: row.isWeekend,
-      isPending: row.isPending,
-      dayStarts: row.dayStarts,
-      dayEnds: row.dayEnds,
-      dayLoaded: row.dayLoaded,
-      dayTotals,
-      dayPeaks,
-      weekday: row.weekday,
-      counts: row.counts,
-      humanCounts: row.humanCounts,
-      agentCounts: row.agentCounts,
-      total,
-      humanTotal,
-      agentTotal,
-      authors: row.authors,
-      humanAuthors: row.humanAuthors,
-      agentAuthors: row.agentAuthors,
-      profile,
-      peakSlot,
-      peakCount,
-      rank: 0,
-      vsAvgPct: null,
-      labelShort: formatShortDate(row.start, row.isCurrent, grain),
-      labelFull: formatFullRowLabel(row.start, row.isCurrent, grain),
-    };
-
-    if (!busiestRow || item.total > busiestRow.total) {
-      busiestRow = item;
-    }
-    return item;
-  });
+    ceiling = Math.max(ceiling, row.profile[row.peakSlot]);
+  }
 
   // Compute activity rank & % vs average across loaded non-pending rows.
   const loadedRows = built.filter((r) => !r.isPending && r.total > 0);

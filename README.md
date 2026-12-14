@@ -51,6 +51,12 @@ pnpm check    # typecheck, test, and build plugin.js
 
 `plugin.js` is committed next to `manifest.json` so Buzz can install directly from Git.
 
+### Performance checks
+
+Run `node bench/run.mjs` from the repo root with Chrome installed on macOS or Chromium on your PATH. Pass the executable path as the first argument to use another installation. To compare revisions, run the same `bench/` files in each checkout with matching dependencies, Node and browser versions.
+
+The benchmark uses synthetic events, a temporary browser profile and no relay connection. It reports median times after warmup for Pulse (180 days, software Canvas 2D with pixel readback), Small Multiples (selection through React commit), Trace (graph and classification), and live event filtering after the ID caches fill. It also checks cached Pulse frames against full repaints. Worker timings exclude transport and disk I/O. These measurements isolate local work and do not predict frame rates inside Buzz.
+
 ## License
 
 [Apache-2.0](./LICENSE) · [Governance](./GOVERNANCE.md) · [Code owners](./CODEOWNERS)

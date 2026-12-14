@@ -846,7 +846,7 @@ export function TraceVignette({
       const firehoseOn = isFirehoseLive();
       const sourceKind: "firehose" | "http" = firehoseOn ? "firehose" : "http";
 
-      const syncFromTodayStore = (snap: TodayStoreSnapshot) => {
+      const syncFromTodayStore = (snap: TodayStoreSnapshot, added?: readonly NostrEvent[]) => {
         if (!active || ctrl.signal.aborted || getCurrentCommunityScopeKey() !== loadScopeKey) return;
         if (snap.status === "loading") {
           if (bucket.events.size === 0) setLoading(true);
@@ -875,7 +875,9 @@ export function TraceVignette({
         if (snap.status === "ready" || snap.events.size > 0) {
           const freshEvents: NostrEvent[] = [];
           const pks: string[] = [];
-          for (const ev of snap.events.values()) {
+          // The live subscription normally put these events in the bucket already.
+          // Full syncs still cover mount, source changes and completed backfills.
+          for (const ev of added ?? snap.events.values()) {
             if (bucket.events.has(ev.id)) continue;
             bucket.events.set(ev.id, ev);
             freshEvents.push(ev);
@@ -891,13 +893,13 @@ export function TraceVignette({
           setLoading(false);
           setLoadError(null);
           setLoadProgress(IDLE_LOAD_PROGRESS);
-          if (freshEvents.length > 0 || !bucket.complete || snap.status === "ready") {
+          if (freshEvents.length > 0 || !added) {
             setDataRev((v) => v + 1);
           }
         }
       };
 
-      const off = todayStore.subscribe(() => syncFromTodayStore(todayStore.getSnapshot()));
+      const off = todayStore.subscribe((added) => syncFromTodayStore(todayStore.getSnapshot(), added));
       syncFromTodayStore(todayStore.getSnapshot());
       void todayStore.ensure();
       return () => {

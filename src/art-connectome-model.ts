@@ -404,31 +404,6 @@ export function orderChannelsStationary(
   if (channels.length <= 1) return [...channels];
   const byId = new Map(channels.map((c) => [c.id, c]));
 
-  const affinity = new Map<string, number>();
-  const addAff = (a: string, b: string, w: number) => {
-    if (a === b) return;
-    const k = a < b ? `${a}|${b}` : `${b}|${a}`;
-    affinity.set(k, (affinity.get(k) ?? 0) + w);
-  };
-  const getAff = (a: string, b: string) => affinity.get(a < b ? `${a}|${b}` : `${b}|${a}`) ?? 0;
-
-  for (const b of bundles) {
-    addAff(b.fromChannelId, b.toChannelId, b.citationCount * 4 + b.bridgeCount * 2 + b.fleetCount * 0.8);
-  }
-  for (let i = 0; i < channels.length; i++) {
-    for (let j = i + 1; j < channels.length; j++) {
-      const a = channels[i];
-      const b = channels[j];
-      const pref = namePrefixScore(a.name, b.name);
-      if (pref > 0) addAff(a.id, b.id, pref);
-      let shared = 0;
-      for (const pk of a.actors) {
-        if (b.actors.has(pk)) shared++;
-      }
-      if (shared >= 2) addAff(a.id, b.id, Math.min(2.5, shared * 0.45));
-    }
-  }
-
   const locked: ChannelRegion[] = [];
   const placed = new Set<string>();
   if (prevOrder && prevOrder.length > 0) {
@@ -442,7 +417,32 @@ export function orderChannelsStationary(
   }
 
   const remaining = channels.filter((c) => !placed.has(c.id));
-  if (remaining.length === 0) return locked;
+  if (remaining.length <= 1) return [...locked, ...remaining];
+
+  const affinity = new Map<string, number>();
+  const addAff = (a: string, b: string, w: number) => {
+    if (a === b) return;
+    const k = a < b ? `${a}|${b}` : `${b}|${a}`;
+    affinity.set(k, (affinity.get(k) ?? 0) + w);
+  };
+  const getAff = (a: string, b: string) => affinity.get(a < b ? `${a}|${b}` : `${b}|${a}`) ?? 0;
+
+  for (const b of bundles) {
+    addAff(b.fromChannelId, b.toChannelId, b.citationCount * 4 + b.bridgeCount * 2 + b.fleetCount * 0.8);
+  }
+  for (let i = 0; i < remaining.length; i++) {
+    for (let j = i + 1; j < remaining.length; j++) {
+      const a = remaining[i];
+      const b = remaining[j];
+      const pref = namePrefixScore(a.name, b.name);
+      if (pref > 0) addAff(a.id, b.id, pref);
+      let shared = 0;
+      for (const pk of a.actors) {
+        if (b.actors.has(pk)) shared++;
+      }
+      if (shared >= 2) addAff(a.id, b.id, Math.min(2.5, shared * 0.45));
+    }
+  }
 
   remaining.sort((a, b) => {
     if (a.isCurrent !== b.isCurrent) return a.isCurrent ? -1 : 1;
@@ -502,13 +502,24 @@ export function buildConnectomeGraph(
     currentChannelId,
     typingSignals,
     resolveChannelName,
-    resolveProfile,
+    resolveProfile: lookupProfile,
     cutoffMs,
     windowStartMs,
     prevChannelOrder,
     maxChannels = 64,
   } = opts;
   const effectiveNowMs = cutoffMs ?? nowMs;
+
+  // Resolve once per actor per build, so the next profile revision still takes effect.
+  const profiles = new Map<string, ReturnType<typeof lookupProfile>>();
+  const resolveProfile = (pk: string) => {
+    let profile = profiles.get(pk);
+    if (!profile) {
+      profile = lookupProfile(pk);
+      profiles.set(pk, profile);
+    }
+    return profile;
+  };
 
   const msgById = new Map<string, NostrEvent>();
   const reactionMap = new Map<string, Map<string, Set<string>>>();
@@ -600,31 +611,52 @@ export function buildConnectomeGraph(
     if (extraETags.length) extraETagsByEvent.set(node.id, extraETags);
   }
 
+  // Cache the last reachable same-channel ancestor, including explicit roots.
+  // A missing direct parent is the node's own thread ID, but descendants stop
+  // at the last *loaded* node. Keep those two answers separate.
+  const ancestorRoots = new Map<string, string>();
+  const ancestorRoot = (node: ConnectomeEvent): string => {
+    if (!node.parentId) return node.id;
+    const cached = ancestorRoots.get(node.id);
+    if (cached !== undefined) return cached;
+    const direct = eventById.get(node.parentId);
+    if (!direct || direct.channelId !== node.channelId) return node.id;
+    const directRoot = direct.rootId ?? ancestorRoots.get(direct.id);
+    if (directRoot !== undefined) {
+      ancestorRoots.set(node.id, directRoot);
+      return directRoot;
+    }
+    const path = new Set<string>();
+    let cur = node;
+    let root: string;
+    for (;;) {
+      path.add(cur.id);
+      const parent = cur.parentId ? eventById.get(cur.parentId) : undefined;
+      if (!parent || parent.channelId !== node.channelId) {
+        root = cur.id;
+        break;
+      }
+      if (path.has(parent.id)) {
+        // Each starting point in a cycle stops just before revisiting itself.
+        // Don't share that result with other nodes.
+        return cur.id;
+      }
+      const known = parent.rootId ?? ancestorRoots.get(parent.id);
+      if (known !== undefined) {
+        root = known;
+        break;
+      }
+      cur = parent;
+    }
+    for (const id of path) ancestorRoots.set(id, root);
+    return root;
+  };
+
   // Second pass: resolve parentLoaded, canonical threadId, and strict causalParentId
   const events: ConnectomeEvent[] = [];
   for (const node of eventById.values()) {
     node.parentLoaded = Boolean(node.parentId && eventById.has(node.parentId));
-    let root = node.rootId;
-    if (!root) {
-      let cur: ConnectomeEvent | undefined = node;
-      const seen = new Set<string>([node.id]);
-      while (cur?.parentId && !seen.has(cur.parentId)) {
-        const parent = eventById.get(cur.parentId);
-        if (!parent || parent.channelId !== node.channelId) break;
-        seen.add(parent.id);
-        if (parent.rootId) {
-          root = parent.rootId;
-          break;
-        }
-        cur = parent;
-      }
-      if (!root) {
-        if (cur && cur.id !== node.id) root = cur.id;
-        else if (node.parentId && !node.parentLoaded) root = node.parentId;
-        else root = node.id;
-      }
-    }
-    node.threadId = root;
+    node.threadId = node.rootId ?? (node.parentId && !node.parentLoaded ? node.parentId : ancestorRoot(node));
 
     // Resolve strict causal parent (prefer direct reply/request if earlier or equal; else explicit citation)
     let cParent: string | null = null;
@@ -659,8 +691,8 @@ export function buildConnectomeGraph(
     node.causalParentId = cParent;
     events.push(node);
   }
-  events.sort((a, b) => a.tsMs - b.tsMs);
 
+  // Events and their sibling lists follow rawSorted insertion order, including ties.
   // Third pass: compute causal depth, cascadeRootId, descendantCount, and sibling branchOffset
   const childrenByParent = new Map<string, ConnectomeEvent[]>();
   for (const ev of events) {
@@ -681,26 +713,34 @@ export function buildConnectomeGraph(
       ev.cascadeRootId = ev.id;
       continue;
     }
-    let depth = 0;
-    let cur: ConnectomeEvent | undefined = ev;
-    const seen = new Set<string>([ev.id]);
-    while (cur?.causalParentId && !seen.has(cur.causalParentId)) {
-      const p = eventById.get(cur.causalParentId);
-      if (!p) break;
-      seen.add(p.id);
-      depth++;
-      cur = p;
-      if (depth >= 48) break;
+    const parent = eventById.get(ev.causalParentId)!;
+    // Strictly earlier parents are already resolved and cannot lead back to ev.
+    // At the 48-hop limit the ancestor slides forward, so follow the links.
+    if (parent.tsMs < ev.tsMs && parent.depth < 48) {
+      ev.depth = parent.depth + 1;
+      ev.cascadeRootId = parent.cascadeRootId;
+    } else {
+      let cur = ev;
+      let ties: Set<string> | undefined;
+      while (cur.causalParentId && ev.depth < 48) {
+        const next = eventById.get(cur.causalParentId)!;
+        // Causal timestamps never increase. Only tied timestamps can cycle.
+        if (next.tsMs === cur.tsMs) {
+          ties ??= new Set<string>();
+          ties.add(cur.id);
+          if (ties.has(next.id)) break;
+        }
+        cur = next;
+        ev.depth++;
+      }
+      ev.cascadeRootId = cur.id;
     }
-    ev.depth = depth;
-    ev.cascadeRootId = cur ? cur.id : ev.id;
-    if (depth > maxDepth) maxDepth = depth;
+    if (ev.depth > maxDepth) maxDepth = ev.depth;
   }
 
   // Assign deterministic sibling branch offsets & propagate descendant counts bottom-up
   for (const [, kids] of childrenByParent) {
     if (kids.length <= 1) continue;
-    kids.sort((a, b) => a.tsMs - b.tsMs);
     for (let i = 0; i < kids.length; i++) {
       kids[i].branchOffset = i / (kids.length - 1) - 0.5;
     }
@@ -1860,14 +1900,12 @@ export function classifyGraphTraces(graph: ConnectomeGraph): TraceTypeIndex {
     if (visited.has(seed.id)) continue;
 
     // BFS over strict causal + citation undirected edges.
-    const compEvents: ConnectomeEvent[] = [];
+    const compEvents: ConnectomeEvent[] = [seed];
     const compSynapses = new Set<string>();
-    const queue: ConnectomeEvent[] = [seed];
     visited.add(seed.id);
 
-    while (queue.length > 0) {
-      const cur = queue.shift()!;
-      compEvents.push(cur);
+    for (let i = 0; i < compEvents.length; i++) {
+      const cur = compEvents[i];
 
       const outs = graph.outByEvent.get(cur.id) ?? [];
       for (const s of outs) {
@@ -1877,7 +1915,7 @@ export function classifyGraphTraces(graph: ConnectomeGraph): TraceTypeIndex {
           const next = graph.eventById.get(s.toEventId);
           if (next) {
             visited.add(next.id);
-            queue.push(next);
+            compEvents.push(next);
           }
         }
       }
@@ -1890,7 +1928,7 @@ export function classifyGraphTraces(graph: ConnectomeGraph): TraceTypeIndex {
           const prev = graph.eventById.get(s.fromEventId);
           if (prev) {
             visited.add(prev.id);
-            queue.push(prev);
+            compEvents.push(prev);
           }
         }
       }
