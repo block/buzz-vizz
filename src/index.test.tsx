@@ -6892,13 +6892,17 @@ describe("xyz.block.buzz-vizz", () => {
       // Pure vector Poster SVG + slow->fast->slow Flipbook schedule + brutalist intro beats + distinct filenames
       const { coronagraphCellRenderer, getMultiplesExportPalette } = await import("./art-multiples-renderers");
       const {
+        FLIPBOOK_AUDIO_THUMP_MS,
+        FLIPBOOK_EXPORT_FPS,
         FLIPBOOK_INTRO_BEATS_MS,
         FLIPBOOK_INTRO_LEAD_IN_MS,
         FLIPBOOK_INTRO_MS,
         FLIPBOOK_INTRO_SHUTTER_MS,
+        FLIPBOOK_MIN_CARD_FRAMES,
         FLIPBOOK_MIN_CARD_MS,
         FLIPBOOK_SIZE,
         buildFlipbookAudioCues,
+        buildFlipbookScenePlan,
         buildMultiplesExportFilename,
         buildPosterSvgString,
         computeFlipSchedule,
@@ -6907,25 +6911,49 @@ describe("xyz.block.buzz-vizz", () => {
         resolveFlipbookIntroPhase,
       } = await import("./art-multiples-export");
       expect(FLIPBOOK_SIZE).toBe(960);
+      expect(FLIPBOOK_EXPORT_FPS).toBe(30);
+      expect(FLIPBOOK_MIN_CARD_FRAMES).toBeGreaterThanOrEqual(3);
+      // Every card holds at least 3 video frames (100ms) > active thump body so polyphonic tails overlap cleanly
+      expect(FLIPBOOK_MIN_CARD_MS).toBeGreaterThanOrEqual(FLIPBOOK_AUDIO_THUMP_MS);
       expect(FLIPBOOK_INTRO_BEATS_MS).toHaveLength(4);
-      expect(FLIPBOOK_INTRO_LEAD_IN_MS).toBeGreaterThanOrEqual(180);
+      expect(FLIPBOOK_INTRO_LEAD_IN_MS).toBeGreaterThanOrEqual(600);
       expect(FLIPBOOK_INTRO_BEATS_MS[0]).toBe(FLIPBOOK_INTRO_LEAD_IN_MS);
+      expect(FLIPBOOK_INTRO_SHUTTER_MS).toBe(FLIPBOOK_INTRO_BEATS_MS[3]);
       expect(FLIPBOOK_INTRO_MS).toBeGreaterThan(FLIPBOOK_INTRO_SHUTTER_MS);
       expect(resolveFlipbookIntroPhase(0)).toBe(-1);
       expect(resolveFlipbookIntroPhase(FLIPBOOK_INTRO_BEATS_MS[0])).toBe(0);
       expect(resolveFlipbookIntroPhase(FLIPBOOK_INTRO_BEATS_MS[1])).toBe(1);
       expect(resolveFlipbookIntroPhase(FLIPBOOK_INTRO_BEATS_MS[2])).toBe(2);
       expect(resolveFlipbookIntroPhase(FLIPBOOK_INTRO_BEATS_MS[3])).toBe(3);
-      expect(resolveFlipbookIntroPhase(FLIPBOOK_INTRO_SHUTTER_MS)).toBe(4);
-      const cues14 = buildFlipbookAudioCues(sliced14.days, computeFlipSchedule(sliced14.days.length));
+      expect(resolveFlipbookIntroPhase(FLIPBOOK_INTRO_SHUTTER_MS)).toBe(3);
+      const sched14 = computeFlipSchedule(sliced14.days.length);
+      const cues14 = buildFlipbookAudioCues(sliced14.days, sched14);
       expect(cues14).toHaveLength(4 + sliced14.days.length);
       expect(cues14[0].timeMs).toBe(FLIPBOOK_INTRO_BEATS_MS[0]);
       expect(cues14[4].timeMs).toBe(FLIPBOOK_INTRO_MS);
       for (let i = 1; i < cues14.length; i++) {
-        expect(cues14[i].timeMs).toBeGreaterThan(cues14[i - 1].timeMs);
+        expect(cues14[i].timeMs - cues14[i - 1].timeMs).toBeGreaterThanOrEqual(FLIPBOOK_MIN_CARD_MS);
       }
 
-      // Verify all 4 brutalist typographic intro beats stamp BUZZ VIZZ, SMALL MULTIPLES, CORONAGRAPH, legend, and date range
+      // Strict sequential scene plan guarantees every intro peel beat and every day card renders
+      // >= FLIPBOOK_MIN_CARD_FRAMES frames and triggers exactly one synchronized audio thump.
+      const plan14 = buildFlipbookScenePlan(sliced14.days, sched14);
+      expect(plan14).toHaveLength(5 + sliced14.days.length);
+      expect(plan14[0]).toMatchObject({ kind: "intro", phase: -1, hasSound: false });
+      const soundedScenes = plan14.filter((s) => s.hasSound);
+      expect(soundedScenes).toHaveLength(cues14.length);
+      const cardScenes = plan14.filter((s) => s.kind === "card");
+      expect(cardScenes.map((s) => (s.kind === "card" ? s.dayIndex : -1))).toEqual(
+        sliced14.days.map((_, idx) => idx),
+      );
+      for (const s of cardScenes) {
+        expect(s.hasSound).toBe(true);
+        expect(s.durationMs).toBeGreaterThanOrEqual(FLIPBOOK_MIN_CARD_MS);
+        expect(s.minFrames).toBeGreaterThanOrEqual(FLIPBOOK_MIN_CARD_FRAMES);
+      }
+
+      // Verify brutalist typographic intro starts with ALL 4 rows + colophon visible at Frame 0
+      // (Twitter poster thumbnail), then peels away Row 1 -> Row 2 -> Row 3 -> Row 4 + footer (full blank)
       const introTexts: string[] = [];
       const horizontalStrokes: Array<{ x1: number; y1: number; x2: number; y2: number }> = [];
       let curX = 0;
@@ -6966,19 +6994,11 @@ describe("xyz.block.buzz-vizz", () => {
         textAlign: "left",
         textBaseline: "alphabetic",
       } as unknown as CanvasRenderingContext2D;
-      // Lead-in (t=0) draws bare ruled paper with zero text so Beat 1 stamps in with its audio
+
+      // Frame 0 (t=0): all 4 rows + colophon + frame rules visible
       drawFlipbookIntroFrame(mockCtx, {
         size: FLIPBOOK_SIZE,
         elapsedMs: 0,
-        dataset: sliced14,
-        renderer: coronagraphCellRenderer,
-        palette: getMultiplesExportPalette(false),
-      });
-      expect(introTexts).toHaveLength(0);
-
-      drawFlipbookIntroFrame(mockCtx, {
-        size: FLIPBOOK_SIZE,
-        elapsedMs: FLIPBOOK_INTRO_BEATS_MS[3] + 50,
         dataset: sliced14,
         renderer: coronagraphCellRenderer,
         palette: getMultiplesExportPalette(false),
@@ -6990,17 +7010,61 @@ describe("xyz.block.buzz-vizz", () => {
       expect(introTexts).toContain("HUMANS");
       expect(introTexts.some((t) => t.includes("MAR 7") && t.includes("MAR 20"))).toBe(true);
       expect(introTexts).toContain("14 DAYS");
+      expect(horizontalStrokes.length).toBe(6);
 
-      // Shutter beat draws bare ruled paper with zero text
+      // Beat 1: Row 1 hidden; Rows 2, 3, 4 + colophon remain
       introTexts.length = 0;
       drawFlipbookIntroFrame(mockCtx, {
         size: FLIPBOOK_SIZE,
-        elapsedMs: FLIPBOOK_INTRO_SHUTTER_MS + 10,
+        elapsedMs: FLIPBOOK_INTRO_BEATS_MS[0] + 10,
+        dataset: sliced14,
+        renderer: coronagraphCellRenderer,
+        palette: getMultiplesExportPalette(false),
+      });
+      expect(introTexts).not.toContain("BUZZ VIZZ");
+      expect(introTexts).toContain("SMALL MULTIPLES");
+      expect(introTexts).toContain("CORONAGRAPH");
+      expect(introTexts).toContain("14 DAYS");
+
+      // Beat 2: Rows 1 & 2 hidden; Rows 3 & 4 + colophon remain
+      introTexts.length = 0;
+      drawFlipbookIntroFrame(mockCtx, {
+        size: FLIPBOOK_SIZE,
+        elapsedMs: FLIPBOOK_INTRO_BEATS_MS[1] + 10,
+        dataset: sliced14,
+        renderer: coronagraphCellRenderer,
+        palette: getMultiplesExportPalette(false),
+      });
+      expect(introTexts).not.toContain("BUZZ VIZZ");
+      expect(introTexts).not.toContain("SMALL MULTIPLES");
+      expect(introTexts).toContain("CORONAGRAPH");
+      expect(introTexts).toContain("14 DAYS");
+
+      // Beat 3: Rows 1..3 hidden; Row 4 + colophon remain
+      introTexts.length = 0;
+      drawFlipbookIntroFrame(mockCtx, {
+        size: FLIPBOOK_SIZE,
+        elapsedMs: FLIPBOOK_INTRO_BEATS_MS[2] + 10,
+        dataset: sliced14,
+        renderer: coronagraphCellRenderer,
+        palette: getMultiplesExportPalette(false),
+      });
+      expect(introTexts).not.toContain("CORONAGRAPH");
+      expect(introTexts).toContain("14 DAYS");
+      expect(introTexts).toContain("AGENTS");
+
+      // Beat 4: Row 4 + everything below hidden -> completely full blank paper (zero text, zero rules)
+      introTexts.length = 0;
+      horizontalStrokes.length = 0;
+      drawFlipbookIntroFrame(mockCtx, {
+        size: FLIPBOOK_SIZE,
+        elapsedMs: FLIPBOOK_INTRO_BEATS_MS[3] + 10,
         dataset: sliced14,
         renderer: coronagraphCellRenderer,
         palette: getMultiplesExportPalette(false),
       });
       expect(introTexts).toHaveLength(0);
+      expect(horizontalStrokes).toHaveLength(0);
 
       // Flipbook card frame renders minimal AGENTS / HUMANS legend and never flashes a center hinge line
       introTexts.length = 0;
@@ -7044,12 +7108,18 @@ describe("xyz.block.buzz-vizz", () => {
         }),
       ).toBe("buzz-small-multiples-coronagraph-light-flipbook-960-2026-03-07-to-2026-03-20.mp4");
 
-      // Slow -> fast -> slow split-flap pacing curve with throttled minimum card floor
+      // Snappy ramp-up (~4 cards) -> sustained high-speed cruise (100ms) -> smooth ramp-down (~5 cards)
       const sched30 = computeFlipSchedule(30);
       expect(sched30.durationsMs).toHaveLength(30);
       expect(sched30.durationsMs[0]).toBeGreaterThan(sched30.durationsMs[14] * 3);
       expect(sched30.durationsMs[29]).toBeGreaterThan(sched30.durationsMs[14] * 3);
-      expect(Math.min(...sched30.durationsMs)).toBeGreaterThanOrEqual(FLIPBOOK_MIN_CARD_MS);
+      expect(Math.min(...sched30.durationsMs)).toBe(FLIPBOOK_MIN_CARD_MS);
+      // Reaches sustained cruise speed by card 5 and holds it across the entire middle run
+      expect(sched30.durationsMs.slice(4, 25).every((d) => d === FLIPBOOK_MIN_CARD_MS)).toBe(true);
+      // Monotonic ramp-down across the last 5 cards
+      for (let i = 26; i < 30; i++) {
+        expect(sched30.durationsMs[i]).toBeGreaterThan(sched30.durationsMs[i - 1]);
+      }
       expect(sched30.totalDurationMs).toBeGreaterThan(3500);
       expect(sched30.totalDurationMs).toBeLessThan(11000);
 
@@ -7073,6 +7143,7 @@ describe("xyz.block.buzz-vizz", () => {
 
       view.unmount();
     } finally {
+      window.localStorage?.removeItem("buzz-vizz:pref:multiples-renderer");
       window.localStorage?.removeItem("buzz-vizz:pref:multiples-range");
       window.localStorage?.removeItem("buzz-vizz:pref:multiples-layout");
       window.localStorage?.removeItem("buzz-vizz:pref:multiples-cal-cols");
@@ -7082,6 +7153,1249 @@ describe("xyz.block.buzz-vizz", () => {
       subSpy.mockRestore();
       todayEnsureSpy.mockRestore();
       dayHistory.progress = origProgress;
+    }
+  });
+
+  it("renders a five-minute Heatmap across zoom levels in Small Multiples Grid, Calendar, Inspector, Flipbook, and Poster exports", async () => {
+    const { SmallMultiplesVignette } = await import("./art-multiples");
+    const {
+      MULTIPLES_RENDERERS,
+      coronagraphCellRenderer,
+      getMultiplesRenderer,
+      getMultiplesExportPalette,
+      heatmapCellRenderer,
+    } = await import("./art-multiples-renderers");
+    const {
+      buildHeatmapGrid,
+      heatLevelForCount,
+      resolveHeatResolution,
+      HEAT_LEVELS,
+      HEAT_RAMP_DARK,
+      HEAT_RAMP_LIGHT,
+    } = await import("./art-multiples-heatmap");
+    const {
+      buildMultiplesDataset,
+      sliceDatasetToCustomRange,
+      sliceDatasetToRange,
+    } = await import("./art-multiples-model");
+    const {
+      buildMultiplesExportFilename,
+      buildPosterSvgString,
+      computeExportScene,
+      drawExportSceneToCanvas,
+      drawFlipbookFrame,
+    } = await import("./art-multiples-export");
+    const { dayHistory, FINE_SLOTS, SLOTS } = await import("./art-drafting-history");
+    const { getTodayStore, relayObserver } = await import("./observer");
+    const { mountStyles } = await import("./styles");
+
+    expect(MULTIPLES_RENDERERS.map((r) => r.id)).toEqual(["coronagraph", "heatmap"]);
+    expect(getMultiplesRenderer("heatmap")).toBe(heatmapCellRenderer);
+    expect(heatmapCellRenderer.fullBleed).toBe(true);
+    expect(heatmapCellRenderer.borderless).toBe(true);
+    expect(heatmapCellRenderer.stackedGrid).toBe(true);
+    expect(heatmapCellRenderer.hoverOnlyCalDays).toBe(true);
+    expect(heatmapCellRenderer.hideAuthorSplit).toBe(true);
+    expect(HEAT_RAMP_DARK).toHaveLength(HEAT_LEVELS);
+    expect(HEAT_RAMP_LIGHT).toHaveLength(HEAT_LEVELS);
+
+    // Borderless Heatmap cells have no clunky selected border or wash
+    const cleanupStyles = mountStyles();
+    try {
+      const styleText = document.querySelector('style[data-buzz-vizz="true"]')?.textContent ?? "";
+      expect(styleText).not.toContain(".bv-mult-root.is-full-bleed .bv-mult-cell.selected::after");
+      expect(styleText).not.toContain(".bv-mult-wall.is-stacked .bv-mult-cell.selected::after");
+      expect(styleText).toContain(".bv-mult-root.is-borderless .bv-mult-cell.selected");
+    } finally {
+      cleanupStyles();
+    }
+
+    // Zoom tier -> resolution mapping (and honest fallback to 15m when 5m data is unavailable)
+    expect(resolveHeatResolution(0, true).id).toBe("30m");
+    expect(resolveHeatResolution(1, true).id).toBe("15m");
+    expect(resolveHeatResolution(2, true).id).toBe("10m");
+    expect(resolveHeatResolution(3, true).id).toBe("5m");
+    expect(resolveHeatResolution(2, false).id).toBe("15m");
+    expect(resolveHeatResolution(3, false).id).toBe("15m");
+
+    // Level mapping invariants: 0 strictly maps to 0, positive counts are monotonic up to top stop
+    expect(heatLevelForCount(0, 100)).toBe(0);
+    expect(heatLevelForCount(1, 100)).toBeGreaterThanOrEqual(1);
+    expect(heatLevelForCount(100, 100)).toBe(HEAT_LEVELS - 1);
+    expect(heatLevelForCount(25, 100)).toBeLessThanOrEqual(heatLevelForCount(75, 100));
+
+    // 14 days of kind: 9 chat message activity with exact 5-minute (288-slot) + 15-minute (96-slot) counts
+    const sampleDays = Array.from({ length: 14 }, (_, idx) => {
+      const start = Math.floor(new Date(2026, 2, idx + 1, 0, 0, 0, 0).getTime() / 1000);
+      const human5m = new Uint16Array(FINE_SLOTS);
+      const agent5m = new Uint16Array(FINE_SLOTS);
+      const human = new Uint16Array(SLOTS);
+      const agent = new Uint16Array(SLOTS);
+      let total = 0;
+      for (let i = 0; i < FINE_SLOTS; i++) {
+        const hr = Math.floor(i / 12);
+        const hVal = hr >= 9 && hr <= 17 ? 1 + ((idx + i) % 3) : 0;
+        const aVal = hr >= 8 && hr <= 19 ? 2 + ((idx + i) % 4) : hr === 2 && idx % 3 === 0 ? 4 : 0;
+        human5m[i] = hVal;
+        agent5m[i] = aVal;
+        const q = Math.floor(i / 3);
+        human[q] += hVal;
+        agent[q] += aVal;
+        total += hVal + aVal;
+      }
+      return { start, human, agent, human5m, agent5m, total, humans: [1, 2, 3], agents: [10, 11] };
+    });
+
+    const fullDs = buildMultiplesDataset(sampleDays, null, {
+      nowSec: Math.floor(new Date(2026, 2, 20, 12, 0, 0, 0).getTime() / 1000),
+    });
+    expect(fullDs.hasFineSlots).toBe(true);
+    expect(fullDs.globalRaw5mScale).toBeGreaterThan(1);
+    expect(fullDs.globalRaw10mScale).toBeGreaterThan(1);
+    expect(fullDs.globalRawSlotScale).toBeGreaterThan(1);
+    expect(fullDs.globalRaw30mScale).toBeGreaterThan(1);
+    expect(fullDs.days[0].raw5mTotal).toHaveLength(FINE_SLOTS);
+    expect(fullDs.days[0].raw10mTotal).toHaveLength(144);
+    expect(fullDs.days[0].rawSlotTotal).toHaveLength(SLOTS);
+    expect(fullDs.days[0].raw30mTotal).toHaveLength(48);
+
+    const sliced = sliceDatasetToRange(fullDs, "14d");
+    const lastDay = sliced.days[sliced.days.length - 1];
+    expect(buildHeatmapGrid(lastDay, sliced, "shared", 0).levels).toHaveLength(48);
+    expect(buildHeatmapGrid(lastDay, sliced, "shared", 1).levels).toHaveLength(96);
+    expect(buildHeatmapGrid(lastDay, sliced, "shared", 2).levels).toHaveLength(144);
+    expect(buildHeatmapGrid(lastDay, sliced, "shared", 3).levels).toHaveLength(288);
+
+    // 95th-percentile ceiling anchored across all loaded days prevents single outlier bursts from
+    // washing out the quilt AND keeps colors invariant when slicing to a shorter/custom date range.
+    const outlierRows = Array.from({ length: 21 }, (_, idx) => {
+      const base = sampleDays[idx % sampleDays.length];
+      const start = Math.floor(new Date(2026, 2, idx + 1, 0, 0, 0, 0).getTime() / 1000);
+      const h5 = new Uint16Array(base.human5m);
+      const a5 = new Uint16Array(base.agent5m);
+      // Make earlier 7 days much busier + one extreme burst, while trailing 14 days stay quieter
+      if (idx < 7) {
+        for (let i = 0; i < FINE_SLOTS; i++) {
+          h5[i] = h5[i] * 4;
+          a5[i] = a5[i] * 4;
+        }
+      }
+      if (idx === 0) h5[100] = 5000;
+      return { ...base, start, human5m: h5, agent5m: a5 };
+    });
+    const outlierDs = buildMultiplesDataset(outlierRows, null, {
+      nowSec: Math.floor(new Date(2026, 2, 25, 12, 0, 0, 0).getTime() / 1000),
+    });
+    expect(outlierDs.globalRaw5mScale).toBeLessThan(100);
+    expect(buildHeatmapGrid(outlierDs.days[0], outlierDs, "shared", 3).levels[100]).toBe(HEAT_LEVELS - 1);
+
+    const quietTail14d = sliceDatasetToRange(outlierDs, "14d");
+    expect(quietTail14d.days).toHaveLength(14);
+    const customSlice = sliceDatasetToCustomRange(outlierDs, "2026-03-15", "2026-03-21");
+    expect(customSlice.days).toHaveLength(7);
+    for (const sub of [quietTail14d, customSlice]) {
+      expect(sub.globalRaw5mScale).toBe(outlierDs.globalRaw5mScale);
+      expect(sub.globalRaw10mScale).toBe(outlierDs.globalRaw10mScale);
+      expect(sub.globalRawSlotScale).toBe(outlierDs.globalRawSlotScale);
+      expect(sub.globalRaw30mScale).toBe(outlierDs.globalRaw30mScale);
+      const dayInFull = outlierDs.days.find((d) => d.dayKey === sub.days[0].dayKey)!;
+      expect(Array.from(buildHeatmapGrid(sub.days[0], sub, "shared", 3).levels)).toEqual(
+        Array.from(buildHeatmapGrid(dayInFull, outlierDs, "shared", 3).levels),
+      );
+    }
+
+    // Poster SVG + Canvas + Flipbook export for Heatmap in both themes:
+    // Grid exports as stacked 1-day-per-row 24h strips (matching live Grid), while Calendar keeps 24h day squares
+    // and Coronagraph Grid keeps square day blocks.
+    const darkSvg = buildPosterSvgString({
+      dataset: sliced,
+      renderer: heatmapCellRenderer,
+      layout: "grid",
+      calCols: 1,
+      gridZoom: 3,
+      isLight: false,
+    });
+    expect(darkSvg).toContain("HEATMAP");
+    expect(darkSvg).toContain('shape-rendering="crispEdges"');
+    expect(darkSvg).toContain("bv-mult-export-stack-axis");
+    expect(darkSvg).toContain(">00<");
+    expect(darkSvg).toContain(">06<");
+    expect(darkSvg).toContain(">12<");
+    expect(darkSvg).toContain(">18<");
+    expect(darkSvg).toContain(">24<");
+    expect(darkSvg).toContain(HEAT_RAMP_DARK[0]);
+    expect(darkSvg).toContain("QUIET");
+    expect(darkSvg).toContain("PEAK");
+    // No grid hairline path in borderless grid export (only the axis/footer <line> elements remain)
+    expect(darkSvg).not.toContain(`fill="none" stroke="${getMultiplesExportPalette(false).gridLine}"`);
+
+    const lightCalScene = computeExportScene({
+      dataset: sliced,
+      renderer: heatmapCellRenderer,
+      layout: "calendar",
+      calCols: 2,
+      width: 1600,
+    });
+    expect(lightCalScene.monthHeaders[0]?.cellGap).toBe(0);
+    expect(lightCalScene.stackedAxis).toBeUndefined();
+    expect(lightCalScene.cells.every((c) => c.width == null && c.height == null)).toBe(true);
+    expect(lightCalScene.cells.every((c) => c.showDayNum === false)).toBe(true);
+
+    const coronaGridScene = computeExportScene({
+      dataset: sliced,
+      renderer: coronagraphCellRenderer,
+      layout: "grid",
+      calCols: 1,
+      gridZoom: 2,
+      width: 1280,
+    });
+    expect(coronaGridScene.stackedAxis).toBeUndefined();
+    expect(coronaGridScene.effectiveCols).toBeGreaterThan(1);
+    expect(coronaGridScene.cells.every((c) => c.width == null && c.height == null)).toBe(true);
+
+    const lightCalSvg = buildPosterSvgString({
+      dataset: sliced,
+      renderer: heatmapCellRenderer,
+      layout: "calendar",
+      calCols: 2,
+      isLight: true,
+    });
+    expect(lightCalSvg).toContain("HEATMAP");
+    expect(lightCalSvg).toContain(HEAT_RAMP_LIGHT[0]);
+    expect(lightCalSvg).not.toContain("bv-mult-export-stack-axis");
+
+    expect(
+      buildMultiplesExportFilename({
+        rendererId: heatmapCellRenderer.id,
+        dataset: sliced,
+        layout: "grid",
+        calCols: 1,
+        gridZoom: 2,
+        isLight: false,
+        kind: "poster",
+        ext: "svg",
+      }),
+    ).toBe("buzz-small-multiples-heatmap-grid-z2-dark-poster-2026-03-01-to-2026-03-14.svg");
+
+    const scene = computeExportScene({
+      dataset: sliced,
+      renderer: heatmapCellRenderer,
+      layout: "grid",
+      calCols: 1,
+      gridZoom: 3,
+      width: 1280,
+    });
+    expect(scene.detailTier).toBe(3);
+    expect(scene.effectiveCols).toBe(1);
+    expect(scene.stackedAxis?.ticks.map((t) => t.label)).toEqual(["00", "06", "12", "18", "24"]);
+    expect(scene.cells).toHaveLength(sliced.days.length);
+    expect(scene.cells.every((c) => c.width === scene.gridBounds?.width && c.height === 24)).toBe(true);
+    expect(scene.cells[1].y - scene.cells[0].y).toBe(24);
+    const compactScene = computeExportScene({
+      dataset: sliced,
+      renderer: heatmapCellRenderer,
+      layout: "grid",
+      calCols: 1,
+      gridZoom: 0,
+      width: 1280,
+    });
+    expect(compactScene.cells[0].height).toBe(4);
+    const canvas = document.createElement("canvas");
+    canvas.width = scene.width;
+    canvas.height = scene.height;
+    const ctx = canvas.getContext("2d")!;
+    expect(() =>
+      drawExportSceneToCanvas(ctx, scene, {
+        dataset: sliced,
+        renderer: heatmapCellRenderer,
+        palette: getMultiplesExportPalette(false),
+      }),
+    ).not.toThrow();
+
+    expect(() =>
+      drawFlipbookFrame(ctx, {
+        size: 960,
+        dayIndex: 0,
+        dataset: sliced,
+        renderer: heatmapCellRenderer,
+        palette: getMultiplesExportPalette(true),
+        hatchPattern: null,
+      }),
+    ).not.toThrow();
+
+    // Live UI: legacy pref migration, fixed resolution across zoom levels, hover-only cal days, and 5m Inspector
+    const listSpy = vi.spyOn(dayHistory, "list").mockReturnValue(sampleDays);
+    const subSpy = vi.spyOn(dayHistory, "subscribe").mockImplementation(() => () => {});
+    const todayStore = getTodayStore(relayObserver);
+    todayStore.reset();
+    const todayEnsureSpy = vi.spyOn(todayStore, "ensure").mockResolvedValue(undefined);
+    const origProgress = { ...dayHistory.progress };
+    dayHistory.progress = {
+      phase: "done",
+      daysDone: sampleDays.length,
+      daysWanted: sampleDays.length,
+      eventsFetched: 0,
+      first: sampleDays[0].start,
+      frontierSec: sampleDays[0].start,
+    };
+
+    const Host = () => {
+      const [controls, setControls] = React.useState<React.ReactNode>(null);
+      return React.createElement(
+        "div",
+        { className: "buzz-vizz", "data-bv-theme": "dark" },
+        React.createElement("div", { className: "test-toolbar" }, controls),
+        React.createElement(SmallMultiplesVignette, {
+          observer: relayObserver,
+          onControls: setControls,
+        }),
+      );
+    };
+
+    try {
+      // Legacy "histogram" preference migrates automatically to "heatmap"
+      window.localStorage?.setItem("buzz-vizz:pref:multiples-renderer", "histogram");
+      window.localStorage?.removeItem("buzz-vizz:pref:multiples-range");
+      window.localStorage?.removeItem("buzz-vizz:pref:multiples-layout");
+      window.localStorage?.removeItem("buzz-vizz:pref:multiples-grid-zoom");
+      window.localStorage?.removeItem("buzz-vizz:pref:multiples-cal-cols");
+      const view = render(React.createElement(Host));
+
+      const root = view.container.querySelector(".bv-mult-root");
+      expect(root?.getAttribute("data-renderer")).toBe("heatmap");
+      expect(root?.classList.contains("is-full-bleed")).toBe(true);
+      expect(root?.classList.contains("is-borderless")).toBe(true);
+      expect(root?.classList.contains("is-hover-cal-days")).toBe(true);
+      expect(view.container.querySelector(".bv-mult-swatch.is-heat-scale")).toBeTruthy();
+
+      // Heatmap Grid renders stacked 1-day-per-row 5m strips onto pixel-snapped Retina <canvas> bands
+      // while zoom controls purely drive row height (4/8/14/24px) without shifting resolution.
+      const wall = view.container.querySelector(".bv-mult-wall-canvas");
+      expect(wall).toBeTruthy();
+      expect(wall?.classList.contains("is-stacked")).toBe(true);
+      expect(wall?.getAttribute("data-stack-rows")).toBe(String(sampleDays.length));
+      expect(view.container.querySelector(".bv-mult-stack-axis")).toBeTruthy();
+      expect(view.container.querySelectorAll("canvas.bv-mult-quilt-canvas").length).toBeGreaterThanOrEqual(1);
+      expect(view.container.querySelector(".bv-mult-cell-svg")).toBeNull();
+      expect(view.container.querySelector(".bv-mult-key-res")?.textContent).toBe("5m");
+      expect(wall?.getAttribute("data-zoom")).toBe("2");
+      expect(wall?.getAttribute("data-heat-res")).toBe("5m");
+      expect((view.container.querySelector(".bv-mult-stack-body") as HTMLElement | null)?.style.height).toBe(`${sampleDays.length * 14}px`);
+
+      const zoomInBtn = view.getByRole("button", { name: "Zoom in" });
+      const zoomOutBtn = view.getByRole("button", { name: "Zoom out" });
+      fireEvent.click(zoomInBtn);
+      expect(view.container.querySelector(".bv-mult-wall-canvas")?.getAttribute("data-zoom")).toBe("3");
+      expect((view.container.querySelector(".bv-mult-stack-body") as HTMLElement | null)?.style.height).toBe(`${sampleDays.length * 24}px`);
+      expect(view.container.querySelector(".bv-mult-key-res")?.textContent).toBe("5m");
+      expect(view.container.querySelector(".bv-mult-wall-canvas")?.getAttribute("data-heat-res")).toBe("5m");
+
+      fireEvent.click(zoomOutBtn); // zoom 2
+      fireEvent.click(zoomOutBtn); // zoom 1
+      expect(view.container.querySelector(".bv-mult-wall-canvas")?.getAttribute("data-zoom")).toBe("1");
+      expect((view.container.querySelector(".bv-mult-stack-body") as HTMLElement | null)?.style.height).toBe(`${sampleDays.length * 8}px`);
+      expect(view.container.querySelector(".bv-mult-key-res")?.textContent).toBe("5m");
+      fireEvent.click(zoomOutBtn); // zoom 0
+      expect(view.container.querySelector(".bv-mult-wall-canvas")?.getAttribute("data-zoom")).toBe("0");
+      expect((view.container.querySelector(".bv-mult-stack-body") as HTMLElement | null)?.style.height).toBe(`${sampleDays.length * 4}px`);
+      expect(view.container.querySelector(".bv-mult-key-res")?.textContent).toBe("5m");
+
+      // Calendar layout uses pixel-snapped <canvas> per month with hover-only day numbers;
+      // zooming steps cols (1 -> 2 -> 3 -> 4) while keeping resolution fixed at 5m
+      window.localStorage?.removeItem("buzz-vizz:pref:multiples-cal-cols");
+      fireEvent.click(view.getByRole("button", { name: "Calendar" }));
+      expect(view.container.querySelector(".bv-mult-cal-canvas-wrap")).toBeTruthy();
+      expect(view.container.querySelectorAll(".bv-mult-cal-canvas-wrap canvas.bv-mult-quilt-canvas").length).toBeGreaterThanOrEqual(1);
+      expect(view.container.querySelectorAll(".bv-mult-cal-day").length).toBeGreaterThan(0);
+      expect(view.container.querySelector(".bv-mult-cal")?.getAttribute("data-cols")).toBe("1");
+      expect(view.container.querySelector(".bv-mult-cal-canvas-wrap")?.getAttribute("data-heat-res")).toBe("5m");
+      fireEvent.click(view.getByRole("button", { name: "Zoom out" }));
+      expect(view.container.querySelector(".bv-mult-cal")?.getAttribute("data-cols")).toBe("2");
+      expect(view.container.querySelector(".bv-mult-cal-canvas-wrap")?.getAttribute("data-heat-res")).toBe("5m");
+      fireEvent.click(view.getByRole("button", { name: "Zoom out" }));
+      expect(view.container.querySelector(".bv-mult-cal")?.getAttribute("data-cols")).toBe("3");
+      expect(view.container.querySelector(".bv-mult-cal-canvas-wrap")?.getAttribute("data-heat-res")).toBe("5m");
+      fireEvent.click(view.getByRole("button", { name: "Zoom out" }));
+      expect(view.container.querySelector(".bv-mult-cal")?.getAttribute("data-cols")).toBe("4");
+      expect(view.container.querySelector(".bv-mult-cal-canvas-wrap")?.getAttribute("data-heat-res")).toBe("5m");
+
+      // Flipbook locks to finest 5m resolution
+      fireEvent.click(view.getByRole("button", { name: "Flipbook" }));
+      expect(view.container.querySelector(".bv-mult-key-res")?.textContent).toBe("5m");
+      expect(view.container.querySelector(".bv-mult-flip-canvas")).toBeTruthy();
+      fireEvent.click(view.getByRole("button", { name: "Grid" }));
+
+      // Mixed dataset (one legacy 15m row + modern 5m rows) keeps 5m for modern days instead of downgrading all
+      const mixedRows = sampleDays.map((r, idx) =>
+        idx === 0 ? { start: r.start, human: r.human, agent: r.agent, total: r.total, humans: r.humans, agents: r.agents } : r,
+      );
+      const mixedDs = buildMultiplesDataset(mixedRows, null, {
+        nowSec: Math.floor(new Date(2026, 2, 20, 12, 0, 0, 0).getTime() / 1000),
+      });
+      expect(mixedDs.hasFineSlots).toBe(true);
+      expect(buildHeatmapGrid(mixedDs.days[0], mixedDs, "shared", 3).spec.id).toBe("15m");
+      expect(buildHeatmapGrid(mixedDs.days[mixedDs.days.length - 1], mixedDs, "shared", 3).spec.id).toBe("5m");
+
+      // Hover border is removed and container queries never override user-selected Calendar zoom columns
+      const styleText = Array.from(document.querySelectorAll("style"))
+        .map((s) => s.textContent ?? "")
+        .join("\n");
+      expect(styleText).not.toContain(".bv-mult-cell:not(.none):hover::after");
+      const containerBlocks = styleText.match(/@container bv-shell[\s\S]*?\n\}/g) ?? [];
+      for (const block of containerBlocks) {
+        expect(block).not.toContain("grid-template-columns");
+      }
+
+      // Switch to Coronagraph and back to Heatmap to verify persistence
+      fireEvent.click(view.getByRole("button", { name: "Coronagraph" }));
+      expect(window.localStorage?.getItem("buzz-vizz:pref:multiples-renderer")).toBe("coronagraph");
+      fireEvent.click(view.getByRole("button", { name: "Heatmap" }));
+      expect(window.localStorage?.getItem("buzz-vizz:pref:multiples-renderer")).toBe("heatmap");
+
+      // Click the last day cell to open Day Inspector: renders at 5m resolution with pure kind: 9 metrics
+      const cells = view.container.querySelectorAll<HTMLButtonElement>(".bv-mult-cell.wall");
+      fireEvent.click(cells[cells.length - 1]);
+      expect(view.container.querySelector(".bv-mult-detail-svg")?.getAttribute("data-heat-res")).toBe("5m");
+      expect(view.container.querySelector(".bv-heat-detail-peak")).toBeTruthy();
+      expect(view.container.textContent).toContain("Chat messages (kind: 9)");
+      expect(view.container.textContent).toContain("Active 5m blocks");
+      expect(view.container.textContent).not.toContain("Dashed outline:");
+
+      view.unmount();
+    } finally {
+      window.localStorage?.removeItem("buzz-vizz:pref:multiples-renderer");
+      window.localStorage?.removeItem("buzz-vizz:pref:multiples-range");
+      window.localStorage?.removeItem("buzz-vizz:pref:multiples-layout");
+      window.localStorage?.removeItem("buzz-vizz:pref:multiples-grid-zoom");
+      window.localStorage?.removeItem("buzz-vizz:pref:multiples-cal-cols");
+      listSpy.mockRestore();
+      subSpy.mockRestore();
+      todayEnsureSpy.mockRestore();
+      dayHistory.progress = origProgress;
+    }
+  });
+
+  it("records Flipbook Reel sequentially at 30fps CFR with 1:1 synced audio thumps and zero dropped cards even under OS stalls", async () => {
+    const { buildMultiplesDataset } = await import("./art-multiples-model");
+    const { heatmapCellRenderer } = await import("./art-multiples-renderers");
+    const { recordMultiplesFlipbookReel } = await import("./art-multiples-export");
+    const { FINE_SLOTS, SLOTS } = await import("./art-drafting-history");
+
+    const dayCount = 8;
+    const sampleDays = Array.from({ length: dayCount }, (_, idx) => {
+      const start = Math.floor(new Date(2026, 2, idx + 1, 0, 0, 0, 0).getTime() / 1000);
+      const human5m = new Uint16Array(FINE_SLOTS);
+      const agent5m = new Uint16Array(FINE_SLOTS);
+      const human = new Uint16Array(SLOTS);
+      const agent = new Uint16Array(SLOTS);
+      human5m[120] = 5 + idx;
+      human[40] = 5 + idx;
+      return { start, human, agent, human5m, agent5m, total: 5 + idx, humans: [1], agents: [] };
+    });
+    const ds = buildMultiplesDataset(sampleDays, null, {
+      nowSec: Math.floor(new Date(2026, 2, 15, 12, 0, 0, 0).getTime() / 1000),
+    });
+
+    const drawnDayKeys: string[] = [];
+    const trackedRenderer = {
+      ...heatmapCellRenderer,
+      drawCanvasCell: (ctx: Parameters<typeof heatmapCellRenderer.drawCanvasCell>[0]) => {
+        drawnDayKeys.push(ctx.day.dayKey);
+        heatmapCellRenderer.drawCanvasCell(ctx);
+      },
+    };
+
+    let virtualNow = 0;
+    let rafCalls = 0;
+    let frameRequests = 0;
+    const thumpStartTimesSec: number[] = [];
+
+    const origMediaRecorder = (globalThis as Record<string, unknown>).MediaRecorder;
+    const origMediaStream = (globalThis as Record<string, unknown>).MediaStream;
+    const origAudioCtx = (window as unknown as Record<string, unknown>).AudioContext;
+    const origOfflineAudioCtx = (window as unknown as Record<string, unknown>).OfflineAudioContext;
+    const origCaptureStream = HTMLCanvasElement.prototype.captureStream;
+    const origRaf = globalThis.requestAnimationFrame;
+    const origCancelRaf = globalThis.cancelAnimationFrame;
+
+    try {
+      class MockMediaStream {
+        private tracks: Array<{ kind: string; stop: () => void; requestFrame?: () => void }>;
+        constructor(tracks: Array<{ kind: string; stop: () => void; requestFrame?: () => void }> = []) {
+          this.tracks = tracks;
+        }
+        getTracks() {
+          return this.tracks;
+        }
+        getVideoTracks() {
+          return this.tracks.filter((t) => t.kind === "video");
+        }
+        getAudioTracks() {
+          return this.tracks.filter((t) => t.kind === "audio");
+        }
+      }
+
+      class MockMediaRecorder {
+        static isTypeSupported = () => true;
+        state = "inactive";
+        onstart: (() => void) | null = null;
+        onstop: (() => void) | null = null;
+        onerror: (() => void) | null = null;
+        ondataavailable: ((ev: { data: Blob }) => void) | null = null;
+        start() {
+          this.state = "recording";
+          queueMicrotask(() => this.onstart?.());
+        }
+        stop() {
+          if (this.state === "inactive") return;
+          this.state = "inactive";
+          this.ondataavailable?.({ data: new Blob([new Uint8Array([1, 2, 3, 4])], { type: "video/mp4" }) });
+          this.onstop?.();
+        }
+      }
+
+      class MockAudioContext {
+        state = "running";
+        sampleRate = 48000;
+        get currentTime() {
+          return Math.max(0.05, virtualNow / 1000);
+        }
+        resume = async () => {};
+        close = async () => {};
+        createMediaStreamDestination() {
+          return { stream: new MockMediaStream([{ kind: "audio", stop() {} }]) };
+        }
+        createBiquadFilter() {
+          return {
+            type: "lowpass",
+            frequency: { value: 0, setValueAtTime() {} },
+            Q: { value: 0, setValueAtTime() {} },
+            connect() {},
+          };
+        }
+        createGain() {
+          return {
+            gain: { value: 1, setValueAtTime() {}, linearRampToValueAtTime() {}, exponentialRampToValueAtTime() {} },
+            connect() {},
+          };
+        }
+        createOscillator() {
+          let isKeepalive = true;
+          return {
+            type: "sine",
+            frequency: {
+              value: 0,
+              setValueAtTime() {
+                isKeepalive = false;
+              },
+              exponentialRampToValueAtTime() {},
+            },
+            connect() {},
+            start(when?: number) {
+              if (!isKeepalive && typeof when === "number") {
+                thumpStartTimesSec.push(when);
+              }
+            },
+            stop() {},
+          };
+        }
+        createBuffer(_ch: number, len: number) {
+          const data = new Float32Array(len);
+          return { getChannelData: () => data };
+        }
+        createBufferSource() {
+          return {
+            buffer: null as unknown,
+            connect() {},
+            start() {},
+            stop() {},
+          };
+        }
+      }
+
+      (globalThis as Record<string, unknown>).MediaStream = MockMediaStream;
+      (globalThis as Record<string, unknown>).MediaRecorder = MockMediaRecorder;
+      (window as unknown as Record<string, unknown>).AudioContext = MockAudioContext;
+      (window as unknown as Record<string, unknown>).OfflineAudioContext = undefined;
+      HTMLCanvasElement.prototype.captureStream = (() =>
+        new MockMediaStream([
+          {
+            kind: "video",
+            stop() {},
+            requestFrame() {
+              frameRequests += 1;
+            },
+          },
+        ])) as unknown as typeof HTMLCanvasElement.prototype.captureStream;
+
+      globalThis.requestAnimationFrame = ((cb: FrameRequestCallback) => {
+        rafCalls += 1;
+        // Inject a severe 220ms OS stall mid-reel to prove cards are NEVER skipped!
+        const stepMs = rafCalls === 180 ? 220 : 16.6667;
+        virtualNow += stepMs;
+        const ts = virtualNow;
+        queueMicrotask(() => cb(ts));
+        return rafCalls;
+      }) as typeof globalThis.requestAnimationFrame;
+      globalThis.cancelAnimationFrame = () => {};
+
+      let lastProgress = 0;
+      const result = await recordMultiplesFlipbookReel({
+        dataset: ds,
+        renderer: trackedRenderer,
+        layout: "grid",
+        calCols: 1,
+        gridZoom: 2,
+        isLight: false,
+        onProgress: (p) => {
+          lastProgress = p;
+        },
+      });
+
+      expect(result.ext).toBe("mp4");
+      expect(result.hasAudio).toBe(true);
+      expect(result.blob.size).toBeGreaterThan(0);
+      expect(lastProgress).toBe(1);
+
+      // Every single day card was painted exactly once in strict chronological order (zero skipped cards!)
+      expect(drawnDayKeys).toEqual(ds.days.map((d) => d.dayKey));
+      // Exactly 1 audio thump per intro peel beat (4) + 1 per day card (8) = 12 total
+      expect(thumpStartTimesSec).toHaveLength(4 + dayCount);
+      for (let i = 1; i < thumpStartTimesSec.length; i++) {
+        expect(thumpStartTimesSec[i] - thumpStartTimesSec[i - 1]).toBeGreaterThanOrEqual(0.065);
+      }
+      // Steady 30fps CFR blits captured well above minimum frame count across all scenes
+      expect(frameRequests).toBeGreaterThanOrEqual(20 + 4 * 8 + dayCount * 3);
+    } finally {
+      (globalThis as Record<string, unknown>).MediaRecorder = origMediaRecorder;
+      (globalThis as Record<string, unknown>).MediaStream = origMediaStream;
+      (window as unknown as Record<string, unknown>).AudioContext = origAudioCtx;
+      (window as unknown as Record<string, unknown>).OfflineAudioContext = origOfflineAudioCtx;
+      HTMLCanvasElement.prototype.captureStream = origCaptureStream;
+      globalThis.requestAnimationFrame = origRaf;
+      globalThis.cancelAnimationFrame = origCancelRaf;
+    }
+  });
+
+  it("pre-renders one metronomic OfflineAudioContext soundtrack and locks 30fps video to it with zero 100ms/134ms gallop or skipped cards", async () => {
+    const { buildMultiplesDataset } = await import("./art-multiples-model");
+    const { heatmapCellRenderer } = await import("./art-multiples-renderers");
+    const { FLIPBOOK_MIN_CARD_MS, recordMultiplesFlipbookReel } = await import("./art-multiples-export");
+    const { FINE_SLOTS, SLOTS } = await import("./art-drafting-history");
+
+    const dayCount = 30;
+    const sampleDays = Array.from({ length: dayCount }, (_, idx) => {
+      const start = Math.floor(new Date(2026, 2, idx + 1, 0, 0, 0, 0).getTime() / 1000);
+      const human5m = new Uint16Array(FINE_SLOTS);
+      const agent5m = new Uint16Array(FINE_SLOTS);
+      const human = new Uint16Array(SLOTS);
+      const agent = new Uint16Array(SLOTS);
+      human5m[120] = 5 + idx;
+      human[40] = 5 + idx;
+      return { start, human, agent, human5m, agent5m, total: 5 + idx, humans: [1], agents: [] };
+    });
+    const ds = buildMultiplesDataset(sampleDays, null, {
+      nowSec: Math.floor(new Date(2026, 3, 10, 12, 0, 0, 0).getTime() / 1000),
+    });
+
+    const drawnDays: Array<{ dayKey: string; atMs: number }> = [];
+    let virtualNow = 0;
+    const trackedRenderer = {
+      ...heatmapCellRenderer,
+      drawCanvasCell: (ctx: Parameters<typeof heatmapCellRenderer.drawCanvasCell>[0]) => {
+        drawnDays.push({ dayKey: ctx.day.dayKey, atMs: virtualNow });
+        heatmapCellRenderer.drawCanvasCell(ctx);
+      },
+    };
+
+    let offlinePasses = 0;
+    const offlineCueTimesSec: number[] = [];
+    let liveSoundtrackStarts = 0;
+    let liveOscillatorFlaps = 0;
+    let recorderStartArg: unknown = "UNSET";
+    let progressCalls = 0;
+    let lastProgress = 0;
+
+    const origMediaRecorder = (globalThis as Record<string, unknown>).MediaRecorder;
+    const origMediaStream = (globalThis as Record<string, unknown>).MediaStream;
+    const origAudioCtx = (window as unknown as Record<string, unknown>).AudioContext;
+    const origOfflineAudioCtx = (window as unknown as Record<string, unknown>).OfflineAudioContext;
+    const origCaptureStream = HTMLCanvasElement.prototype.captureStream;
+    const origRaf = globalThis.requestAnimationFrame;
+    const origCancelRaf = globalThis.cancelAnimationFrame;
+
+    try {
+      class MockMediaStream {
+        private tracks: Array<{ kind: string; stop: () => void; requestFrame?: () => void }>;
+        constructor(tracks: Array<{ kind: string; stop: () => void; requestFrame?: () => void }> = []) {
+          this.tracks = tracks;
+        }
+        getTracks() {
+          return this.tracks;
+        }
+        getVideoTracks() {
+          return this.tracks.filter((t) => t.kind === "video");
+        }
+        getAudioTracks() {
+          return this.tracks.filter((t) => t.kind === "audio");
+        }
+      }
+
+      class MockMediaRecorder {
+        static isTypeSupported = () => true;
+        state = "inactive";
+        onstart: (() => void) | null = null;
+        onstop: (() => void) | null = null;
+        onerror: (() => void) | null = null;
+        ondataavailable: ((ev: { data: Blob }) => void) | null = null;
+        start(timeslice?: number) {
+          recorderStartArg = timeslice;
+          this.state = "recording";
+          queueMicrotask(() => this.onstart?.());
+        }
+        stop() {
+          if (this.state === "inactive") return;
+          this.state = "inactive";
+          this.ondataavailable?.({ data: new Blob([new Uint8Array([1, 2, 3, 4])], { type: "video/mp4" }) });
+          this.onstop?.();
+        }
+      }
+
+      class MockOfflineAudioContext {
+        destination = {};
+        sampleRate: number;
+        length: number;
+        constructor(_ch: number, length: number, sampleRate: number) {
+          offlinePasses += 1;
+          this.length = length;
+          this.sampleRate = sampleRate;
+        }
+        createDynamicsCompressor() {
+          return {
+            threshold: { value: 0 },
+            knee: { value: 0 },
+            ratio: { value: 1 },
+            attack: { value: 0 },
+            release: { value: 0 },
+            connect() {},
+          };
+        }
+        createBiquadFilter() {
+          return {
+            type: "lowpass",
+            frequency: { value: 0, setValueAtTime() {} },
+            Q: { value: 0, setValueAtTime() {} },
+            connect() {},
+          };
+        }
+        createGain() {
+          return {
+            gain: { value: 1, setValueAtTime() {}, linearRampToValueAtTime() {}, exponentialRampToValueAtTime() {} },
+            connect() {},
+          };
+        }
+        createBuffer(_ch: number, len: number) {
+          const data = new Float32Array(len);
+          return { getChannelData: () => data };
+        }
+        createOscillator() {
+          return {
+            type: "sine",
+            frequency: { value: 0, setValueAtTime() {}, exponentialRampToValueAtTime() {} },
+            connect() {},
+            start(when?: number) {
+              if (typeof when === "number") offlineCueTimesSec.push(when);
+            },
+            stop() {},
+          };
+        }
+        createBufferSource() {
+          return { buffer: null as unknown, connect() {}, start() {}, stop() {} };
+        }
+        async startRendering() {
+          return { duration: this.length / this.sampleRate, sampleRate: this.sampleRate };
+        }
+      }
+
+      class MockAudioContext {
+        state = "running";
+        sampleRate = 48000;
+        get currentTime() {
+          // Hardware CoreAudio clock advances monotonically from 0.100s alongside virtualNow
+          return 0.1 + virtualNow / 1000;
+        }
+        resume = async () => {};
+        close = async () => {};
+        createMediaStreamDestination() {
+          return { stream: new MockMediaStream([{ kind: "audio", stop() {} }]) };
+        }
+        createDynamicsCompressor() {
+          return {
+            threshold: { value: 0 },
+            knee: { value: 0 },
+            ratio: { value: 1 },
+            attack: { value: 0 },
+            release: { value: 0 },
+            connect() {},
+          };
+        }
+        createBiquadFilter() {
+          return {
+            type: "lowpass",
+            frequency: { value: 0, setValueAtTime() {} },
+            Q: { value: 0, setValueAtTime() {} },
+            connect() {},
+          };
+        }
+        createGain() {
+          return {
+            gain: { value: 1, setValueAtTime() {}, linearRampToValueAtTime() {}, exponentialRampToValueAtTime() {} },
+            connect() {},
+          };
+        }
+        createOscillator() {
+          let isKeepalive = true;
+          return {
+            type: "sine",
+            frequency: {
+              value: 0,
+              setValueAtTime() {
+                isKeepalive = false;
+              },
+              exponentialRampToValueAtTime() {},
+            },
+            connect() {},
+            start() {
+              if (!isKeepalive) liveOscillatorFlaps += 1;
+            },
+            stop() {},
+          };
+        }
+        createBuffer(_ch: number, len: number) {
+          const data = new Float32Array(len);
+          return { getChannelData: () => data };
+        }
+        createBufferSource() {
+          return {
+            buffer: null as unknown,
+            connect() {},
+            start() {
+              liveSoundtrackStarts += 1;
+            },
+            stop() {},
+          };
+        }
+      }
+
+      (globalThis as Record<string, unknown>).MediaStream = MockMediaStream;
+      (globalThis as Record<string, unknown>).MediaRecorder = MockMediaRecorder;
+      (window as unknown as Record<string, unknown>).AudioContext = MockAudioContext;
+      (window as unknown as Record<string, unknown>).OfflineAudioContext = MockOfflineAudioContext;
+      HTMLCanvasElement.prototype.captureStream = (() =>
+        new MockMediaStream([{ kind: "video", stop() {}, requestFrame() {} }])) as unknown as typeof HTMLCanvasElement.prototype.captureStream;
+
+      let rafCalls = 0;
+      globalThis.requestAnimationFrame = ((cb: FrameRequestCallback) => {
+        rafCalls += 1;
+        // Realistic 120Hz ProMotion cadence with +/-1.2ms jitter + one 220ms OS stall mid-cruise
+        const jitter = ((rafCalls % 5) - 2) * 0.6;
+        const stepMs = rafCalls === 620 ? 220 : 8.3333 + jitter;
+        virtualNow += stepMs;
+        const ts = virtualNow;
+        queueMicrotask(() => cb(ts));
+        return rafCalls;
+      }) as typeof globalThis.requestAnimationFrame;
+      globalThis.cancelAnimationFrame = () => {};
+
+      const result = await recordMultiplesFlipbookReel({
+        dataset: ds,
+        renderer: trackedRenderer,
+        layout: "grid",
+        calCols: 1,
+        gridZoom: 2,
+        isLight: false,
+        onProgress: (p) => {
+          progressCalls += 1;
+          lastProgress = p;
+        },
+      });
+
+      expect(result.ext).toBe("mp4");
+      expect(result.hasAudio).toBe(true);
+      expect(lastProgress).toBe(1);
+      // No timeslice passed to MediaRecorder.start() (avoids periodic main-thread Blob flushes)
+      expect(recorderStartArg).toBeUndefined();
+      // Single OfflineAudioContext pass renders all 4 intro peel beats + 30 day cards cleanly
+      expect(offlinePasses).toBe(1);
+      expect(offlineCueTimesSec).toHaveLength(4 + dayCount);
+      // Played via ONE AudioBufferSourceNode on the real-time CoreAudio thread (zero live JS thumps)
+      expect(liveSoundtrackStarts).toBe(1);
+      expect(liveOscillatorFlaps).toBe(0);
+
+      // Every single cruise audio cue is mathematically metronomic at 100.0ms (zero 134ms gallop!)
+      for (let i = 9; i <= 27; i++) {
+        const dtMs = (offlineCueTimesSec[i] - offlineCueTimesSec[i - 1]) * 1000;
+        expect(dtMs).toBeCloseTo(FLIPBOOK_MIN_CARD_MS, 2);
+      }
+
+      // Every single day card rendered in exact chronological order despite the 220ms OS stall
+      expect(drawnDays.map((d) => d.dayKey)).toEqual(ds.days.map((d) => d.dayKey));
+      // Un-stalled cruise visual transitions stay locked at ~100ms (never alternating to 134ms)
+      const earlyCruiseVisualDts: number[] = [];
+      for (let i = 6; i <= 12; i++) {
+        earlyCruiseVisualDts.push(drawnDays[i].atMs - drawnDays[i - 1].atMs);
+      }
+      for (const dt of earlyCruiseVisualDts) {
+        expect(dt).toBeGreaterThanOrEqual(85);
+        expect(dt).toBeLessThanOrEqual(115);
+      }
+
+      // Progress callbacks are cleanly throttled (far below 30Hz frame count)
+      expect(progressCalls).toBeLessThanOrEqual(55);
+    } finally {
+      (globalThis as Record<string, unknown>).MediaRecorder = origMediaRecorder;
+      (globalThis as Record<string, unknown>).MediaStream = origMediaStream;
+      (window as unknown as Record<string, unknown>).AudioContext = origAudioCtx;
+      (window as unknown as Record<string, unknown>).OfflineAudioContext = origOfflineAudioCtx;
+      HTMLCanvasElement.prototype.captureStream = origCaptureStream;
+      globalThis.requestAnimationFrame = origRaf;
+      globalThis.cancelAnimationFrame = origCancelRaf;
+    }
+  });
+
+  it("extracts AAC AudioSpecificConfig from Safari ES_Descriptor and muxes fast-start ISO-BMFF MP4", async () => {
+    const { buildAacAudioSpecificConfig, extractAudioSpecificConfig, muxMp4 } = await import("./art-mp4-muxer");
+
+    // Raw 2-byte ASC (Chromium format): 48kHz stereo AAC-LC -> 0x11 0x90
+    const builtAsc = buildAacAudioSpecificConfig(48_000, 2);
+    expect(Array.from(builtAsc)).toEqual([0x11, 0x90]);
+    expect(Array.from(extractAudioSpecificConfig(new Uint8Array([0x11, 0x90]), 48_000, 2))).toEqual([0x11, 0x90]);
+
+    // Safari / WKWebView full ISO 14496-1 ES_Descriptor wrapping 0x11 0x90
+    const safariEsds = new Uint8Array([
+      0x03, 0x80, 0x80, 0x80, 0x22, 0x00, 0x00, 0x00,
+      0x04, 0x80, 0x80, 0x80, 0x14, 0x40, 0x15, 0x00, 0x18, 0x00,
+      0x00, 0x01, 0xf4, 0x00, 0x00, 0x01, 0xf4, 0x00,
+      0x05, 0x80, 0x80, 0x80, 0x02, 0x11, 0x90,
+      0x06, 0x80, 0x80, 0x80, 0x01, 0x02,
+    ]);
+    expect(Array.from(extractAudioSpecificConfig(safariEsds, 48_000, 2))).toEqual([0x11, 0x90]);
+    expect(Array.from(extractAudioSpecificConfig(undefined, 48_000, 2))).toEqual([0x11, 0x90]);
+
+    // Mux 3 H.264 samples + 2 AAC samples with priming edit list
+    const v0 = new Uint8Array([0x00, 0x00, 0x00, 0x02, 0x65, 0x88]);
+    const v1 = new Uint8Array([0x00, 0x00, 0x00, 0x02, 0x41, 0x9a]);
+    const v2 = new Uint8Array([0x00, 0x00, 0x00, 0x02, 0x41, 0x9b]);
+    const a0 = new Uint8Array([0x21, 0x10, 0x04, 0x60]);
+    const a1 = new Uint8Array([0x21, 0x10, 0x04, 0x61]);
+    const fakeAvcC = new Uint8Array([0x01, 0x64, 0x00, 0x28, 0xff, 0xe1, 0x00, 0x02, 0x67, 0x64, 0x01, 0x00, 0x02, 0x68, 0xee]);
+
+    const bytes = muxMp4({
+      width: 960,
+      height: 960,
+      videoTimescale: 90_000,
+      videoDescription: fakeAvcC,
+      videoSamples: [
+        { data: v0, isKey: true, durationTicks: 3000 },
+        { data: v1, isKey: false, durationTicks: 3000 },
+        { data: v2, isKey: false, durationTicks: 3000 },
+      ],
+      audioSampleRate: 48_000,
+      audioChannels: 2,
+      audioBitrate: 128_000,
+      audioDescription: safariEsds,
+      audioSamples: [
+        { data: a0, isKey: true, durationTicks: 1024 },
+        { data: a1, isKey: true, durationTicks: 1024 },
+      ],
+      audioPrimingSamples: 2112,
+    });
+
+    // Top-level boxes must be fast-start: ftyp -> moov -> mdat covering exact byteLength
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const readType = (off: number) =>
+      String.fromCharCode(bytes[off], bytes[off + 1], bytes[off + 2], bytes[off + 3]);
+
+    const topBoxes: Array<{ type: string; offset: number; size: number }> = [];
+    let pos = 0;
+    while (pos < bytes.byteLength) {
+      const size = view.getUint32(pos, false);
+      topBoxes.push({ type: readType(pos + 4), offset: pos, size });
+      pos += size;
+    }
+    expect(pos).toBe(bytes.byteLength);
+    expect(topBoxes.map((b) => b.type)).toEqual(["ftyp", "moov", "mdat"]);
+
+    // Verify essential codec/color/edit-list boxes exist inside moov
+    const moovSlice = bytes.subarray(topBoxes[1].offset, topBoxes[1].offset + topBoxes[1].size);
+    const moovAscii = Array.from(moovSlice, (b) => (b >= 32 && b < 127 ? String.fromCharCode(b) : ".")).join("");
+    for (const boxName of ["mvhd", "avc1", "avcC", "colr", "stss", "mp4a", "esds", "edts", "elst"]) {
+      expect(moovAscii).toContain(boxName);
+    }
+
+    // Verify mdat starts with exact concatenated video + audio payloads
+    const mdatDataStart = topBoxes[2].offset + 8;
+    expect(Array.from(bytes.subarray(mdatDataStart, mdatDataStart + v0.byteLength))).toEqual(Array.from(v0));
+    const a0Start = mdatDataStart + v0.byteLength + v1.byteLength + v2.byteLength;
+    expect(Array.from(bytes.subarray(a0Start, a0Start + a0.byteLength))).toEqual(Array.from(a0));
+  });
+
+  it("uses deterministic WebCodecs offline H.264+AAC encoding when available for exact 30fps CFR flipbooks", async () => {
+    const { buildMultiplesDataset } = await import("./art-multiples-model");
+    const { heatmapCellRenderer } = await import("./art-multiples-renderers");
+    const { FLIPBOOK_EXPORT_FPS, FLIPBOOK_MIN_CARD_MS, recordMultiplesFlipbookReel } = await import("./art-multiples-export");
+    const { FINE_SLOTS, SLOTS } = await import("./art-drafting-history");
+
+    const dayCount = 24;
+    const sampleDays = Array.from({ length: dayCount }, (_, idx) => {
+      const start = Math.floor(new Date(2026, 6, idx + 1, 0, 0, 0, 0).getTime() / 1000);
+      const human5m = new Uint16Array(FINE_SLOTS);
+      const agent5m = new Uint16Array(FINE_SLOTS);
+      const human = new Uint16Array(SLOTS);
+      const agent = new Uint16Array(SLOTS);
+      human5m[120] = 5 + idx;
+      human[40] = 5 + idx;
+      return { start, human, agent, human5m, agent5m, total: 5 + idx, humans: [1], agents: [] };
+    });
+    const ds = buildMultiplesDataset(sampleDays, null, {
+      nowSec: Math.floor(new Date(2026, 7, 10, 12, 0, 0, 0).getTime() / 1000),
+    });
+    const paintedDays: string[] = [];
+    const trackedRenderer = {
+      ...heatmapCellRenderer,
+      drawCanvasCell: (ctx: Parameters<typeof heatmapCellRenderer.drawCanvasCell>[0]) => {
+        paintedDays.push(ctx.day.dayKey);
+        heatmapCellRenderer.drawCanvasCell(ctx);
+      },
+    };
+
+    const g = globalThis as Record<string, unknown>;
+    const w = window as unknown as Record<string, unknown>;
+    const origVideoEncoder = g.VideoEncoder;
+    const origVideoFrame = g.VideoFrame;
+    const origAudioEncoder = g.AudioEncoder;
+    const origAudioData = g.AudioData;
+    const origOfflineAudioCtx = w.OfflineAudioContext;
+    const origMediaRecorder = g.MediaRecorder;
+    const origRaf = globalThis.requestAnimationFrame;
+
+    const encodedVideoTimestampsUs: number[] = [];
+    const encodedAudioFrames: number[] = [];
+    const offlineCueTimesSec: number[] = [];
+    let mediaRecorderCalled = false;
+    let rafCalled = false;
+    let lastProgress = 0;
+
+    try {
+      class MockVideoFrame {
+        timestamp: number;
+        duration: number;
+        constructor(_src: unknown, init: { timestamp: number; duration: number }) {
+          this.timestamp = init.timestamp;
+          this.duration = init.duration;
+        }
+        close() {}
+      }
+
+      class MockVideoEncoder {
+        static async isConfigSupported() {
+          return { supported: true };
+        }
+        encodeQueueSize = 0;
+        private onOutput: (chunk: { type: string; byteLength: number; copyTo: (dst: Uint8Array) => void }, meta?: { decoderConfig?: { description?: Uint8Array } }) => void;
+        private sentMeta = false;
+        constructor(init: { output: MockVideoEncoder["onOutput"] }) {
+          this.onOutput = init.output;
+        }
+        configure() {}
+        encode(frame: MockVideoFrame, opts?: { keyFrame?: boolean }) {
+          encodedVideoTimestampsUs.push(frame.timestamp);
+          const payload = new Uint8Array([0x00, 0x00, 0x00, 0x02, opts?.keyFrame ? 0x65 : 0x41, encodedVideoTimestampsUs.length & 0xff]);
+          const meta = this.sentMeta
+            ? undefined
+            : {
+                decoderConfig: {
+                  description: new Uint8Array([0x01, 0x64, 0x00, 0x28, 0xff, 0xe1, 0x00, 0x02, 0x67, 0x64, 0x01, 0x00, 0x02, 0x68, 0xee]),
+                },
+              };
+          this.sentMeta = true;
+          this.onOutput(
+            {
+              type: opts?.keyFrame ? "key" : "delta",
+              byteLength: payload.byteLength,
+              copyTo: (dst) => dst.set(payload),
+            },
+            meta,
+          );
+        }
+        async flush() {}
+        close() {}
+      }
+
+      class MockAudioData {
+        numberOfFrames: number;
+        constructor(init: { numberOfFrames: number }) {
+          this.numberOfFrames = init.numberOfFrames;
+        }
+        close() {}
+      }
+
+      class MockAudioEncoder {
+        static async isConfigSupported() {
+          return { supported: true };
+        }
+        private onOutput: (chunk: { byteLength: number; copyTo: (dst: Uint8Array) => void }, meta?: { decoderConfig?: { description?: Uint8Array } }) => void;
+        private sentMeta = false;
+        private bufferedSamples = 0;
+        constructor(init: { output: MockAudioEncoder["onOutput"] }) {
+          this.onOutput = init.output;
+        }
+        configure() {}
+        encode(data: MockAudioData) {
+          encodedAudioFrames.push(data.numberOfFrames);
+          this.bufferedSamples += data.numberOfFrames;
+          while (this.bufferedSamples >= 1024) {
+            this.bufferedSamples -= 1024;
+            this.emitAacFrame();
+          }
+        }
+        private emitAacFrame() {
+          const payload = new Uint8Array([0x21, 0x10, 0x04, 0x60]);
+          const meta = this.sentMeta
+            ? undefined
+            : {
+                decoderConfig: {
+                  description: new Uint8Array([0x11, 0x90]),
+                },
+              };
+          this.sentMeta = true;
+          this.onOutput({ byteLength: payload.byteLength, copyTo: (dst) => dst.set(payload) }, meta);
+        }
+        async flush() {
+          if (this.bufferedSamples > 0) {
+            this.bufferedSamples = 0;
+            this.emitAacFrame();
+          }
+        }
+        close() {}
+      }
+
+      class MockOfflineAudioContext {
+        sampleRate: number;
+        length: number;
+        numberOfChannels: number;
+        destination = {};
+        constructor(ch: number, len: number, sr: number) {
+          this.numberOfChannels = ch;
+          this.length = len;
+          this.sampleRate = sr;
+        }
+        createBiquadFilter() {
+          return {
+            type: "bandpass",
+            frequency: { value: 0, setValueAtTime() {} },
+            Q: { value: 0, setValueAtTime() {} },
+            connect() {},
+          };
+        }
+        createGain() {
+          return {
+            gain: { value: 1, setValueAtTime() {}, linearRampToValueAtTime() {}, exponentialRampToValueAtTime() {} },
+            connect() {},
+          };
+        }
+        createOscillator() {
+          return {
+            type: "triangle",
+            frequency: { value: 0, setValueAtTime() {}, exponentialRampToValueAtTime() {} },
+            connect() {},
+            start(when: number) {
+              offlineCueTimesSec.push(when);
+            },
+            stop() {},
+          };
+        }
+        createBuffer(_ch: number, len: number) {
+          const data = new Float32Array(len);
+          return { getChannelData: () => data };
+        }
+        createBufferSource() {
+          return { buffer: null as unknown, connect() {}, start() {}, stop() {} };
+        }
+        async startRendering() {
+          const left = new Float32Array(this.length);
+          const right = new Float32Array(this.length);
+          return {
+            sampleRate: this.sampleRate,
+            length: this.length,
+            numberOfChannels: 2,
+            getChannelData: (c: number) => (c === 0 ? left : right),
+          };
+        }
+      }
+
+      g.VideoEncoder = MockVideoEncoder;
+      g.VideoFrame = MockVideoFrame;
+      g.AudioEncoder = MockAudioEncoder;
+      g.AudioData = MockAudioData;
+      w.OfflineAudioContext = MockOfflineAudioContext;
+      g.MediaRecorder = class {
+        static isTypeSupported() {
+          return true;
+        }
+        constructor() {
+          mediaRecorderCalled = true;
+        }
+      };
+      globalThis.requestAnimationFrame = (() => {
+        rafCalled = true;
+        return 0;
+      }) as typeof globalThis.requestAnimationFrame;
+
+      const result = await recordMultiplesFlipbookReel({
+        dataset: ds,
+        renderer: trackedRenderer,
+        layout: "grid",
+        calCols: 1,
+        gridZoom: 2,
+        isLight: false,
+        onProgress: (p) => {
+          lastProgress = p;
+        },
+      });
+
+      expect(result.ext).toBe("mp4");
+      expect(result.hasAudio).toBe(true);
+      expect(lastProgress).toBe(1);
+      // Must NOT fall back to live MediaRecorder or rAF when WebCodecs is available
+      expect(mediaRecorderCalled).toBe(false);
+      expect(rafCalled).toBe(false);
+      // Every day card painted exactly once in chronological order
+      expect(paintedDays).toEqual(ds.days.map((d) => d.dayKey));
+      // Every video frame has exact constant 30fps timestamps (zero dropped/stuck frames)
+      expect(encodedVideoTimestampsUs.length).toBeGreaterThan(dayCount * 3);
+      for (let i = 0; i < encodedVideoTimestampsUs.length; i++) {
+        expect(encodedVideoTimestampsUs[i]).toBe(Math.round((i * 1_000_000) / FLIPBOOK_EXPORT_FPS));
+      }
+      // Every audio cue (4 intro peel beats + 24 day cards) rendered cleanly, cruise at exact 100ms
+      expect(offlineCueTimesSec).toHaveLength(4 + dayCount);
+      for (let i = 9; i <= 20; i++) {
+        const dtMs = (offlineCueTimesSec[i] - offlineCueTimesSec[i - 1]) * 1000;
+        expect(dtMs).toBeCloseTo(FLIPBOOK_MIN_CARD_MS, 2);
+      }
+      expect(encodedAudioFrames.reduce((a, b) => a + b, 0)).toBeGreaterThan(0);
+
+      // Output Blob is a valid fast-start MP4 starting with ftyp
+      const outBytes = new Uint8Array(await result.blob.arrayBuffer());
+      expect(String.fromCharCode(outBytes[4], outBytes[5], outBytes[6], outBytes[7])).toBe("ftyp");
+    } finally {
+      g.VideoEncoder = origVideoEncoder;
+      g.VideoFrame = origVideoFrame;
+      g.AudioEncoder = origAudioEncoder;
+      g.AudioData = origAudioData;
+      w.OfflineAudioContext = origOfflineAudioCtx;
+      g.MediaRecorder = origMediaRecorder;
+      globalThis.requestAnimationFrame = origRaf;
     }
   });
 });

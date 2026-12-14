@@ -15,8 +15,10 @@ import {
   slotAngle,
   type MultiplesDataset,
   type MultiplesDay,
+  type MultiplesDetailTier,
   type MultiplesScaleMode,
 } from "./art-multiples-model";
+import { heatmapCellRenderer } from "./art-multiples-heatmap";
 
 export type MultiplesExportPalette = {
   readonly isLight: boolean;
@@ -60,6 +62,8 @@ export type DayCellRenderContext = {
   scaleMode: MultiplesScaleMode;
   /** Shared prefix for SVG pattern / clipPath IDs scoped to this mounted grid. */
   defsId: string;
+  /** Spatial density tier mapped from Grid zoom (0..3) or Calendar columns (4->0 .. 1->3). */
+  detailTier?: MultiplesDetailTier;
 };
 
 export type DayDetailRenderContext = DayCellRenderContext & {
@@ -79,6 +83,8 @@ export type DayCellCanvasContext = {
   hatchPattern?: CanvasPattern | null;
   /** When true (large hero flipbook frame), renders subtle reference rim and cardinal clock ticks. */
   detail?: boolean;
+  /** Spatial density tier mapped from Grid zoom / Calendar columns (3 for hero frames). */
+  detailTier?: MultiplesDetailTier;
 };
 
 export type DayCellSvgExportContext = {
@@ -90,17 +96,77 @@ export type DayCellSvgExportContext = {
   scaleMode: MultiplesScaleMode;
   defsId: string;
   palette: MultiplesExportPalette;
+  /** Spatial density tier mapped from Grid zoom / Calendar columns. */
+  detailTier?: MultiplesDetailTier;
 };
 
-export type DayCellLegendSwatch = "hatch" | "shade" | "solid" | "outline";
+export type DayRowCanvasContext = {
+  ctx: CanvasRenderingContext2D;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  day: MultiplesDay;
+  dataset: MultiplesDataset;
+  scaleMode: MultiplesScaleMode;
+  palette: MultiplesExportPalette;
+  /** Spatial density tier (default 3 = 5m blocks). */
+  detailTier?: MultiplesDetailTier;
+};
+
+export type DayRowSvgExportContext = {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  day: MultiplesDay;
+  dataset: MultiplesDataset;
+  scaleMode: MultiplesScaleMode;
+  defsId: string;
+  palette: MultiplesExportPalette;
+  /** Spatial density tier (default 3 = 5m blocks). */
+  detailTier?: MultiplesDetailTier;
+};
+
+export type DayCellLegendSwatch = "hatch" | "shade" | "solid" | "outline" | "heat-scale";
 
 export type DayCellLegendItem = {
   readonly label: string;
+  /** Optional trailing label rendered to the right of a `heat-scale` swatch (e.g., "Quiet [bar] Peak"). */
+  readonly trailingLabel?: string;
   readonly swatch: DayCellLegendSwatch;
+  /** Ordered stops (quiet -> peak) for `heat-scale` swatches in dark & light themes. */
+  readonly stopsDark?: readonly string[];
+  readonly stopsLight?: readonly string[];
 };
 
-/** Minimal self-contained monochrome SVG swatch for live toolbar & inspector keys. */
-export function MultiplesLegendSwatch({ swatch }: { swatch: DayCellLegendSwatch }) {
+/** Minimal self-contained SVG swatch for live toolbar & inspector keys. */
+export function MultiplesLegendSwatch({
+  swatch,
+  item,
+}: {
+  swatch: DayCellLegendSwatch;
+  item?: DayCellLegendItem;
+}) {
+  if (swatch === "heat-scale") {
+    const count = Math.max(2, item?.stopsDark?.length ?? 13);
+    const stepW = 4;
+    const totalW = count * stepW;
+    return (
+      <svg
+        className="bv-mult-swatch is-heat-scale"
+        viewBox={`0 0 ${totalW} 10`}
+        width={totalW}
+        height="10"
+        shapeRendering="crispEdges"
+        aria-hidden
+      >
+        {Array.from({ length: count }, (_, idx) => (
+          <rect key={idx} className={`bv-heat-${idx}`} x={idx * stepW} y={1} width={stepW} height={8} />
+        ))}
+      </svg>
+    );
+  }
   return (
     <svg className={`bv-mult-swatch is-${swatch}`} viewBox="0 0 10 10" width="10" height="10" aria-hidden>
       {swatch === "hatch" && (
@@ -133,20 +199,40 @@ export type DayCellRenderer = {
   readonly legendSummary: string;
   /** Structured minimal legend items rendered consistently in live UI, Poster PNG/SVG, and Flipbook Reel. */
   readonly legendItems?: readonly DayCellLegendItem[];
+  /** When true, grid/calendar cells render edge-to-edge without inner padding so adjacent days form a quilt. */
+  readonly fullBleed?: boolean;
+  /** When true, removes all borders and gaps between day squares in Grid, Calendar, and Poster exports. */
+  readonly borderless?: boolean;
+  /** When true, Grid & Calendar render the quilt onto pixel-snapped Retina `<canvas>` bands (zero subpixel seams). */
+  readonly canvasQuilt?: boolean;
+  /** When true, Grid view & Grid Poster exports stack 1 day per full-width 24h row top-down. */
+  readonly stackedGrid?: boolean;
+  /** Optional per-zoom logical row height (px at 1280px reference width) for stacked Grid layouts. */
+  readonly stackedRowHeightPx?: Readonly<Record<MultiplesDetailTier, number>>;
+  /** When true, Calendar day numbers are hidden at rest and appear only on hover / focus / selection. */
+  readonly hoverOnlyCalDays?: boolean;
+  /** When true, Day Inspector focuses on pure chat-message totals & slot metrics rather than Agents vs Humans. */
+  readonly hideAuthorSplit?: boolean;
+  /** When true, Day Inspector displays the "Dashed outline: previous week" note beneath the graphic. */
+  readonly supportsPrevWeekOverlay?: boolean;
   /** Shared SVG `<defs>` rendered once for the entire grid/calendar (patterns, gradients, markers). */
   renderDefs?: (defsId: string) => ReactNode;
   /** Compact inline visual key describing the cell's encoding. */
-  renderKey?: (defsId: string) => ReactNode;
+  renderKey?: (defsId: string, opts?: { detailTier?: MultiplesDetailTier; dataset?: MultiplesDataset }) => ReactNode;
   /** Render the concise daily visualization inside a single grid/calendar cell. */
   renderCell: (ctx: DayCellRenderContext) => ReactNode;
   /** Render an enlarged inspection graphic for the Day Inspector drawer. */
   renderDetail?: (ctx: DayDetailRenderContext) => ReactNode;
   /** Render one cell onto Canvas 2D for Poster PNG and 1:1 Flipbook Reel export. */
   drawCanvasCell: (ctx: DayCellCanvasContext) => void;
+  /** Render one stacked 24-hour day row onto Canvas 2D for stacked Grid Poster PNG export. */
+  drawCanvasRow?: (ctx: DayRowCanvasContext) => void;
   /** Pure SVG `<defs>` markup for lossless vector Poster SVG export. */
   renderSvgExportDefs?: (defsId: string, palette: MultiplesExportPalette) => string;
   /** Pure SVG markup string for one cell positioned at `(x, y, size)` for Poster SVG export. */
   renderSvgExportCell: (ctx: DayCellSvgExportContext) => string;
+  /** Pure SVG markup string for one stacked 24-hour day row at `(x, y, width, height)` for Grid Poster SVG export. */
+  renderSvgExportRow?: (ctx: DayRowSvgExportContext) => string;
 };
 
 // Geometry constants ported directly from CoronaGrid (`src/art-coronagraph.tsx`):
@@ -231,6 +317,7 @@ export const coronagraphCellRenderer: DayCellRenderer = {
     { label: "Agents", swatch: "hatch" },
     { label: "Humans", swatch: "shade" },
   ],
+  supportsPrevWeekOverlay: true,
 
   renderDefs(defsId: string) {
     // Unrotated integer CSS-pixel 45° (`/`) hatch tiles rendered in 1:1 CSS-pixel outer SVGs:
@@ -555,7 +642,12 @@ export const coronagraphCellRenderer: DayCellRenderer = {
  * Pluggable cell renderer registry.
  * To add another cell visualization, define a `DayCellRenderer` and append it here.
  */
-export const MULTIPLES_RENDERERS: readonly DayCellRenderer[] = [coronagraphCellRenderer];
+export const MULTIPLES_RENDERERS: readonly DayCellRenderer[] = [
+  coronagraphCellRenderer,
+  heatmapCellRenderer,
+];
+
+export { heatmapCellRenderer };
 
 export function getMultiplesRenderer(id: string): DayCellRenderer {
   return MULTIPLES_RENDERERS.find((r) => r.id === id) ?? MULTIPLES_RENDERERS[0];

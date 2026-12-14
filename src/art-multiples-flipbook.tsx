@@ -202,6 +202,7 @@ export function MultiplesFlipbook({
         palette,
         hatchPattern: hatch,
         detail: true,
+        detailTier: 3,
       });
 
       ctx.restore();

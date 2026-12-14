@@ -91,19 +91,32 @@ function run() {
   dayHistory.list = () => historyDays;
   dayHistory.subscribe = () => () => {};
   artPref.set("multiples-range", "all");
-  for (const layout of ["grid", "calendar"]) {
-    artPref.set("multiples-layout", layout);
-    const div = document.body.appendChild(document.createElement("div"));
-    const root = createRoot(div);
-    flushSync(() => root.render(React.createElement(SmallMultiplesVignette, { onControls() {} })));
-    const cells = div.querySelectorAll("button[data-day-key]");
-    if (cells.length !== historyDays.length) throw new Error("Unexpected cell count " + cells.length);
-    measure("Small Multiples " + layout + " select and commit (ms)", (i) => {
-      flushSync(() => cells[i].click());
-      if (cells[i].getAttribute("aria-pressed") !== "true") throw new Error("Selection failed");
-    });
-    root.unmount();
-    div.remove();
+  for (const renderer of ["coronagraph", "heatmap"]) {
+    artPref.set("multiples-renderer", renderer);
+    for (const layout of ["grid", "calendar"]) {
+      artPref.set("multiples-layout", layout);
+      const div = document.body.appendChild(document.createElement("div"));
+      const root = createRoot(div);
+      flushSync(() => root.render(React.createElement(SmallMultiplesVignette, { onControls() {} })));
+      if (!div.querySelector(`[data-renderer="${renderer}"]`)) throw new Error("Renderer mismatch");
+      const cells = div.querySelectorAll("button[data-day-key]");
+      if (cells.length !== historyDays.length) throw new Error("Unexpected cell count " + cells.length);
+      if (renderer === "heatmap") {
+        const bands = div.querySelectorAll("canvas.bv-mult-quilt-canvas");
+        if (!bands.length || !Array.from(cells).every(cell => cell.dataset.heatRes === "5m"))
+          throw new Error("Expected five-minute Heatmap cells");
+        for (const band of bands) {
+          const pixels = band.getContext("2d").getImageData(0, 0, band.width, band.height).data;
+          if (!pixels.some((v, i) => i % 4 === 3 && v > 0)) throw new Error("Empty Heatmap canvas");
+        }
+      }
+      measure(`Small Multiples ${renderer} ${layout} select and commit (ms)`, (i) => {
+        flushSync(() => cells[i].click());
+        if (cells[i].getAttribute("aria-pressed") !== "true") throw new Error("Selection failed");
+      });
+      root.unmount();
+      div.remove();
+    }
   }
   for (const depth of [8, 2000]) {
     const id = (i) => i.toString(16).padStart(64, "0");

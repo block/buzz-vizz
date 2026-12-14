@@ -8,6 +8,7 @@ import {
   isRecordingSupported,
   pickTwitterMimeType,
 } from "./art-recorder";
+import { encodeFlipbookMp4Offline } from "./art-mp4-muxer";
 import { revealNativeFile, saveNativeFile } from "./firehose-client";
 import {
   buildMinimalCalendarMonths,
@@ -15,6 +16,7 @@ import {
   formatWeekdayShortDate,
   type MultiplesDataset,
   type MultiplesDay,
+  type MultiplesDetailTier,
   type MultiplesLayout,
 } from "./art-multiples-model";
 import {
@@ -29,26 +31,48 @@ const DOW_LABELS = ["M", "T", "W", "T", "F", "S", "S"] as const;
 /** Twitter/X-optimal 1:1 square resolution (divisible by 16 for H.264, sharp yet lightweight). */
 export const FLIPBOOK_SIZE = 960;
 export const FLIPBOOK_VIDEO_BPS = 4_500_000;
-/** Minimum per-card duration (ms) so every rounded thump plays cleanly without dropping frames. */
-export const FLIPBOOK_MIN_CARD_MS = 95;
+/** 30fps CFR keeps hard-cut Flipbook cards crisp while keeping WKWebView H.264 encode load low. */
+export const FLIPBOOK_EXPORT_FPS = 30;
+/** Exact duration (ms) of one 30fps video frame. */
+const FLIPBOOK_FRAME_MS = 1000 / FLIPBOOK_EXPORT_FPS;
+/** Active acoustic duration (ms) of one rounded damped thump including decay tail. */
+export const FLIPBOOK_AUDIO_THUMP_MS = 70;
+/** Minimum 30fps video frames per card so every scene renders cleanly and survives social re-encoding. */
+export const FLIPBOOK_MIN_CARD_FRAMES = 3;
+/**
+ * Minimum per-card duration (ms): 3 exact 30fps frames (100ms, max 10.0 cards/sec).
+ * Polyphonic overlapping audio voices let quiet thump tails layer smoothly into a fast
+ * riffled-deck cadence while guaranteeing every single scene renders >= 3 full video frames
+ * and triggers its own distinct synchronized attack.
+ */
+export const FLIPBOOK_MIN_CARD_MS = Math.round(FLIPBOOK_MIN_CARD_FRAMES * FLIPBOOK_FRAME_MS);
 
 /**
- * Brutalist typographic intro sequence timing (ms):
- *   0..220ms: bare ruled paper lead-in so MediaRecorder's H.264 + AAC pipelines lock before Beat 1
- *   220/540/860/1180ms: 4 hard-stamped monochrome bands + synced damped thumps
- *   2120..2210ms: 90ms bare-paper shutter cut straight into Card 01
+ * Brutalist typographic intro sequence timing (ms), quantized to exact 30fps frame multiples:
+ *   0..900ms (27f): full archival title card visible from Frame 0 (serves as Twitter/X poster
+ *                   thumbnail and gives MediaRecorder's H.264 + AAC pipelines lock-in time)
+ *   900/1233/1567/1900ms (10f = 333ms each): 4 rhythmic peel-away beats + synced damped thumps:
+ *     Beat 1 (900ms):  hide Row 1 (ARCHIVE · BUZZ VIZZ)
+ *     Beat 2 (1233ms): hide Row 2 (SERIES · SMALL MULTIPLES)
+ *     Beat 3 (1567ms): hide Row 3 (STYLE · HEATMAP/CORONAGRAPH)
+ *     Beat 4 (1900ms): hide Row 4 (RANGE) + colophon + rules → full blank paper
+ *   1900..2233ms (10f = 333ms): clean full-blank beat straight into Card 01
  */
-export const FLIPBOOK_INTRO_LEAD_IN_MS = 220;
-export const FLIPBOOK_INTRO_BEATS_MS = [220, 540, 860, 1180] as const;
-export const FLIPBOOK_INTRO_SHUTTER_MS = 2120;
-export const FLIPBOOK_INTRO_MS = 2210;
+export const FLIPBOOK_INTRO_LEAD_IN_MS = 900;
+export const FLIPBOOK_INTRO_BEATS_MS = [900, 1233, 1567, 1900] as const;
+export const FLIPBOOK_INTRO_SHUTTER_MS = 1900;
+export const FLIPBOOK_INTRO_MS = 2233;
 
-/** Calibrated WebAudio lookahead (s) matching captureStream video frame-commit latency after canvas paint. */
+/** Half-frame visual commit lead (ms) so 30fps captureStream commits align right onto each CoreAudio thump. */
+const FLIPBOOK_VIDEO_LEAD_MS = 16;
+/** Calibrated WebAudio lookahead (s) matching captureStream(30) video frame-commit latency in live fallback mode. */
 const FLIPBOOK_AUDIO_SYNC_LOOKAHEAD_SEC = 0.018;
-/** 30fps keeps hard-cut Flipbook cards crisp (>=95ms each) while halving WKWebView H.264 encode load. */
-const FLIPBOOK_EXPORT_FPS = 30;
-/** Gentle static-hold keepalive interval (ms) to keep WebKit's captureStream clocked without GPU readback stalls. */
-const FLIPBOOK_KEEPALIVE_MS = 120;
+/** Startup lead (s) before starting the pre-rendered CoreAudio soundtrack so sample 0 is never clipped. */
+const FLIPBOOK_SOUNDTRACK_START_LEAD_SEC = 0.024;
+/** Minimum onset separation (s) between overlapping polyphonic thump voices in live fallback mode. */
+const FLIPBOOK_AUDIO_MIN_GAP_SEC = 0.065;
+/** Throttle UI progress callbacks during recording to avoid 30Hz React re-renders and GC pauses. */
+const FLIPBOOK_PROGRESS_MIN_INTERVAL_MS = 250;
 
 export type ExportCalendarCols = 1 | 2 | 3 | 4;
 export type ExportGridZoom = 0 | 1 | 2 | 3;
@@ -69,8 +93,19 @@ export type ExportSceneCell = {
   x: number;
   y: number;
   size: number;
+  /** Explicit dimensions for non-square cells (e.g. stacked 1-day-per-row 24h strips). */
+  width?: number;
+  height?: number;
   dayNum?: number;
   showDayNum?: boolean;
+};
+
+export type ExportSceneStackedAxis = {
+  x: number;
+  y: number;
+  width: number;
+  ruleY: number;
+  ticks: ReadonlyArray<{ label: string; x: number; align: "left" | "center" | "right" }>;
 };
 
 export type ExportSceneMonthHeader = {
@@ -90,8 +125,10 @@ export type ExportScene = {
   height: number;
   layout: MultiplesLayout;
   effectiveCols: number;
+  detailTier: MultiplesDetailTier;
   cellSize: number;
   gridBounds?: { x: number; y: number; width: number; height: number; cols: number; rows: number };
+  stackedAxis?: ExportSceneStackedAxis;
   cells: ExportSceneCell[];
   monthHeaders: ExportSceneMonthHeader[];
   footerY: number;
@@ -148,11 +185,17 @@ function formatFlipbookDate(startSec: number): string {
   return `${base}, ${d.getFullYear()}`;
 }
 
+function quantizeCardDurationMs(ms: number): number {
+  const frames = Math.max(FLIPBOOK_MIN_CARD_FRAMES, Math.round(ms / FLIPBOOK_FRAME_MS));
+  return Math.round(frames * FLIPBOOK_FRAME_MS);
+}
+
 /**
- * Compute a slow -> fast -> slow split-flap timing schedule across `count` days.
- * Starts deliberate so the viewer reads the glyph, accelerates into a steady throttled
- * middle cruise (>= FLIPBOOK_MIN_CARD_MS so every card and its rounded thump land cleanly),
- * then decelerates smoothly onto the final card with a crisp closing hold.
+ * Compute a snappy trapezoid split-flap timing schedule across `count` days:
+ *   1. Crisp ramp-up (~4 cards) from opening poise straight into full cruise speed
+ *   2. Sustained flat high-speed cruise (`FLIPBOOK_MIN_CARD_MS` = 100ms / 10 cards/s) for the middle run
+ *   3. Smooth monotonic ramp-down (~5 cards) landing onto the final card with a clean closing hold
+ * Every duration is quantized to exact 30fps frame counts so zero frames or audio beats ever drop.
  */
 export function computeFlipSchedule(count: number): FlipSchedule {
   if (count <= 0) {
@@ -162,21 +205,30 @@ export function computeFlipSchedule(count: number): FlipSchedule {
     return { startTimesMs: [0], durationsMs: [1800], totalDurationMs: 1800 };
   }
 
-  const slowMs = 380;
-  const fastMs = Math.max(FLIPBOOK_MIN_CARD_MS, Math.min(135, Math.round(3600 / Math.max(12, count))));
-  const edgePower = count > 45 ? 3.2 : 2.4;
+  const slowMs = 367; // 11 frames @ 30fps
+  const fastMs = FLIPBOOK_MIN_CARD_MS; // 100ms (3 frames @ 30fps = 10 cards/sec sustained cruise)
+  const rampIn = Math.min(4, Math.max(1, Math.floor((count - 2) / 3)));
+  const rampOut = Math.min(5, Math.max(1, Math.floor((count - 1) / 3)));
   const durationsMs: number[] = [];
 
   for (let i = 0; i < count; i++) {
-    const u = i / (count - 1);
-    // U-shaped edge weight: 1.0 at first & last cards, 0.0 at midpoint
-    const edge = Math.pow(Math.abs(2 * u - 1), edgePower);
-    durationsMs.push(Math.max(FLIPBOOK_MIN_CARD_MS, Math.round(fastMs + (slowMs - fastMs) * edge)));
+    let rawMs = fastMs;
+    if (i < rampIn) {
+      const t = 1 - i / rampIn; // 1.0 -> 1/rampIn
+      const edge = Math.pow(t, 1.85);
+      rawMs = fastMs + (slowMs - fastMs) * edge;
+    } else if (i >= count - rampOut) {
+      const k = i - (count - rampOut) + 1; // 1 -> rampOut
+      const t = k / rampOut;
+      const edge = Math.pow(t, 1.6);
+      rawMs = fastMs + (slowMs - fastMs) * edge;
+    }
+    durationsMs.push(quantizeCardDurationMs(rawMs));
   }
 
-  // Give the opening card a touch of poise and the closing card a clean final hold
-  durationsMs[0] += 160;
-  durationsMs[count - 1] += 1050;
+  // Give the opening card a touch of poise (+5f) and the closing card a clean final hold (+31f)
+  durationsMs[0] = quantizeCardDurationMs(durationsMs[0] + 167);
+  durationsMs[count - 1] = quantizeCardDurationMs(durationsMs[count - 1] + 1033);
 
   const startTimesMs: number[] = [];
   let cursor = 0;
@@ -239,6 +291,71 @@ export function computeExportScene(opts: {
 
   if (effectiveLayout === "grid") {
     const n = dataset.days.length;
+
+    if (renderer.stackedGrid) {
+      // Stacked 1-day-per-row 24h strip wall (oldest -> newest top-down) matching the live Grid view.
+      const defaultRowHeights: Record<ExportGridZoom, number> = { 0: 4, 1: 8, 2: 14, 3: 24 };
+      const baseRowPx = renderer.stackedRowHeightPx?.[gridZoom] ?? defaultRowHeights[gridZoom];
+      let rowH = Math.max(2, Math.round(baseRowPx * scale));
+      // Keep massive multi-year exports safely below WebKit's 16,384px max canvas height.
+      const maxStackedGridPx = 14000;
+      if (n > 0 && n * rowH > maxStackedGridPx) {
+        rowH = Math.max(2, Math.floor(maxStackedGridPx / n));
+      }
+
+      const axisLabelY = marginTop + Math.round(9 * scale);
+      const axisRuleY = axisLabelY + Math.round(8 * scale);
+      const originX = marginX;
+      const originY = axisRuleY + Math.max(1, Math.round(scale));
+      const gridW = innerW;
+      const gridH = Math.max(1, n) * rowH;
+
+      for (let i = 0; i < n; i++) {
+        cells.push({
+          day: dataset.days[i],
+          x: originX,
+          y: originY + i * rowH,
+          size: rowH,
+          width: gridW,
+          height: rowH,
+        });
+      }
+
+      const stackedAxis: ExportSceneStackedAxis = {
+        x: originX,
+        y: axisLabelY,
+        width: gridW,
+        ruleY: axisRuleY,
+        ticks: [
+          { label: "00", x: originX, align: "left" },
+          { label: "06", x: originX + gridW * 0.25, align: "center" },
+          { label: "12", x: originX + gridW * 0.5, align: "center" },
+          { label: "18", x: originX + gridW * 0.75, align: "center" },
+          { label: "24", x: originX + gridW, align: "right" },
+        ],
+      };
+
+      const totalH = Math.round(originY + gridH + footerH + marginBottom);
+      const footerY = totalH - marginBottom - Math.round(footerH * 0.35);
+
+      return {
+        width,
+        height: totalH,
+        layout: effectiveLayout,
+        effectiveCols: 1,
+        detailTier: 3,
+        cellSize: rowH,
+        gridBounds: { x: originX, y: originY, width: gridW, height: gridH, cols: 1, rows: Math.max(1, n) },
+        stackedAxis,
+        cells,
+        monthHeaders,
+        footerY,
+        marginX,
+        titleLeft,
+        metaRight,
+      };
+    }
+
     const cols = chooseGridColumns(n, gridZoom);
     const rows = Math.max(1, Math.ceil(n / cols));
     const cellSize = innerW / cols;
@@ -266,6 +383,7 @@ export function computeExportScene(opts: {
       height: totalH,
       layout: effectiveLayout,
       effectiveCols: cols,
+      detailTier: 3,
       cellSize,
       gridBounds: { x: originX, y: originY, width: gridW, height: gridH, cols, rows },
       cells,
@@ -284,11 +402,13 @@ export function computeExportScene(opts: {
   const colGap = Math.round((chosenCols >= 4 ? 18 : chosenCols === 3 ? 22 : 28) * scale);
   const rowGap = Math.round((chosenCols >= 4 ? 20 : chosenCols === 3 ? 24 : 32) * scale);
   const showDow = chosenCols < 4;
-  const showDayNums = chosenCols < 3;
-  const cellGap = Math.max(
-    1,
-    Math.round((chosenCols >= 4 ? 1.5 : chosenCols === 3 ? 2.5 : chosenCols === 2 ? 4 : 6) * scale),
-  );
+  const showDayNums = !renderer.hoverOnlyCalDays && chosenCols < 3;
+  const cellGap = renderer.borderless
+    ? 0
+    : Math.max(
+        1,
+        Math.round((chosenCols >= 4 ? 1.5 : chosenCols === 3 ? 2.5 : chosenCols === 2 ? 4 : 6) * scale),
+      );
   const monthW = (innerW - colGap * (chosenCols - 1)) / chosenCols;
   const cellSize = (monthW - cellGap * 6) / 7;
   const lblH = Math.round((chosenCols >= 4 ? 15 : 19) * scale);
@@ -366,6 +486,7 @@ export function computeExportScene(opts: {
     height: totalH,
     layout,
     effectiveCols: chosenCols,
+    detailTier: 3,
     cellSize,
     cells,
     monthHeaders,
@@ -444,13 +565,24 @@ function drawCanvasLegend(
   const { centerX, baselineY, fontPx, palette, maxWidth } = opts;
   const monoFont = "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace";
   const sw = Math.max(8, Math.round(fontPx * 0.85));
+  const swatchWidthFor = (it: DayCellLegendItem) =>
+    it.swatch === "heat-scale" ? Math.round(sw * 6.5) : sw;
   const swatchTextGap = Math.max(5, Math.round(fontPx * 0.52));
   const itemGap = Math.max(14, Math.round(fontPx * 1.65));
 
   ctx.save();
   ctx.font = `500 ${fontPx}px ${monoFont}`;
   const labels = items.map((it) => it.label.toUpperCase());
-  const widths = labels.map((lbl) => sw + swatchTextGap + ctx.measureText(lbl).width);
+  const trailingLabels = items.map((it) => (it.trailingLabel ? it.trailingLabel.toUpperCase() : ""));
+  const widths = items.map((it, idx) => {
+    const swW = swatchWidthFor(it);
+    if (it.swatch === "heat-scale") {
+      const leadW = ctx.measureText(labels[idx]).width;
+      const trailW = trailingLabels[idx] ? swatchTextGap + ctx.measureText(trailingLabels[idx]).width : 0;
+      return leadW + swatchTextGap + swW + trailW;
+    }
+    return swW + swatchTextGap + ctx.measureText(labels[idx]).width;
+  });
   const totalW = widths.reduce((a, b) => a + b, 0) + itemGap * Math.max(0, items.length - 1);
   if (maxWidth != null && totalW > maxWidth) {
     ctx.restore();
@@ -463,8 +595,36 @@ function drawCanvasLegend(
 
   for (let i = 0; i < items.length; i++) {
     const item = items[i];
+    const itemW = swatchWidthFor(item);
     const sx = curX;
     const sy = swatchY;
+
+    if (item.swatch === "heat-scale") {
+      const stops = (palette.isLight ? item.stopsLight : item.stopsDark) ?? [palette.paper, palette.ink];
+      ctx.fillStyle = palette.soft;
+      ctx.globalAlpha = 0.82;
+      ctx.textAlign = "left";
+      ctx.textBaseline = "alphabetic";
+      ctx.fillText(labels[i], curX, baselineY);
+      const barX = curX + ctx.measureText(labels[i]).width + swatchTextGap;
+      const n = Math.max(1, stops.length);
+      ctx.save();
+      ctx.globalAlpha = 1;
+      for (let k = 0; k < n; k++) {
+        const x0 = Math.round(barX + (k / n) * itemW);
+        const x1 = Math.round(barX + ((k + 1) / n) * itemW);
+        ctx.fillStyle = stops[k] ?? stops[0];
+        ctx.fillRect(x0, sy + 0.5, Math.max(1, x1 - x0), sw - 1);
+      }
+      ctx.restore();
+      if (trailingLabels[i]) {
+        ctx.fillStyle = palette.soft;
+        ctx.globalAlpha = 0.82;
+        ctx.fillText(trailingLabels[i], barX + itemW + swatchTextGap, baselineY);
+      }
+      curX += Math.round(widths[i] + itemGap);
+      continue;
+    }
 
     ctx.save();
     if (item.swatch === "hatch") {
@@ -513,7 +673,7 @@ function drawCanvasLegend(
     ctx.globalAlpha = 0.82;
     ctx.textAlign = "left";
     ctx.textBaseline = "alphabetic";
-    ctx.fillText(labels[i], curX + sw + swatchTextGap, baselineY);
+    ctx.fillText(labels[i], curX + itemW + swatchTextGap, baselineY);
 
     curX += Math.round(widths[i] + itemGap);
   }
@@ -536,13 +696,24 @@ function buildSvgLegendMarkup(
   const { centerX, baselineY, fontPx, palette, defsId } = opts;
   const monoFont = "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace";
   const sw = Math.max(8, Math.round(fontPx * 0.85));
+  const swatchWidthFor = (it: DayCellLegendItem) =>
+    it.swatch === "heat-scale" ? Math.round(sw * 6.5) : sw;
   const swatchTextGap = Math.max(5, Math.round(fontPx * 0.52));
   const itemGap = Math.max(14, Math.round(fontPx * 1.65));
   // Monospace glyph advance approximation (~0.62em + letter-spacing) for centered SVG layout
   const charAdv = fontPx * 0.62 + 1.0;
 
   const labels = items.map((it) => it.label.toUpperCase());
-  const widths = labels.map((lbl) => sw + swatchTextGap + lbl.length * charAdv);
+  const trailingLabels = items.map((it) => (it.trailingLabel ? it.trailingLabel.toUpperCase() : ""));
+  const widths = items.map((it, idx) => {
+    const swW = swatchWidthFor(it);
+    if (it.swatch === "heat-scale") {
+      const leadW = labels[idx].length * charAdv;
+      const trailW = trailingLabels[idx] ? swatchTextGap + trailingLabels[idx].length * charAdv : 0;
+      return leadW + swatchTextGap + swW + trailW;
+    }
+    return swW + swatchTextGap + labels[idx].length * charAdv;
+  });
   const totalW = widths.reduce((a, b) => a + b, 0) + itemGap * Math.max(0, items.length - 1);
   let curX = centerX - totalW * 0.5;
   const swatchY = baselineY - fontPx * 0.36 - sw * 0.5;
@@ -551,8 +722,34 @@ function buildSvgLegendMarkup(
   const out: string[] = [`<g class="bv-mult-export-legend">`];
   for (let i = 0; i < items.length; i++) {
     const item = items[i];
+    const itemW = swatchWidthFor(item);
     const sx = curX.toFixed(2);
     const sy = swatchY.toFixed(2);
+    if (item.swatch === "heat-scale") {
+      const stops = (palette.isLight ? item.stopsLight : item.stopsDark) ?? [palette.paper, palette.ink];
+      const leadW = labels[i].length * charAdv;
+      out.push(
+        `<text x="${sx}" y="${baselineY.toFixed(2)}" fill="${palette.soft}" fill-opacity="0.82" font-family="${monoFont}" font-size="${fontPx}" font-weight="500" letter-spacing="1.0">${escapeXml(labels[i])}</text>`,
+      );
+      const barX = curX + leadW + swatchTextGap;
+      const n = Math.max(1, stops.length);
+      out.push(`<g shape-rendering="crispEdges">`);
+      for (let k = 0; k < n; k++) {
+        const x0 = barX + (k / n) * itemW;
+        const x1 = barX + ((k + 1) / n) * itemW;
+        out.push(
+          `<rect x="${x0.toFixed(2)}" y="${sy}" width="${(x1 - x0).toFixed(2)}" height="${sw}" fill="${stops[k] ?? stops[0]}"/>`,
+        );
+      }
+      out.push(`</g>`);
+      if (trailingLabels[i]) {
+        out.push(
+          `<text x="${(barX + itemW + swatchTextGap).toFixed(2)}" y="${baselineY.toFixed(2)}" fill="${palette.soft}" fill-opacity="0.82" font-family="${monoFont}" font-size="${fontPx}" font-weight="500" letter-spacing="1.0">${escapeXml(trailingLabels[i])}</text>`,
+        );
+      }
+      curX += widths[i] + itemGap;
+      continue;
+    }
     if (item.swatch === "hatch") {
       const clipId = `${defsId}-leg-h-${i}`;
       const step = Math.max(2.6, sw * 0.29);
@@ -579,7 +776,7 @@ function buildSvgLegendMarkup(
       );
     }
     out.push(
-      `<text x="${(curX + sw + swatchTextGap).toFixed(2)}" y="${baselineY.toFixed(2)}" fill="${palette.soft}" fill-opacity="0.82" font-family="${monoFont}" font-size="${fontPx}" font-weight="500" letter-spacing="1.0">${escapeXml(labels[i])}</text>`,
+      `<text x="${(curX + itemW + swatchTextGap).toFixed(2)}" y="${baselineY.toFixed(2)}" fill="${palette.soft}" fill-opacity="0.82" font-family="${monoFont}" font-size="${fontPx}" font-weight="500" letter-spacing="1.0">${escapeXml(labels[i])}</text>`,
     );
     curX += widths[i] + itemGap;
   }
@@ -606,8 +803,9 @@ export function drawExportSceneToCanvas(
   ctx.fillStyle = palette.paper;
   ctx.fillRect(0, 0, scene.width, scene.height);
 
-  // Grid wall shared 1px hairlines
-  if (scene.layout === "grid" && scene.gridBounds) {
+  // Grid wall shared 1px hairlines (suppressed completely for borderless quilt renderers)
+  const drawGridHairlines = () => {
+    if (renderer.borderless || scene.layout !== "grid" || !scene.gridBounds) return;
     const { x, y, width, height, cols, rows } = scene.gridBounds;
     ctx.save();
     ctx.strokeStyle = palette.gridLine;
@@ -625,10 +823,34 @@ export function drawExportSceneToCanvas(
     }
     ctx.stroke();
     ctx.restore();
-  }
+  };
+  if (!renderer.fullBleed) drawGridHairlines();
 
   // Calendar month labels, weekday initials, and empty-day corner numerals
   const monoFont = "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace";
+  if (scene.stackedAxis) {
+    const axis = scene.stackedAxis;
+    ctx.save();
+    const tickPx = Math.max(8, Math.round(9 * scale));
+    ctx.font = `500 ${tickPx}px ${monoFont}`;
+    ctx.fillStyle = palette.soft;
+    ctx.globalAlpha = 0.56;
+    ctx.textBaseline = "alphabetic";
+    for (const tick of axis.ticks) {
+      ctx.textAlign = tick.align;
+      ctx.fillText(tick.label, tick.x, axis.y);
+    }
+    ctx.globalAlpha = 1;
+    ctx.strokeStyle = palette.gridLine;
+    ctx.lineWidth = Math.max(1, Math.round(scale));
+    ctx.beginPath();
+    const ry = Math.round(axis.ruleY) + 0.5;
+    ctx.moveTo(axis.x, ry);
+    ctx.lineTo(axis.x + axis.width, ry);
+    ctx.stroke();
+    ctx.restore();
+  }
+
   if (scene.layout === "calendar") {
     for (const mh of scene.monthHeaders) {
       ctx.save();
@@ -664,31 +886,58 @@ export function drawExportSceneToCanvas(
     }
   }
 
-  // Daily cell glyphs
+  // Daily cell glyphs (or stacked 1-day-per-row 24h strips)
   for (const cell of scene.cells) {
-    renderer.drawCanvasCell({
-      ctx,
-      x: cell.x,
-      y: cell.y,
-      size: cell.size,
-      day: cell.day,
-      dataset,
-      scaleMode: "shared",
-      palette,
-      hatchPattern: hatch,
-    });
+    if (cell.width != null && cell.height != null && renderer.drawCanvasRow) {
+      renderer.drawCanvasRow({
+        ctx,
+        x: cell.x,
+        y: cell.y,
+        width: cell.width,
+        height: cell.height,
+        day: cell.day,
+        dataset,
+        scaleMode: "shared",
+        palette,
+        detailTier: scene.detailTier,
+      });
+    } else {
+      renderer.drawCanvasCell({
+        ctx,
+        x: cell.x,
+        y: cell.y,
+        size: cell.size,
+        day: cell.day,
+        dataset,
+        scaleMode: "shared",
+        palette,
+        hatchPattern: hatch,
+        detailTier: scene.detailTier,
+      });
+    }
     if (cell.showDayNum && cell.dayNum != null) {
       ctx.save();
-      ctx.fillStyle = palette.ink;
-      ctx.globalAlpha = 0.34;
       const numPx = Math.max(6.5, Math.round((scene.effectiveCols >= 2 ? 7 : 8) * scale));
-      ctx.font = `400 ${numPx}px ${monoFont}`;
+      ctx.font = `${renderer.fullBleed ? "600" : "400"} ${numPx}px ${monoFont}`;
       ctx.textAlign = "left";
       ctx.textBaseline = "top";
-      ctx.fillText(String(cell.dayNum), cell.x + 3 * scale, cell.y + 2.5 * scale);
+      if (renderer.fullBleed) {
+        const label = String(cell.dayNum);
+        const tw = ctx.measureText(label).width;
+        ctx.fillStyle = palette.isLight ? "rgba(248, 244, 236, 0.78)" : "rgba(9, 11, 16, 0.72)";
+        ctx.fillRect(cell.x + 1.5 * scale, cell.y + 1.5 * scale, tw + 3.5 * scale, numPx + 2.5 * scale);
+        ctx.fillStyle = palette.ink;
+        ctx.globalAlpha = 0.85;
+        ctx.fillText(label, cell.x + 3 * scale, cell.y + 2.5 * scale);
+      } else {
+        ctx.fillStyle = palette.ink;
+        ctx.globalAlpha = 0.34;
+        ctx.fillText(String(cell.dayNum), cell.x + 3 * scale, cell.y + 2.5 * scale);
+      }
       ctx.restore();
     }
   }
+  if (renderer.fullBleed) drawGridHairlines();
 
   // Archival colophon footer
   ctx.save();
@@ -764,8 +1013,9 @@ export function buildPosterSvgString(opts: {
   if (defsMarkup) parts.push(`<defs>${defsMarkup}</defs>`);
   parts.push(`<rect width="${scene.width}" height="${scene.height}" fill="${palette.paper}"/>`);
 
-  // Grid hairlines
-  if (scene.layout === "grid" && scene.gridBounds) {
+  // Grid hairlines (suppressed completely for borderless quilt renderers)
+  let gridHairlinesSvg = "";
+  if (!opts.renderer.borderless && scene.layout === "grid" && scene.gridBounds) {
     const { x, y, width: gw, height: gh, cols, rows } = scene.gridBounds;
     const sw = Math.max(1, Math.round(scale));
     const lines: string[] = [];
@@ -777,11 +1027,29 @@ export function buildPosterSvgString(opts: {
       const ly = (y + r * scene.cellSize).toFixed(2);
       lines.push(`M${x.toFixed(2)} ${ly}H${(x + gw).toFixed(2)}`);
     }
-    parts.push(`<path d="${lines.join("")}" fill="none" stroke="${palette.gridLine}" stroke-width="${sw}"/>`);
+    gridHairlinesSvg = `<path d="${lines.join("")}" fill="none" stroke="${palette.gridLine}" stroke-width="${sw}"/>`;
+    if (!opts.renderer.fullBleed) parts.push(gridHairlinesSvg);
   }
 
-  // Calendar labels
+  // Calendar labels & stacked 24h axis
   const monoFont = "ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace";
+  if (scene.stackedAxis) {
+    const axis = scene.stackedAxis;
+    const tickPx = Math.max(8, Math.round(9 * scale));
+    const sw = Math.max(1, Math.round(scale));
+    parts.push(`<g class="bv-mult-export-stack-axis">`);
+    for (const tick of axis.ticks) {
+      const anchor = tick.align === "right" ? "end" : tick.align === "center" ? "middle" : "start";
+      parts.push(
+        `<text x="${tick.x.toFixed(2)}" y="${axis.y.toFixed(2)}" text-anchor="${anchor}" fill="${palette.soft}" fill-opacity="0.56" font-family="${monoFont}" font-size="${tickPx}" font-weight="500" letter-spacing="0.8">${escapeXml(tick.label)}</text>`,
+      );
+    }
+    parts.push(
+      `<line x1="${axis.x.toFixed(2)}" y1="${axis.ruleY.toFixed(2)}" x2="${(axis.x + axis.width).toFixed(2)}" y2="${axis.ruleY.toFixed(2)}" stroke="${palette.gridLine}" stroke-width="${sw}"/>`,
+    );
+    parts.push(`</g>`);
+  }
+
   if (scene.layout === "calendar") {
     for (const mh of scene.monthHeaders) {
       const lblPx = Math.max(8, Math.round((scene.effectiveCols >= 4 ? 9 : 10.5) * scale));
@@ -807,27 +1075,59 @@ export function buildPosterSvgString(opts: {
     }
   }
 
-  // Daily cells
+  // Daily cells (or stacked 1-day-per-row 24h strips)
   for (const cell of scene.cells) {
-    parts.push(
-      opts.renderer.renderSvgExportCell({
-        x: cell.x,
-        y: cell.y,
-        size: cell.size,
-        day: cell.day,
-        dataset: opts.dataset,
-        scaleMode: "shared",
-        defsId,
-        palette,
-      }),
-    );
-    if (cell.showDayNum && cell.dayNum != null) {
-      const numPx = Math.max(6.5, Math.round((scene.effectiveCols >= 2 ? 7 : 8) * scale));
+    if (cell.width != null && cell.height != null && opts.renderer.renderSvgExportRow) {
       parts.push(
-        `<text x="${(cell.x + 3 * scale).toFixed(2)}" y="${(cell.y + (numPx + 2.5 * scale)).toFixed(2)}" fill="${palette.ink}" fill-opacity="0.34" font-family="${monoFont}" font-size="${numPx}">${cell.dayNum}</text>`,
+        opts.renderer.renderSvgExportRow({
+          x: cell.x,
+          y: cell.y,
+          width: cell.width,
+          height: cell.height,
+          day: cell.day,
+          dataset: opts.dataset,
+          scaleMode: "shared",
+          defsId,
+          palette,
+          detailTier: scene.detailTier,
+        }),
+      );
+    } else {
+      parts.push(
+        opts.renderer.renderSvgExportCell({
+          x: cell.x,
+          y: cell.y,
+          size: cell.size,
+          day: cell.day,
+          dataset: opts.dataset,
+          scaleMode: "shared",
+          defsId,
+          palette,
+          detailTier: scene.detailTier,
+        }),
       );
     }
+    if (cell.showDayNum && cell.dayNum != null) {
+      const numPx = Math.max(6.5, Math.round((scene.effectiveCols >= 2 ? 7 : 8) * scale));
+      if (opts.renderer.fullBleed) {
+        const label = String(cell.dayNum);
+        const bw = label.length * numPx * 0.65 + 4 * scale;
+        const bh = numPx + 2.5 * scale;
+        const bg = palette.isLight ? "rgba(248,244,236,0.78)" : "rgba(9,11,16,0.72)";
+        parts.push(
+          `<rect x="${(cell.x + 1.5 * scale).toFixed(2)}" y="${(cell.y + 1.5 * scale).toFixed(2)}" width="${bw.toFixed(2)}" height="${bh.toFixed(2)}" fill="${bg}"/>`,
+        );
+        parts.push(
+          `<text x="${(cell.x + 3 * scale).toFixed(2)}" y="${(cell.y + (numPx + 2.2 * scale)).toFixed(2)}" fill="${palette.ink}" fill-opacity="0.85" font-family="${monoFont}" font-size="${numPx}" font-weight="600">${label}</text>`,
+        );
+      } else {
+        parts.push(
+          `<text x="${(cell.x + 3 * scale).toFixed(2)}" y="${(cell.y + (numPx + 2.5 * scale)).toFixed(2)}" fill="${palette.ink}" fill-opacity="0.34" font-family="${monoFont}" font-size="${numPx}">${cell.dayNum}</text>`,
+        );
+      }
+    }
   }
+  if (opts.renderer.fullBleed && gridHairlinesSvg) parts.push(gridHairlinesSvg);
 
   // Colophon footer
   const ruleY = (scene.footerY - Math.round(16 * scale)).toFixed(2);
@@ -898,7 +1198,7 @@ export async function renderPosterPngBlob(opts: {
 }
 
 // ---------------------------------------------------------------------------
-// 1:1 Square Flipbook / Split-Flap Reel (960x960 @ 60fps + synthesized audio)
+// 1:1 Square Flipbook / Split-Flap Reel (960x960 @ 30fps CFR + 1:1 synced audio)
 // ---------------------------------------------------------------------------
 
 export type FlipbookAudioCue = {
@@ -908,10 +1208,111 @@ export type FlipbookAudioCue = {
   durationMs: number;
 };
 
+export type FlipbookSceneStep =
+  | {
+      readonly kind: "intro";
+      readonly phase: -1 | 0 | 1 | 2 | 3;
+      readonly startMs: number;
+      readonly endMs: number;
+      readonly elapsedMs: number;
+      readonly durationMs: number;
+      readonly targetFrames: number;
+      readonly minFrames: number;
+      readonly hasSound: boolean;
+      readonly soundIndex: number;
+      readonly intensity: number;
+    }
+  | {
+      readonly kind: "card";
+      readonly dayIndex: number;
+      readonly startMs: number;
+      readonly endMs: number;
+      readonly durationMs: number;
+      readonly targetFrames: number;
+      readonly minFrames: number;
+      readonly hasSound: boolean;
+      readonly soundIndex: number;
+      readonly intensity: number;
+    };
+
 /**
- * Build the complete deterministic cue sheet (4 intro stamp beats + every day card)
- * so the entire Flipbook soundtrack can be pre-rendered sample-accurately in one offline pass
- * with zero dropped beats or skipped cards during H.264 recording.
+ * Build the strict sequential scene plan (Frame 0 poster hold + 4 intro peel beats + every day card)
+ * with exact cumulative `startMs`/`endMs` timestamps aligned 1:1 with `buildFlipbookAudioCues`.
+ */
+export function buildFlipbookScenePlan(
+  days: readonly MultiplesDay[],
+  schedule: FlipSchedule,
+): FlipbookSceneStep[] {
+  const scenes: FlipbookSceneStep[] = [];
+  const peakDayTotal = Math.max(1, ...days.map((d) => d.totalCount));
+
+  // Scene 0: Complete archival title card held at Frame 0 (Twitter/X poster thumbnail, silent).
+  const leadFrames = Math.max(1, Math.round(FLIPBOOK_INTRO_LEAD_IN_MS / FLIPBOOK_FRAME_MS));
+  scenes.push({
+    kind: "intro",
+    phase: -1,
+    startMs: 0,
+    endMs: FLIPBOOK_INTRO_LEAD_IN_MS,
+    elapsedMs: 0,
+    durationMs: FLIPBOOK_INTRO_LEAD_IN_MS,
+    targetFrames: leadFrames,
+    minFrames: Math.max(12, Math.floor(leadFrames * 0.75)),
+    hasSound: false,
+    soundIndex: -1,
+    intensity: 0,
+  });
+
+  // Scenes 1..4: 4 peel-away beats (each peels one band with one synced damped thump).
+  for (let b = 0; b < FLIPBOOK_INTRO_BEATS_MS.length; b++) {
+    const startMs = FLIPBOOK_INTRO_BEATS_MS[b];
+    const endMs = b < FLIPBOOK_INTRO_BEATS_MS.length - 1 ? FLIPBOOK_INTRO_BEATS_MS[b + 1] : FLIPBOOK_INTRO_MS;
+    const durationMs = Math.max(FLIPBOOK_MIN_CARD_MS, endMs - startMs);
+    const targetFrames = Math.max(FLIPBOOK_MIN_CARD_FRAMES, Math.round(durationMs / FLIPBOOK_FRAME_MS));
+    scenes.push({
+      kind: "intro",
+      phase: b as 0 | 1 | 2 | 3,
+      startMs,
+      endMs: startMs + durationMs,
+      elapsedMs: startMs,
+      durationMs,
+      targetFrames,
+      minFrames: Math.max(FLIPBOOK_MIN_CARD_FRAMES, Math.floor(targetFrames * 0.8)),
+      hasSound: true,
+      soundIndex: b,
+      intensity: 0.45 + b * 0.12,
+    });
+  }
+
+  // Scenes 5..N+4: Every single day card in chronological order, each with its own synced thump.
+  let cursorMs = FLIPBOOK_INTRO_MS;
+  for (let i = 0; i < days.length; i++) {
+    const startMs = FLIPBOOK_INTRO_MS + (schedule.startTimesMs[i] ?? cursorMs - FLIPBOOK_INTRO_MS);
+    const durationMs = Math.max(FLIPBOOK_MIN_CARD_MS, schedule.durationsMs[i] ?? FLIPBOOK_MIN_CARD_MS);
+    const targetFrames = Math.max(FLIPBOOK_MIN_CARD_FRAMES, Math.round(durationMs / FLIPBOOK_FRAME_MS));
+    const isLast = i === days.length - 1;
+    scenes.push({
+      kind: "card",
+      dayIndex: i,
+      startMs,
+      endMs: startMs + durationMs,
+      durationMs,
+      targetFrames,
+      minFrames: isLast
+        ? Math.max(FLIPBOOK_MIN_CARD_FRAMES, Math.floor(targetFrames * 0.8))
+        : Math.min(targetFrames, FLIPBOOK_MIN_CARD_FRAMES),
+      hasSound: true,
+      soundIndex: i + FLIPBOOK_INTRO_BEATS_MS.length,
+      intensity: days[i].totalCount / peakDayTotal,
+    });
+    cursorMs = startMs + durationMs;
+  }
+
+  return scenes;
+}
+
+/**
+ * Build the deterministic audio cue sheet (4 intro peel beats + every day card)
+ * aligned with `FLIPBOOK_INTRO_BEATS_MS`, `FLIPBOOK_INTRO_MS`, and `computeFlipSchedule`.
  */
 export function buildFlipbookAudioCues(
   days: readonly MultiplesDay[],
@@ -921,11 +1322,13 @@ export function buildFlipbookAudioCues(
   const peakDayTotal = Math.max(1, ...days.map((d) => d.totalCount));
 
   for (let b = 0; b < FLIPBOOK_INTRO_BEATS_MS.length; b++) {
+    const startMs = FLIPBOOK_INTRO_BEATS_MS[b];
+    const endMs = b < FLIPBOOK_INTRO_BEATS_MS.length - 1 ? FLIPBOOK_INTRO_BEATS_MS[b + 1] : FLIPBOOK_INTRO_MS;
     cues.push({
-      timeMs: FLIPBOOK_INTRO_BEATS_MS[b],
+      timeMs: startMs,
       index: b,
       intensity: 0.45 + b * 0.12,
-      durationMs: 320,
+      durationMs: Math.max(FLIPBOOK_MIN_CARD_MS, endMs - startMs),
     });
   }
 
@@ -934,7 +1337,7 @@ export function buildFlipbookAudioCues(
       timeMs: FLIPBOOK_INTRO_MS + (schedule.startTimesMs[i] ?? 0),
       index: i + FLIPBOOK_INTRO_BEATS_MS.length,
       intensity: days[i].totalCount / peakDayTotal,
-      durationMs: schedule.durationsMs[i] ?? FLIPBOOK_MIN_CARD_MS,
+      durationMs: Math.max(FLIPBOOK_MIN_CARD_MS, schedule.durationsMs[i] ?? FLIPBOOK_MIN_CARD_MS),
     });
   }
 
@@ -945,11 +1348,11 @@ type SplitFlapAudioEngine = {
   stream: MediaStream;
   sampleRate: number;
   ready: () => Promise<void>;
-  /** Start playing a pre-rendered soundtrack buffer; returns the AudioContext start time (s). */
+  /** Start a pre-rendered full-reel soundtrack on the real-time CoreAudio thread; returns its start timestamp (s). */
   startSoundtrack: (buffer: AudioBuffer) => number;
-  /** Read current reel elapsed time (ms) directly from the AudioContext sample clock, or null if paused. */
+  /** Elapsed soundtrack playback time (ms) from the AudioContext hardware clock, or null if unavailable. */
   getSoundtrackElapsedMs: (startAtSec: number) => number | null;
-  /** Live fallback trigger when OfflineAudioContext is unavailable. */
+  /** Live fallback thump trigger used only when OfflineAudioContext pre-rendering is unavailable. */
   triggerFlap: (opts: { index: number; intensity: number; durationMs: number }) => void;
   close: () => void;
 };
@@ -1023,13 +1426,14 @@ function scheduleDampedThump(
 }
 
 /**
- * Pre-render the entire Flipbook soundtrack into one continuous, sample-accurate stereo PCM
- * AudioBuffer via OfflineAudioContext. Eliminates live node allocation, GC jitter, and dropped
- * audio transients when MediaRecorder encodes H.264 + AAC in real time.
+ * Pre-render the ENTIRE Flipbook Reel stereo soundtrack in a single OfflineAudioContext pass
+ * with sample-accurate cue placement, warm low-pass shelf, and soft-knee polyphonic bus limiting.
+ * Playing this single AudioBuffer via one AudioBufferSourceNode runs 100% on the native real-time
+ * CoreAudio thread — completely immune to rAF jitter, GC pauses, or main-thread stalls.
  */
-async function renderSoundtrackOffline(
+async function renderFlipbookSoundtrackOffline(
   cues: readonly FlipbookAudioCue[],
-  totalReelMs: number,
+  totalDurationMs: number,
   sampleRate: number,
 ): Promise<AudioBuffer | null> {
   if (typeof window === "undefined") return null;
@@ -1039,44 +1443,62 @@ async function renderSoundtrackOffline(
   if (typeof OfflineCtx !== "function") return null;
 
   try {
-    const totalSec = (totalReelMs + 350) / 1000;
+    // Pad tail by 300ms so the closing card's final hold and any quiet decay tails finish cleanly.
+    const totalSec = Math.max(0.5, (totalDurationMs + 300) / 1000);
     const frameCount = Math.max(1, Math.ceil(totalSec * sampleRate));
     const offline = new OfflineCtx(2, frameCount, sampleRate);
+
+    let outBus: AudioNode = offline.destination;
+    if (typeof offline.createDynamicsCompressor === "function") {
+      const comp = offline.createDynamicsCompressor();
+      comp.threshold.value = -10;
+      comp.knee.value = 12;
+      comp.ratio.value = 4;
+      comp.attack.value = 0.002;
+      comp.release.value = 0.06;
+      comp.connect(offline.destination);
+      outBus = comp;
+    }
 
     const masterFilter = offline.createBiquadFilter();
     masterFilter.type = "lowpass";
     masterFilter.frequency.value = 1050;
     masterFilter.Q.value = 0.65;
+    masterFilter.connect(outBus);
 
     const master = offline.createGain();
     master.gain.value = 0.34;
     master.connect(masterFilter);
-    masterFilter.connect(offline.destination);
 
     const noiseBuf = createSeededNoiseBuffer(offline, sampleRate);
     for (const cue of cues) {
-      // Shift each cue forward by FLIPBOOK_AUDIO_SYNC_LOOKAHEAD_SEC so audio hits right as
-      // the painted canvas frame commits through captureStream into the MP4 muxer.
-      const whenSec = Math.max(0.002, cue.timeMs / 1000 + FLIPBOOK_AUDIO_SYNC_LOOKAHEAD_SEC);
-      scheduleDampedThump(offline, master, noiseBuf, whenSec, cue);
+      const whenSec = Math.max(0.002, cue.timeMs / 1000);
+      scheduleDampedThump(offline, master, noiseBuf, whenSec, {
+        index: cue.index,
+        intensity: cue.intensity,
+        durationMs: cue.durationMs,
+      });
     }
 
+    const timeoutMs = Math.max(4000, Math.ceil(totalDurationMs * 0.5));
     const maybePromise = offline.startRendering();
-    if (maybePromise && typeof (maybePromise as Promise<AudioBuffer>).then === "function") {
-      return await maybePromise;
-    }
-    return await new Promise<AudioBuffer>((resolve, reject) => {
-      offline.oncomplete = (ev) => resolve(ev.renderedBuffer);
-      setTimeout(() => reject(new Error("Offline audio render timed out")), 4000);
-    });
+    const rendered =
+      maybePromise && typeof (maybePromise as Promise<AudioBuffer>).then === "function"
+        ? await maybePromise
+        : await new Promise<AudioBuffer>((resolve, reject) => {
+            offline.oncomplete = (ev) => resolve(ev.renderedBuffer);
+            setTimeout(() => reject(new Error("Offline soundtrack render timed out")), timeoutMs);
+          });
+    return rendered;
   } catch {
     return null;
   }
 }
 
 /**
- * Pure Web Audio engine routing either a pre-rendered sample-accurate stereo AudioBuffer
- * (preferred) or live damped thumps (fallback) into a MediaStream for MP4 muxing.
+ * Pure Web Audio engine routing a pre-rendered sample-accurate stereo soundtrack (preferred,
+ * runs on the real-time CoreAudio hardware thread with zero JS jitter) or live synthesized thumps
+ * (fallback) into a MediaStream for MP4 muxing.
  */
 function createSplitFlapAudioEngine(): SplitFlapAudioEngine | null {
   if (typeof window === "undefined") return null;
@@ -1095,6 +1517,19 @@ function createSplitFlapAudioEngine(): SplitFlapAudioEngine | null {
     const dest = ctx.createMediaStreamDestination();
     const sampleRate = ctx.sampleRate || 48000;
 
+    // Gentle soft-knee bus limiter for live fallback voices
+    let outBus: AudioNode = dest;
+    if (typeof ctx.createDynamicsCompressor === "function") {
+      const comp = ctx.createDynamicsCompressor();
+      comp.threshold.value = -10;
+      comp.knee.value = 12;
+      comp.ratio.value = 4;
+      comp.attack.value = 0.002;
+      comp.release.value = 0.06;
+      comp.connect(dest);
+      outBus = comp;
+    }
+
     // Warm master low-pass shelf + quieter output level (used by live fallback + keepalive)
     const masterFilter = ctx.createBiquadFilter();
     masterFilter.type = "lowpass";
@@ -1104,7 +1539,7 @@ function createSplitFlapAudioEngine(): SplitFlapAudioEngine | null {
     const master = ctx.createGain();
     master.gain.value = 0.34;
     master.connect(masterFilter);
-    masterFilter.connect(dest);
+    masterFilter.connect(outBus);
 
     // Subtle silent keepalive so WKWebView/Safari AAC encoders always receive steady audio frames
     const keepOsc = ctx.createOscillator();
@@ -1116,8 +1551,8 @@ function createSplitFlapAudioEngine(): SplitFlapAudioEngine | null {
     keepOsc.start();
 
     const noiseBuf = createSeededNoiseBuffer(ctx, sampleRate);
-    let lastScheduledAt = 0;
     let soundtrackSrc: AudioBufferSourceNode | null = null;
+    let lastScheduledAt = -1;
 
     const ready = async () => {
       if (ctx.state === "suspended") {
@@ -1140,36 +1575,47 @@ function createSplitFlapAudioEngine(): SplitFlapAudioEngine | null {
       if (ctx.state === "suspended") {
         void ctx.resume().catch(() => {});
       }
-      // Pre-rendered buffer already went through master gain + lowpass; connect straight to dest.
-      const startAt = ctx.currentTime + 0.024;
+      if (soundtrackSrc) {
+        try {
+          soundtrackSrc.stop();
+        } catch {
+          // ignore
+        }
+      }
       const src = ctx.createBufferSource();
       src.buffer = buffer;
+      // Pre-rendered soundtrack is already low-passed and soft-limited: route directly into dest.
       src.connect(dest);
+      const startAt = ctx.currentTime + FLIPBOOK_SOUNDTRACK_START_LEAD_SEC;
       src.start(startAt);
       soundtrackSrc = src;
       return startAt;
     };
 
     const getSoundtrackElapsedMs = (startAtSec: number): number | null => {
-      if (ctx.state !== "running") return null;
-      return Math.max(0, (ctx.currentTime - startAtSec) * 1000);
+      const t = ctx.currentTime;
+      if (!Number.isFinite(t) || t <= 0) return null;
+      return Math.max(0, (t - startAtSec) * 1000);
     };
 
     const triggerFlap = ({ index, intensity, durationMs }: { index: number; intensity: number; durationMs: number }) => {
       if (ctx.state === "suspended") {
         void ctx.resume().catch(() => {});
       }
-      // Lookahead calibrated to canvas.captureStream frame-commit latency + monotonic guard
-      const when = Math.max(ctx.currentTime + FLIPBOOK_AUDIO_SYNC_LOOKAHEAD_SEC, lastScheduledAt + 0.068);
+      const minNext = lastScheduledAt >= 0 ? lastScheduledAt + FLIPBOOK_AUDIO_MIN_GAP_SEC : 0;
+      const when = Math.max(ctx.currentTime + FLIPBOOK_AUDIO_SYNC_LOOKAHEAD_SEC, minNext);
       lastScheduledAt = when;
       scheduleDampedThump(ctx, master, noiseBuf, when, { index, intensity, durationMs });
     };
 
     const close = () => {
-      try {
-        soundtrackSrc?.stop();
-      } catch {
-        // ignore
+      if (soundtrackSrc) {
+        try {
+          soundtrackSrc.stop();
+        } catch {
+          // ignore
+        }
+        soundtrackSrc = null;
       }
       try {
         keepOsc.stop();
@@ -1212,13 +1658,14 @@ function fitCanvasFontSize(
 }
 
 /**
- * Resolve the active phase of the brutalist intro sequence for `elapsedMs`:
- *   -1: bare ruled paper lead-in (before Beat 1)
- *    0..3: Beat 1..4 stamped in
- *    4: bare ruled paper shutter cut right before Card 01
+ * Resolve the active phase of the brutalist intro peel-away sequence for `elapsedMs`:
+ *   -1: full title card visible from Frame 0 (all 4 rows + colophon — Twitter poster thumbnail)
+ *    0: Beat 1 — Row 1 hidden (Rows 2..4 + colophon remain)
+ *    1: Beat 2 — Rows 1..2 hidden (Rows 3..4 + colophon remain)
+ *    2: Beat 3 — Rows 1..3 hidden (Row 4 + colophon remain)
+ *    3: Beat 4 — Row 4 + everything below hidden (full blank paper before Card 01)
  */
-export function resolveFlipbookIntroPhase(elapsedMs: number): -1 | 0 | 1 | 2 | 3 | 4 {
-  if (elapsedMs >= FLIPBOOK_INTRO_SHUTTER_MS) return 4;
+export function resolveFlipbookIntroPhase(elapsedMs: number): -1 | 0 | 1 | 2 | 3 {
   for (let b = FLIPBOOK_INTRO_BEATS_MS.length - 1; b >= 0; b--) {
     if (elapsedMs >= FLIPBOOK_INTRO_BEATS_MS[b]) return b as 0 | 1 | 2 | 3;
   }
@@ -1227,12 +1674,14 @@ export function resolveFlipbookIntroPhase(elapsedMs: number): -1 | 0 | 1 | 2 | 3
 
 /**
  * Paint one frame of the brutalist Swiss typographic intro (960x960) before Day 1 of the Flipbook.
- * Starts on bare ruled paper (0..220ms lead-in), then stamps four monochrome bands divided by 1px rules:
- *   Beat 1 (220ms):  BUZZ VIZZ
- *   Beat 2 (540ms):  SMALL MULTIPLES
- *   Beat 3 (860ms):  STYLE · <RENDERER> (e.g. CORONAGRAPH)
- *   Beat 4 (1180ms): RANGE · <DATE SPAN> + <N DAYS> + bottom colophon
- *   Shutter (2120-2210ms): bare ruled paper cut straight into Card 01.
+ * Starts at Frame 0 with all 4 monochrome archival bands + bottom colophon visible (so Frame 0
+ * works as a clean poster/loading screen when shared on Twitter/X), then hides rows top-down
+ * one per beat until Beat 4 clears everything to pure blank paper before Card 01 begins:
+ *   Frame 0 (0..900ms): All 4 rows + colophon visible
+ *   Beat 1 (900ms):     Row 1 (01 / ARCHIVE · BUZZ VIZZ) hidden
+ *   Beat 2 (1220ms):    Row 2 (02 / SERIES · SMALL MULTIPLES) hidden
+ *   Beat 3 (1540ms):    Row 3 (03 / STYLE · HEATMAP / CORONAGRAPH) hidden
+ *   Beat 4 (1860ms):    Row 4 (04 / RANGE) + colophon + rules hidden → full blank paper
  */
 export function drawFlipbookIntroFrame(
   ctx: CanvasRenderingContext2D,
@@ -1254,6 +1703,18 @@ export function drawFlipbookIntroFrame(
   ctx.fillStyle = palette.paper;
   ctx.fillRect(0, 0, size, size);
 
+  const phase = resolveFlipbookIntroPhase(elapsedMs);
+  // Beat 4 (phase 3): Row 4 + everything below hidden → pure full blank paper before Card 01.
+  if (phase >= 3) {
+    ctx.restore();
+    return;
+  }
+
+  const showRow1 = phase < 0;
+  const showRow2 = phase < 1;
+  const showRow3 = phase < 2;
+  const showRow4 = phase < 3;
+
   const topY = pad;
   const bottomY = size - pad;
   const drawRule = (y: number, alpha = 1) => {
@@ -1269,27 +1730,26 @@ export function drawFlipbookIntroFrame(
     ctx.restore();
   };
 
-  // Outer structural frame rules (always present, including during the 90ms shutter beat)
-  drawRule(topY);
-  drawRule(bottomY);
-
-  // Brief bare-paper mechanical shutter cut right before Card 01
-  if (elapsedMs >= FLIPBOOK_INTRO_SHUTTER_MS) {
-    ctx.restore();
-    return;
-  }
-
   // Band boundaries inside [pad .. size - pad]
   const r1 = Math.round(topY + (bottomY - topY) * 0.255); // ~271
   const r2 = Math.round(topY + (bottomY - topY) * 0.51); // ~488
   const r3 = Math.round(topY + (bottomY - topY) * 0.75); // ~693
   const r4 = Math.round(bottomY - Math.round(size * 0.055)); // ~853
 
+  // Draw only the structural horizontal rules framing currently visible rows (no duplicate strokes)
+  if (showRow1) drawRule(topY);
+  if (showRow1 || showRow2) drawRule(r1);
+  if (showRow2 || showRow3) drawRule(r2);
+  if (showRow3 || showRow4) drawRule(r3);
+  if (showRow4) {
+    drawRule(r4);
+    drawRule(bottomY);
+  }
+
   const microPx = Math.round(size * 0.0125); // 12px
 
-  // Beat 1: BUZZ VIZZ
-  if (elapsedMs >= FLIPBOOK_INTRO_BEATS_MS[0]) {
-    drawRule(r1);
+  // Row 1: 01 / ARCHIVE · BUZZ VIZZ
+  if (showRow1) {
     ctx.save();
     ctx.fillStyle = palette.soft;
     ctx.globalAlpha = 0.65;
@@ -1311,9 +1771,8 @@ export function drawFlipbookIntroFrame(
     ctx.restore();
   }
 
-  // Beat 2: SMALL MULTIPLES
-  if (elapsedMs >= FLIPBOOK_INTRO_BEATS_MS[1]) {
-    drawRule(r2);
+  // Row 2: 02 / SERIES · SMALL MULTIPLES
+  if (showRow2) {
     ctx.save();
     ctx.fillStyle = palette.soft;
     ctx.globalAlpha = 0.65;
@@ -1335,9 +1794,8 @@ export function drawFlipbookIntroFrame(
     ctx.restore();
   }
 
-  // Beat 3: STYLE (e.g. CORONAGRAPH)
-  if (elapsedMs >= FLIPBOOK_INTRO_BEATS_MS[2]) {
-    drawRule(r3);
+  // Row 3: 03 / STYLE · <RENDERER>
+  if (showRow3) {
     ctx.save();
     ctx.fillStyle = palette.soft;
     ctx.globalAlpha = 0.65;
@@ -1346,7 +1804,12 @@ export function drawFlipbookIntroFrame(
     ctx.textAlign = "left";
     ctx.fillText("03  /  STYLE", pad, r2 + 12);
     ctx.textAlign = "right";
-    const spec = renderer.id === "coronagraph" ? "24H POLAR" : renderer.subtitle.toUpperCase().slice(0, 22);
+    const spec =
+      renderer.id === "coronagraph"
+        ? "24H POLAR"
+        : renderer.id === "heatmap"
+          ? "24H · 5M QUILT"
+          : renderer.subtitle.toUpperCase().slice(0, 22);
     ctx.fillText(spec, size - pad, r2 + 12);
 
     const styleTitle = renderer.title.toUpperCase();
@@ -1360,9 +1823,8 @@ export function drawFlipbookIntroFrame(
     ctx.restore();
   }
 
-  // Beat 4: DATE RANGE + DAY COUNT + COLOPHON
-  if (elapsedMs >= FLIPBOOK_INTRO_BEATS_MS[3]) {
-    drawRule(r4);
+  // Row 4: 04 / RANGE + DAY COUNT + BOTTOM COLOPHON
+  if (showRow4) {
     ctx.save();
     ctx.fillStyle = palette.soft;
     ctx.globalAlpha = 0.65;
@@ -1482,6 +1944,7 @@ export function drawFlipbookFrame(
     palette,
     hatchPattern,
     detail: true,
+    detailTier: 3,
   });
 
   // Bottom metadata row: crisp weekday + date (left) and message count (right)
@@ -1554,9 +2017,15 @@ export function drawFlipbookFrame(
 }
 
 /**
- * Record an automated 1:1 square (960x960 @ 60fps) Flipbook MP4 (or WebM fallback)
- * flashing through every day with slow -> fast -> slow split-flap pacing and
- * synthesized mechanical card-click sound baked into the audio track.
+ * Record an automated 1:1 square (960x960 @ 30fps CFR) Flipbook MP4 (or WebM fallback).
+ *
+ * Primary path (macOS WKWebView / modern Safari / Chrome): deterministic offline encoding via
+ * WebCodecs (`VideoEncoder` H.264 + `AudioEncoder` AAC-LC) + fast-start ISO-BMFF MP4 muxing.
+ * Every scene emits its exact integer 30fps frame count (`targetFrames`) synced to sample-accurate
+ * `OfflineAudioContext` cues, independent of live playback timing.
+ *
+ * Fallback path (runtimes without WebCodecs): live MediaRecorder paired with the pre-rendered
+ * CoreAudio soundtrack and hardware-clock-locked 30fps CFR video blitting.
  */
 export async function recordMultiplesFlipbookReel(opts: {
   dataset: MultiplesDataset;
@@ -1568,9 +2037,6 @@ export async function recordMultiplesFlipbookReel(opts: {
   signal?: AbortSignal;
   onProgress?: (fraction: number) => void;
 }): Promise<{ blob: Blob; ext: "mp4" | "webm"; formatLabel: "MP4" | "WebM"; filename: string; hasAudio: boolean }> {
-  if (!isRecordingSupported()) {
-    throw new Error("Video recording is not supported in this runtime");
-  }
   const days = opts.dataset.days;
   if (days.length === 0) {
     throw new Error("No days available to record");
@@ -1578,17 +2044,130 @@ export async function recordMultiplesFlipbookReel(opts: {
 
   const palette = getMultiplesExportPalette(opts.isLight);
   const schedule = computeFlipSchedule(days.length);
-  const totalReelMs = FLIPBOOK_INTRO_MS + schedule.totalDurationMs;
-  const peakDayTotal = Math.max(1, ...days.map((d) => d.totalCount));
+  const scenes = buildFlipbookScenePlan(days, schedule);
+  const audioCues = buildFlipbookAudioCues(days, schedule);
+  const totalReelMs = Math.max(
+    1,
+    scenes.length > 0 ? scenes[scenes.length - 1].endMs : FLIPBOOK_INTRO_MS + schedule.totalDurationMs,
+  );
+
+  // Frame-exact cue sheet for deterministic offline encoding (0.000ms cumulative drift vs 30fps video frames)
+  const frameExactCues: FlipbookAudioCue[] = [];
+  let cumFrames = 0;
+  for (const scene of scenes) {
+    if (scene.hasSound) {
+      frameExactCues.push({
+        timeMs: (cumFrames * 1000) / FLIPBOOK_EXPORT_FPS,
+        index: scene.soundIndex,
+        intensity: scene.intensity,
+        durationMs: scene.durationMs,
+      });
+    }
+    cumFrames += scene.targetFrames;
+  }
+  const exactTotalMs = Math.max(1, (cumFrames * 1000) / FLIPBOOK_EXPORT_FPS);
+
+  const makeSurface = () => {
+    const c = document.createElement("canvas");
+    c.width = FLIPBOOK_SIZE;
+    c.height = FLIPBOOK_SIZE;
+    const context = c.getContext("2d");
+    return context ? { canvas: c, ctx: context } : null;
+  };
+
+  const outputSurface = makeSurface();
+  if (!outputSurface) {
+    throw new Error("Canvas 2D context unavailable for flipbook export");
+  }
+  const { canvas, ctx } = outputSurface;
+
+  const heroSize = Math.round(FLIPBOOK_SIZE * 0.69);
+  const hatchMap = new WeakMap<CanvasRenderingContext2D, CanvasPattern | null>();
+  const getHatch = (targetCtx: CanvasRenderingContext2D) => {
+    if (!hatchMap.has(targetCtx)) {
+      hatchMap.set(targetCtx, createDiagonalHatchPattern(targetCtx, palette, heroSize, true));
+    }
+    return hatchMap.get(targetCtx) ?? null;
+  };
+
+  const paintScene = (targetCtx: CanvasRenderingContext2D, scene: FlipbookSceneStep) => {
+    if (scene.kind === "intro") {
+      drawFlipbookIntroFrame(targetCtx, {
+        size: FLIPBOOK_SIZE,
+        elapsedMs: scene.elapsedMs,
+        dataset: opts.dataset,
+        renderer: opts.renderer,
+        palette,
+      });
+    } else {
+      drawFlipbookFrame(targetCtx, {
+        size: FLIPBOOK_SIZE,
+        dayIndex: scene.dayIndex,
+        dataset: opts.dataset,
+        renderer: opts.renderer,
+        palette,
+        hatchPattern: getHatch(targetCtx),
+      });
+    }
+  };
+
+  // Primary path: deterministic offline WebCodecs H.264 + AAC MP4 encoding (exact 30.000fps CFR).
+  if (typeof VideoEncoder === "function" && typeof VideoFrame === "function") {
+    try {
+      const offlineSoundtrack = await renderFlipbookSoundtrackOffline(frameExactCues, exactTotalMs, 48_000);
+      if (opts.signal?.aborted) {
+        throw new Error("Reel recording canceled");
+      }
+      const offlineResult = await encodeFlipbookMp4Offline({
+        width: FLIPBOOK_SIZE,
+        height: FLIPBOOK_SIZE,
+        fps: FLIPBOOK_EXPORT_FPS,
+        videoBitrate: FLIPBOOK_VIDEO_BPS,
+        audioBitrate: EXPORT_AUDIO_BPS,
+        canvas,
+        sceneCount: scenes.length,
+        getSceneFrames: (idx) => scenes[idx].targetFrames,
+        paintScene: (idx) => paintScene(ctx, scenes[idx]),
+        soundtrack: offlineSoundtrack,
+        signal: opts.signal,
+        onProgress: opts.onProgress,
+      });
+      if (offlineResult) {
+        return {
+          blob: offlineResult.blob,
+          ext: "mp4",
+          formatLabel: "MP4",
+          hasAudio: offlineResult.hasAudio,
+          filename: buildMultiplesExportFilename({
+            rendererId: opts.renderer.id,
+            dataset: opts.dataset,
+            layout: opts.layout,
+            calCols: opts.calCols,
+            gridZoom: opts.gridZoom ?? 2,
+            isLight: opts.isLight,
+            kind: "flipbook",
+            ext: "mp4",
+          }),
+        };
+      }
+    } catch (err) {
+      if (opts.signal?.aborted || (err instanceof Error && err.message === "Reel recording canceled")) {
+        throw new Error("Reel recording canceled");
+      }
+      // Fall through cleanly to live MediaRecorder if offline WebCodecs fails on an exotic runtime.
+    }
+  }
+
+  if (!isRecordingSupported()) {
+    throw new Error("Video recording is not supported in this runtime");
+  }
 
   const audioEngine = createSplitFlapAudioEngine();
+  let preRenderedSoundtrack: AudioBuffer | null = null;
   if (audioEngine) {
     await audioEngine.ready();
+    preRenderedSoundtrack = await renderFlipbookSoundtrackOffline(audioCues, totalReelMs, audioEngine.sampleRate);
   }
-  const preRenderedSoundtrack =
-    audioEngine != null
-      ? await renderSoundtrackOffline(buildFlipbookAudioCues(days, schedule), totalReelMs, audioEngine.sampleRate)
-      : null;
 
   if (opts.signal?.aborted) {
     audioEngine?.close();
@@ -1602,47 +2181,41 @@ export async function recordMultiplesFlipbookReel(opts: {
     throw new Error("No supported video encoder found");
   }
 
-  const canvas = document.createElement("canvas");
-  canvas.width = FLIPBOOK_SIZE;
-  canvas.height = FLIPBOOK_SIZE;
-  const ctx = canvas.getContext("2d");
-  if (!ctx) {
+  const sceneSurface = makeSurface();
+  const nextSurface = makeSurface();
+  if (!sceneSurface || !nextSurface) {
     audioEngine?.close();
     throw new Error("Canvas 2D context unavailable for flipbook export");
   }
 
-  const heroSize = Math.round(FLIPBOOK_SIZE * 0.69);
-  const hatch = createDiagonalHatchPattern(ctx, palette, heroSize, true);
+  let activeSurface = sceneSurface;
+  let stagingSurface = nextSurface;
 
-  // Paint bare ruled paper lead-in before starting MediaRecorder so H.264 + AAC pipelines
-  // lock into sync before Beat 1 ("BUZZ VIZZ") visually stamps in with its first thump.
-  drawFlipbookIntroFrame(ctx, {
-    size: FLIPBOOK_SIZE,
-    elapsedMs: 0,
-    dataset: opts.dataset,
-    renderer: opts.renderer,
-    palette,
-  });
+  // Paint the complete archival title card onto Frame 0 before starting MediaRecorder so the
+  // exported video opens with a crisp poster/loading screen for social sharing (Twitter/X),
+  // and pre-render Card 01 onto the staging canvas so transitions are instant GPU blits.
+  paintScene(activeSurface.ctx, scenes[0]);
+  ctx.drawImage(activeSurface.canvas, 0, 0);
+  let preRenderedDayIdx = -1;
+  if (days.length > 0) {
+    const firstCardScene = scenes.find((s) => s.kind === "card");
+    if (firstCardScene && firstCardScene.kind === "card") {
+      paintScene(stagingSurface.ctx, firstCardScene);
+      preRenderedDayIdx = firstCardScene.dayIndex;
+    }
+  }
 
   const videoStream = canvas.captureStream(FLIPBOOK_EXPORT_FPS);
   const primaryVideoTrack = videoStream.getVideoTracks()[0] as
     | (MediaStreamTrack & { requestFrame?: () => void })
     | undefined;
-  const nudgeVideoFrame = () => {
+  const blitActiveToOutput = () => {
+    ctx.drawImage(activeSurface.canvas, 0, 0);
     try {
       primaryVideoTrack?.requestFrame?.();
     } catch {
       // ignore runtimes where requestFrame is unavailable or restricted
     }
-  };
-  let lastKeepaliveMs = -FLIPBOOK_KEEPALIVE_MS;
-  const touchCanvasKeepalive = (elapsedMs: number, force = false) => {
-    if (!force && elapsedMs - lastKeepaliveMs < FLIPBOOK_KEEPALIVE_MS) return;
-    lastKeepaliveMs = elapsedMs;
-    // 1x1 corner paper touch keeps WebKit's captureStream clocked during static holds
-    // without saturating the H.264 encoder with 60fps full-frame GPU readbacks.
-    ctx.fillStyle = palette.paper;
-    ctx.fillRect(0, 0, 1, 1);
   };
 
   const tracks: MediaStreamTrack[] = [...videoStream.getVideoTracks()];
@@ -1666,11 +2239,14 @@ export async function recordMultiplesFlipbookReel(opts: {
     let startFallbackTimer = 0;
     let settled = false;
     let loopStarted = false;
-    let startTs = -1;
     let soundtrackStartSec: number | null = null;
-    let lastIntroBeat = -1;
-    let lastTriggeredIdx = -1;
-    let lastVisualKey = "intro:-1";
+    let sceneIdx = 0;
+    let loopStartTs = -1;
+    let nextBlitTs = -1;
+    let sceneStartElapsedMs = 0;
+    let sceneFramesBlitted = 1;
+    let lastProgressTs = -FLIPBOOK_PROGRESS_MIN_INTERVAL_MS;
+    let lastReportedProgress = -1;
 
     const cleanup = () => {
       if (rafId) cancelAnimationFrame(rafId);
@@ -1742,94 +2318,103 @@ export async function recordMultiplesFlipbookReel(opts: {
 
     const step = (now: number) => {
       if (settled) return;
-      // Anchor wall-clock fallback to the first rAF callback after MediaRecorder starts.
-      if (startTs < 0) startTs = now;
-      // When a pre-rendered soundtrack is playing, lock the video timeline directly to the
-      // AudioContext hardware sample clock so audio and video cannot drift or drop beats.
-      const audioElapsed =
-        soundtrackStartSec != null && audioEngine ? audioEngine.getSoundtrackElapsedMs(soundtrackStartSec) : null;
-      const elapsed = audioElapsed ?? Math.max(0, now - startTs - (soundtrackStartSec != null ? 24 : 0));
-      const frac = Math.min(1, elapsed / Math.max(1, totalReelMs));
-      opts.onProgress?.(frac);
 
-      if (elapsed < FLIPBOOK_INTRO_MS) {
-        const phase = resolveFlipbookIntroPhase(elapsed);
-        const visualKey = `intro:${phase}`;
-        if (visualKey !== lastVisualKey) {
-          // Paint the newly stamped intro band FIRST, then trigger live fallback audio if needed
-          drawFlipbookIntroFrame(ctx, {
-            size: FLIPBOOK_SIZE,
-            elapsedMs: elapsed,
-            dataset: opts.dataset,
-            renderer: opts.renderer,
-            palette,
-          });
-          nudgeVideoFrame();
-          lastVisualKey = visualKey;
-          lastKeepaliveMs = elapsed;
-        } else {
-          touchCanvasKeepalive(elapsed);
-        }
-
-        if (soundtrackStartSec == null && phase >= 0 && phase <= 3 && phase > lastIntroBeat) {
-          audioEngine?.triggerFlap({
-            index: phase,
-            intensity: 0.45 + phase * 0.12,
-            durationMs: 320,
-          });
-          lastIntroBeat = phase;
-        }
+      if (nextBlitTs < 0) {
+        loopStartTs = now;
+        nextBlitTs = now + FLIPBOOK_FRAME_MS;
+        sceneStartElapsedMs = 0;
+        blitActiveToOutput();
         rafId = requestAnimationFrame(step);
         return;
       }
 
-      const flipElapsed = elapsed - FLIPBOOK_INTRO_MS;
-
-      // Find active day index for current flipbook elapsed time
-      let idx = days.length - 1;
-      for (let i = 0; i < schedule.startTimesMs.length; i++) {
-        if (flipElapsed < schedule.startTimesMs[i] + schedule.durationsMs[i]) {
-          idx = i;
-          break;
-        }
-      }
-
-      const visualKey = `card:${idx}`;
-      if (visualKey !== lastVisualKey) {
-        const sinceFlipMs = flipElapsed - schedule.startTimesMs[idx];
-        // Paint the incoming card FIRST, nudge captureStream, then trigger live fallback audio if needed
-        drawFlipbookFrame(ctx, {
-          size: FLIPBOOK_SIZE,
-          dayIndex: idx,
-          dataset: opts.dataset,
-          renderer: opts.renderer,
-          palette,
-          hatchPattern: hatch,
-          sinceFlipMs,
-        });
-        nudgeVideoFrame();
-        lastVisualKey = visualKey;
-        lastKeepaliveMs = elapsed;
-      } else {
-        touchCanvasKeepalive(elapsed);
-      }
-
-      if (soundtrackStartSec == null && idx > lastTriggeredIdx) {
-        const day = days[idx];
-        audioEngine?.triggerFlap({
-          index: idx + FLIPBOOK_INTRO_BEATS_MS.length,
-          intensity: day.totalCount / peakDayTotal,
-          durationMs: schedule.durationsMs[idx],
-        });
-        lastTriggeredIdx = idx;
-      }
-
-      if (elapsed >= totalReelMs) {
-        if (recorder.state !== "inactive") {
-          recorder.stop();
-        }
+      // Drift-free cumulative 30fps CFR blit gate (handles 60Hz & 120Hz ProMotion without
+      // cumulative frame-phase drift or 3f/4f alternation).
+      if (now < nextBlitTs - 4) {
+        rafId = requestAnimationFrame(step);
         return;
       }
+      nextBlitTs =
+        now - nextBlitTs > FLIPBOOK_FRAME_MS * 2
+          ? now + FLIPBOOK_FRAME_MS
+          : nextBlitTs + FLIPBOOK_FRAME_MS;
+
+      // Authoritative timeline clock: CoreAudio hardware sample clock when soundtrack is active,
+      // falling back to monotonic rAF wall clock when OfflineAudioContext is unavailable.
+      const audioElapsed =
+        soundtrackStartSec != null && audioEngine
+          ? audioEngine.getSoundtrackElapsedMs(soundtrackStartSec)
+          : null;
+      const elapsedMs = audioElapsed ?? Math.max(0, now - loopStartTs);
+
+      const curScene = scenes[sceneIdx];
+      const nextScene = scenes[sceneIdx + 1];
+      const isLastScene = !nextScene;
+      const readyToAdvance =
+        soundtrackStartSec != null
+          ? elapsedMs >= (isLastScene ? curScene.endMs : nextScene.startMs - FLIPBOOK_VIDEO_LEAD_MS)
+          : elapsedMs - sceneStartElapsedMs >= curScene.durationMs - FLIPBOOK_VIDEO_LEAD_MS &&
+            sceneFramesBlitted >= curScene.minFrames;
+
+      if (readyToAdvance) {
+        sceneIdx += 1;
+
+        if (sceneIdx >= scenes.length) {
+          opts.onProgress?.(1);
+          if (recorder.state !== "inactive") {
+            recorder.stop();
+          }
+          return;
+        }
+
+        const incoming = scenes[sceneIdx];
+        if (incoming.kind === "card" && preRenderedDayIdx === incoming.dayIndex) {
+          // Instant 0ms buffer swap from pre-rendered staging surface
+          const prev = activeSurface;
+          activeSurface = stagingSurface;
+          stagingSurface = prev;
+          preRenderedDayIdx = -1;
+        } else {
+          paintScene(activeSurface.ctx, incoming);
+        }
+
+        // Commit the new scene frame FIRST; live fallback audio only fires when offline soundtrack is absent.
+        blitActiveToOutput();
+        if (soundtrackStartSec == null && incoming.hasSound) {
+          audioEngine?.triggerFlap({
+            index: incoming.soundIndex,
+            intensity: incoming.intensity,
+            durationMs: incoming.durationMs,
+          });
+        }
+        sceneStartElapsedMs = elapsedMs;
+        sceneFramesBlitted = 1;
+      } else {
+        // Hold current scene at steady 30fps CFR
+        blitActiveToOutput();
+        sceneFramesBlitted += 1;
+
+        // Pre-render the upcoming day card off-beat during hold frame 2
+        if (sceneFramesBlitted === 2) {
+          const upcoming = scenes[sceneIdx + 1];
+          if (upcoming && upcoming.kind === "card" && preRenderedDayIdx !== upcoming.dayIndex) {
+            paintScene(stagingSurface.ctx, upcoming);
+            preRenderedDayIdx = upcoming.dayIndex;
+          }
+        }
+      }
+
+      // Throttle UI progress callbacks (~4Hz / 2% steps) so React never thrashes at 30fps during recording.
+      if (opts.onProgress && now - lastProgressTs >= FLIPBOOK_PROGRESS_MIN_INTERVAL_MS) {
+        const frac = Math.min(0.99, Math.max(0, elapsedMs / totalReelMs));
+        const quantized = Math.floor(frac * 50) / 50;
+        if (quantized > lastReportedProgress) {
+          lastReportedProgress = quantized;
+          lastProgressTs = now;
+          opts.onProgress(quantized);
+        }
+      }
+
       rafId = requestAnimationFrame(step);
     };
 
@@ -1843,13 +2428,13 @@ export async function recordMultiplesFlipbookReel(opts: {
       if (preRenderedSoundtrack && audioEngine) {
         soundtrackStartSec = audioEngine.startSoundtrack(preRenderedSoundtrack);
       }
-      touchCanvasKeepalive(0, true);
-      nudgeVideoFrame();
+      blitActiveToOutput();
       rafId = requestAnimationFrame(step);
     };
 
     recorder.onstart = beginLoop;
-    recorder.start(250);
+    // Omit timeslice so WKWebView/AVAssetWriter writes continuously without periodic main-thread Blob flushes.
+    recorder.start();
     // Safety fallback in case a host runtime doesn't dispatch onstart promptly
     startFallbackTimer = window.setTimeout(beginLoop, 150);
   });

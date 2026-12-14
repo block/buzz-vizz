@@ -25,9 +25,11 @@ import {
   type MultiplesDataset,
   type MultiplesDay,
   type MultiplesDateRange,
+  type MultiplesDetailTier,
   type MultiplesLayout,
 } from "./art-multiples-model";
 import { MultiplesFlipbook } from "./art-multiples-flipbook";
+import { HeatmapCanvasCalendarMonth, HeatmapCanvasWall } from "./art-multiples-heatmap";
 import { MultiplesInspector } from "./art-multiples-inspector";
 import { getMultiplesRenderer, MULTIPLES_RENDERERS, type DayCellRenderer } from "./art-multiples-renderers";
 import { isRecordingSupported } from "./art-recorder";
@@ -64,6 +66,12 @@ const GRID_MIN_CELL_PX: Record<GridZoomLevel, number> = {
   2: 118,
   3: 172,
 };
+
+function readPrefRenderer(): string {
+  const raw = artPref.get("multiples-renderer", MULTIPLES_RENDERERS[0].id);
+  const migrated = raw === "histogram" ? "heatmap" : raw;
+  return MULTIPLES_RENDERERS.some((r) => r.id === migrated) ? migrated : MULTIPLES_RENDERERS[0].id;
+}
 
 function readPrefLayout(): MultiplesLayout {
   const raw = artPref.get("multiples-layout", "grid");
@@ -354,7 +362,7 @@ function ExportMenu({
             disabled={!canRecordReel}
             title={
               canRecordReel
-                ? "Export 960×960 1:1 square flipbook MP4 with slow→fast→slow split-flap pacing & sound"
+                ? "Export 960×960 1:1 square flipbook MP4 with sound"
                 : "Video recording unsupported"
             }
             onClick={() => {
@@ -363,7 +371,7 @@ function ExportMenu({
             }}
           >
             <span className="bv-mult-range-opt-lbl">Flipbook Reel (MP4)</span>
-            <span className="bv-mult-range-opt-meta">1:1 · Split-flap</span>
+            <span className="bv-mult-range-opt-meta">1:1</span>
           </button>
         </div>
       )}
@@ -371,11 +379,12 @@ function ExportMenu({
   );
 }
 
-function DayButton({ day, dataset, renderer, defsId, selected, dayNum, onSelect }: {
+function DayButton({ day, dataset, renderer, defsId, detailTier, selected, dayNum, onSelect }: {
   day: MultiplesDay;
   dataset: MultiplesDataset;
   renderer: DayCellRenderer;
   defsId: string;
+  detailTier: MultiplesDetailTier;
   selected: boolean;
   dayNum?: number;
   onSelect: (key: string) => void;
@@ -392,7 +401,7 @@ function DayButton({ day, dataset, renderer, defsId, selected, dayNum, onSelect 
       onClick={() => onSelect(day.dayKey)}
       title={`${date}${day.isToday ? " (Today)" : ""} · ${count} messages`}
     >
-      {renderer.renderCell({ day, dataset, scaleMode: "shared", defsId })}
+      {renderer.renderCell({ day, dataset, scaleMode: "shared", defsId, detailTier })}
       {dayNum != null && <span className="bv-mult-cal-day">{dayNum}</span>}
     </button>
   );
@@ -406,7 +415,7 @@ export function SmallMultiplesVignette({ compact = false, onControls }: VizCompo
   const [historyDays, setHistoryDays] = React.useState<DayRow[]>(() => dayHistory.list());
   const [progress, setProgress] = React.useState<HistoryProgress>(() => ({ ...dayHistory.progress }));
 
-  const [rendererId, setRendererId] = React.useState<string>(() => MULTIPLES_RENDERERS[0].id);
+  const [rendererId, setRendererId] = React.useState<string>(readPrefRenderer);
   const [layout, setLayout] = React.useState<MultiplesLayout>(readPrefLayout);
   const [calCols, setCalCols] = React.useState<CalendarCols>(readPrefCalCols);
   const [gridZoom, setGridZoom] = React.useState<GridZoomLevel>(readPrefGridZoom);
@@ -474,6 +483,11 @@ export function SmallMultiplesVignette({ compact = false, onControls }: VizCompo
   }, []);
   const selectedIdx = selectedKey != null ? indexByKey.get(selectedKey) ?? null : null;
   const selectedDay = selectedIdx != null ? dataset.days[selectedIdx] ?? null : null;
+
+  const updateRenderer = React.useCallback((next: string) => {
+    setRendererId(next);
+    artPref.set("multiples-renderer", next);
+  }, []);
 
   const updateLayout = React.useCallback((next: MultiplesLayout) => {
     setLayout(next);
@@ -737,6 +751,9 @@ export function SmallMultiplesVignette({ compact = false, onControls }: VizCompo
 
   const minKey = fullDataset.days[0]?.dayKey ?? "";
   const maxKey = fullDataset.days[fullDataset.days.length - 1]?.dayKey ?? "";
+  // Lock temporal resolution to finest 5m (18×16) across every zoom level and layout so
+  // zoom controls purely drive tile/calendar size without shifting color scale or re-binning.
+  const detailTier: MultiplesDetailTier = 3;
 
   // Register minimal toolbar controls: renderer picker, layout + zoom, date range popover, and export.
   React.useEffect(() => {
@@ -750,7 +767,7 @@ export function SmallMultiplesVignette({ compact = false, onControls }: VizCompo
               className={`bv-btn${renderer.id === r.id ? " on" : ""}`}
               aria-pressed={renderer.id === r.id}
               title={r.subtitle}
-              onClick={() => setRendererId(r.id)}
+              onClick={() => updateRenderer(r.id)}
             >
               {r.title}
             </button>
@@ -837,7 +854,7 @@ export function SmallMultiplesVignette({ compact = false, onControls }: VizCompo
         />
 
         {renderer.renderKey && (
-          <div className="bv-mult-ctls-key">{renderer.renderKey(defsId)}</div>
+          <div className="bv-mult-ctls-key">{renderer.renderKey(defsId, { detailTier, dataset })}</div>
         )}
       </div>,
     );
@@ -848,6 +865,7 @@ export function SmallMultiplesVignette({ compact = false, onControls }: VizCompo
     renderer,
     layout,
     calCols,
+    detailTier,
     canZoomOut,
     canZoomIn,
     handleZoomOut,
@@ -855,10 +873,11 @@ export function SmallMultiplesVignette({ compact = false, onControls }: VizCompo
     dateRange,
     customRange,
     dateSpanLabel,
-    dataset.days.length,
+    dataset,
     fullDataset.days.length,
     minKey,
     maxKey,
+    updateRenderer,
     updateLayout,
     updateDateRange,
     hasDays,
@@ -873,29 +892,28 @@ export function SmallMultiplesVignette({ compact = false, onControls }: VizCompo
 
   const isLoading = progress.phase === "loading" || progress.probing;
 
-  return (
-    <div ref={rootRef} className={`bv-mult-root${compact ? " compact" : ""}`} tabIndex={-1}>
-      {/* Shared SVG defs (hatch patterns, etc.) rendered once for the active cell renderer */}
-      {renderer.renderDefs && (
-        <svg className="bv-mult-defs" width={0} height={0} aria-hidden>
-          <defs>{renderer.renderDefs(defsId)}</defs>
-        </svg>
-      )}
-
-      {dataset.days.length === 0 ? (
-        <div className="bv-mult-empty">
-          <div className="bv-mult-empty-line" aria-hidden />
-          <div className="bv-mult-empty-title">
-            {isLoading ? "Loading relay history…" : "No day history yet"}
-          </div>
-        </div>
-      ) : (
-        <div className="bv-mult-workspace">
-          {layout === "flipbook" ? (
-            <MultiplesFlipbook dataset={dataset} renderer={renderer} />
-          ) : (
-            <div className={`bv-mult-scroll mode-${layout}`}>
-              {layout === "grid" ? (
+  // Keep the heavy multi-day grid/calendar workspace referentially memoized so export progress
+  // updates never re-render the 100+ day canvases or DOM cells while recording a Flipbook Reel.
+  const workspaceNode = React.useMemo(() => {
+    if (dataset.days.length === 0) return null;
+    return (
+      <div className="bv-mult-workspace">
+        {layout === "flipbook" ? (
+          <MultiplesFlipbook dataset={dataset} renderer={renderer} />
+        ) : (
+          <div className={`bv-mult-scroll mode-${layout}`}>
+            {layout === "grid" ? (
+              renderer.canvasQuilt ? (
+                <HeatmapCanvasWall
+                  dataset={dataset}
+                  rendererTitle={renderer.title}
+                  gridZoom={gridZoom}
+                  minCellPx={GRID_MIN_CELL_PX[gridZoom]}
+                  detailTier={detailTier}
+                  selectedIdx={selectedIdx}
+                  onToggleDay={toggleDay}
+                />
+              ) : (
                 <div
                   className={`bv-mult-wall zoom-${gridZoom}`}
                   style={{ "--mult-wall-min": `${GRID_MIN_CELL_PX[gridZoom]}px` } as React.CSSProperties}
@@ -910,18 +928,31 @@ export function SmallMultiplesVignette({ compact = false, onControls }: VizCompo
                       dataset={dataset}
                       renderer={renderer}
                       defsId={defsId}
+                      detailTier={detailTier}
                       selected={selectedIdx === day.index}
                       onSelect={toggleDay}
                     />
                   ))}
                 </div>
-              ) : (
-                <div
-                  className={`bv-mult-cal cols-${calCols}`}
-                  data-cols={calCols}
-                  aria-label={`${renderer.title} minimal calendar`}
-                >
-                  {calendarMonths.map((m) => (
+              )
+            ) : (
+              <div
+                className={`bv-mult-cal cols-${calCols}`}
+                data-cols={calCols}
+                aria-label={`${renderer.title} minimal calendar`}
+              >
+                {calendarMonths.map((m) =>
+                  renderer.canvasQuilt ? (
+                    <HeatmapCanvasCalendarMonth
+                      key={m.key}
+                      month={m}
+                      dowLabels={DOW_LABELS}
+                      dataset={dataset}
+                      detailTier={detailTier}
+                      selectedIdx={selectedIdx}
+                      onToggleDay={toggleDay}
+                    />
+                  ) : (
                     <section key={m.key} className="bv-mult-cal-month" aria-label={m.label}>
                       <div className="bv-mult-cal-month-lbl">{m.label}</div>
                       <div className="bv-mult-cal-grid">
@@ -949,6 +980,7 @@ export function SmallMultiplesVignette({ compact = false, onControls }: VizCompo
                               dataset={dataset}
                               renderer={renderer}
                               defsId={defsId}
+                              detailTier={detailTier}
                               selected={selectedIdx === cell.day.index}
                               onSelect={toggleDay}
                             />
@@ -956,24 +988,65 @@ export function SmallMultiplesVignette({ compact = false, onControls }: VizCompo
                         })}
                       </div>
                     </section>
-                  ))}
-                </div>
-              )}
-            </div>
-          )}
+                  ),
+                )}
+              </div>
+            )}
+          </div>
+        )}
 
-          {layout !== "flipbook" && selectedDay && (
-            <MultiplesInspector
-              day={selectedDay}
-              dataset={dataset}
-              renderer={renderer}
-              scaleMode="shared"
-              defsId={defsId}
-              onSelectIndex={selectIndex}
-              onClose={() => setSelectedKey(null)}
-            />
-          )}
+        {layout !== "flipbook" && selectedDay && (
+          <MultiplesInspector
+            day={selectedDay}
+            dataset={dataset}
+            renderer={renderer}
+            scaleMode="shared"
+            defsId={defsId}
+            onSelectIndex={selectIndex}
+            onClose={() => setSelectedKey(null)}
+          />
+        )}
+      </div>
+    );
+  }, [
+    dataset,
+    layout,
+    renderer,
+    gridZoom,
+    detailTier,
+    selectedIdx,
+    toggleDay,
+    Cell,
+    defsId,
+    calCols,
+    calendarMonths,
+    selectedDay,
+    selectIndex,
+  ]);
+
+  return (
+    <div
+      ref={rootRef}
+      className={`bv-mult-root${compact ? " compact" : ""}${renderer.fullBleed ? " is-full-bleed" : ""}${renderer.borderless ? " is-borderless" : ""}${renderer.hoverOnlyCalDays ? " is-hover-cal-days" : ""}`}
+      data-renderer={renderer.id}
+      tabIndex={-1}
+    >
+      {/* Shared SVG defs (hatch patterns, etc.) rendered once for the active cell renderer */}
+      {renderer.renderDefs && (
+        <svg className="bv-mult-defs" width={0} height={0} aria-hidden>
+          <defs>{renderer.renderDefs(defsId)}</defs>
+        </svg>
+      )}
+
+      {dataset.days.length === 0 ? (
+        <div className="bv-mult-empty">
+          <div className="bv-mult-empty-line" aria-hidden />
+          <div className="bv-mult-empty-title">
+            {isLoading ? "Loading relay history…" : "No day history yet"}
+          </div>
         </div>
+      ) : (
+        workspaceNode
       )}
 
       {exportNotice && (
